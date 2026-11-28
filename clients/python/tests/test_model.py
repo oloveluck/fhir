@@ -237,7 +237,12 @@ class TheClasses(unittest.TestCase):
     def entries_by_their_slices(self, structure, classes, shape, value):
         """Each entry of `value` that is of a slice the definition names, read by the slice's
         class and written back: the same JSON. How many were."""
-        from agentfhir._classes import _holds
+        def holds(given, assigned):
+            if isinstance(assigned, dict):
+                return isinstance(given, dict) and all(k in given and holds(given[k], v) for k, v in assigned.items())
+            if isinstance(assigned, list):
+                return isinstance(given, list) and all(any(holds(g, a) for g in given) for a in assigned)
+            return given == assigned
 
         def at(value, path):
             values = [value]
@@ -250,7 +255,7 @@ class TheClasses(unittest.TestCase):
             if found.get("profile"):
                 return isinstance(entry, dict) and entry.get("url") == found["profile"]
             said = [h for h in found.get("holds", []) if "value" in h]
-            return bool(said) and all(any(_holds(v, h["value"]) for v in at(entry, h["path"])) for h in said)
+            return bool(said) and all(any(holds(v, h["value"]) for v in at(entry, h["path"])) for h in said)
 
         count = 0
         for field in structure["shapes"][shape]["elements"]:
@@ -291,13 +296,6 @@ class TheClasses(unittest.TestCase):
         self.assertEqual(Observation(status="final", code={"text": "x"}, valueQuantity={"value": 7}).value.value, 7)
         self.assertEqual(Observation(status="final", code={"text": "x"}, effectiveDateTime="2026-01-05").effective, "2026-01-05")
         self.assertIsNone(Observation(status="final", code={"text": "x"}).value)
-
-    def test_what_a_definition_assigns_is_laid_under_what_is_given(self):
-        BloodPressure = self.fhir.model("BloodPressure", project=PROJECT, compact=True)
-        taken = BloodPressure(subject={"reference": "Patient/ann"}, effectiveDateTime="2026-01-05",
-                              code={"text": "Blood pressure"},              # the profile's coding is not said again
-                              component=[reading("8480-6", 120), reading("8462-4", 80)])
-        self.assertEqual(taken.model_dump()["code"], {"coding": [{"system": LOINC, "code": "85354-9"}], "text": "Blood pressure"})
 
     def test_an_object_of_another_model_is_read_as_what_it_says(self):
         Quantity = self.fhir.model("Quantity")

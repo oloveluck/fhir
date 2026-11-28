@@ -40,7 +40,7 @@ class Functions:
         }
         return self._call('compile', {k: v for k, v in arguments.items() if v is not None})
 
-    def run(self, path: str, *, entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Dict[str, Any]] = None, files: Optional[Dict[str, str]] = None, directory: Optional[str] = None, canonical: Optional[str] = None, data: Optional[Any] = None, cells: Optional[bool] = None) -> Any:
+    def run(self, path: str, *, entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Dict[str, Any]] = None, files: Optional[Dict[str, str]] = None, directory: Optional[str] = None, canonical: Optional[str] = None, data: Optional[Any] = None) -> Any:
         """One file of the project run over the data: a CQL library's defines for each patient,
         a view's rows, a map's results, a FHIRPath expression's values, a value set's codes, the
         resources an FSH file compiles to.
@@ -60,12 +60,9 @@ class Functions:
             data: the FHIR data to read: resources given here (a list, one resource, a Bundle),
                 or a string naming a directory of FHIR JSON, a JSON file, a SQLite FHIR store or
                 a FHIR server's base url
-            cells: answer the rows as lists of cells in the columns' order (`cells`) where every
-                row holds exactly the columns: half the bytes of a large table
 
         Returns:
-            a Table {kind, columns, rows, summary}; with `cells`, {kind, columns, cells,
-                summary} where the rows allow it
+            a Table {kind, columns, rows, summary}
         """
         arguments = {
             'path': path,
@@ -76,11 +73,10 @@ class Functions:
             'directory': directory,
             'canonical': canonical,
             'data': data,
-            'cells': cells,
         }
         return self._call('run', {k: v for k, v in arguments.items() if v is not None})
 
-    def query(self, language: str, text: str, *, entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Dict[str, Any]] = None, strict: Optional[bool] = None, files: Optional[Dict[str, str]] = None, directory: Optional[str] = None, canonical: Optional[str] = None, data: Optional[Any] = None, cells: Optional[bool] = None) -> Any:
+    def query(self, language: str, text: str, *, entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Dict[str, Any]] = None, strict: Optional[bool] = None, files: Optional[Dict[str, str]] = None, directory: Optional[str] = None, canonical: Optional[str] = None, data: Optional[Any] = None) -> Any:
         """A text asked of the data without a file: FHIRPath, CQL, VCL, a FHIR search
         (`Observation?code=…`), words to find, a view, or SQL over the project's views.
 
@@ -102,12 +98,9 @@ class Functions:
             data: the FHIR data to read: resources given here (a list, one resource, a Bundle),
                 or a string naming a directory of FHIR JSON, a JSON file, a SQLite FHIR store or
                 a FHIR server's base url
-            cells: answer the rows as lists of cells in the columns' order (`cells`) where every
-                row holds exactly the columns: half the bytes of a large table
 
         Returns:
-            a Table {kind, columns, rows, summary}; with `cells`, {kind, columns, cells,
-                summary} where the rows allow it
+            a Table {kind, columns, rows, summary}
         """
         arguments = {
             'language': language,
@@ -120,7 +113,6 @@ class Functions:
             'directory': directory,
             'canonical': canonical,
             'data': data,
-            'cells': cells,
         }
         return self._call('query', {k: v for k, v in arguments.items() if v is not None})
 

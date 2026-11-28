@@ -464,14 +464,14 @@ class FhirContext:
             over: Optional[str] = None, parameters: Optional[Mapping[str, str]] = None) -> Table:
         """One file of the project run over the data."""
         return _table(self.raw.run(path, entry=entry, over=over, parameters=_parameters(parameters), data=as_data(data),
-                                   cells=True, **as_project(project).arguments()))
+                                   **as_project(project).arguments()))
 
     def query(self, language: str, text: str, *, project: ProjectLike = None, data: DataLike = None,
               entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Mapping[str, str]] = None,
               strict: Optional[bool] = None) -> Table:
         """A text asked of the data: "fhirpath", "cql", "vcl", "search", "find", "view" or "sql"."""
         return _table(self.raw.query(language, text, entry=entry, over=over, parameters=_parameters(parameters), strict=strict,
-                                     data=as_data(data), cells=True, **as_project(project).arguments()))
+                                     data=as_data(data), **as_project(project).arguments()))
 
     def explain(self, path: str, subject: str, *, project: ProjectLike, data: DataLike = None, entry: Optional[str] = None,
                 over: Optional[str] = None, parameters: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:

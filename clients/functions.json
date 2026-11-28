@@ -42,8 +42,7 @@
         "files",
         "directory",
         "canonical",
-        "data",
-        "cells"
+        "data"
       ],
       "parameters": {
         "additionalProperties": false,
@@ -51,10 +50,6 @@
           "canonical": {
             "description": "the base of the canonicals the project's files define when they state none (http://example.org otherwise); with `files`",
             "type": "string"
-          },
-          "cells": {
-            "description": "answer the rows as lists of cells in the columns' order (`cells`) where every row holds exactly the columns: half the bytes of a large table",
-            "type": "boolean"
           },
           "data": {
             "anyOf": [
@@ -106,7 +101,7 @@
         ],
         "type": "object"
       },
-      "returns": "a Table {kind, columns, rows, summary}; with `cells`, {kind, columns, cells, summary} where the rows allow it",
+      "returns": "a Table {kind, columns, rows, summary}",
       "summary": "One file of the project run over the data: a CQL library's defines for each patient, a view's rows, a map's results, a FHIRPath expression's values, a value set's codes, the resources an FSH file compiles to."
     },
     {
@@ -121,8 +116,7 @@
         "files",
         "directory",
         "canonical",
-        "data",
-        "cells"
+        "data"
       ],
       "parameters": {
         "additionalProperties": false,
@@ -130,10 +124,6 @@
           "canonical": {
             "description": "the base of the canonicals the project's files define when they state none (http://example.org otherwise); with `files`",
             "type": "string"
-          },
-          "cells": {
-            "description": "answer the rows as lists of cells in the columns' order (`cells`) where every row holds exactly the columns: half the bytes of a large table",
-            "type": "boolean"
           },
           "data": {
             "anyOf": [
@@ -194,7 +184,7 @@
         ],
         "type": "object"
       },
-      "returns": "a Table {kind, columns, rows, summary}; with `cells`, {kind, columns, cells, summary} where the rows allow it",
+      "returns": "a Table {kind, columns, rows, summary}",
       "summary": "A text asked of the data without a file: FHIRPath, CQL, VCL, a FHIR search (`Observation?code=…`), words to find, a view, or SQL over the project's views."
     },
     {

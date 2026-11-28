@@ -3621,7 +3621,7 @@ Not done, named: fields for a profile's slices (a model per slice); pydantic cla
 choice as one tagged union; `Workspace` over several processes; the structure of an extension
 by its definition (an `extension` entry is the base Extension class).
 
-## agentfhir: a class for each slice, tables by cells, writes to a server (2026-11-28)
+## agentfhir: a class for each slice, writes to a server (2026-11-28)
 The owner: "Also continue the suggested next steps" — the four the section above named as not
 done, each with a test.
 - **A slice has a shape** (fhir-api `api/structure.rkt`): each named slice of an element carries
@@ -3645,8 +3645,7 @@ done, each with a test.
   required element of such a class starts as an object of it, a list as an entry of each slice
   it requires when those are settled (US Core's vital-signs category is never said; a systolic
   entry is `Systolic(valueQuantity={"value": 120, "unit": "mmHg"})`, its code, system and unit
-  code filled). `_laid_under`: part of an element the definition assigns inside is completed
-  with the assigned part (a pattern's entries first), in a before-validator. Every class-typed
+  code filled). Every class-typed
   field takes an object of another class made from FHIR (a slice's, the same datatype of another
   `model()` call) as what it says (`BeforeValidator`, `as_given`). A choice is read by its stem
   (`observation.value`: `_choice`, a property). Oracle, in the test: US Core's examples whole
@@ -3655,17 +3654,17 @@ done, each with a test.
 - **`AsyncFhirContext` is typed** (`generate.py` writes `aio.pyi` from context.py's own source
   text, so the same under any Python; `--check` holds both generated files): mypy sees
   `await fhir.validate(…)` as an `Outcome` and refuses a method that is not there.
-- **A table crosses as cells** (`table-json`'s `cells?`; `run` and `query` take `cells`): rows as
-  lists in the columns' order when every row holds exactly the columns, else objects as before.
-  Python's `Table` makes a dict a row only when `rows` is asked (`column`, `to_pandas`, `len`
-  read the cells). 20,000 rows of five columns over loaded data: 56 -> 35 ms (47 with the
-  dicts). A row's keys are now in the columns' order (they were in name order: five README
-  outputs changed).
 - **`commit` to a FHIR server** (`remote`; fhir-mcp `hub.rkt` `call-allowing-remote-writes`, for
   the call alone): a stage is compared with what the server holds; a commit that does not say
   `remote: true` is refused before anything is sent. `tests/remote-write-test.rkt` runs it
   against fhir-server's store behind its HTTP layer in the same process. Python:
   `stage.commit(reason, remote=True)`, `fhir.write(…, remote=True)`.
+Taken out again the same day (the owner: "I don't want to add too much unnecessary complexity";
+asked which, they named these two): a table answered as cells with dict rows made lazily (a
+second answer shape for 20 ms on 20,000 rows), and a partly given element completed with what
+the profile assigns inside it (hidden behaviour; the engine's validation says what is missing).
+The rule for this package: a new answer shape, or anything a caller did not write appearing in
+their data, needs a reason stronger than convenience.
 Not done, named: reading sorted into slice classes (which slice an entry is of is the engine's
 to decide: a `slices` answer from validation would carry it); a choice as one tagged union; a
 transaction Bundle for a server write.

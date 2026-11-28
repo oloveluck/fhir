@@ -160,7 +160,6 @@
 (define p-entry (param "entry" 'string #f "the one part to run: a CQL define, a mapping group"))
 (define p-over (param "over" 'string #f "what to run over: a resource type, or one resource as Type/id"))
 (define p-parameters (param "parameters" 'object #f "CQL parameter values by name, each a CQL expression as text"))
-(define p-cells (param "cells" 'boolean #f "answer the rows as lists of cells in the columns' order (`cells`) where every row holds exactly the columns: half the bytes of a large table"))
 
 ;; project-of : session args -> hub
 (define (project-of s a) (project-hub s (arg a 'files) (arg a 'directory) (arg a 'canonical)))
@@ -206,26 +205,13 @@
           (for/list ([w (in-list (hub-warnings h))])
             (hasheq 'lang "project" 'phase "configure" 'severity "warning" 'message w))))
 
-;; table-json : hub run-result [cells?] -> jsexpr   the summary's problems name their file as the project does.
-;; `cells?`: the rows as lists of cells in the columns' order, under `cells`, when every row holds
-;; exactly the columns (so that nothing is lost: a row with a key beyond them, or without one, is
-;; answered as objects) — a large table is half the bytes to write and to read.
-(define (table-json h r [cells? #f])
+;; table-json : hub run-result -> jsexpr   the summary's problems name their file as the project does
+(define (table-json h r)
   (define summary (run-result-summary r))
-  (define columns (run-result-columns r))
-  (define rows (run-result-rows r))
-  (define keys (and cells? (list? columns) (map (lambda (c) (if (symbol? c) c (string->symbol (format "~a" c)))) columns)))
-  (define cells
-    (and keys (pair? keys) (list? rows)
-         (let ([n (length keys)])
-           (and (for/and ([row (in-list rows)])
-                  (and (hash? row) (= (hash-count row) n) (for/and ([k (in-list keys)]) (hash-has-key? row k))))
-                (for/list ([row (in-list rows)]) (for/list ([k (in-list keys)]) (hash-ref row k)))))))
-  (hash-set (hasheq 'kind (run-result-kind r) 'columns columns
-                    'summary (if (and (hash? summary) (list? (hash-ref summary 'problems #f)))
-                                 (hash-set summary 'problems (for/list ([p (in-list (hash-ref summary 'problems))]) (if (hash? p) (placed h p) p)))
-                                 summary))
-            (if cells 'cells 'rows) (or cells rows)))
+  (hasheq 'kind (run-result-kind r) 'columns (run-result-columns r) 'rows (run-result-rows r)
+          'summary (if (and (hash? summary) (list? (hash-ref summary 'problems #f)))
+                       (hash-set summary 'problems (for/list ([p (in-list (hash-ref summary 'problems))]) (if (hash? p) (placed h p) p)))
+                       summary)))
 
 ;; run-options : args -> Options (fhir/lang/workspace)
 (define (run-options a)
@@ -281,7 +267,7 @@
       (unless (file-exists? full) (raise-user-error 'run "no file ~a in the project" (arg a 'path)))
       (define lang (or (workspace-language-of full)
                        (raise-user-error 'run "~a is not a file of the toolkit's languages" (arg a 'path))))
-      (table-json h (execute h lang full (file->string full) (run-options a)) (and (arg a 'cells) #t)))))
+      (table-json h (execute h lang full (file->string full) (run-options a))))))
 
 ;; the languages a text is asked in without a file (fhir-mcp's query)
 (define query-languages
@@ -291,7 +277,7 @@
   (define lang (or (hash-ref query-languages (arg a 'language) #f)
                    (raise-user-error 'query "query takes ~a (got ~a)"
                                      (string-join (sort (hash-keys query-languages) string<?) ", ") (arg a 'language))))
-  (in-project s a (lambda (h) (table-json h (execute h lang #f (arg a 'text) (run-options a)) (and (arg a 'cells) #t)))))
+  (in-project s a (lambda (h) (table-json h (execute h lang #f (arg a 'text) (run-options a))))))
 
 (define (run-explain s a)
   (in-project s a (lambda (h) (hub-explain h (arg a 'path) (arg a 'subject) (run-options a)))))
@@ -566,16 +552,16 @@
        "{resources: [resource…], diagnostics: [Diagnostic…]}"
        run-compile)
    (fn "run" "One file of the project run over the data: a CQL library's defines for each patient, a view's rows, a map's results, a FHIRPath expression's values, a value set's codes, the resources an FSH file compiles to."
-       (append (list (param "path" 'string #t "the file to run, by its name in the project") p-entry p-over p-parameters) project (list p-data p-cells))
-       "a Table {kind, columns, rows, summary}; with `cells`, {kind, columns, cells, summary} where the rows allow it"
+       (append (list (param "path" 'string #t "the file to run, by its name in the project") p-entry p-over p-parameters) project (list p-data))
+       "a Table {kind, columns, rows, summary}"
        run-run)
    (fn "query" "A text asked of the data without a file: FHIRPath, CQL, VCL, a FHIR search (`Observation?code=…`), words to find, a view, or SQL over the project's views."
        (append (list (param "language" 'string #t "fhirpath | cql | vcl | search | find | view | sql")
                      (param "text" 'string #t "the expression, search, view or statement")
                      p-entry p-over p-parameters
                      (param "strict" 'boolean #f "a search: refuse a parameter the data cannot apply, where it is otherwise left out and said"))
-               project (list p-data p-cells))
-       "a Table {kind, columns, rows, summary}; with `cells`, {kind, columns, cells, summary} where the rows allow it"
+               project (list p-data))
+       "a Table {kind, columns, rows, summary}"
        run-query)
    (fn "explain" "Why a file answered what it did for one subject (a patient, a resource, an entity), each step with its place in the source."
        (append (list (param "path" 'string #t "the file, by its name in the project")

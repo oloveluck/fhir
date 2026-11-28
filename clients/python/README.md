@@ -231,7 +231,7 @@ print(fhir.elm(library)["library"]["identifier"])
 ```
 
 ```text
-[{'patient': 'ann', 'Latest': 'Observation/a1', 'Above 9': True}]
+[{'Above 9': True, 'Latest': 'Observation/a1', 'patient': 'ann'}]
 {'id': 'A1c', 'version': '1.0'}
 ```
 
@@ -256,7 +256,7 @@ print(fhir.decompile(patient))
 ```
 
 ```text
-[{'system': 'http://hl7.org/fhir/administrative-gender', 'code': 'female', 'display': 'Female'}, {'system': 'http://hl7.org/fhir/administrative-gender', 'code': 'male', 'display': 'Male'}]
+[{'code': 'female', 'display': 'Female', 'system': 'http://hl7.org/fhir/administrative-gender'}, {'code': 'male', 'display': 'Male', 'system': 'http://hl7.org/fhir/administrative-gender'}]
 {'birthDate': '1980-02-28', 'resourceType': 'Patient'}
 Instance: ann
 InstanceOf: Patient
@@ -556,9 +556,7 @@ out as FHIR names it. A choice is read by its own name: `observation.value` is w
 
 **What the definition settles need not be said.** A required element the profile assigns starts
 as that value; so does a required element whose class is settled entirely (a category that must
-be exactly one coding), and a list whose required entries are. Where you give part of an element
-the profile assigns inside (`code={"text": "BP"}`), the assigned part is laid under what you
-gave. `Model.fhir_slices[element][name]` is the class of one named entry of a list, made from
+be exactly one coding), and a list whose required entries are. `Model.fhir_slices[element][name]` is the class of one named entry of a list, made from
 the slice's own rules; for an extension the profile names, it is made from the extension's own
 definition, with its url already there. With US Core in context:
 
@@ -628,8 +626,8 @@ clinic.close()
 
 ```text
 Data(2 resources)
-[{'id': 'ann', 'birthDate': '1980-02-28'}]
-[{'results': 1, 'highest': 9.4}]
+[{'birthDate': '1980-02-28', 'id': 'ann'}]
+[{'highest': 9.4, 'results': 1}]
 ['Observation/a1']
 ```
 
@@ -704,7 +702,7 @@ print(table.notes == [str(said[0].message)])
 ```
 
 ```text
-[{'id': 'w1', 'at': None}]
+[{'at': None, 'id': 'w1'}]
 FhirWarning: 1 of 1 Observation resources holds a value at `effectiveDateTime` that is not valid FHIR and was not read (the first: Observation/w1: "2025-03-01T08:00:00" — a time needs a time zone, such as Z or +01:00)
 True
 ```
@@ -855,11 +853,6 @@ codes against their value sets and the rules of profiles (it refuses `"gender": 
 0.05 ms each for `fhir.resources`, which is most of that row; a plain pydantic model writes
 itself in a thousandth of a millisecond, and its text goes into the call as it is. The machine
 these were taken on varies by about a fifth from run to run.
-
-A table crosses as its cells, a row a list, wherever every row holds exactly the columns, and
-a dict a row is made only when you ask for `rows`: a view of 20,000 rows of five columns over
-loaded data is 35 ms where it was 56, 47 with the dicts. `column(name)` and `to_pandas()` read
-the cells.
 
 The first call of each kind loads what only it needs. Counted from the start of a new process,
 a first FHIRPath answer comes after about 0.7 s, a first validation after 0.9 s, a first view

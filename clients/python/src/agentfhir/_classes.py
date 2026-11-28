@@ -45,8 +45,6 @@ class FhirModel(BaseModel):
     fhir_profile: ClassVar[Optional[str]] = None
     #: the required primitive elements, by their FHIR names (each may be given by `_name` alone)
     fhir_required_primitives: ClassVar[Tuple[str, ...]] = ()
-    #: the elements the definition assigns a value inside: (FHIR name, field name, the value)
-    fhir_assigned: ClassVar[Tuple[Any, ...]] = ()
     #: on a root class: every class made with it, by name (`Patient.fhir_classes["HumanName"]`)
     fhir_classes: ClassVar[Dict[str, type]] = {}
     #: the classes of the entries a definition names in a list, by element and slice:
@@ -142,42 +140,12 @@ def _described(field: Dict[str, Any]) -> str:
     return " ".join(p.strip() if p.strip().endswith((".", "?", "!")) else p.strip() + "." for p in parts if p and p.strip())
 
 
-def _laid_under(assigned: Any, given: Any) -> Any:
-    """What was given, with what the definition assigns there filled in where it says nothing:
-    a key it lacks, an entry of a list that none of its entries holds (those come first)."""
-    if isinstance(assigned, dict) and isinstance(given, dict):
-        laid = dict(given)
-        for key, value in assigned.items():
-            laid[key] = _laid_under(value, given[key]) if key in given else copy.deepcopy(value)
-        return laid
-    if isinstance(assigned, list) and isinstance(given, list):
-        missing = [copy.deepcopy(a) for a in assigned if not any(_holds(g, a) for g in given)]
-        return missing + list(given)
-    return given
-
-
-def _holds(given: Any, assigned: Any) -> bool:
-    """Does a value hold everything a pattern says (and whatever else)?"""
-    if isinstance(assigned, dict):
-        return isinstance(given, dict) and all(key in given and _holds(given[key], value) for key, value in assigned.items())
-    if isinstance(assigned, list):
-        return isinstance(given, list) and all(any(_holds(g, a) for g in given) for a in assigned)
-    return given == assigned
-
-
-def _before(cls: Any, data: Any) -> Any:
-    """Before a class reads a dict: a required primitive that is there only as `_name` is marked,
-    and an element the definition assigns a value inside holds that value under what was given."""
+def _extension_only(cls: Any, data: Any) -> Any:
+    """Before a class reads a dict: a required primitive that is there only as `_name` is marked."""
     if isinstance(data, dict):
         absent = [name for name in cls.fhir_required_primitives if name not in data and "_" + name in data]
         if absent:
             data = dict(data, **{name: _ABSENT for name in absent})
-        for key, name, assigned in cls.fhir_assigned:
-            at = key if key in data else name if name in data else None
-            if at is not None and isinstance(data[at], dict):
-                laid = _laid_under(assigned, data[at])
-                if laid != data[at]:
-                    data = dict(data, **{at: laid})
     return data
 
 
@@ -313,11 +281,9 @@ def classes_of(structure: Dict[str, Any], *, check: Optional[Callable[[Any], Any
         for field in shape["elements"]:
             fields[_field_name(field["name"])] = _definition(field, plan)
         required = tuple(f["name"] for f in shape["elements"] if f["min"] >= 1 and "primitive" in f["type"] and not _many(f))
-        assigned = tuple((f["name"], _field_name(f["name"]), _assigned(f)) for f in shape["elements"]
-                         if isinstance(_assigned(f), dict) and not _many(f))
-        attributes: Dict[str, Any] = {"fhir_required_primitives": required, "fhir_assigned": assigned}
-        if required or assigned:
-            attributes["_before_reading"] = model_validator(mode="before")(classmethod(_before))
+        attributes: Dict[str, Any] = {"fhir_required_primitives": required}
+        if required:
+            attributes["_extension_only"] = model_validator(mode="before")(classmethod(_extension_only))
         if name == root and check is not None:
             attributes["_held_to_fhir"] = model_validator(mode="after")(lambda self, check=check: check(self))
         choices: Dict[str, List[str]] = {}
@@ -329,7 +295,7 @@ def classes_of(structure: Dict[str, Any], *, check: Optional[Callable[[Any], Any
                 attributes[stem] = _choice(stem, members)
         base = type(name + "Base", (FhirModel,), {
             "__module__": module,
-            "__annotations__": {"fhir_required_primitives": ClassVar[Tuple[str, ...]], "fhir_assigned": ClassVar[Tuple[Any, ...]]},
+            "__annotations__": {"fhir_required_primitives": ClassVar[Tuple[str, ...]]},
             "model_config": ConfigDict(extra=extra), **attributes})
         made = create_model(name, __base__=base, __module__=module, __doc__=shape.get("doc") or None, **fields)
         made.fhir_type = shape["type"]
