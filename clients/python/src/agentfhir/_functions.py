@@ -8,7 +8,7 @@ its arguments as they are and returns the server's answer as plain JSON values;
 from typing import Any, Dict, Optional
 
 PROTOCOL = 1
-FUNCTIONS = ['compile', 'run', 'query', 'explain', 'fhirpath', 'translate', 'decompile', 'validate', 'load', 'unload', 'transform', 'operation', 'stage', 'commit', 'guide', 'version']
+FUNCTIONS = ['compile', 'run', 'query', 'explain', 'structure', 'fhirpath', 'translate', 'decompile', 'validate', 'load', 'unload', 'transform', 'operation', 'stage', 'commit', 'guide', 'version']
 
 
 class Functions:
@@ -152,6 +152,39 @@ class Functions:
             'data': data,
         }
         return self._call('explain', {k: v for k, v in arguments.items() if v is not None})
+
+    def structure(self, of: str, *, compact: Optional[bool] = None, files: Optional[Dict[str, str]] = None, directory: Optional[str] = None, canonical: Optional[str] = None) -> Any:
+        """What a resource of a type or profile holds, as data to build classes or a schema
+        from: the resource, the backbone elements inside it and the datatypes its elements are
+        of, each with its fields (JSON key, cardinality, type, the codes a required binding
+        allows, the value the definition assigns, its slices).
+
+        Args:
+            of: a resource type or datatype (`Patient`, `HumanName`), a profile's canonical, or
+                the id or name of a profile the project defines
+            compact: only what matters to someone filling one in: the elements the definition
+                requires or marks must-support (where it marks none, the ones FHIR puts in a
+                summary), and no id or extension inside a datatype
+            files: the project: sources in any of the languages and FHIR JSON definitions, by
+                file name (`profiles.fsh`, `Screening.cql`, `intake.map`, `labs.vcl`, `bp.sof`,
+                `ValueSet-x.json`); what they define is in context for the call
+            directory: the project as a directory on disk, in place of `files` (its
+                workspace.yaml and sushi-config.yaml are read)
+            canonical: the base of the canonicals the project's files define when they state
+                none (http://example.org otherwise); with `files`
+
+        Returns:
+            {root, type, url, profile, fhirVersion, shapes: {name: {name, type, kind, doc,
+                elements: [{name, min, max, type, short, …}]}}}
+        """
+        arguments = {
+            'of': of,
+            'compact': compact,
+            'files': files,
+            'directory': directory,
+            'canonical': canonical,
+        }
+        return self._call('structure', {k: v for k, v in arguments.items() if v is not None})
 
     def fhirpath(self, expression: str, *, resource: Optional[Dict[str, Any]] = None, resources: Optional[Any] = None) -> Any:
         """A FHIRPath expression evaluated over one resource, or over each of several in one

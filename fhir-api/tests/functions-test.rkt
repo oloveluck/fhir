@@ -348,6 +348,48 @@
   (check-equal? (hash-count (session-hubs w)) 0)
   (close-session! w))
 
+;; ---- structure: what a type or a profile holds ---------------------------------------------------
+(let* ([st (call "structure" (hasheq 'of "Patient"))]
+       [shape (lambda (st name) (hash-ref (hash-ref st 'shapes) name))]
+       [field (lambda (st name key) (findf (lambda (f) (equal? (hash-ref f 'name) key)) (hash-ref (shape st name) 'elements)))])
+  (check-equal? (hash-ref st 'root) "Patient")
+  (check-equal? (hash-ref st 'fhirVersion) "4.0.1")
+  (check-false (hash-ref st 'profile))
+  ;; a required binding's codes are listed, asked of the terminology in context
+  (check-equal? (hash-ref (field st 'Patient "gender") 'codes) '("male" "female" "other" "unknown"))
+  (check-equal? (hash-ref (field st 'Patient "contact") 'type) (hasheq 'shape "PatientContact"))
+  ;; a profile the project defines, by its name: what it assigns, what it narrows, what its slices hold
+  (define bp
+    (string-append "Profile: BloodPressure\nParent: Observation\nId: blood-pressure\n* status = #final\n* code = http://loinc.org#85354-9\n"
+                   "* subject 1..1 MS\n* effective[x] 1..1 MS\n* effective[x] only dateTime\n* component 2..* MS\n"
+                   "* component ^slicing.discriminator.type = #pattern\n* component ^slicing.discriminator.path = \"code\"\n* component ^slicing.rules = #open\n"
+                   "* component contains systolic 1..1 MS and diastolic 1..1 MS\n"
+                   "* component[systolic].code = http://loinc.org#8480-6\n* component[systolic].value[x] only Quantity\n* component[systolic].valueQuantity 1..1 MS\n"
+                   "* component[diastolic].code = http://loinc.org#8462-4\n* component[diastolic].value[x] only Quantity\n* component[diastolic].valueQuantity 1..1 MS\n"))
+  (define pst (call "structure" (hasheq 'of "BloodPressure" 'compact #t 'files (hasheq 'bp.fsh bp))))
+  (check-equal? (hash-ref pst 'root) "BloodPressure")
+  (check-equal? (hash-ref pst 'type) "Observation")
+  (check-true (hash-ref pst 'profile))
+  (check-equal? (hash-ref pst 'url) "http://example.org/StructureDefinition/blood-pressure")
+  (check-equal? (hash-ref (field pst 'BloodPressure "status") 'fixed (lambda () (hash-ref (field pst 'BloodPressure "status") 'pattern))) "final")
+  (check-equal? (hash-ref (field pst 'BloodPressure "code") 'pattern)
+                (hasheq 'coding (list (hasheq 'system "http://loinc.org" 'code "85354-9"))))
+  ;; a choice left one type is that member, required as the choice is
+  (check-equal? (hash-ref (field pst 'BloodPressure "effectiveDateTime") 'min) 1)
+  (check-false (field pst 'BloodPressure "effectivePeriod"))
+  ;; compact: what the profile marks or requires, and what its slices want of their entries
+  (check-false (field pst 'BloodPressure "note"))
+  (check-true (and (field pst 'BloodPressureComponent "valueQuantity") #t))
+  (check-false (field pst 'BloodPressureComponent "valueString"))
+  (let ([slices (hash-ref (field pst 'BloodPressure "component") 'slices)])
+    (check-equal? (map (lambda (x) (hash-ref x 'name)) slices) '("systolic" "diastolic"))
+    (check-not-false (member (hasheq 'path "valueQuantity" 'required #t) (hash-ref (car slices) 'holds)))
+    (check-not-false (for/or ([h (hash-ref (car slices) 'holds)])
+                       (and (equal? (hash-ref h 'path) "code")
+                            (equal? (hash-ref h 'value #f) (hasheq 'coding (list (hasheq 'system "http://loinc.org" 'code "8480-6"))))))))
+  ;; what nothing defines is said
+  (check-regexp-match #rx"nothing in context defines `Patiant`" (message (call "structure" (hasheq 'of "Patiant")))))
+
 ;; ---- many projects: the least recently used are closed, and come back when asked again -------------
 (for ([i (in-range 12)])
   (define r (call "compile" (hasheq 'files (hasheq 'p.fsh (format "Profile: Q~a\nParent: Patient\n" i)))))

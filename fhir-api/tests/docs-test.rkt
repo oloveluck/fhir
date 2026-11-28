@@ -37,6 +37,14 @@
 (check-regexp-match #rx"# Data\\(2 resources\\)" text)
 (check-regexp-match #rx"#   patient  percent" text)
 
+;; and what an agent is given: the workspace's tools, a class made from a profile, the loop (shown, not run)
+(check-regexp-match #rx"Workspace.init\\(" text)
+(check-regexp-match #rx"# intake-assistant 0.1.0 via fhir-mcp wrote Patient/ann/_history/1" text)
+(check-regexp-match #rx"BloodPressure = fhir.model\\(" text)
+(check-regexp-match #rx"valueQuantity required" text)
+(check-regexp-match #rx"client.beta.messages.create" text)
+(check-regexp-match #rx"fhir.validate_code\\(" text)
+
 ;; every function of the table is listed
 (for ([f (in-list functions)])
   (check-regexp-match (regexp (string-append (regexp-quote (fn-name f)) ": ")) text (fn-name f)))

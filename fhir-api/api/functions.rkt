@@ -30,7 +30,8 @@
 
 (require racket/contract racket/list racket/string racket/file racket/runtime-path racket/lazy-require json net/base64
          (for-syntax racket/base)
-         "session.rkt"
+         "session.rkt" "structure.rkt"
+         (only-in fhir/sd/operations resolve-structure-definition)
          (only-in fhir/mcp/hub hub? hub-ws hub-root hub-diagnostics hub-warnings hub-defined with-hub inside)
          (only-in fhir/mcp/run execute hub-explain)
          (only-in fhir/mcp/tools apply-json)
@@ -433,6 +434,41 @@
       (unread-warning! s (arg a 'source) "the source's")
       (with-hub h (lambda () (apply-json (operation "StructureMap/$transform") (hasheq 'srcMap (arg a 'map)) (arg a 'source)))))))
 
+;; run-structure : what a type or profile holds, read from its definition (structure.rkt). A value
+;; set's codes are asked of the terminology service in the project's context, once a call.
+(define (run-structure s a)
+  (in-project s a
+    (lambda (h)
+      (with-hub h
+        (lambda ()
+          (define named (profile-canonical h (arg a 'of)))
+          (define sd (or (resolve-structure-definition named)
+                         (raise-user-error 'structure "nothing in context defines `~a`: give a resource type or datatype (Patient), a profile's canonical, or the id or name of a profile the project defines"
+                                           (arg a 'of))))
+          (define expansions (make-hash))
+          (define (codes url)
+            (hash-ref! expansions url
+                       (lambda ()
+                         (with-handlers ([exn:fail? (lambda (_) #f)])
+                           (listed-codes (apply-json (operation "ValueSet/$expand") (hasheq 'url url) #f))))))
+          (hash-set (structure-of sd #:compact? (and (arg a 'compact) #t) #:codes codes)
+                    'fhirVersion (session-fhir-version s)))))))
+
+;; listed-codes : ValueSet -> (listof Coding) | #f   an expansion's codes when it lists them all
+;; (#f for one marked unclosed: more codes are in it than it says)
+(define (listed-codes vs)
+  (define expansion (and (hash? vs) (hash-ref vs 'expansion #f)))
+  (define unclosed?
+    (and expansion (for/or ([x (in-list (hash-ref expansion 'extension '()))])
+                     (regexp-match? #rx"valueset-unclosed$" (hash-ref x 'url "")))))
+  (and expansion (not unclosed?)
+       (let loop ([contains (hash-ref expansion 'contains '())])
+         (append* (for/list ([c (in-list contains)])
+                    (append (if (and (hash-ref c 'code #f) (not (hash-ref c 'abstract #f)))
+                                (list (for/hasheq ([k '(system code display)] #:when (hash-ref c k #f)) (values k (hash-ref c k))))
+                                '())
+                            (loop (hash-ref c 'contains '()))))))))
+
 (define (run-operation s a)
   (in-project s a
     (lambda (h)
@@ -524,6 +560,12 @@
                project (list p-data))
        "an object, by language"
        run-explain)
+   (fn "structure" "What a resource of a type or profile holds, as data to build classes or a schema from: the resource, the backbone elements inside it and the datatypes its elements are of, each with its fields (JSON key, cardinality, type, the codes a required binding allows, the value the definition assigns, its slices)."
+       (append (list (param "of" 'string #t "a resource type or datatype (`Patient`, `HumanName`), a profile's canonical, or the id or name of a profile the project defines")
+                     (param "compact" 'boolean #f "only what matters to someone filling one in: the elements the definition requires or marks must-support (where it marks none, the ones FHIR puts in a summary), and no id or extension inside a datatype"))
+               project)
+       "{root, type, url, profile, fhirVersion, shapes: {name: {name, type, kind, doc, elements: [{name, min, max, type, short, …}]}}}"
+       run-structure)
    (fn "fhirpath" "A FHIRPath expression evaluated over one resource, or over each of several in one call."
        (list (param "expression" 'string #t "the FHIRPath expression")
              (param "resource" 'resource #f "the resource it is evaluated over")

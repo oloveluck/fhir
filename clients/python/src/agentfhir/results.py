@@ -68,7 +68,7 @@ class Table:
         try:
             import pandas
         except ImportError as e:  # pragma: no cover - said when pandas is absent
-            raise ImportError("Table.to_pandas() needs pandas: pip install pandas") from e
+            raise ImportError("Table.to_pandas() needs pandas: pip install pandas", name="pandas") from e
         return pandas.DataFrame(self.rows, columns=self.columns)
 
     def to_polars(self):

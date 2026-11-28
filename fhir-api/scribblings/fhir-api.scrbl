@@ -13,15 +13,19 @@
 @(define-runtime-path python-readme "../../clients/python/README.md")
 @(define readme-blocks
    (if (file-exists? python-readme)
-       (regexp-match* #px"```(python|ipython|text)\n(.*?)```" (file->string python-readme) #:match-select cdr)
+       (regexp-match* #px"```(python|ipython|py|text)\n(.*?)```" (file->string python-readme) #:match-select cdr)
        '()))
-@; example : n [kind] -> block   the n-th Python example of the README (the n-th notebook cell, for
-@; kind "ipython"), with what it prints
-@(define (example n [kind "python"])
+@; example : string|n [kind] -> block   the README's Python example that holds this text (so that an
+@; example added to the README moves none of these), or the n-th of its kind, with what it prints.
+@; Kinds: "python" (run by the README's test), "ipython" (a notebook cell, run too), "py" (shown, not run).
+@(define (example which [kind "python"])
    (define programs (for/list ([b (in-list readme-blocks)] [i (in-naturals)] #:when (equal? (car b) kind)) i))
+   (define i
+     (cond [(string? which) (for/first ([i (in-list programs)] #:when (string-contains? (cadr (list-ref readme-blocks i)) which)) i)]
+           [(< which (length programs)) (list-ref programs which)]
+           [else #f]))
    (cond
-     [(< n (length programs))
-      (define i (list-ref programs n))
+     [i
       (define printed (and (< (add1 i) (length readme-blocks)) (equal? (car (list-ref readme-blocks (add1 i))) "text")
                            (cadr (list-ref readme-blocks (add1 i)))))
       (apply verbatim #:indent 2
@@ -29,12 +33,13 @@
                      (if printed (list "\n" (string-join (map (lambda (l) (string-append "# " l)) (string-split printed "\n")) "\n")) '())))]
      [else (verbatim #:indent 2 "(the example is in clients/python/README.md)")]))
 
-@title{fhir-api: the toolkit from Python, and from any other language}
+@title{agentfhir: FHIR for agents, from Python (and fhir-api, from any other language)}
 
-The toolkit is written in Racket. Most people who work with health data write Python. This page
-is how the two meet: a Python package, @tt{agentfhir}, whose functions compile, check, run and
-validate FHIR and its languages, and under it a small server that any other language can speak to
-in the same way.
+The toolkit is written in Racket. Most people who work with health data, and most people who
+build agents, write Python. This page is how they meet: a Python package, @tt{agentfhir}, whose
+functions compile, check, run and validate FHIR and its languages, which hands an agent its
+tools over a folder of FHIR, and under it a small server that any other language can speak to in
+the same way.
 
 Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR languages and tools.
 
@@ -43,6 +48,8 @@ Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR
 @section{What you can do with it}
 
 @itemlist[
+@item{Give an agent nine tools over a folder of FHIR and its data: as an MCP server, or as plain values in a loop you write.}
+@item{Have a pydantic class made from a resource type or a profile, and hand a language model its JSON Schema.}
 @item{Ask a question of a resource in FHIRPath, and get Python values back.}
 @item{Check that a resource is valid FHIR, or valid against a profile you wrote in a few lines of FSH.}
 @item{Turn FHIR resources into a table (a pandas DataFrame) with a view, and join tables in SQL.}
@@ -60,13 +67,50 @@ meanwhile. A wheel carries the toolkit itself, so nothing else is needed.
 
 Then make a @tt{FhirContext} and call it. Each line under a @tt{#} is what the example prints.
 
-@(example 0)
+@(example "fhir = FhirContext()")
 
 @tt{FhirContext()} starts one process of the toolkit in the background and returns at once; the
 process is kept for every call. A call adds about a tenth of a millisecond to the work it asks
 for. @tt{fhirpath} answers a list, because a FHIRPath
 expression answers a collection. @tt{validate} answers an outcome: @tt{.ok} is true when no issue
 is an error, and @tt{.messages()} is one line for each issue, starting with the element it is about.
+
+@section{Tools for an agent}
+
+An agent works in a @bold{workspace}: a folder of files in the FHIR languages, with its data (a
+SQLite FHIR store unless you say otherwise). The engine gives it nine tools there, whatever the
+number of languages: @tt{write} and @tt{check} (a file, with every problem at its line), @tt{run}
+and @tt{query} (FHIRPath, CQL, FHIR search, views, SQL), @tt{explain}, @tt{describe}, @tt{apply}
+(any FHIR operation), and @tt{stage} and @tt{commit}, validated writes that record who changed
+what, and why. The @hyperlink["../fhir-mcp/index.html"]{workspace's manual} says what each does.
+
+For an MCP client the package is the server:
+
+@verbatim[#:indent 2]{agentfhir mcp init clinic
+claude mcp add fhir -- agentfhir mcp --workspace clinic}
+
+@tt{init} writes @tt{workspace.yaml}, a @tt{.mcp.json} that names this command, and a
+@tt{CLAUDE.md} that tells an agent where to start. A wheel carries the server: the one program
+it holds answers both this protocol and the Python functions.
+
+For a loop you write yourself, @tt{Workspace} is the same server as plain values: the tools as
+the dicts a model API takes, and a method that runs a call.
+
+@(example "Workspace.init(")
+
+What is wrong comes back as an answer, not an exception: a write that cannot be made says its
+errors at their lines, and a call that fails (@tt{is_error}) says why, which is what the model
+needs in order to put it right. @tt{clinic.instructions} is what the server says of itself (a
+system prompt's worth); @tt{clinic.tools("openai")} is the function-calling shape other APIs
+take; @tt{Workspace(folder, tools=["query", "describe"])} is an agent that only reads (every
+tool's definition is sent with every request, so offer what the agent needs); and
+@tt{clinic.reads_only(name)} says which calls a loop may run without asking anyone.
+
+With the Anthropic SDK the loop is this (it is shown, not run by the tests: it needs a key).
+@tt{clinic.answers} runs every tool call of a response and gives back the @tt{tool_result}
+blocks for the one message that answers them.
+
+@(example "anthropic.Anthropic()" "py")
 
 @section{Projects and data}
 
@@ -78,11 +122,11 @@ value set, a view, a FHIR definition as JSON. You give it as a dictionary of fil
 @tt{.json}), or as the path of a directory. What the project defines is in context for the call.
 Here a profile is the project, and a resource is held to it:
 
-@(example 1)
+@(example "Profile: AdultPatient")
 
 A mistake in a source is an exception, @tt{FhirError}, whose @tt{diagnostics} say where:
 
-@(example 2)
+@(example "from agentfhir import FhirError")
 
 @bold{Data} is the FHIR a call reads. Give resources (a list, one resource, a Bundle), or a
 string: the path of a directory of FHIR JSON, of a JSON file or of a SQLite FHIR store, or the
@@ -93,18 +137,18 @@ base url of a FHIR server.
 A view is a @tt{SELECT} whose columns are FHIRPath expressions; it turns resources of one type
 into rows. @tt{to_pandas()} gives a DataFrame (it needs pandas installed).
 
-@(example 3)
+@(example "observation = {")
 
 Several views in a project are tables of their names, and @tt{sql} runs a statement over them:
 
-@(example 4)
+@(example "views = {")
 
 @section{Clinical logic}
 
 @tt{cql} runs a library over the data and answers one row for each patient, one column for each
 definition. @tt{translate} answers the library's ELM, the form other CQL engines run.
 
-@(example 5)
+@(example "library A1c version")
 
 @section{Writing data}
 
@@ -112,13 +156,13 @@ definition. @tt{translate} answers the library's ELM, the form other CQL engines
 validated first, and one error means nothing is written. What is written leaves a trail in the
 store: who wrote which version, when and why.
 
-@(example 7)
+@(example "fhir.write([patient, a1c]")
 
 @tt{stage} is the first half alone: it says what would be created or changed, and writes nothing
 until you @tt{commit}. A correction can be said as the FSH rules that change, laid over the
 stored resource. The trail is a table SQL reads.
 
-@(example 8)
+@(example "change = fhir.stage(fsh=")
 
 With a project, what is written is held to the project's profiles too.
 
@@ -128,12 +172,12 @@ Values are FHIR JSON, and you can give objects instead: anything that writes its
 in as it is (a pydantic model, so @tt{fhir.resources} and models of your own; a dataclass;
 @tt{fhirclient}'s models). @tt{model=} gives an answer back as objects.
 
-@(example 9)
+@(example "from fhir.resources.R4B.humanname import HumanName")
 
 A table's rows become objects of a model whose fields are its columns, and a search's rows the
 resources behind them:
 
-@(example 10)
+@(example "class Born(BaseModel)")
 
 pydantic checks the shape a model declares. FHIR asks more: a code its value set holds, the
 rules of the base specification, whatever a profile adds. @tt{agentfhir.pydantic} runs the
@@ -142,33 +186,60 @@ toolkit's validation, and FHIRPath, where pydantic runs its own. @tt{Valid()} an
 class every object of which is held to a profile. What is wrong is a pydantic
 @tt{ValidationError}, one error for each FHIR issue, its @tt{loc} the element:
 
-@(example 11)
+@(example "class Intake(BaseModel)")
 
 Each check is one call of the toolkit, so in a loop over thousands of objects use
 @tt{validate_each}. An error's @tt{loc} is where it is in the resource, inside a datatype too
-(@tt{Patient.name[0].given[1]} is @tt{("name", 0, "given", 1)}). The
-toolkit does not generate pydantic classes from a profile: the profile is enforced when an
-object is checked.
+(@tt{Patient.name[0].given[1]} is @tt{("name", 0, "given", 1)}).
+
+@subsection{Classes made from a type or a profile}
+
+Where you have no class, the engine makes one from the definition itself: a resource type, a
+profile of an implementation guide in context, or a profile you wrote. A field for each element
+under its FHIR name, a list where it repeats, required where the definition requires it, a
+@tt{Literal} where a required binding allows a few codes. What a profile assigns is already
+there, so it need not be said:
+
+@(example "BloodPressure = fhir.model(")
+
+Making or reading an object runs the engine's validation after pydantic's own, against the
+profile when the class was made from one (@tt{validate=False}: pydantic's alone).
+@tt{compact=True} names only what the definition requires or marks must-support (for a plain
+resource type: what FHIR puts in a summary). That is the class to hand a language model:
+@tt{model_json_schema()} is then the profile as a JSON Schema small enough to be a tool's input
+or a structured output, and the description of a sliced element says what each named entry
+holds. An element the class does not name is kept as given. @tt{fhir.structure("Patient")} is
+the data the classes are made from, for a program that wants to make something else of it.
+
+The classes are held to US Core: each of its published examples, read by the class made from
+the profile it claims and written back, is the same JSON.
+
+@section{Codes, value sets and maps}
+
+Is a code in a value set, what is it called, what does it map to: each is one call, and each
+answer is a small Python value.
+
+@(example "genders = \"http://hl7.org/fhir/ValueSet/administrative-gender\"")
 
 @section{Many resources, and data you use more than once}
 
 A call crosses to the toolkit's process and back. So ask one question of many resources in one
 call: @tt{fhirpath_each} and @tt{validate_each} take a list and answer a list, in the same order.
 
-@(example 12)
+@(example "patients = [patient, dict(patient")
 
 Data that several calls read is given once. @tt{load} sends the resources (or reads the
 directory, or opens the store) and answers a handle that any call takes as its @tt{data}.
 Nothing is sent or read again, a search's index over it is built once, and a view over it is
 computed once for all the SQL you ask of it.
 
-@(example 13)
+@(example "clinic = fhir.load(data)")
 
 @section{Files, warnings, and calls that take too long}
 
 A resource may be given as a dict, as JSON text, or as the path of a file that holds it.
 
-@(example 14)
+@(example "folder = pathlib.Path(tempfile.mkdtemp())")
 
 When an answer was made without something in the data, the call says so with a
 @tt{FhirWarning}, raised at your line like any Python warning. Here a time has no time zone,
@@ -176,11 +247,11 @@ which FHIR requires, so the view has no value for it; the table keeps the senten
 @tt{notes}. A map says the same of a value in its source that it could not read.
 @tt{warnings.simplefilter("error", FhirWarning)} makes such data an error.
 
-@(example 15)
+@(example "from agentfhir import FhirWarning")
 
 A table goes where tables go: @tt{to_pandas()}, @tt{to_polars()}, or CSV.
 
-@(example 16)
+@(example "to_csv(), end=")
 
 @tt{FhirContext(timeout=30)} gives every call 30 seconds. A call that takes longer, or that you
 interrupt (Ctrl-C, a notebook's stop button), stops the toolkit's process: the call raises, the
@@ -325,7 +396,9 @@ when it is a FHIR OperationOutcome. Problems in a source you gave to @tt{compile
 @section{Limits}
 
 @itemlist[
-@item{The toolkit has no resource classes of its own. Values are JSON, and objects of a model library are converted on the way in and out.}
+@item{Values are JSON. Objects of a model library are converted on the way in and out, and a class the engine makes from a definition (@tt{fhir.model}) is a pydantic class.}
+@item{A class made from a profile has no field for a slice: a sliced element is a list, its named entries are said in the field's description, and the engine checks them.}
+@item{@tt{Workspace} runs the tools; it calls no model. The loop, and the model, are yours.}
 @item{A process reads one version of FHIR, 4.0.1 or 5.0.0. @tt{FhirContext.r5()} is a second process.}
 @item{Numbers pass through JSON: a decimal written @tt{1.50} arrives as @tt{1.5}.}
 @item{A wheel carries the FHIR R4 and R5 core packages. Any other implementation guide is given by its package file.}

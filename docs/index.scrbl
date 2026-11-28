@@ -174,7 +174,10 @@ qr2patient.map:14:49: fml check error: `gendr` is not an element of Patient (did
 a form's answers and a test), and @tt{raco fhir guide racket} is the Racket route on one page.
 
 From Python it is one package, @hyperlink["fhir-api/index.html"]{agentfhir}, with nothing
-else to install. Beside the Python libraries people use for FHIR today, each measured by a
+else to install. It is made for agents: @tt{agentfhir mcp} is the workspace's server for any MCP
+client, @tt{Workspace} hands the same nine tools to a loop you write, and @tt{fhir.model(profile)}
+is a pydantic class made from a profile, whose JSON Schema is what a language model is given to
+fill in and whose objects the engine validates. Beside the Python libraries people use for FHIR today, each measured by a
 program you can run:
 
 @itemlist[
@@ -238,7 +241,7 @@ was the latest above 9 %?" runs over a folder of patient resources. See
 that follows a published Implementation Guide: it accepts the resources the guide describes,
 refuses invalid ones and answers the searches the guide requires. See
 @hyperlink["fhir-server/index.html"]{fhir-server}.}
-@item{@bold{Work through an AI agent.} @tt{raco fhir-mcp init my-workspace} makes a folder that
+@item{@bold{Work through an AI agent.} @tt{raco fhir-mcp init my-workspace} (from Python's package: @tt{agentfhir mcp init my-workspace}) makes a folder that
 Claude (or another agent) can work in: it writes the languages, checks them, stores data and
 answers questions, and every change it makes is recorded with who, when and why. See
 @hyperlink["fhir-mcp/index.html"]{fhir-mcp}.}

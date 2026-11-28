@@ -16,11 +16,12 @@ from .models import plain, typed
 from .results import CodeCheck, Commit, Compiled, Concept, Match, Outcome, Stage, Table
 from .context import Data, Project, FhirContext
 from .aio import AsyncFhirContext
+from .workspace import ToolResult, Workspace
 
 __version__ = "0.1.0"
 
 __all__ = [
-    "FhirContext", "AsyncFhirContext", "Project", "Data", "Table", "Compiled", "Outcome", "Stage", "Commit", "CodeCheck", "Concept", "Match",
+    "FhirContext", "AsyncFhirContext", "Workspace", "ToolResult", "Project", "Data", "Table", "Compiled", "Outcome", "Stage", "Commit", "CodeCheck", "Concept", "Match",
     "plain", "typed", "Diagnostic", "FhirError", "FhirUsageError", "FhirSourceError", "FhirOperationError", "FhirNotFound",
     "FhirValidationError", "FhirProcessError", "FhirTimeout", "FhirWarning", "FhirEngineNotFound",
     "find_command", "COMMAND_VARIABLE", "FUNCTIONS", "PROTOCOL", "__version__",

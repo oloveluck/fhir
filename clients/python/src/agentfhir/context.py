@@ -243,6 +243,8 @@ class FhirContext:
         if not isinstance(workers, int) or workers < 1:
             raise ValueError("workers is how many processes answer a list of resources: 1 or more (got %r)" % (workers,))
         self._servers = [Server(fhir_version, packages, command, start=start, timeout=timeout) for _ in range(workers)]
+        self._models: Dict[Any, Any] = {}        # the classes `model` has made, by what was asked
+        self._models_lock = threading.Lock()
         self._server = self._servers[0]
         self._raws = [_Raw(server) for server in self._servers]
         # every call goes to the process least busy: with one worker, always the one
@@ -310,6 +312,54 @@ class FhirContext:
         """A guide to a language or to FHIR as text; without a topic, the topics."""
         answer = self.raw.guide(topic=topic)
         return answer["topics"] if topic is None else answer["text"]
+
+    # ---- what a definition says -------------------------------------------------------------------
+    def structure(self, of: str, *, project: ProjectLike = None, compact: bool = False) -> Dict[str, Any]:
+        """What a resource of a type or profile holds, as data.
+
+        `of` is a resource type or datatype ("Patient"), a profile's canonical,
+        or the id or name of a profile the project defines. The answer names
+        its `root` and gives `shapes` by name (the resource, the backbone
+        elements inside it, the datatypes its elements are of), each with its
+        `elements`: JSON key, `min`, `max`, `type`, `short`, and where they
+        apply the `codes` a required binding allows, the value the definition
+        assigns (`fixed`, `pattern`), what a reference `targets`, the `slices`.
+        `compact` keeps what the definition requires or marks must-support
+        (where it marks nothing: what FHIR puts in a summary).
+        """
+        return self.raw.structure(of, compact=compact or None, **as_project(project).arguments())
+
+    def model(self, of: str, *, project: ProjectLike = None, compact: bool = False, validate: bool = True,
+              extra: str = "allow") -> Any:
+        """A pydantic class made from a resource type or a profile (needs pydantic 2).
+
+            Patient = fhir.model("Patient")
+            ann = Patient(id="ann", gender="female", name=[{"family": "Lee"}])
+            ann.name[0].family                          # 'Lee'
+            Patient.model_json_schema()                 # the definition as a JSON Schema
+
+        A field for each element under its FHIR name (`class_` for `class`),
+        a list where it repeats, required where the definition requires it, a
+        `Literal` where a required binding allows a few codes, and the value a
+        profile assigns to a required element as the field's default. Making
+        or reading an object runs the engine's validation after pydantic's own
+        (`validate=False`: pydantic's alone), against the profile when `of` is
+        one; what is wrong is pydantic's `ValidationError`. `compact=True`
+        names only the elements that matter (see `structure`): a smaller class
+        and a far smaller schema, which is what a language model wants to be
+        given. `extra` is pydantic's: "allow" keeps an element the class does
+        not name, "forbid" refuses it. The class is made once and kept.
+        """
+        about = as_project(project)
+        key = (of, compact, validate, extra, json.dumps(about.arguments(), sort_keys=True))
+        with self._models_lock:
+            made = self._models.get(key)
+        if made is None:
+            from .pydantic import model_of     # pydantic is needed only here
+            made = model_of(of, context=self, project=about, compact=compact, validate=validate, extra=extra)
+            with self._models_lock:
+                made = self._models.setdefault(key, made)
+        return made
 
     # ---- one resource ---------------------------------------------------------------------------
     def fhirpath(self, expression: str, resource: Resource, *, model: Any = None) -> List[Any]:

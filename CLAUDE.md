@@ -3570,6 +3570,57 @@ function table, `raw`) are unchanged.
   wheel carries two core packages (62 MB) and fhir-mcp would add about 26 MB. What it takes: one
   executable answering both protocols, or a wheel of fewer packages.
 
+## agentfhir for agents: classes from a profile, the workspace's tools in Python (2026-11-28)
+The owner: "keep iterating on making the FHIR library for agents as good as possible with a clean
+python api that uses my racket implementation and has good interoperability with tools like
+pydantic". Two things an agent's builder lacked, each with tests; the README's examples are run.
+- **`structure`** (fhir-api `api/structure.rkt`, a seventeenth function; pure over a
+  StructureDefinition and `fhir/sd/element-index`): what a resource of a type or profile holds as
+  a tree — `shapes` by class name (the resource; a backbone element named by where it is,
+  `PatientContact`; a datatype once, shared), each with its Fields: JSON key (a choice is a field
+  for each type it may take), `min`, `max`, `many` (by the BASE definition's max: a profile that
+  allows one entry of a repeating element still has a JSON array), type (primitive | shape | any),
+  the `codes` of a required binding to a few codes (asked of `$expand` in the project's context;
+  not an unclosed expansion), `fixed`/`pattern`, a Reference's `targets`, and `slices` with what
+  each `holds` (the values it assigns inside itself and what it requires, by JSON key:
+  `valueQuantity.code`). `compact`: what the definition requires or marks must-support — also
+  what a SLICE requires of the elements inside it, of the types the slice allows — and, where it
+  marks nothing, what FHIR puts in a summary; no id or extension inside a datatype.
+- **`FhirContext.model(of, project=, compact=, validate=, extra=)`** (Python `_classes.py`,
+  `pydantic.py` `model_of`; pydantic 2, imported only when asked): the pydantic classes of a
+  structure. A `Literal` for a required code's codes and for a primitive the definition assigns;
+  a required element the profile assigns (`* status = #final`, `* code = …`) defaults to that
+  value, so it is not said; `class_` for a Python keyword, written out as FHIR names it;
+  `extra="allow"` (a primitive's `_name` sibling, an element a compact class does not name);
+  a required primitive given by its extensions alone reads as None (`_OrOnlyExtensions`); 120
+  stays 120 (`Union[int, float]`). The root class runs the engine's validation after pydantic's
+  own (`Valid`), against the profile when made from one, so a slice's rules are enforced though a
+  class cannot say them. `model_json_schema()` is the profile for a model's structured output or
+  a tool's input: the blood-pressure profile of the README is 8 KB compact, 81 KB whole.
+  **Held to US Core**: every published example whose profile is in context, read by the class
+  made from the profile it claims (whole and compact) and written back, is the same JSON (432 of
+  432 here; the test runs a third). That oracle found the three rules above marked BASE,
+  `_name` and slices.
+- **One executable, both protocols**: `raco fhir-api mcp …` hands its arguments to mcp-cli's
+  `main` (now provided; `lazy-require`, so a standalone build carries it). The wheel is the same
+  63 MB and carries the MCP server — the size question of the section above is closed.
+  `agentfhir mcp` runs the bundled `fhir-api mcp`, else `fhir-mcp`, `fhir-api`, `raco fhir-mcp`.
+  `FHIR_MCP_COMMAND` (fhir-mcp `mcp/init.rkt` `carried-command`; a line, or a JSON list of words)
+  is the command `init` writes into `.mcp.json` and CLAUDE.md: `agentfhir mcp` when the Python
+  package runs it.
+- **`agentfhir.Workspace(dir, data=, packages=, tools=, agent=)`** (`workspace.py`): the MCP
+  server as plain values for a loop the user writes — `tools("anthropic"|"openai"|"mcp")`,
+  `call(name, arguments) -> ToolResult` (a str with `is_error`; an unknown tool is an error
+  ANSWER, never an exception), `answer(tool_use)`/`answers(content)` (the Messages API's
+  `tool_result` blocks), `instructions`, `reads_only(name)`, `read(uri)`, `Workspace.init`. It
+  calls no model. `agent` is the MCP client's name, which a commit's Provenance records. The
+  README's Anthropic loop is shown in a fence the test does not run (```` ```py ````).
+- **The manual picks README examples by their text** (`fhir-api.scrbl` `example`): by number,
+  the Writing-data section had been showing the terminology example since the README gained one.
+Not done, named: fields for a profile's slices (a model per slice); pydantic classes for a
+choice as one tagged union; `Workspace` over several processes; the structure of an extension
+by its definition (an `extension` entry is the base Extension class).
+
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.

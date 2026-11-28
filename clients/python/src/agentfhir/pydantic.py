@@ -24,6 +24,16 @@ Each validation is one call of the engine (a fifth of a millisecond and the reso
 work): negligible beside a request, noticeable in a loop over thousands, where
 `FhirContext.validate_each` checks them all in one call.
 
+And where there is no class yet, the engine makes one from the definition itself:
+
+    Patient = fhir.model("Patient")                               # a resource type
+    USCorePatient = fhir.model("http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient")
+
+(`FhirContext.model`, `model_of` here): a field for each element, a `Literal` where a required
+binding allows a few codes, the values the profile assigns as defaults, and every object held to
+the definition by the engine. Its `model_json_schema()` is the definition as a JSON Schema, which
+is what a language model's structured output or a tool's input is described by.
+
 This module needs pydantic 2.
 """
 import re
@@ -32,11 +42,12 @@ from typing import Any, ClassVar, List, Optional, Tuple
 from pydantic import GetCoreSchemaHandler, ValidationError, model_validator
 from pydantic_core import InitErrorDetails, PydanticCustomError, core_schema
 
+from ._classes import FhirModel, classes_of
 from .models import plain
 from .results import Outcome
 from .context import ProjectLike, FhirContext
 
-__all__ = ["Valid", "Holds", "checked", "use", "errors_of"]
+__all__ = ["Valid", "Holds", "checked", "model_of", "FhirModel", "use", "errors_of"]
 
 _default: Optional[FhirContext] = None
 
@@ -212,3 +223,21 @@ def checked(model: Any = None, profile: Optional[str] = None, *, context: Option
         "fhir_profile": profile,
         "_held_to_fhir": model_validator(mode="after")(held_to_fhir),
     })
+
+
+# ---- classes made from a definition -------------------------------------------------------------
+def model_of(of: str, *, context: Optional[FhirContext] = None, project: ProjectLike = None, compact: bool = False,
+             validate: bool = True, extra: str = "allow") -> Any:
+    """A pydantic class made from a FHIR definition: see `FhirContext.model`, which keeps the
+    class it made (this makes one at each call)."""
+    asked = _context(context)
+    structure = asked.structure(of, project=project, compact=compact)
+    profile = structure["url"] if structure.get("profile") else None
+    resource = structure["shapes"][structure["root"]]["kind"] == "resource"
+    valid = Valid(profile, context=asked, project=project)
+    classes = classes_of(structure, check=valid.check if validate and resource else None, extra=extra, module=__name__)
+    made = classes[structure["root"]]
+    made.fhir_definition = structure["url"] or None
+    made.fhir_profile = profile
+    made.fhir_classes = classes
+    return made

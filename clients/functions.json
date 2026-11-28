@@ -266,6 +266,50 @@
       "summary": "Why a file answered what it did for one subject (a patient, a resource, an entity), each step with its place in the source."
     },
     {
+      "name": "structure",
+      "order": [
+        "of",
+        "compact",
+        "files",
+        "directory",
+        "canonical"
+      ],
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "canonical": {
+            "description": "the base of the canonicals the project's files define when they state none (http://example.org otherwise); with `files`",
+            "type": "string"
+          },
+          "compact": {
+            "description": "only what matters to someone filling one in: the elements the definition requires or marks must-support (where it marks none, the ones FHIR puts in a summary), and no id or extension inside a datatype",
+            "type": "boolean"
+          },
+          "directory": {
+            "description": "the project as a directory on disk, in place of `files` (its workspace.yaml and sushi-config.yaml are read)",
+            "type": "string"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "the project: sources in any of the languages and FHIR JSON definitions, by file name (`profiles.fsh`, `Screening.cql`, `intake.map`, `labs.vcl`, `bp.sof`, `ValueSet-x.json`); what they define is in context for the call",
+            "type": "object"
+          },
+          "of": {
+            "description": "a resource type or datatype (`Patient`, `HumanName`), a profile's canonical, or the id or name of a profile the project defines",
+            "type": "string"
+          }
+        },
+        "required": [
+          "of"
+        ],
+        "type": "object"
+      },
+      "returns": "{root, type, url, profile, fhirVersion, shapes: {name: {name, type, kind, doc, elements: [{name, min, max, type, short, …}]}}}",
+      "summary": "What a resource of a type or profile holds, as data to build classes or a schema from: the resource, the backbone elements inside it and the datatypes its elements are of, each with its fields (JSON key, cardinality, type, the codes a required binding allows, the value the definition assigns, its slices)."
+    },
+    {
       "name": "fhirpath",
       "order": [
         "expression",

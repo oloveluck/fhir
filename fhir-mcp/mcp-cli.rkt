@@ -24,7 +24,8 @@
          racket/match (only-in "mcp/resources.rkt" current-result-resources learn-topics learn-text guide-blocks guide-block-text)
          (only-in "mcp/trail.rkt" current-agent))
 
-(provide call-command batch-command)   ; for the warm process (mcp-daemon.rkt)
+(provide call-command batch-command    ; for the warm process (mcp-daemon.rkt)
+         main)                          ; the whole command, for a program that carries it (`fhir-api mcp …`)
 
 (define flags "[--workspace <dir>] [--package <tgz|name>]… [--data <dir|file|url>] [--verbs v,…] [--indent]")
 (define usages
@@ -315,8 +316,9 @@
 (define (broken-pipe? e)
   (and (exn:fail:filesystem:errno? e) (equal? (exn:fail:filesystem:errno-errno e) '(32 . posix))))
 
-(module+ main
-  (define args (vector->list (current-command-line-arguments)))
+;; main : (listof string) -> any   the command run with these arguments (it exits with its status
+;; where it has one to give)
+(define (main args)
   ;; `raco fhir-mcp guide fhir | head` closes the pipe early: end quietly, as a shell tool does
   (let ([default (uncaught-exception-handler)])
     (uncaught-exception-handler (lambda (e) (if (broken-pipe? e) (exit 0) (default e)))))
@@ -329,6 +331,9 @@
     [else (run-subcommands "fhir-mcp" usages
                            (hash "serve" serve-command "tools" tools-command "call" call-command "batch" batch-command "init" init-command "guide" guide-command "export" export-command)
                            args)]))
+
+(module+ main
+  (main (vector->list (current-command-line-arguments))))
 
 (module+ test
   (require rackunit racket/file)

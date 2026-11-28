@@ -5,13 +5,17 @@
 ;;;   raco fhir-api [serve] [--fhir-version v] [--package p]…     the functions over JSON lines (stdin/stdout)
 ;;;   raco fhir-api functions [--json]                            the table of functions
 ;;;   raco fhir-api call <function> ['<json>' | -] […]            one call, its answer printed
+;;;   raco fhir-api mcp […]                                       `raco fhir-mcp …`: the MCP server over a workspace
 ;;;
 ;;; A Command is one of: (serve-cmd options) | (functions-cmd json?) | (call-cmd name arguments options)
 ;;; | (help-cmd) | (usage-error message), parsed from the arguments by `parse-args` (data, tested).
 ;;; Options is (options fhir-version packages).
 
-(require racket/list racket/match racket/port racket/string json
+(require racket/list racket/match racket/port racket/string racket/lazy-require json
          "api/functions.rkt" "api/session.rkt" "api/server.rkt")
+;; the agent's side of the same engine: one executable answers both protocols, so a program that
+;; carries this one (clients/python's wheel) carries the MCP server too. Loaded when asked for.
+(lazy-require [fhir/mcp-cli ([main mcp-main])])
 
 (provide parse-args usage-text
          (struct-out options) (struct-out serve-cmd) (struct-out functions-cmd) (struct-out call-cmd)
@@ -28,7 +32,8 @@
   (string-append
    "raco fhir-api [serve] [--fhir-version 4.0.1|5.0.0] [--package <name|file.tgz>]…   the functions over JSON lines on stdin/stdout (JSON-RPC 2.0, one message to a line)\n"
    "raco fhir-api functions [--json]   the functions: names, parameters, what each answers (--json: with a JSON Schema for each)\n"
-   "raco fhir-api call <function> ['<json arguments>' | -] [--fhir-version 4.0.1|5.0.0] [--package <name|file.tgz>]…   one call: its answer as JSON (- reads the arguments from stdin)\n"))
+   "raco fhir-api call <function> ['<json arguments>' | -] [--fhir-version 4.0.1|5.0.0] [--package <name|file.tgz>]…   one call: its answer as JSON (- reads the arguments from stdin)\n"
+   "raco fhir-api mcp [<what raco fhir-mcp takes>]   the MCP server over a workspace, and its commands (serve, tools, call, batch, init, guide, export): `raco fhir-api mcp --help`\n"))
 
 ;; take-options : (listof string) -> (values options rest) | usage-error
 (define (take-options args)
@@ -77,8 +82,13 @@
            [else (write-json (hash-ref reply 'result)) (newline) 0])]))
 
 (module+ main
+  (define given (vector->list (current-command-line-arguments)))
+  ;; `mcp …` is another command's whole command line: handed over as it is
+  (when (and (pair? given) (equal? (car given) "mcp"))
+    (mcp-main (cdr given))
+    (exit 0))
   (define status
-    (match (parse-args (vector->list (current-command-line-arguments)))
+    (match (parse-args given)
       [(help-cmd) (display usage-text) 0]
       [(usage-error m) (eprintf "fhir-api: ~a\n~a" m usage-text) 2]
       [(functions-cmd json?)

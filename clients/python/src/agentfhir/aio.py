@@ -24,7 +24,7 @@ from .context import FhirContext
 
 #: the FhirContext's methods that are calls of the engine (each is a coroutine here)
 CALLS = (
-    "version", "guide", "fhirpath", "fhirpath_each", "load", "validate", "validate_each", "decompile", "transform",
+    "version", "guide", "structure", "model", "fhirpath", "fhirpath_each", "load", "validate", "validate_each", "decompile", "transform",
     "operation", "compile", "check", "elm", "run", "query", "explain", "fsh", "cql", "view", "sql", "search",
     "expand", "validate_code", "lookup", "subsumes", "translate", "stage", "write",
 )

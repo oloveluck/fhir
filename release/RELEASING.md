@@ -20,6 +20,14 @@ glibc 2.35 or newer: Ubuntu 22.04+, Debian 12+, Fedora 36+, but not RHEL 8 or 9,
 oldest system its binaries name (`build_wheel.py` `macos_minimum`); the SQLite built in the job
 targets macOS 11. There is no wheel for Windows, nor for Linux on ARM.
 
+## What the one program answers
+
+A wheel carries one executable, `fhir-api`, and it answers both protocols: the Python functions
+(`fhir-api serve`, JSON lines) and the Model Context Protocol (`fhir-api mcp …`, which is
+`fhir-mcp` with the same arguments). So `agentfhir mcp` and `agentfhir.Workspace` work from the
+wheel alone, at no cost in size: the function server is built on the workspace's hub already.
+The wheel's test (`clients/python/test_wheel.py`) runs both.
+
 ## Steps
 
 1. **Pin the family.** `release/lock-family.sh` writes `release/family.lock` from each language

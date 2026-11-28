@@ -20,10 +20,10 @@ does not wait for it) and answers each call in well under a millisecond of overh
 program does something else, it loads what your first calls will need, so that they do not wait
 for it.
 
-For an agent with tools, `agentfhir mcp --workspace <dir>` is the engine's MCP server over a
-folder of FHIR and its languages (`agentfhir mcp init <dir>` makes one; for Claude Code,
-`claude mcp add fhir -- agentfhir mcp --workspace <dir>`). The wheel does not carry that server
-yet: the command runs a standalone `fhir-mcp`, else `raco fhir-mcp`.
+Three things in it are made for agents, each below: the engine's tools over a folder of FHIR
+(`agentfhir mcp`, an MCP server the wheel carries, and `Workspace` for a loop of your own);
+pydantic classes made from a resource type or a profile, whose JSON Schema is what a language
+model is handed; and answers that are small, with a problem as one line at its place.
 
 ## A first example
 
@@ -47,6 +47,93 @@ print(fhir.validate({"resourceType": "Patient", "gender": "florp"}).messages())
 True
 ['Patient.gender: error: code `florp` not in required value set http://hl7.org/fhir/ValueSet/administrative-gender; it holds female, male, other, unknown']
 ```
+
+## Tools for an agent
+
+An agent works in a *workspace*: a folder of files in the FHIR languages, with its data (a SQLite
+FHIR store unless you say otherwise). The engine gives it nine tools there, whatever the number
+of languages: `write` and `check` (a file, with every problem at its line), `run` and `query`
+(FHIRPath, CQL, FHIR search, views, SQL), `explain`, `describe`, `apply` (any FHIR operation),
+and `stage` and `commit` — validated writes that record who changed what, and why.
+
+For an MCP client (Claude Code, Claude Desktop, any other), the package is the server:
+
+```sh
+agentfhir mcp init clinic                                  # workspace.yaml, .mcp.json, CLAUDE.md
+claude mcp add fhir -- agentfhir mcp --workspace clinic    # or let the client read clinic/.mcp.json
+```
+
+For a loop you write yourself, `Workspace` is the same server as plain values: the tools as the
+dicts a model API takes, and a method that runs a call.
+
+```python
+import os, tempfile
+from agentfhir import Workspace
+
+clinic = Workspace.init(os.path.join(tempfile.mkdtemp(), "clinic"), agent="intake-assistant")
+print([tool["name"] for tool in clinic.tools()])
+
+wrong = clinic.call("stage", {"fsh": 'Instance: ann\nInstanceOf: Patient\n* gender = #femal\n'})
+print(wrong.json()["errors"], "error:", wrong.json()["changes"][0]["errors"][0])
+
+staged = clinic.call("stage", {"fsh": 'Instance: ann\nInstanceOf: Patient\n* gender = #female\n* name.family = "Lee"\n'})
+written = clinic.call("commit", {"stage": staged.json()["stage"], "reason": "intake"}).json()
+print(written["agent"], "wrote", written["written"][0]["version"])
+print(clinic.call("query", {"language": "search", "text": "Patient?gender=female"}).json()["rows"])
+clinic.close()
+```
+
+```text
+['write', 'check', 'run', 'query', 'explain', 'describe', 'apply', 'stage', 'commit']
+1 error: fsh:3: Patient.gender: code `femal` not in required value set http://hl7.org/fhir/ValueSet/administrative-gender (did you mean `female`?); it holds female, male, other, unknown
+intake-assistant 0.1.0 via fhir-mcp wrote Patient/ann/_history/1
+[{'resource': 'Patient/ann', 'name': 'Lee', 'gender': 'female'}]
+```
+
+What is wrong comes back as an answer, not an exception: a write that cannot be made says its
+errors at their lines, and a call that fails (`is_error`) says why, which is what the model needs
+in order to put it right. `clinic.instructions` is what the server says
+of itself (a system prompt's worth), `clinic.tools("openai")` the function-calling shape other
+APIs take, `Workspace(folder, tools=["query", "describe"])` an agent that only reads (every
+tool's definition is sent with every request, so offer what the agent needs), and
+`clinic.reads_only(name)` says which calls a loop may run without asking anyone.
+
+With the Anthropic SDK the loop is this (`clinic.answers` runs every tool call of a response and
+gives back the `tool_result` blocks for the one message that answers them):
+
+```py
+import anthropic
+from agentfhir import Workspace
+
+client = anthropic.Anthropic()
+
+with Workspace("clinic", agent="intake-assistant") as clinic:
+    messages = [{"role": "user", "content": "Which patients have no blood pressure reading this year?"}]
+    while True:
+        response = client.beta.messages.create(
+            model="claude-opus-5-5",
+            max_tokens=16000,
+            system=clinic.instructions,
+            tools=clinic.tools(),
+            output_config={"effort": "medium"},          # raise it for harder questions
+            betas=["server-side-fallback-2026-07-01"],   # a declined request is retried on a fallback model
+            fallbacks="default",
+            messages=messages,
+        )
+        messages.append({"role": "assistant", "content": response.content})
+        if response.stop_reason != "tool_use":           # end_turn, or max_tokens, or a refusal
+            break
+        messages.append({"role": "user", "content": clinic.answers(response.content)})
+
+    print(next((block.text for block in response.content if block.type == "text"), response.stop_reason))
+```
+
+The SDK's own MCP helpers (`anthropic[mcp]`) work too, with
+`StdioServerParameters(command="agentfhir", args=["mcp", "--workspace", "clinic"])`. And when
+what you want from a model is a resource rather than a conversation, give it a class:
+`fhir.model(profile, compact=True)` ([below](#classes-made-from-a-type-or-a-profile)) is a
+pydantic model whose JSON Schema is the profile, for structured output or a tool's input, and
+whose objects the engine validates.
 
 ## Say what valid means, then hold data to it
 
@@ -377,6 +464,78 @@ context (`FhirContext(packages=[...])`). Each check is one call of the engine, s
 thousands of objects use `validate_each`. An error's `loc` is where it is in the resource, inside a
 datatype too (`Patient.name[0].given[1]` is `("name", 0, "given", 1)`).
 `agentfhir.plain(obj)` and `agentfhir.typed(Model, resource)` are the two conversions.
+
+### Classes made from a type or a profile
+
+Where you have no class, the engine makes one from the definition itself: a resource type, a
+profile of an implementation guide in context, or a profile you wrote. A field for each element
+under its FHIR name, a list where it repeats, required where the definition requires it, a
+`Literal` where a required binding allows a few codes — and what a profile assigns is already
+there, so it need not be said:
+
+```python
+import json
+
+rule = """
+Profile: BloodPressure
+Parent: Observation
+* status = #final
+* code = http://loinc.org#85354-9
+* subject 1..1 MS
+* subject only Reference(Patient)
+* effective[x] 1..1 MS
+* effective[x] only dateTime
+* component 2..* MS
+* component ^slicing.discriminator.type = #pattern
+* component ^slicing.discriminator.path = "code"
+* component ^slicing.rules = #open
+* component contains systolic 1..1 MS and diastolic 1..1 MS
+* component[systolic].code = http://loinc.org#8480-6
+* component[systolic].valueQuantity 1..1 MS
+* component[diastolic].code = http://loinc.org#8462-4
+* component[diastolic].valueQuantity 1..1 MS
+"""
+BloodPressure = fhir.model("BloodPressure", project={"bp.fsh": rule}, compact=True)
+
+def reading(code, value):
+    return {"code": {"coding": [{"system": "http://loinc.org", "code": code}]},
+            "valueQuantity": {"value": value, "unit": "mmHg", "system": "http://unitsofmeasure.org", "code": "mm[Hg]"}}
+
+taken = BloodPressure(subject={"reference": "Patient/ann"}, effectiveDateTime="2026-01-05",
+                      component=[reading("8480-6", 120), reading("8462-4", 80)])
+print(taken.status, taken.code.coding[0].code, taken.component[0].valueQuantity.value)
+
+try:                                        # two systolic readings: the profile's slices say no
+    BloodPressure(subject={"reference": "Patient/ann"}, effectiveDateTime="2026-01-05",
+                  component=[reading("8480-6", 120), reading("8480-6", 121)])
+except ValidationError as e:
+    print([(error["loc"], error["msg"]) for error in e.errors()])
+
+schema = BloodPressure.model_json_schema()
+print(schema["required"], schema["properties"]["status"]["const"])
+print(schema["properties"]["component"]["description"])
+print(len(json.dumps(schema)) // 1000, "KB;", len(json.dumps(fhir.model("BloodPressure", project={"bp.fsh": rule}).model_json_schema())) // 1000, "KB with every element")
+```
+
+```text
+final 85354-9 120
+[(('component',), "slice 'systolic' allows 1, found 2"), (('component',), "slice 'diastolic' requires 1, found 0")]
+['subject', 'effectiveDateTime', 'component'] final
+Component results. Entries the definition names: systolic (1..1: code = http://loinc.org#8480-6; valueQuantity required), diastolic (1..1: code = http://loinc.org#8462-4; valueQuantity required).
+8 KB; 81 KB with every element
+```
+
+Making or reading an object (`model_validate`, `model_validate_json`) runs the engine's
+validation after pydantic's own, against the profile when the class was made from one;
+`validate=False` leaves pydantic's alone. `compact=True` names only what the definition requires
+or marks must-support (for a plain resource type: what FHIR puts in a summary), which is what you
+want to hand a language model: `model_json_schema()` is then the profile as a JSON Schema small
+enough to be a tool's input or a structured output, and the description of a sliced element says
+what each named entry holds. An element the class does not name is kept as given
+(`extra="forbid"` refuses it). `fhir.model("Patient")` is the whole resource type,
+`Patient.fhir_classes["HumanName"]` a datatype's class, and `fhir.structure("Patient")` the data
+the classes are made from. A Python keyword gets an underscore (`Encounter(class_=…)`), written
+out as FHIR names it.
 
 ## Many resources, and data you use more than once
 
@@ -737,6 +896,8 @@ show themselves as HTML in a notebook, with or without pandas.
 | resources to store | `write(resources, data=store, reason=…)`; `stage(…)` then `.commit(reason)` |
 | threads or asyncio | `FhirContext(workers=n)`; `AsyncFhirContext` (every method awaited) |
 | pydantic models | give them as resources; `model=` for answers; `Valid`, `Holds`, `checked` from `agentfhir.pydantic` |
+| a type or profile, and no class | `model("Patient")`, `model(profile, compact=True)`; `.model_json_schema()`; `structure(of)` is the data |
+| an agent | `agentfhir mcp --workspace dir` (an MCP server); `Workspace(dir)`: `.tools()`, `.call(name, arguments)`, `.answers(content)` |
 | several files in several languages | `compile(project)`, `check(project)`, `run(path, project=…, data=…)`, `explain(…)` |
 
 A resource is a dict, an object of a model library, JSON text, or the path of a JSON file.
@@ -747,9 +908,10 @@ A `Table` has `.rows`, `.columns`, `.notes`, `.column(name)`, `.to_pandas()`, `.
 
 ## Limits
 
-- The engine has no resource classes of its own: values are JSON, and objects of a model
-  library are converted at the edge (above). It does not generate pydantic classes from a
-  profile: a profile is enforced when an object is checked (`agentfhir.pydantic`).
+- Values are JSON, and objects of a model library are converted at the edge (above). A class
+  the engine makes from a profile has no field for a slice: a sliced element is a list, its
+  named entries are said in the field's description, and the engine checks them.
+- `Workspace` runs the tools and calls no model: the loop, and the model, are yours.
 - `write` and `stage` write to a SQLite store or a directory of FHIR JSON, not to a FHIR
   server.
 - A `FhirContext` reads one version of FHIR: `FhirContext.r5()` is a second process for R5. R4

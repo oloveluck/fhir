@@ -18,10 +18,23 @@
   ;; mcp-server-entry : -> jsexpr   how a client starts this server over the current directory
   [mcp-server-entry (-> hash?)]))
 
+;; carried-command : -> (listof string) | #f   the command line that runs this server, said by a
+;; program that carries it under a name of its own (FHIR_MCP_COMMAND: `agentfhir mcp`, or a JSON
+;; list of its words when one of them holds a space)
+(define (carried-command)
+  (define said (getenv "FHIR_MCP_COMMAND"))
+  (define words
+    (cond [(not said) '()]
+          [(regexp-match? #rx"^ *\\[" said)
+           (with-handlers ([exn:fail? (lambda (_) '())])
+             (let ([v (string->jsexpr said)]) (if (and (list? v) (andmap string? v)) v '())))]
+          [else (string-split said)]))
+  (and (pair? words) words))
+
 (define (mcp-server-entry)
-  (if (find-executable-path "fhir-mcp")
-      (hasheq 'command "fhir-mcp" 'args '("--workspace" "."))
-      (hasheq 'command "raco" 'args '("fhir-mcp" "--workspace" "."))))
+  (cond [(carried-command) => (lambda (words) (hasheq 'command (car words) 'args (append (cdr words) '("--workspace" "."))))]
+        [(find-executable-path "fhir-mcp") (hasheq 'command "fhir-mcp" 'args '("--workspace" "."))]
+        [else (hasheq 'command "raco" 'args '("fhir-mcp" "--workspace" "."))]))
 
 (define (workspace-yaml fhir-version)
   (string-append "fhirVersion: " fhir-version "\n"
@@ -36,15 +49,19 @@
                  "# parameters:                # CQL parameters, as CQL expressions\n"
                  "#   Measurement Period: Interval[@2025-01-01T00:00:00.000, @2025-12-31T23:59:59.999]\n"))
 
-(define claude-md
+(define (claude-md)
+  ;; the shell's way to the same guides and tools, by the command this installation has
+  (define-values (guide tool)
+    (cond [(carried-command) => (lambda (words) (let ([c (string-join words " ")]) (values (string-append c " guide") c)))]
+          [else (values "raco fhir guide" "raco fhir-mcp")]))
   (string-append "# FHIR workspace\n\n"
                  "This directory is a FHIR workspace served by the `fhir` MCP server (.mcp.json). Read the resource\n"
                  "`learn://workspace` first, then the guide of the language you write (`learn://fsh`, `learn://cql`, …).\n"
                  "The loop: `write` a file, fix the problems it answers at their lines, `run` it, `explain` a surprise.\n"
                  "The data is fhir.db (SQLite, resources as JSONB): `stage` then `commit` writes it; `query` searches it or runs SQL on it.\n"
                  "Data you have not seen: `describe ref=data`, `describe ref=data/<Type>` and `query language=find text=<words>` first.\n"
-                 "Without the MCP tools, from the shell: `raco fhir guide workspace` (or `raco fhir guide fsh`, `… cql`, …) prints a\n"
-                 "guide, and `raco fhir-mcp call <tool> key=value …` (or `raco fhir-mcp batch -`, one call per line) runs a tool.\n"))
+                 "Without the MCP tools, from the shell: `" guide " workspace` (or `" guide " fsh`, `… cql`, …) prints a\n"
+                 "guide, and `" tool " call <tool> key=value …` (or `" tool " batch -`, one call per line) runs a tool.\n"))
 
 (define (init-workspace! dir #:fhir-version [fv "4.0.1"])
   (make-directory* dir)
@@ -58,7 +75,7 @@
         (put! ".mcp.json" (lambda (p) (call-with-output-file p #:exists 'error
                                         (lambda (o) (write-json (hasheq 'mcpServers (hasheq 'fhir (mcp-server-entry))) o)
                                                     (newline o)))))
-        (put! "CLAUDE.md" (text claude-md))
+        (put! "CLAUDE.md" (text (claude-md)))
         ;; what the tools keep between calls and the store are not sources: git cannot diff or merge
         ;; a SQLite file, and one committed while writes sit in its WAL lacks them (the store keeps
         ;; its own history; what git should hold is text)
@@ -73,6 +90,13 @@
   (check-regexp-match #rx"(?m:^data: fhir[.]db )" (file->string (build-path d "workspace.yaml")))
   (define mcp (call-with-input-file (build-path d ".mcp.json") read-json))
   (check-true (hash? (hash-ref (hash-ref mcp 'mcpServers) 'fhir)))
+  ;; a program that carries the server under its own name is the command the files name
+  (parameterize ([current-environment-variables (make-environment-variables #"FHIR_MCP_COMMAND" #"agentfhir mcp")])
+    (check-equal? (mcp-server-entry) (hasheq 'command "agentfhir" 'args '("mcp" "--workspace" ".")))
+    (check-regexp-match #rx"`agentfhir mcp guide workspace`.*`agentfhir mcp call <tool>" (claude-md)))
+  (parameterize ([current-environment-variables (make-environment-variables #"FHIR_MCP_COMMAND" #"[\"/opt/my env/bin/agentfhir\", \"mcp\"]")])
+    (check-equal? (hash-ref (mcp-server-entry) 'command) "/opt/my env/bin/agentfhir"))
+  (check-regexp-match #rx"`raco fhir guide workspace`" (claude-md))
   ;; a second run keeps everything; an existing file is never overwritten
   (void (call-with-output-file (build-path d "CLAUDE.md") (lambda (o) (write-string "mine" o)) #:exists 'truncate))
   (check-equal? (map cdr (init-workspace! d)) '(kept kept kept kept))

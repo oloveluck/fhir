@@ -44,8 +44,20 @@ class Command(unittest.TestCase):
         self.assertIn("no MCP server to start", err)
 
     def test_mcp_prefers_what_the_package_carries(self):
-        with mock.patch.object(cli, "bundled_command", return_value=["/x/_bin/bin/fhir-mcp"]):
-            self.assertEqual(cli.mcp_command(), ["/x/_bin/bin/fhir-mcp"])
+        # the engine a wheel carries answers both protocols: `fhir-api mcp …` is the MCP server
+        with mock.patch.object(cli, "bundled_command", return_value=["/x/_bin/bin/fhir-api"]):
+            self.assertEqual(cli.mcp_command(), ["/x/_bin/bin/fhir-api", "mcp"])
+        with mock.patch.object(cli, "bundled_command", return_value=None), \
+                mock.patch.object(shutil, "which", side_effect=lambda name: "/usr/bin/fhir-api" if name == "fhir-api" else None):
+            self.assertEqual(cli.mcp_command(), ["fhir-api", "mcp"])
+
+    def test_the_server_is_told_the_command_that_reaches_it(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FHIR_MCP_COMMAND", None)
+            import json
+            self.assertEqual(json.loads(cli.carried_environment()["FHIR_MCP_COMMAND"])[-1], "mcp")
+        with mock.patch.dict(os.environ, {"FHIR_MCP_COMMAND": "mine mcp"}):
+            self.assertEqual(cli.carried_environment()["FHIR_MCP_COMMAND"], "mine mcp")
 
     @unittest.skipUnless(shutil.which("fhir-mcp") or shutil.which("raco"), "no MCP server here")
     def test_mcp_runs_the_server_with_the_arguments_given(self):
