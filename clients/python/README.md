@@ -231,7 +231,7 @@ print(fhir.elm(library)["library"]["identifier"])
 ```
 
 ```text
-[{'Above 9': True, 'Latest': 'Observation/a1', 'patient': 'ann'}]
+[{'patient': 'ann', 'Latest': 'Observation/a1', 'Above 9': True}]
 {'id': 'A1c', 'version': '1.0'}
 ```
 
@@ -256,7 +256,7 @@ print(fhir.decompile(patient))
 ```
 
 ```text
-[{'code': 'female', 'display': 'Female', 'system': 'http://hl7.org/fhir/administrative-gender'}, {'code': 'male', 'display': 'Male', 'system': 'http://hl7.org/fhir/administrative-gender'}]
+[{'system': 'http://hl7.org/fhir/administrative-gender', 'code': 'female', 'display': 'Female'}, {'system': 'http://hl7.org/fhir/administrative-gender', 'code': 'male', 'display': 'Male'}]
 {'birthDate': '1980-02-28', 'resourceType': 'Patient'}
 Instance: ann
 InstanceOf: Patient
@@ -366,6 +366,13 @@ Patient ann 1 intake desk - first load
 
 With a `project`, what is written is held to the project's profiles too: an FSH instance to the
 profile it is `InstanceOf`, any resource to the profiles it claims.
+
+`data` may also be a FHIR server's base url. A stage is then compared with what the server
+holds, and nothing is sent until the commit says it may be: `stage.commit(reason, remote=True)`,
+or `fhir.write(resources, data="https://fhir.example.org/r4", remote=True)`. Each resource is a
+request of its own (a PUT when it has an id, else a POST), with the `Authorization` header the
+environment variable `FHIR_AUTHORIZATION` gives; the server keeps its own history, and no
+Provenance is written from here. Without `remote=True` the commit is refused and says so.
 
 ## With pydantic, and other model libraries
 
@@ -511,18 +518,27 @@ try:                                        # two systolic readings: the profile
 except ValidationError as e:
     print([(error["loc"], error["msg"]) for error in e.errors()])
 
+# each entry the profile names has a class of its own, which starts with what the entry must hold
+Systolic, Diastolic = (BloodPressure.fhir_slices["component"][name] for name in ("systolic", "diastolic"))
+mmhg = {"unit": "mmHg", "system": "http://unitsofmeasure.org", "code": "mm[Hg]"}
+same = BloodPressure(subject={"reference": "Patient/ann"}, effectiveDateTime="2026-01-05",
+                     component=[Systolic(valueQuantity={"value": 120, **mmhg}), Diastolic(valueQuantity={"value": 80, **mmhg})])
+print(list(Systolic.model_fields), same.model_dump() == taken.model_dump(), same.component[1].value.value, same.effective)
+
 schema = BloodPressure.model_json_schema()
 print(schema["required"], schema["properties"]["status"]["const"])
 print(schema["properties"]["component"]["description"])
-print(len(json.dumps(schema)) // 1000, "KB;", len(json.dumps(fhir.model("BloodPressure", project={"bp.fsh": rule}).model_json_schema())) // 1000, "KB with every element")
+print(len(json.dumps(schema)) // 1000, "KB;", len(json.dumps(fhir.model("BloodPressure", project={"bp.fsh": rule}).model_json_schema())) // 1000, "KB with every element;",
+      len(json.dumps(Systolic.model_json_schema())) // 1000, "KB for one systolic entry")
 ```
 
 ```text
 final 85354-9 120
 [(('component',), "slice 'systolic' allows 1, found 2"), (('component',), "slice 'diastolic' requires 1, found 0")]
+['code', 'valueQuantity'] True 80 2026-01-05
 ['subject', 'effectiveDateTime', 'component'] final
 Component results. Entries the definition names: systolic (1..1: code = http://loinc.org#8480-6; valueQuantity required), diastolic (1..1: code = http://loinc.org#8462-4; valueQuantity required).
-8 KB; 81 KB with every element
+8 KB; 80 KB with every element; 2 KB for one systolic entry
 ```
 
 Making or reading an object (`model_validate`, `model_validate_json`) runs the engine's
@@ -535,7 +551,44 @@ what each named entry holds. An element the class does not name is kept as given
 (`extra="forbid"` refuses it). `fhir.model("Patient")` is the whole resource type,
 `Patient.fhir_classes["HumanName"]` a datatype's class, and `fhir.structure("Patient")` the data
 the classes are made from. A Python keyword gets an underscore (`Encounter(class_=…)`), written
-out as FHIR names it.
+out as FHIR names it. A choice is read by its own name: `observation.value` is whichever of
+`valueQuantity`, `valueString`, … is there, `observation.effective` likewise.
+
+**What the definition settles need not be said.** A required element the profile assigns starts
+as that value; so does a required element whose class is settled entirely (a category that must
+be exactly one coding), and a list whose required entries are. Where you give part of an element
+the profile assigns inside (`code={"text": "BP"}`), the assigned part is laid under what you
+gave. `Model.fhir_slices[element][name]` is the class of one named entry of a list, made from
+the slice's own rules; for an extension the profile names, it is made from the extension's own
+definition, with its url already there. With US Core in context:
+
+```py
+core = "http://hl7.org/fhir/us/core/StructureDefinition/"
+us = FhirContext(packages=["hl7.fhir.us.core.tgz"])
+
+Pressure = us.model(core + "us-core-blood-pressure", compact=True)
+Systolic, Diastolic = (Pressure.fhir_slices["component"][name] for name in ("systolic", "diastolic"))
+taken = Pressure(status="final", subject={"reference": "Patient/example"}, effectiveDateTime="2026-01-05",
+                 component=[Systolic(valueQuantity={"value": 120, "unit": "mmHg"}),
+                            Diastolic(valueQuantity={"value": 80, "unit": "mmHg"})])
+print(taken.category[0].coding[0].code, taken.code.coding[0].code, taken.component[0].model_dump())
+
+Patient = us.model(core + "us-core-patient", compact=True)
+Race = Patient.fhir_slices["extension"]["race"]
+race = Race(extension=[Race.fhir_slices["extension"]["ombCategory"](valueCoding={"system": "urn:oid:2.16.840.1.113883.6.238", "code": "2106-3"}),
+                       Race.fhir_slices["extension"]["text"](valueString="White")])
+print(race.model_dump())
+```
+
+```text
+vital-signs 85354-9 {'code': {'coding': [{'system': 'http://loinc.org', 'code': '8480-6'}]}, 'valueQuantity': {'value': 120, 'unit': 'mmHg', 'system': 'http://unitsofmeasure.org', 'code': 'mm[Hg]'}}
+{'extension': [{'url': 'ombCategory', 'valueCoding': {'system': 'urn:oid:2.16.840.1.113883.6.238', 'code': '2106-3'}}, {'url': 'text', 'valueString': 'White'}], 'url': 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-race'}
+```
+
+An object of one of these classes goes wherever the element's own class goes, and so does an
+object of the same datatype made by another `fhir.model(…)`: it is read as what it says.
+Reading works the other way round only as far as FHIR does: `model_validate` gives the entries
+of a list as the element's class, not sorted into the slices' classes.
 
 ## Many resources, and data you use more than once
 
@@ -575,8 +628,8 @@ clinic.close()
 
 ```text
 Data(2 resources)
-[{'birthDate': '1980-02-28', 'id': 'ann'}]
-[{'highest': 9.4, 'results': 1}]
+[{'id': 'ann', 'birthDate': '1980-02-28'}]
+[{'results': 1, 'highest': 9.4}]
 ['Observation/a1']
 ```
 
@@ -603,6 +656,9 @@ asyncio.run(main())
 [True, False]
 Male
 ```
+
+An editor and a type checker see each coroutine with `FhirContext`'s own arguments and answer
+(`await tk.validate(…)` is an `Outcome`): the package carries a stub written from them.
 
 Measured on four cores, eight threads validating one resource at a time: 3,500 a second with one
 process, 6,000 with two. Calls that do more each (a list, a view) gain more; for very small calls
@@ -648,7 +704,7 @@ print(table.notes == [str(said[0].message)])
 ```
 
 ```text
-[{'at': None, 'id': 'w1'}]
+[{'id': 'w1', 'at': None}]
 FhirWarning: 1 of 1 Observation resources holds a value at `effectiveDateTime` that is not valid FHIR and was not read (the first: Observation/w1: "2025-03-01T08:00:00" — a time needs a time zone, such as Z or +01:00)
 True
 ```
@@ -800,6 +856,11 @@ codes against their value sets and the rules of profiles (it refuses `"gender": 
 itself in a thousandth of a millisecond, and its text goes into the call as it is. The machine
 these were taken on varies by about a fifth from run to run.
 
+A table crosses as its cells, a row a list, wherever every row holds exactly the columns, and
+a dict a row is made only when you ask for `rows`: a view of 20,000 rows of five columns over
+loaded data is 35 ms where it was 56, 47 with the dicts. `column(name)` and `to_pandas()` read
+the cells.
+
 The first call of each kind loads what only it needs. Counted from the start of a new process,
 a first FHIRPath answer comes after about 0.7 s, a first validation after 0.9 s, a first view
 after 1.3 s and a first CQL run after 2 s. The process does that loading by itself whenever
@@ -909,11 +970,13 @@ A `Table` has `.rows`, `.columns`, `.notes`, `.column(name)`, `.to_pandas()`, `.
 ## Limits
 
 - Values are JSON, and objects of a model library are converted at the edge (above). A class
-  the engine makes from a profile has no field for a slice: a sliced element is a list, its
-  named entries are said in the field's description, and the engine checks them.
+  the engine makes from a profile has a class for each named entry of a sliced list, for writing;
+  read, a list's entries are the element's class, and the engine checks which slice each is of.
+  A choice is a field for each type it may take (and a property that reads whichever is there),
+  not one field of a union.
 - `Workspace` runs the tools and calls no model: the loop, and the model, are yours.
-- `write` and `stage` write to a SQLite store or a directory of FHIR JSON, not to a FHIR
-  server.
+- Writing to a FHIR server is a request for each resource, not one transaction, and leaves no
+  Provenance of its own there.
 - A `FhirContext` reads one version of FHIR: `FhirContext.r5()` is a second process for R5. R4
   (4.0.1) is the default.
 - Numbers pass through JSON, so a decimal written `1.50` arrives as `1.5`.

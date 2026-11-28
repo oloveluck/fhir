@@ -219,7 +219,7 @@ class TheClasses(unittest.TestCase):
             examples = [json.load(archive.extractfile(m)) for m in archive.getmembers()
                         if "/example/" in m.name and m.name.endswith(".json")]
         with FhirContext(packages=[str(package)]) as fhir:
-            read = 0
+            read = entries = 0
             for example in examples[::3]:                                    # a third of them: every profile is still met
                 for profile in (example.get("meta", {}).get("profile") or [])[:1]:
                     if "/us/core/" not in profile:
@@ -229,7 +229,114 @@ class TheClasses(unittest.TestCase):
                         self.assertEqual(made.model_validate(example).model_dump(), example,
                                          "%s/%s as %s" % (example["resourceType"], example.get("id"), made.__name__))
                         read += 1
+                        structure = fhir.structure(profile, compact=compact)
+                        entries += self.entries_by_their_slices(structure, made.fhir_classes, structure["root"], example)
             self.assertGreater(read, 100)
+            self.assertGreater(entries, 30)
+
+    def entries_by_their_slices(self, structure, classes, shape, value):
+        """Each entry of `value` that is of a slice the definition names, read by the slice's
+        class and written back: the same JSON. How many were."""
+        from agentfhir._classes import _holds
+
+        def at(value, path):
+            values = [value]
+            for step in path.split("."):
+                values = [inner for v in values if isinstance(v, dict) and step in v
+                          for inner in (v[step] if isinstance(v[step], list) else [v[step]])]
+            return values
+
+        def of_slice(entry, found):
+            if found.get("profile"):
+                return isinstance(entry, dict) and entry.get("url") == found["profile"]
+            said = [h for h in found.get("holds", []) if "value" in h]
+            return bool(said) and all(any(_holds(v, h["value"]) for v in at(entry, h["path"])) for h in said)
+
+        count = 0
+        for field in structure["shapes"][shape]["elements"]:
+            given = value.get(field["name"]) if isinstance(value, dict) else None
+            for entry in (given if isinstance(given, list) else []):
+                for found in field.get("slices", []):
+                    if found.get("shape") and of_slice(entry, found):
+                        self.assertEqual(classes[found["shape"]].model_validate(entry).model_dump(), entry,
+                                         "%s.%s:%s" % (shape, field["name"], found["name"]))
+                        count += 1 + self.entries_by_their_slices(structure, classes, found["shape"], entry)
+        return count
+
+    def test_a_class_for_each_slice(self):
+        BloodPressure = self.fhir.model("BloodPressure", project=PROJECT, compact=True)
+        slices = BloodPressure.fhir_slices["component"]
+        self.assertEqual(sorted(slices), ["diastolic", "systolic"])
+        Systolic, Diastolic = slices["systolic"], slices["diastolic"]
+        # a slice's class holds what the slice says: its code need not be said, its one kind of value is required
+        self.assertEqual(list(Systolic.model_fields), ["code", "valueQuantity"])
+        with self.assertRaises(ValidationError):
+            Systolic()
+        quantity = {"value": 120, "unit": "mmHg", "system": "http://unitsofmeasure.org", "code": "mm[Hg]"}
+        self.assertEqual(Systolic(valueQuantity=quantity).model_dump(), reading("8480-6", 120))
+        # its objects go in the list as any entry does, and the whole is held to the profile
+        taken = BloodPressure(subject={"reference": "Patient/ann"}, effectiveDateTime="2026-01-05",
+                              component=[Systolic(valueQuantity=quantity), Diastolic(valueQuantity=dict(quantity, value=80))])
+        self.assertEqual(taken.model_dump()["component"], [reading("8480-6", 120), reading("8462-4", 80)])
+        with self.assertRaises(ValidationError) as refused:                 # two systolic readings
+            BloodPressure(subject={"reference": "Patient/ann"}, effectiveDateTime="2026-01-05",
+                          component=[Systolic(valueQuantity=quantity), Systolic(valueQuantity=quantity)])
+        self.assertIn("diastolic", str(refused.exception))
+        # a slice's schema is small: what a language model is asked for one entry
+        self.assertLess(len(json.dumps(Systolic.model_json_schema())), 4000)
+
+    def test_a_choice_is_read_by_its_name(self):
+        Observation = self.fhir.model("Observation", validate=False)
+        self.assertEqual(Observation(status="final", code={"text": "x"}, valueString="high").value, "high")
+        self.assertEqual(Observation(status="final", code={"text": "x"}, valueQuantity={"value": 7}).value.value, 7)
+        self.assertEqual(Observation(status="final", code={"text": "x"}, effectiveDateTime="2026-01-05").effective, "2026-01-05")
+        self.assertIsNone(Observation(status="final", code={"text": "x"}).value)
+
+    def test_what_a_definition_assigns_is_laid_under_what_is_given(self):
+        BloodPressure = self.fhir.model("BloodPressure", project=PROJECT, compact=True)
+        taken = BloodPressure(subject={"reference": "Patient/ann"}, effectiveDateTime="2026-01-05",
+                              code={"text": "Blood pressure"},              # the profile's coding is not said again
+                              component=[reading("8480-6", 120), reading("8462-4", 80)])
+        self.assertEqual(taken.model_dump()["code"], {"coding": [{"system": LOINC, "code": "85354-9"}], "text": "Blood pressure"})
+
+    def test_an_object_of_another_model_is_read_as_what_it_says(self):
+        Quantity = self.fhir.model("Quantity")
+        Observation = self.fhir.model("Observation", validate=False)
+        made = Observation(status="final", code={"text": "x"}, valueQuantity=Quantity(value=7, unit="mg"))
+        self.assertEqual(made.model_dump()["valueQuantity"], {"value": 7, "unit": "mg"})
+        self.assertIsInstance(made.valueQuantity, Observation.fhir_classes["Quantity"])
+
+    def test_us_core_slices_and_extensions(self):
+        """A profile of a published guide: what it settles is not said (the vital-signs category,
+        the codes and units of a blood pressure's components), and an extension it names is a class
+        made from the extension's own definition."""
+        package = HERE.parent.parent.parent / "fhir-spec" / "hl7.fhir.us.core.tgz"
+        if not package.exists():
+            self.skipTest("the US Core package is not here")
+        core = "http://hl7.org/fhir/us/core/StructureDefinition/"
+        with FhirContext(packages=[str(package)]) as fhir:
+            Pressure = fhir.model(core + "us-core-blood-pressure", compact=True)
+            Systolic, Diastolic = (Pressure.fhir_slices["component"][name] for name in ("systolic", "diastolic"))
+            taken = Pressure(status="final", subject={"reference": "Patient/example"}, effectiveDateTime="2026-01-05",
+                             component=[Systolic(valueQuantity={"value": 120, "unit": "mmHg"}),
+                                        Diastolic(valueQuantity={"value": 80, "unit": "mmHg"})]).model_dump()
+            self.assertEqual(taken["category"][0]["coding"][0]["code"], "vital-signs")
+            self.assertEqual(taken["code"]["coding"][0]["code"], "85354-9")
+            self.assertEqual([c["code"]["coding"][0]["code"] for c in taken["component"]], ["8480-6", "8462-4"])
+            self.assertEqual(taken["component"][0]["valueQuantity"],
+                             {"value": 120, "unit": "mmHg", "system": "http://unitsofmeasure.org", "code": "mm[Hg]"})
+            Patient = fhir.model(core + "us-core-patient", compact=True)
+            Race = Patient.fhir_slices["extension"]["race"]
+            race = Race(extension=[
+                Race.fhir_slices["extension"]["ombCategory"](valueCoding={"system": "urn:oid:2.16.840.1.113883.6.238", "code": "2106-3"}),
+                Race.fhir_slices["extension"]["text"](valueString="White")])
+            self.assertEqual(race.model_dump(), {
+                "extension": [{"url": "ombCategory", "valueCoding": {"system": "urn:oid:2.16.840.1.113883.6.238", "code": "2106-3"}},
+                              {"url": "text", "valueString": "White"}],
+                "url": core + "us-core-race"})
+            ann = Patient(identifier=[{"system": "http://example.org/mrn", "value": "1"}], name=[{"family": "Shaw"}],
+                          gender="female", extension=[race])
+            self.assertEqual(ann.model_dump()["extension"][0]["url"], core + "us-core-race")
 
     def test_other_versions_and_datatypes(self):
         HumanName = self.fhir.model("HumanName")

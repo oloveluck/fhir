@@ -164,6 +164,13 @@ stored resource. The trail is a table SQL reads.
 
 @(example "change = fhir.stage(fsh=")
 
+The data may also be a FHIR server's base url. A stage is then compared with what the server
+holds, and nothing is sent until the commit says it may be: @tt{stage.commit(reason, remote=True)}
+or @tt{fhir.write(resources, data=url, remote=True)}. Each resource is a request of its own (a
+PUT with an id, a POST without), with the @tt{Authorization} header the environment variable
+@tt{FHIR_AUTHORIZATION} gives. The server keeps its own history; no Provenance is written from
+here.
+
 With a project, what is written is held to the project's profiles too.
 
 @section{With pydantic, and other model libraries}
@@ -211,8 +218,19 @@ or a structured output, and the description of a sliced element says what each n
 holds. An element the class does not name is kept as given. @tt{fhir.structure("Patient")} is
 the data the classes are made from, for a program that wants to make something else of it.
 
+What the definition settles need not be said: a required element the profile assigns starts as
+that value, and so does a required element (or a list's required entries) whose class is settled
+entirely. Each entry a profile names in a list has a class of its own,
+@tt{Model.fhir_slices[element][name]}, made from the slice's rules; for an extension the profile
+names it is made from the extension's own definition, its url already there. An object of one
+goes in the list as any entry does. A choice is read by its own name: @tt{observation.value} is
+whichever of @tt{valueQuantity}, @tt{valueString}, … is there. With US Core in context:
+
+@(example "Race = Patient.fhir_slices" "py")
+
 The classes are held to US Core: each of its published examples, read by the class made from
-the profile it claims and written back, is the same JSON.
+the profile it claims and written back, is the same JSON, and so is each entry of a named slice
+read by the slice's class.
 
 @section{Codes, value sets and maps}
 
@@ -397,12 +415,12 @@ when it is a FHIR OperationOutcome. Problems in a source you gave to @tt{compile
 
 @itemlist[
 @item{Values are JSON. Objects of a model library are converted on the way in and out, and a class the engine makes from a definition (@tt{fhir.model}) is a pydantic class.}
-@item{A class made from a profile has no field for a slice: a sliced element is a list, its named entries are said in the field's description, and the engine checks them.}
+@item{A class made from a profile has a class for each named entry of a sliced list, for writing; read, a list's entries are the element's own class, and the engine checks which slice each is of. A choice is a field for each type it may take, not one field of a union.}
 @item{@tt{Workspace} runs the tools; it calls no model. The loop, and the model, are yours.}
 @item{A process reads one version of FHIR, 4.0.1 or 5.0.0. @tt{FhirContext.r5()} is a second process.}
 @item{Numbers pass through JSON: a decimal written @tt{1.50} arrives as @tt{1.5}.}
 @item{A wheel carries the FHIR R4 and R5 core packages. Any other implementation guide is given by its package file.}
-@item{@tt{write} and @tt{stage} write to a SQLite store or a directory of FHIR JSON, not to a FHIR server. A stage is kept by the process that made it: commit it from the same @tt{FhirContext}.}
+@item{Writing to a FHIR server is a request for each resource, not one transaction, and leaves no Provenance there. A stage is kept by the process that made it: commit it from the same @tt{FhirContext}.}
 @item{Wheels are built for Linux and macOS. Windows has not been built.}
 @item{A table defined over a large SQLite store is computed again by each new process: for that, use a workspace.}]
 

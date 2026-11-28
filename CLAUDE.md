@@ -3621,6 +3621,55 @@ Not done, named: fields for a profile's slices (a model per slice); pydantic cla
 choice as one tagged union; `Workspace` over several processes; the structure of an extension
 by its definition (an `extension` entry is the base Extension class).
 
+## agentfhir: a class for each slice, tables by cells, writes to a server (2026-11-28)
+The owner: "Also continue the suggested next steps" — the four the section above named as not
+done, each with a test.
+- **A slice has a shape** (fhir-api `api/structure.rkt`): each named slice of an element carries
+  `shape`, the class of one entry. `slice-index` reads a slice as an index of its own — what the
+  definition says of the element outside its slices, each element the slice says more of in its
+  place, ids without the slice's name — so the same `shape!` reads it (a published snapshot holds
+  every element under a slice; one made here holds those the differential names). A slice typed
+  with an Extension and no elements of its own is that Extension's own structure (`defined-shape`,
+  through `#:resolve`; made once a call, its classes merged unless a name would mean two things).
+  A choice's slice by type (`value[x]:valueQuantity`) is the member's own constraints (its
+  minimum, what it assigns, a class of its own when it constrains inside), and a choice of one
+  value with such a slice required offers that member alone. `own-slices`: an element index
+  lists slices by PATH, and an element inside a slice has the path of the one outside — the
+  unsliced component had been given the systolic slice's type slice (the functions test's
+  "any other entry may hold a string"). `whole?`: an inline class only where the snapshot names
+  every element of the datatype. Classes are named after their index (`naming`: a datatype's
+  backbone is `TimingRepeat`, it was `<Root>Repeat`; a dived choice `…ValueQuantity`, it was
+  `…Valuex`). In compact, an element with a named slice is kept.
+- **Python** (`_classes.py`): `Model.fhir_slices[element][name]`; `_Plan` works out which classes
+  the definition SETTLES (it requires something and every required element has a default) — a
+  required element of such a class starts as an object of it, a list as an entry of each slice
+  it requires when those are settled (US Core's vital-signs category is never said; a systolic
+  entry is `Systolic(valueQuantity={"value": 120, "unit": "mmHg"})`, its code, system and unit
+  code filled). `_laid_under`: part of an element the definition assigns inside is completed
+  with the assigned part (a pattern's entries first), in a before-validator. Every class-typed
+  field takes an object of another class made from FHIR (a slice's, the same datatype of another
+  `model()` call) as what it says (`BeforeValidator`, `as_given`). A choice is read by its stem
+  (`observation.value`: `_choice`, a property). Oracle, in the test: US Core's examples whole
+  (432 of 432 here), and each entry of a named slice read by the slice's class and written back
+  (168 of 168).
+- **`AsyncFhirContext` is typed** (`generate.py` writes `aio.pyi` from context.py's own source
+  text, so the same under any Python; `--check` holds both generated files): mypy sees
+  `await fhir.validate(…)` as an `Outcome` and refuses a method that is not there.
+- **A table crosses as cells** (`table-json`'s `cells?`; `run` and `query` take `cells`): rows as
+  lists in the columns' order when every row holds exactly the columns, else objects as before.
+  Python's `Table` makes a dict a row only when `rows` is asked (`column`, `to_pandas`, `len`
+  read the cells). 20,000 rows of five columns over loaded data: 56 -> 35 ms (47 with the
+  dicts). A row's keys are now in the columns' order (they were in name order: five README
+  outputs changed).
+- **`commit` to a FHIR server** (`remote`; fhir-mcp `hub.rkt` `call-allowing-remote-writes`, for
+  the call alone): a stage is compared with what the server holds; a commit that does not say
+  `remote: true` is refused before anything is sent. `tests/remote-write-test.rkt` runs it
+  against fhir-server's store behind its HTTP layer in the same process. Python:
+  `stage.commit(reason, remote=True)`, `fhir.write(…, remote=True)`.
+Not done, named: reading sorted into slice classes (which slice an entry is of is the engine's
+to decide: a `slices` answer from validation would carry it); a choice as one tagged union; a
+transaction Bundle for a server write.
+
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.

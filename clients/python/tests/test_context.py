@@ -304,6 +304,27 @@ class TheContext(unittest.TestCase):
         empty = self.fhir.view("SELECT id FROM Encounter", DATA).to_pandas()
         self.assertEqual((list(empty.columns), len(empty)), (["id"], 0))
 
+    def test_a_table_comes_by_cells_and_reads_the_same(self):
+        text = "SELECT id, name.family.first() AS family, deceased.ofType(dateTime) AS died FROM Patient"
+        asked = self.fhir.raw.query("view", text, data=DATA, cells=True)
+        self.assertEqual((asked["columns"], asked["cells"]), (["id", "family", "died"], [["ann", "Lee", None]]))
+        self.assertNotIn("rows", asked)
+        plain = self.fhir.raw.query("view", text, data=DATA)
+        table = self.fhir.view(text, DATA)
+        self.assertEqual(len(table), 1)
+        self.assertEqual(table.column("family"), ["Lee"])                    # read from the cells, no dict made
+        self.assertEqual(table.rows, plain["rows"])
+        self.assertEqual(list(table), plain["rows"])
+        self.assertEqual(table[0]["id"], "ann")
+        # nothing is lost either way: rows that hold a key beyond the columns come as objects
+        for search in ("Patient?gender=female", "Observation?code=4548-4"):
+            found = self.fhir.raw.query("search", search, data=DATA, cells=True)
+            whole = self.fhir.raw.query("search", search, data=DATA)["rows"]
+            if "cells" in found:
+                self.assertEqual([dict(zip(found["columns"], cells)) for cells in found["cells"]], whole)
+            else:
+                self.assertEqual(found["rows"], whole)
+
     def test_search(self):
         found = self.fhir.search("Observation?code=4548-4", DATA)
         self.assertEqual(found.column("resource"), ["Observation/a1"])

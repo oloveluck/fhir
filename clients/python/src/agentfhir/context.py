@@ -464,14 +464,14 @@ class FhirContext:
             over: Optional[str] = None, parameters: Optional[Mapping[str, str]] = None) -> Table:
         """One file of the project run over the data."""
         return _table(self.raw.run(path, entry=entry, over=over, parameters=_parameters(parameters), data=as_data(data),
-                                   **as_project(project).arguments()))
+                                   cells=True, **as_project(project).arguments()))
 
     def query(self, language: str, text: str, *, project: ProjectLike = None, data: DataLike = None,
               entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Mapping[str, str]] = None,
               strict: Optional[bool] = None) -> Table:
         """A text asked of the data: "fhirpath", "cql", "vcl", "search", "find", "view" or "sql"."""
         return _table(self.raw.query(language, text, entry=entry, over=over, parameters=_parameters(parameters), strict=strict,
-                                     data=as_data(data), **as_project(project).arguments()))
+                                     data=as_data(data), cells=True, **as_project(project).arguments()))
 
     def explain(self, path: str, subject: str, *, project: ProjectLike, data: DataLike = None, entry: Optional[str] = None,
                 over: Optional[str] = None, parameters: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
@@ -583,17 +583,18 @@ class FhirContext:
         `resources` (a list, one resource, a Bundle) or `fsh` (FSH Instances as
         text; `Instance: Type/id` with rules alone changes that stored resource)
         are validated in the project's context and compared with what `data`
-        holds: a SQLite FHIR store (made when the file is not there) or a
-        directory of FHIR JSON. The answer is a `Stage`: `.changes`, `.errors`,
-        `.ok`, and `.commit(reason)`, which writes it. `keep=False` only checks.
+        holds: a SQLite FHIR store (made when the file is not there), a
+        directory of FHIR JSON, or a FHIR server's base url. The answer is a
+        `Stage`: `.changes`, `.errors`, `.ok`, and `.commit(reason)`, which
+        writes it (to a server only with `remote=True`). `keep=False` only checks.
         """
         place = os.fspath(data)
         arguments = as_project(project).arguments()
         raw = self.raw.held()       # a stage is kept by the process that made it: its commit goes there too
         answer = raw.stage(resources=_resources(resources), fsh=fsh, data=place, keep=None if keep else False, **arguments)
 
-        def commit(reason: Optional[str] = None, agent: Optional[str] = None) -> Commit:
-            return Commit(raw.commit(answer["stage"], place, reason=reason, agent=agent, **arguments))
+        def commit(reason: Optional[str] = None, agent: Optional[str] = None, remote: bool = False) -> Commit:
+            return Commit(raw.commit(answer["stage"], place, reason=reason, agent=agent, remote=remote or None, **arguments))
 
         def drop() -> None:
             raw.stage(drop=answer["stage"], data=place, **arguments)
@@ -601,19 +602,23 @@ class FhirContext:
         return Stage(answer, commit if answer.get("stage") else None, drop if answer.get("stage") else None)
 
     def write(self, resources: Any = None, *, data: Union[str, "os.PathLike[str]"], fsh: Optional[str] = None,
-              reason: Optional[str] = None, agent: Optional[str] = None, project: ProjectLike = None) -> Commit:
+              reason: Optional[str] = None, agent: Optional[str] = None, project: ProjectLike = None,
+              remote: bool = False) -> Commit:
         """Resources written to the data: staged, and committed when nothing is wrong.
 
         An error in any of them (a code its value set lacks, a rule of a
         profile broken) raises FhirError and nothing is written. The answer is
         a `Commit`: the versions written and the Provenance that records who,
         why and from what (empty when the data already holds them as given).
+        `data` may be a FHIR server's base url when `remote=True` says this
+        call may write to it: each resource is then sent as a request of its
+        own, and the server keeps its own history.
         """
         staged = self.stage(resources, data=data, fsh=fsh, project=project)
         if not staged.ok:
             staged.drop()
             staged.raise_for_errors()
-        return staged.commit(reason, agent=agent) if staged.id else Commit({})
+        return staged.commit(reason, agent=agent, remote=remote) if staged.id else Commit({})
 
 
 #: a list of resources is shared between workers from this many on (a short list is quicker asked whole)

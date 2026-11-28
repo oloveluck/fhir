@@ -40,7 +40,7 @@ class Functions:
         }
         return self._call('compile', {k: v for k, v in arguments.items() if v is not None})
 
-    def run(self, path: str, *, entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Dict[str, Any]] = None, files: Optional[Dict[str, str]] = None, directory: Optional[str] = None, canonical: Optional[str] = None, data: Optional[Any] = None) -> Any:
+    def run(self, path: str, *, entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Dict[str, Any]] = None, files: Optional[Dict[str, str]] = None, directory: Optional[str] = None, canonical: Optional[str] = None, data: Optional[Any] = None, cells: Optional[bool] = None) -> Any:
         """One file of the project run over the data: a CQL library's defines for each patient,
         a view's rows, a map's results, a FHIRPath expression's values, a value set's codes, the
         resources an FSH file compiles to.
@@ -60,9 +60,12 @@ class Functions:
             data: the FHIR data to read: resources given here (a list, one resource, a Bundle),
                 or a string naming a directory of FHIR JSON, a JSON file, a SQLite FHIR store or
                 a FHIR server's base url
+            cells: answer the rows as lists of cells in the columns' order (`cells`) where every
+                row holds exactly the columns: half the bytes of a large table
 
         Returns:
-            a Table {kind, columns, rows, summary}
+            a Table {kind, columns, rows, summary}; with `cells`, {kind, columns, cells,
+                summary} where the rows allow it
         """
         arguments = {
             'path': path,
@@ -73,10 +76,11 @@ class Functions:
             'directory': directory,
             'canonical': canonical,
             'data': data,
+            'cells': cells,
         }
         return self._call('run', {k: v for k, v in arguments.items() if v is not None})
 
-    def query(self, language: str, text: str, *, entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Dict[str, Any]] = None, strict: Optional[bool] = None, files: Optional[Dict[str, str]] = None, directory: Optional[str] = None, canonical: Optional[str] = None, data: Optional[Any] = None) -> Any:
+    def query(self, language: str, text: str, *, entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Dict[str, Any]] = None, strict: Optional[bool] = None, files: Optional[Dict[str, str]] = None, directory: Optional[str] = None, canonical: Optional[str] = None, data: Optional[Any] = None, cells: Optional[bool] = None) -> Any:
         """A text asked of the data without a file: FHIRPath, CQL, VCL, a FHIR search
         (`Observation?code=…`), words to find, a view, or SQL over the project's views.
 
@@ -98,9 +102,12 @@ class Functions:
             data: the FHIR data to read: resources given here (a list, one resource, a Bundle),
                 or a string naming a directory of FHIR JSON, a JSON file, a SQLite FHIR store or
                 a FHIR server's base url
+            cells: answer the rows as lists of cells in the columns' order (`cells`) where every
+                row holds exactly the columns: half the bytes of a large table
 
         Returns:
-            a Table {kind, columns, rows, summary}
+            a Table {kind, columns, rows, summary}; with `cells`, {kind, columns, cells,
+                summary} where the rows allow it
         """
         arguments = {
             'language': language,
@@ -113,6 +120,7 @@ class Functions:
             'directory': directory,
             'canonical': canonical,
             'data': data,
+            'cells': cells,
         }
         return self._call('query', {k: v for k, v in arguments.items() if v is not None})
 
@@ -405,7 +413,8 @@ class Functions:
 
         Args:
             data: where the data is kept: a SQLite FHIR store (the file is made when it is not
-                there), or a directory of FHIR JSON
+                there), a directory of FHIR JSON, or a FHIR server's base url (commit then needs
+                `remote`)
             resources: the resources to write (a list, one resource, or a Bundle); one with an
                 id the data holds is an update
             fsh: in place of `resources`: FSH Instances as text; `Instance: Type/id` with rules
@@ -437,7 +446,7 @@ class Functions:
         }
         return self._call('stage', {k: v for k, v in arguments.items() if v is not None})
 
-    def commit(self, stage: str, data: str, *, reason: Optional[str] = None, agent: Optional[str] = None, files: Optional[Dict[str, str]] = None, directory: Optional[str] = None, canonical: Optional[str] = None) -> Any:
+    def commit(self, stage: str, data: str, *, reason: Optional[str] = None, agent: Optional[str] = None, remote: Optional[bool] = None, files: Optional[Dict[str, str]] = None, directory: Optional[str] = None, canonical: Optional[str] = None) -> Any:
         """A stage written to the data, with its trail: the resources in one step (a SQLite
         store: one transaction), then a Provenance (the versions written, who, why, the source
         text with its hash) and an AuditEvent. A stage with errors is refused.
@@ -445,10 +454,14 @@ class Functions:
         Args:
             stage: the stage's id, as stage answered it, or latest
             data: where the data is kept: a SQLite FHIR store (the file is made when it is not
-                there), or a directory of FHIR JSON
+                there), a directory of FHIR JSON, or a FHIR server's base url (commit then needs
+                `remote`)
             reason: why: recorded in the Provenance
             agent: who is writing, for the Provenance and the AuditEvent: a name, or a reference
                 (Practitioner/x); fhir-api when none is given
+            remote: true: `data` is a FHIR server and this call may write to it — each resource
+                a request of its own (PUT with an id, POST without); the server keeps its own
+                history, and no Provenance is written from here
             files: the project: sources in any of the languages and FHIR JSON definitions, by
                 file name (`profiles.fsh`, `Screening.cql`, `intake.map`, `labs.vcl`, `bp.sof`,
                 `ValueSet-x.json`); what they define is in context for the call
@@ -466,6 +479,7 @@ class Functions:
             'data': data,
             'reason': reason,
             'agent': agent,
+            'remote': remote,
             'files': files,
             'directory': directory,
             'canonical': canonical,

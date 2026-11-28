@@ -32,7 +32,8 @@
          (for-syntax racket/base)
          "session.rkt" "structure.rkt"
          (only-in fhir/sd/operations resolve-structure-definition)
-         (only-in fhir/mcp/hub hub? hub-ws hub-root hub-diagnostics hub-warnings hub-defined with-hub inside)
+         (only-in fhir/mcp/hub hub? hub-ws hub-root hub-diagnostics hub-warnings hub-defined with-hub inside call-allowing-remote-writes)
+         (only-in fhir/data-source rest-url?)
          (only-in fhir/mcp/run execute hub-explain)
          (only-in fhir/mcp/tools apply-json)
          (only-in fhir/mcp/resources learn-topics learn-text)
@@ -159,6 +160,7 @@
 (define p-entry (param "entry" 'string #f "the one part to run: a CQL define, a mapping group"))
 (define p-over (param "over" 'string #f "what to run over: a resource type, or one resource as Type/id"))
 (define p-parameters (param "parameters" 'object #f "CQL parameter values by name, each a CQL expression as text"))
+(define p-cells (param "cells" 'boolean #f "answer the rows as lists of cells in the columns' order (`cells`) where every row holds exactly the columns: half the bytes of a large table"))
 
 ;; project-of : session args -> hub
 (define (project-of s a) (project-hub s (arg a 'files) (arg a 'directory) (arg a 'canonical)))
@@ -204,13 +206,26 @@
           (for/list ([w (in-list (hub-warnings h))])
             (hasheq 'lang "project" 'phase "configure" 'severity "warning" 'message w))))
 
-;; table-json : hub run-result -> jsexpr   the summary's problems name their file as the project does
-(define (table-json h r)
+;; table-json : hub run-result [cells?] -> jsexpr   the summary's problems name their file as the project does.
+;; `cells?`: the rows as lists of cells in the columns' order, under `cells`, when every row holds
+;; exactly the columns (so that nothing is lost: a row with a key beyond them, or without one, is
+;; answered as objects) — a large table is half the bytes to write and to read.
+(define (table-json h r [cells? #f])
   (define summary (run-result-summary r))
-  (hasheq 'kind (run-result-kind r) 'columns (run-result-columns r) 'rows (run-result-rows r)
-          'summary (if (and (hash? summary) (list? (hash-ref summary 'problems #f)))
-                       (hash-set summary 'problems (for/list ([p (in-list (hash-ref summary 'problems))]) (if (hash? p) (placed h p) p)))
-                       summary)))
+  (define columns (run-result-columns r))
+  (define rows (run-result-rows r))
+  (define keys (and cells? (list? columns) (map (lambda (c) (if (symbol? c) c (string->symbol (format "~a" c)))) columns)))
+  (define cells
+    (and keys (pair? keys) (list? rows)
+         (let ([n (length keys)])
+           (and (for/and ([row (in-list rows)])
+                  (and (hash? row) (= (hash-count row) n) (for/and ([k (in-list keys)]) (hash-has-key? row k))))
+                (for/list ([row (in-list rows)]) (for/list ([k (in-list keys)]) (hash-ref row k)))))))
+  (hash-set (hasheq 'kind (run-result-kind r) 'columns columns
+                    'summary (if (and (hash? summary) (list? (hash-ref summary 'problems #f)))
+                                 (hash-set summary 'problems (for/list ([p (in-list (hash-ref summary 'problems))]) (if (hash? p) (placed h p) p)))
+                                 summary))
+            (if cells 'cells 'rows) (or cells rows)))
 
 ;; run-options : args -> Options (fhir/lang/workspace)
 (define (run-options a)
@@ -266,7 +281,7 @@
       (unless (file-exists? full) (raise-user-error 'run "no file ~a in the project" (arg a 'path)))
       (define lang (or (workspace-language-of full)
                        (raise-user-error 'run "~a is not a file of the toolkit's languages" (arg a 'path))))
-      (table-json h (execute h lang full (file->string full) (run-options a))))))
+      (table-json h (execute h lang full (file->string full) (run-options a)) (and (arg a 'cells) #t)))))
 
 ;; the languages a text is asked in without a file (fhir-mcp's query)
 (define query-languages
@@ -276,7 +291,7 @@
   (define lang (or (hash-ref query-languages (arg a 'language) #f)
                    (raise-user-error 'query "query takes ~a (got ~a)"
                                      (string-join (sort (hash-keys query-languages) string<?) ", ") (arg a 'language))))
-  (in-project s a (lambda (h) (table-json h (execute h lang #f (arg a 'text) (run-options a))))))
+  (in-project s a (lambda (h) (table-json h (execute h lang #f (arg a 'text) (run-options a)) (and (arg a 'cells) #t)))))
 
 (define (run-explain s a)
   (in-project s a (lambda (h) (hub-explain h (arg a 'path) (arg a 'subject) (run-options a)))))
@@ -451,7 +466,8 @@
                        (lambda ()
                          (with-handlers ([exn:fail? (lambda (_) #f)])
                            (listed-codes (apply-json (operation "ValueSet/$expand") (hasheq 'url url) #f))))))
-          (hash-set (structure-of sd #:compact? (and (arg a 'compact) #t) #:codes codes)
+          (define (defined url) (with-handlers ([exn:fail? (lambda (_) #f)]) (resolve-structure-definition url)))
+          (hash-set (structure-of sd #:compact? (and (arg a 'compact) #t) #:codes codes #:resolve defined)
                     'fhirVersion (session-fhir-version s)))))))
 
 ;; listed-codes : ValueSet -> (listof Coding) | #f   an expansion's codes when it lists them all
@@ -479,7 +495,7 @@
 ;; context and compared with what the data holds —, then committed, which writes the resources and
 ;; their trail (a Provenance and an AuditEvent) in one step. The stage is kept with the project, so
 ;; `commit` is given the project and the place `stage` was.
-(define p-place (param "data" 'string #t "where the data is kept: a SQLite FHIR store (the file is made when it is not there), or a directory of FHIR JSON"))
+(define p-place (param "data" 'string #t "where the data is kept: a SQLite FHIR store (the file is made when it is not there), a directory of FHIR JSON, or a FHIR server's base url (commit then needs `remote`)"))
 
 ;; without-hints : jsexpr -> jsexpr   an answer without the lines that say the next call in the
 ;; workspace's own tools' words (`next`, `table`): a caller here calls functions
@@ -521,9 +537,17 @@
           [(not (cadr kvs)) (loop (cddr kvs) h)]
           [else (loop (cddr kvs) (hash-set h (car kvs) (if (eq? (cadr kvs) 'false) #f (cadr kvs))))])))
 
+;; A FHIR server is written to only when the call says so (`remote`): each resource is its own
+;; request to somebody's server, and what is sent cannot be taken back from here.
 (define (run-commit s a)
+  (define place (arg a 'data))
+  (define remote? (and (string? place) (rest-url? place)))
+  (when (and remote? (not (eq? (arg a 'remote) #t)))
+    (raise-user-error 'commit "~a is a FHIR server: give `remote: true` to write to it (each resource is sent as a request of its own, and the server keeps its own history)" place))
   (in-project s a
-    (lambda (h) (said-plainly (lambda () (hub-commit! h (arg a 'stage) (arg a 'reason) #:agent (or (arg a 'agent) "fhir-api")))))))
+    (lambda (h)
+      (define (commit) (said-plainly (lambda () (hub-commit! h (arg a 'stage) (arg a 'reason) #:agent (or (arg a 'agent) "fhir-api")))))
+      (if remote? (call-allowing-remote-writes h commit) (commit)))))
 
 (define (run-guide s a)
   (define topic (arg a 'topic))
@@ -542,16 +566,16 @@
        "{resources: [resource…], diagnostics: [Diagnostic…]}"
        run-compile)
    (fn "run" "One file of the project run over the data: a CQL library's defines for each patient, a view's rows, a map's results, a FHIRPath expression's values, a value set's codes, the resources an FSH file compiles to."
-       (append (list (param "path" 'string #t "the file to run, by its name in the project") p-entry p-over p-parameters) project (list p-data))
-       "a Table {kind, columns, rows, summary}"
+       (append (list (param "path" 'string #t "the file to run, by its name in the project") p-entry p-over p-parameters) project (list p-data p-cells))
+       "a Table {kind, columns, rows, summary}; with `cells`, {kind, columns, cells, summary} where the rows allow it"
        run-run)
    (fn "query" "A text asked of the data without a file: FHIRPath, CQL, VCL, a FHIR search (`Observation?code=…`), words to find, a view, or SQL over the project's views."
        (append (list (param "language" 'string #t "fhirpath | cql | vcl | search | find | view | sql")
                      (param "text" 'string #t "the expression, search, view or statement")
                      p-entry p-over p-parameters
                      (param "strict" 'boolean #f "a search: refuse a parameter the data cannot apply, where it is otherwise left out and said"))
-               project (list p-data))
-       "a Table {kind, columns, rows, summary}"
+               project (list p-data p-cells))
+       "a Table {kind, columns, rows, summary}; with `cells`, {kind, columns, cells, summary} where the rows allow it"
        run-query)
    (fn "explain" "Why a file answered what it did for one subject (a patient, a resource, an entity), each step with its place in the source."
        (append (list (param "path" 'string #t "the file, by its name in the project")
@@ -619,7 +643,8 @@
        (append (list (param "stage" 'string #t "the stage's id, as stage answered it, or latest")
                      p-place
                      (param "reason" 'string #f "why: recorded in the Provenance")
-                     (param "agent" 'string #f "who is writing, for the Provenance and the AuditEvent: a name, or a reference (Practitioner/x); fhir-api when none is given"))
+                     (param "agent" 'string #f "who is writing, for the Provenance and the AuditEvent: a name, or a reference (Practitioner/x); fhir-api when none is given")
+                     (param "remote" 'boolean #f "true: `data` is a FHIR server and this call may write to it — each resource a request of its own (PUT with an id, POST without); the server keeps its own history, and no Provenance is written from here"))
                project)
        "{stage, written: [{resource, version, status, ok}…], provenance, reason, agent}: `version` as Type/id/_history/n, `provenance` the Provenance written"
        run-commit)

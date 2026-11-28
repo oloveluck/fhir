@@ -387,6 +387,31 @@
     (check-not-false (for/or ([h (hash-ref (car slices) 'holds)])
                        (and (equal? (hash-ref h 'path) "code")
                             (equal? (hash-ref h 'value #f) (hasheq 'coding (list (hasheq 'system "http://loinc.org" 'code "8480-6"))))))))
+  ;; a slice has a shape of its own: what the element holds, as the slice says it
+  (let* ([systolic (car (hash-ref (field pst 'BloodPressure "component") 'slices))]
+         [name (string->symbol (hash-ref systolic 'shape))])
+    (check-equal? name 'BloodPressureComponentSystolic)
+    (check-equal? (hash-ref (shape pst name) 'kind) "backbone")
+    (check-equal? (hash-ref (field pst name "code") 'pattern) (hasheq 'coding (list (hasheq 'system "http://loinc.org" 'code "8480-6"))))
+    (check-equal? (hash-ref (field pst name "valueQuantity") 'min) 1)
+    (check-false (field pst name "valueString")))
+  ;; a slice by type that must be there leaves the choice that one member, required
+  (let* ([loose (regexp-replace* #rx"[*] component\\[[a-z]+\\][.]value\\[x\\] only Quantity\n" bp "")]
+         [lst (call "structure" (hasheq 'of "BloodPressure" 'files (hasheq 'bp.fsh loose)))])
+    (check-equal? (hash-ref (field lst 'BloodPressureComponentSystolic "valueQuantity") 'min) 1)
+    (check-false (field lst 'BloodPressureComponentSystolic "valueString"))
+    (check-true (and (field lst 'BloodPressureComponent "valueString") #t)))       ; any other entry may hold a string
+  ;; a slice typed with an Extension is that Extension's own structure, its classes with this one's
+  (let* ([moody (string-append "Extension: Mood\nId: mood\n* value[x] only code\n* valueCode 1..1\n\n"
+                               "Profile: MoodyPatient\nParent: Patient\n* extension contains Mood named mood 0..1\n")]
+         [mst (call "structure" (hasheq 'of "MoodyPatient" 'files (hasheq 'mood.fsh moody)))]
+         [mood (car (hash-ref (field mst 'MoodyPatient "extension") 'slices))])
+    (check-equal? (hash-ref mood 'name) "mood")
+    (check-equal? (hash-ref mood 'profile) "http://example.org/StructureDefinition/mood")
+    (check-equal? (hash-ref mood 'shape) "Mood")
+    (check-equal? (hash-ref (shape mst 'Mood) 'type) "Extension")
+    (check-equal? (hash-ref (field mst 'Mood "url") 'fixed) "http://example.org/StructureDefinition/mood")
+    (check-equal? (hash-ref (field mst 'Mood "valueCode") 'min) 1))
   ;; what nothing defines is said
   (check-regexp-match #rx"nothing in context defines `Patiant`" (message (call "structure" (hasheq 'of "Patiant")))))
 

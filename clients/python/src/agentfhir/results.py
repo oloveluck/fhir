@@ -19,11 +19,26 @@ class Table:
     def __init__(self, js: Dict[str, Any]):
         self.kind: str = js.get("kind", "rows")
         self.columns: List[str] = list(js.get("columns", []))
-        self.rows: List[Dict[str, Any]] = list(js.get("rows", []))
         self.summary: Dict[str, Any] = js.get("summary") or {}
+        # the engine answers a table whose rows hold exactly the columns as lists of cells (half
+        # the bytes); a dict a row is made of them when rows are first asked for
+        self._cells: Optional[List[List[Any]]] = js.get("cells")
+        self._rows: Optional[List[Dict[str, Any]]] = None if self._cells is not None else list(js.get("rows", []))
+
+    @property
+    def rows(self) -> List[Dict[str, Any]]:
+        """One dict per row, its keys the columns."""
+        if self._rows is None:
+            columns = self.columns
+            self._rows = [dict(zip(columns, cells)) for cells in self._cells or []]
+        return self._rows
+
+    @rows.setter
+    def rows(self, rows: List[Dict[str, Any]]) -> None:
+        self._rows, self._cells = list(rows), None
 
     def __len__(self) -> int:
-        return len(self.rows)
+        return len(self._rows) if self._rows is not None else len(self._cells or [])
 
     def __iter__(self) -> Iterator[Dict[str, Any]]:
         return iter(self.rows)
@@ -35,6 +50,9 @@ class Table:
         """One column's values, a None where a row has none."""
         if name not in self.columns:
             raise KeyError("no column %r (the columns: %s)" % (name, ", ".join(self.columns)))
+        if self._rows is None:
+            at = self.columns.index(name)
+            return [cells[at] for cells in self._cells or []]
         return [row.get(name) for row in self.rows]
 
     def to_models(self, model: Any) -> List[Any]:
@@ -69,6 +87,8 @@ class Table:
             import pandas
         except ImportError as e:  # pragma: no cover - said when pandas is absent
             raise ImportError("Table.to_pandas() needs pandas: pip install pandas", name="pandas") from e
+        if self._rows is None:
+            return pandas.DataFrame(self._cells or [], columns=self.columns)
         return pandas.DataFrame(self.rows, columns=self.columns)
 
     def to_polars(self):
@@ -101,7 +121,7 @@ class Table:
         return None
 
     def __repr__(self) -> str:
-        return "Table(kind=%r, columns=%r, rows=%d)" % (self.kind, self.columns, len(self.rows))
+        return "Table(kind=%r, columns=%r, rows=%d)" % (self.kind, self.columns, len(self))
 
     #: how many rows a notebook shows of a table (the rest are counted under it)
     shown_rows = 20
@@ -263,12 +283,16 @@ class Stage:
             raise FhirValidationError("\n".join(self.errors), result=self)
         return self
 
-    def commit(self, reason: Optional[str] = None, *, agent: Optional[str] = None) -> "Commit":
-        """Write this stage to the data it was staged for, with its trail."""
+    def commit(self, reason: Optional[str] = None, *, agent: Optional[str] = None, remote: bool = False) -> "Commit":
+        """Write this stage to the data it was staged for, with its trail.
+
+        `remote=True` is what lets it write to a FHIR server (data given as a base url): each
+        resource is then a request of its own, and the server keeps its own history.
+        """
         if self._commit is None or self.id is None:
             raise FhirUsageError("nothing to commit: " + ("the stage was a check only, or nothing differs from the data"
                                                     if self.ok else "the stage has errors"))
-        return self._commit(reason=reason, agent=agent)
+        return self._commit(reason=reason, agent=agent, remote=remote)
 
     def drop(self) -> None:
         """Discard this stage without writing it (nothing happens when there is nothing to drop)."""

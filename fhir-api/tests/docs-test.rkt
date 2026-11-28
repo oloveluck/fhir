@@ -44,6 +44,9 @@
 (check-regexp-match #rx"valueQuantity required" text)
 (check-regexp-match #rx"client.beta.messages.create" text)
 (check-regexp-match #rx"fhir.validate_code\\(" text)
+(check-regexp-match #rx"Race = Patient.fhir_slices" text)
+(check-regexp-match #rx"us-core-race'}" text)
+(check-regexp-match #rx"remote=True" text)
 
 ;; every function of the table is listed
 (for ([f (in-list functions)])

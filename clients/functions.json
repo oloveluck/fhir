@@ -42,7 +42,8 @@
         "files",
         "directory",
         "canonical",
-        "data"
+        "data",
+        "cells"
       ],
       "parameters": {
         "additionalProperties": false,
@@ -50,6 +51,10 @@
           "canonical": {
             "description": "the base of the canonicals the project's files define when they state none (http://example.org otherwise); with `files`",
             "type": "string"
+          },
+          "cells": {
+            "description": "answer the rows as lists of cells in the columns' order (`cells`) where every row holds exactly the columns: half the bytes of a large table",
+            "type": "boolean"
           },
           "data": {
             "anyOf": [
@@ -101,7 +106,7 @@
         ],
         "type": "object"
       },
-      "returns": "a Table {kind, columns, rows, summary}",
+      "returns": "a Table {kind, columns, rows, summary}; with `cells`, {kind, columns, cells, summary} where the rows allow it",
       "summary": "One file of the project run over the data: a CQL library's defines for each patient, a view's rows, a map's results, a FHIRPath expression's values, a value set's codes, the resources an FSH file compiles to."
     },
     {
@@ -116,7 +121,8 @@
         "files",
         "directory",
         "canonical",
-        "data"
+        "data",
+        "cells"
       ],
       "parameters": {
         "additionalProperties": false,
@@ -124,6 +130,10 @@
           "canonical": {
             "description": "the base of the canonicals the project's files define when they state none (http://example.org otherwise); with `files`",
             "type": "string"
+          },
+          "cells": {
+            "description": "answer the rows as lists of cells in the columns' order (`cells`) where every row holds exactly the columns: half the bytes of a large table",
+            "type": "boolean"
           },
           "data": {
             "anyOf": [
@@ -184,7 +194,7 @@
         ],
         "type": "object"
       },
-      "returns": "a Table {kind, columns, rows, summary}",
+      "returns": "a Table {kind, columns, rows, summary}; with `cells`, {kind, columns, cells, summary} where the rows allow it",
       "summary": "A text asked of the data without a file: FHIRPath, CQL, VCL, a FHIR search (`Observation?code=…`), words to find, a view, or SQL over the project's views."
     },
     {
@@ -700,7 +710,7 @@
             "type": "string"
           },
           "data": {
-            "description": "where the data is kept: a SQLite FHIR store (the file is made when it is not there), or a directory of FHIR JSON",
+            "description": "where the data is kept: a SQLite FHIR store (the file is made when it is not there), a directory of FHIR JSON, or a FHIR server's base url (commit then needs `remote`)",
             "type": "string"
           },
           "directory": {
@@ -756,6 +766,7 @@
         "data",
         "reason",
         "agent",
+        "remote",
         "files",
         "directory",
         "canonical"
@@ -772,7 +783,7 @@
             "type": "string"
           },
           "data": {
-            "description": "where the data is kept: a SQLite FHIR store (the file is made when it is not there), or a directory of FHIR JSON",
+            "description": "where the data is kept: a SQLite FHIR store (the file is made when it is not there), a directory of FHIR JSON, or a FHIR server's base url (commit then needs `remote`)",
             "type": "string"
           },
           "directory": {
@@ -789,6 +800,10 @@
           "reason": {
             "description": "why: recorded in the Provenance",
             "type": "string"
+          },
+          "remote": {
+            "description": "true: `data` is a FHIR server and this call may write to it — each resource a request of its own (PUT with an id, POST without); the server keeps its own history, and no Provenance is written from here",
+            "type": "boolean"
           },
           "stage": {
             "description": "the stage's id, as stage answered it, or latest",

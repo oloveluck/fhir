@@ -44,7 +44,7 @@
 ;; the database library, loaded when a store is first read (sql.rkt says why)
 (lazy-require [db (sqlite3-connect query-list disconnect)])
 
-(provide (struct-out hub) (struct-out stored) (struct-out change) (struct-out staged) hub-root open-hub data-remote?
+(provide (struct-out hub) (struct-out stored) (struct-out change) (struct-out staged) hub-root open-hub data-remote? call-allowing-remote-writes
          configure! use-source! source-resources open-place store-file? data-store-path open-store with-hub guide-file? current-manifest current-repository hub-manifest path-string rel from-here at-root?
          inside argument-source shown-path path-from-here files-by-language refresh! settle! settled? refresh-unless-settled! problems-of problem-json count-severity
          state-dir saved-names next-number save-state! staged->jsexpr store! result-of result-of* stage-of
@@ -212,6 +212,16 @@
   (set-hub-ws! h ws*)
   (set-hub-data! h ds)
   (set-hub-data-label! h label))
+
+;; call-allowing-remote-writes : hub (-> any) -> any   the thunk with this workspace allowed to
+;; write to the FHIR server its data is, for the call alone (workspace.yaml's allowRemoteWrites
+;; says so for a workspace; a caller that names the server and the permission in one call says it here)
+(define (call-allowing-remote-writes h thunk)
+  (define (allowing yes?)
+    (define ws (hub-ws h))
+    (set-hub-ws! h (workspace (workspace-root ws) (struct-copy ws-config (workspace-config ws) [allow-remote-writes? yes?]))))
+  (define before (ws-config-allow-remote-writes? (workspace-config (hub-ws h))))
+  (dynamic-wind (lambda () (allowing #t)) thunk (lambda () (allowing before))))
 
 ;; open-place : hub string -> data-source string   the data a place names (as use-data! reads one),
 ;; opened and not put in use: for a caller that keeps data open between calls (fhir-api's `load`)
