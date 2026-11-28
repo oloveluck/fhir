@@ -3669,6 +3669,32 @@ Not done, named: reading sorted into slice classes (which slice an entry is of i
 to decide: a `slices` answer from validation would carry it); a choice as one tagged union; a
 transaction Bundle for a server write.
 
+## The Python client, simplified (2026-11-28)
+The owner: "Do a simplification pass over the Python client." Four reviewers read it (reuse,
+simplification, efficiency, altitude); their verdict was that it is lean, with the excess in
+plumbing. Applied, behaviour and public names unchanged (104 tests, the README's output as it was):
+- **One way to start and stop the engine's process** (`_server.py` `start`, `stop`): `Server` and
+  `Workspace` each had their own Popen wrapper and three shutdown ladders between them
+  (`Server._abandon` is `close(grace=0)`, which kills before it waits); `Workspace` writes its
+  lines with `encode`; "no MCP server to start" is said once (`cli.NO_SERVER`).
+- Said once where it was said twice or more: a pydantic object's JSON text (`models._model_text`),
+  an operation's inputs without the ones not given (`context._stated`), url-or-VCL (`_URL`), a
+  required single primitive (`_classes._required_primitive`), a magic's kept answer
+  (`jupyter._answer(thunk, out)`); `%%fsh` builds the project with the cell and keeps it only on
+  success (no roll-back).
+- Gone: `_OrOnlyExtensions` (a `WrapValidator` does it), `_many`'s fallback (the engine always
+  says `many`), `classes_of(module=)`, `bundled_command(tool=)`, `Data._toolkit`, a branch of the
+  stub generator that never ran. `aio.CALLS` is read off `FhirContext` (it was a list kept by
+  hand, and `AsyncFhirContext.commit` had no `remote`).
+Looked at and left, each for a reason: `_each`'s own threads (a thread pool would move part 0
+off the caller's thread: an interrupt would no longer stop it, and a warning would be placed
+elsewhere); the per-call `Timer` under `timeout` (it also covers a blocked write; `select` does
+not); `expand`'s two routes (one route changes the order of a printed dict's keys); the engine
+saying a table's notes as reply warnings (an engine change; `raw` would start warning). Named,
+not done: a `FhirContext` is held until the interpreter exits (`atexit`), so a program that
+makes many keeps them and the classes `model` cached; the notebook starts its process at the
+first magic, not at `%load_ext` (the first cell pays about a second).
+
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.

@@ -26,6 +26,7 @@ import subprocess
 import threading
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
+from ._server import encode, start, stop
 from .errors import FhirEngineNotFound, FhirProcessError, FhirUsageError
 
 __all__ = ["Workspace", "ToolResult"]
@@ -100,12 +101,10 @@ class Workspace:
     def _command(given: Optional[Sequence[str]]) -> List[str]:
         if given:
             return list(given)
-        from .cli import mcp_command
+        from .cli import NO_SERVER, mcp_command
         found = mcp_command()
         if found is None:
-            raise FhirEngineNotFound(
-                "no MCP server to start: this installation carries none, and neither `fhir-mcp`, `fhir-api` nor "
-                "`raco` is on the PATH. Install a wheel built for this platform.")
+            raise FhirEngineNotFound(NO_SERVER)
         return found
 
     @classmethod
@@ -125,10 +124,7 @@ class Workspace:
 
     # ---- the process ----------------------------------------------------------------------------
     def _start(self) -> None:
-        try:
-            self._process = subprocess.Popen(self._arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        except OSError as e:
-            raise FhirEngineNotFound("could not start the MCP server (%s): %s" % (" ".join(self._arguments), e)) from e
+        self._process = start(self._arguments, "the MCP server")
         from . import __version__
         greeting = self._exchange("initialize", {
             "protocolVersion": PROTOCOLS[0], "capabilities": {},
@@ -141,7 +137,7 @@ class Workspace:
 
     def _send(self, message: Dict[str, Any]) -> None:
         assert self._process is not None and self._process.stdin is not None
-        self._process.stdin.write(json.dumps(message, separators=(",", ":")).encode("utf-8") + b"\n")
+        self._process.stdin.write(encode(message))
         self._process.stdin.flush()
 
     def _exchange(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -174,21 +170,7 @@ class Workspace:
         """Stop the process. The folder, and what was written to its data, stay."""
         process, self._process = self._process, None
         if process is not None:
-            for pipe in (process.stdin, process.stdout):
-                try:
-                    if pipe is not None:
-                        pipe.close()
-                except OSError:
-                    pass
-            try:
-                process.wait(timeout=3)                  # its input has ended: it ends by itself
-            except subprocess.TimeoutExpired:
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+            stop(process, grace=3)
         atexit.unregister(self.close)
 
     def __enter__(self) -> "Workspace":

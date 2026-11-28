@@ -6,6 +6,7 @@ clients/functions.json is the toolkit's table of functions (written by
 per function, so the client cannot drift from the server: run it after the
 table changes. `--check` writes nothing and exits 1 when the file is stale.
 """
+import ast
 import json
 import keyword
 import pathlib
@@ -43,8 +44,6 @@ def python_name(name):
 
 
 def annotation(schema):
-    if "anyOf" in schema:
-        return "Any"
     if schema.get("type") == "string":
         return "str"
     if schema.get("type") == "boolean":
@@ -108,35 +107,24 @@ and aio.py (what the class defines itself).
 
 def signature_of(lines, node):
     """A function's `def` line(s) and docstring, as written, with `...` for its body."""
-    import ast
     first = node.body[0]
-    documented = isinstance(first, ast.Expr) and isinstance(getattr(first, "value", None), ast.Constant) \
-        and isinstance(first.value.value, str)
-    if first.lineno == node.lineno:                  # the body is on the def's own line: `def close(self) -> None: …`
-        line = lines[node.lineno - 1]
-        return line[:first.col_offset].rstrip() + " ...\n"
-    header = "".join(lines[node.lineno - 1:first.lineno - 1]).rstrip("\n")
-    if not documented:
-        return header + " ...\n"
-    return header + "\n" + "".join(lines[first.lineno - 1:first.end_lineno]).rstrip("\n") + "\n        ...\n"
+    documented = ast.get_docstring(node, clean=False) is not None
+    end = first.end_lineno if documented else first.lineno - 1
+    return "".join(lines[node.lineno - 1:end]).rstrip("\n") + ("\n        ...\n" if documented else " ...\n")
 
 
 def stub():
-    import ast
     context_source, async_source = CONTEXT.read_text(encoding="utf-8"), ASYNC.read_text(encoding="utf-8")
     context, asynchronous = ast.parse(context_source), ast.parse(async_source)
     context_lines, async_lines = context_source.splitlines(keepends=True), async_source.splitlines(keepends=True)
-    calls = next(ast.literal_eval(node.value) for node in asynchronous.body
-                 if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "CALLS")
     imports = [ast.get_source_segment(context_source, node) for node in context.body
                if isinstance(node, (ast.Import, ast.ImportFrom))]
     imports += [text for text in (ast.get_source_segment(async_source, node) for node in asynchronous.body
                                   if isinstance(node, (ast.Import, ast.ImportFrom))) if text not in imports]
     sync = next(node for node in context.body if isinstance(node, ast.ClassDef) and node.name == "FhirContext")
-    methods = {node.name: node for node in sync.body if isinstance(node, ast.FunctionDef)}
-    missing = [name for name in calls if name not in methods]
-    if missing:
-        raise SystemExit("aio.py's CALLS names what FhirContext does not define: %s" % ", ".join(missing))
+    # the calls: FhirContext's public methods but `close`, as aio.py's CALLS takes them from the class
+    calls = [node for node in sync.body if isinstance(node, ast.FunctionDef) and not node.decorator_list
+             and not node.name.startswith("_") and node.name != "close"]
     own = next(node for node in asynchronous.body if isinstance(node, ast.ClassDef) and node.name == "AsyncFhirContext")
     # the names context.py defines for its own signatures (ProjectLike, Data, …) are the stub's too
     defined = sorted({node.name for node in context.body if isinstance(node, ast.ClassDef) and not node.name.startswith("_")} |
@@ -149,8 +137,8 @@ def stub():
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             decorators = "".join("    @%s\n" % ast.get_source_segment(async_source, d) for d in node.decorator_list)
             out.append(decorators + signature_of(async_lines, node))
-    for name in calls:
-        out.append(signature_of(context_lines, methods[name]).replace("    def ", "    async def ", 1))
+    for node in calls:
+        out.append(signature_of(context_lines, node).replace("    def ", "    async def ", 1))
     return "\n".join(out)
 
 
@@ -165,8 +153,7 @@ def main(argv):
         return 1 if stale else 0
     TARGET.write_text(text, encoding="utf-8")
     STUB.write_text(stubbed, encoding="utf-8")
-    print("wrote %s (%d functions) and %s" % (TARGET.relative_to(HERE), len(json.loads(TABLE.read_text())["functions"]),
-                                               STUB.relative_to(HERE)))
+    print("wrote %s and %s" % (TARGET.relative_to(HERE), STUB.relative_to(HERE)))
     return 0
 
 

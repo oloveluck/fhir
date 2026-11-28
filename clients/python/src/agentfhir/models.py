@@ -31,15 +31,19 @@ def _written(method, **options):
         return method()
 
 
+def _model_text(value: Any) -> Optional[str]:
+    """The JSON text a pydantic object writes of itself, without nulls; None for anything else."""
+    if hasattr(value, "model_dump_json"):                                   # pydantic 2
+        return _written(value.model_dump_json, exclude_none=True, by_alias=True)
+    if callable(getattr(value, "json", None)) and hasattr(value, "dict"):   # pydantic 1
+        return _written(value.json, exclude_none=True, by_alias=True)
+    return None
+
+
 def model_json(value: Any) -> Optional[str]:
     """The JSON text a model object writes of itself, on one line and without nulls; None for
     anything that is no such object (or whose text is not one line)."""
-    if hasattr(value, "model_dump_json"):                                   # pydantic 2
-        text = _written(value.model_dump_json, exclude_none=True, by_alias=True)
-    elif callable(getattr(value, "json", None)) and hasattr(value, "dict"):  # pydantic 1
-        text = _written(value.json, exclude_none=True, by_alias=True)
-    else:
-        return None
+    text = _model_text(value)
     return text if isinstance(text, str) and "\n" not in text else None
 
 
@@ -55,10 +59,9 @@ def plain(value: Any) -> Any:
         return {str(k): plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [plain(v) for v in value]
-    if hasattr(value, "model_dump_json"):                                   # pydantic 2
-        return json.loads(_written(value.model_dump_json, exclude_none=True, by_alias=True))
-    if callable(getattr(value, "json", None)) and hasattr(value, "dict"):   # pydantic 1
-        return json.loads(_written(value.json, exclude_none=True, by_alias=True))
+    text = _model_text(value)
+    if text is not None:
+        return json.loads(text)
     if dataclasses.is_dataclass(value) and not isinstance(value, type):     # a dataclass: its fields, None left out
         return {f.name: plain(getattr(value, f.name)) for f in dataclasses.fields(value) if getattr(value, f.name) is not None}
     if callable(getattr(value, "as_json", None)):                           # fhirclient's models

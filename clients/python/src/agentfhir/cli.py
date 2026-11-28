@@ -22,11 +22,16 @@ from ._server import bundled_command
 USAGE = __doc__.split("\n\n")[1]
 
 
+#: what is said when there is no MCP server to start
+NO_SERVER = ("no MCP server to start: this installation carries none, and neither `fhir-mcp`, `fhir-api` nor `raco` "
+             "is on the PATH (a wheel built for this platform carries one; so does Racket with the engine installed)")
+
+
 def mcp_command() -> Optional[List[str]]:
     """The command that starts the MCP server, or None when there is none to start: the engine
     this package carries (one executable answers both protocols), else `fhir-mcp` or `fhir-api`
     on the PATH (a standalone build), else `raco fhir-mcp` (Racket with the engine installed)."""
-    bundled = bundled_command("fhir-api")
+    bundled = bundled_command()
     if bundled:
         return bundled + ["mcp"]
     if shutil.which("fhir-mcp"):
@@ -46,13 +51,9 @@ def carried_environment() -> dict:
     if "FHIR_MCP_COMMAND" not in environment:
         here = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
         found = shutil.which("agentfhir")
-        if found and (not here or os.path.basename(here) != "agentfhir" or os.path.realpath(found) == os.path.realpath(here)):
-            command = ["agentfhir", "mcp"]
-        elif here and os.path.basename(here) == "agentfhir":
-            command = [here, "mcp"]
-        else:
-            command = ["agentfhir", "mcp"]
-        environment["FHIR_MCP_COMMAND"] = json.dumps(command)
+        on_path = found is not None and os.path.realpath(found) == os.path.realpath(here)
+        program = here if os.path.basename(here) == "agentfhir" and not on_path else "agentfhir"
+        environment["FHIR_MCP_COMMAND"] = json.dumps([program, "mcp"])
     return environment
 
 
@@ -69,9 +70,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args[0] == "mcp":
         command = mcp_command()
         if command is None:
-            print("agentfhir: no MCP server to start: this installation carries none, and neither `fhir-mcp` nor "
-                  "`raco` is on the PATH (a standalone build's `fhir-mcp`, or Racket with the engine installed)",
-                  file=sys.stderr)
+            print("agentfhir: " + NO_SERVER, file=sys.stderr)
             return 1
         environment = carried_environment()
         if os.name == "nt":                      # no exec there: run it and pass its status on

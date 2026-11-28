@@ -34,7 +34,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
 from ._functions import Functions
 from ._server import Server
-from .errors import Diagnostic, FhirError, FhirSourceError, FhirUsageError, warn
+from .errors import Diagnostic, FhirSourceError, FhirUsageError, warn
 from .models import typed
 from .results import CodeCheck, Commit, Compiled, Concept, Match, Outcome, Stage, Table, _listed, _params
 
@@ -94,7 +94,6 @@ class Data:
     """
 
     def __init__(self, toolkit: "FhirContext", source: Any, project: "Project"):
-        self._toolkit = toolkit
         self._source = source
         self._project = project
         # what each process holds this data as: process -> (key, the process's generation)
@@ -146,15 +145,11 @@ class Data:
 def as_data(data: DataLike) -> Any:
     """Data as the functions take it: a path as text, resources as they are; loaded data as itself,
     which the process a call goes to names by its own key (`_Raw._call`)."""
-    if isinstance(data, Data):
-        return data
-    if data is None or isinstance(data, (str, dict, list)):
-        return data
     if isinstance(data, os.PathLike):
         return os.fspath(data)
     if isinstance(data, (tuple, set, frozenset)) or hasattr(data, "__next__"):
         return list(data)
-    return data            # one typed model: written as its JSON when the call is made
+    return data            # resources, a place by name, loaded Data, or one typed model (written as its JSON when the call is made)
 
 
 class _Raw(Functions):
@@ -353,13 +348,10 @@ class FhirContext:
         about = as_project(project)
         key = (of, compact, validate, extra, json.dumps(about.arguments(), sort_keys=True))
         with self._models_lock:
-            made = self._models.get(key)
-        if made is None:
-            from .pydantic import model_of     # pydantic is needed only here
-            made = model_of(of, context=self, project=about, compact=compact, validate=validate, extra=extra)
-            with self._models_lock:
-                made = self._models.setdefault(key, made)
-        return made
+            if key not in self._models:
+                from .pydantic import model_of     # pydantic is needed only here
+                self._models[key] = model_of(of, context=self, project=about, compact=compact, validate=validate, extra=extra)
+            return self._models[key]
 
     # ---- one resource ---------------------------------------------------------------------------
     def fhirpath(self, expression: str, resource: Resource, *, model: Any = None) -> List[Any]:
@@ -380,7 +372,7 @@ class FhirContext:
         for each resource. With `model`, each value is an object of it.
         """
         results = self._each(lambda raw, part: raw.fhirpath(expression, resources=part), resources, "results")
-        return results if model is None else [typed(model, values) for values in results]
+        return _as(model, results)
 
     # ---- data given once ------------------------------------------------------------------------
     def load(self, data: DataLike, *, project: ProjectLike = None) -> "Data":
@@ -519,7 +511,7 @@ class FhirContext:
         `value_set` is a canonical url, or a VCL expression such as
         `(http://loinc.org)(4548-4;17856-6)`.
         """
-        if re.match(r"^https?://\S+$", value_set):
+        if _URL.match(value_set):
             expansion = self.operation("$expand", inputs={"url": value_set}, project=project).get("expansion", {})
             return [{"system": c.get("system"), "code": c.get("code"), "display": c.get("display")} for c in expansion.get("contains", [])]
         return self.query("vcl", value_set, project=project).rows
@@ -540,21 +532,20 @@ class FhirContext:
             inputs["codeableConcept" if "coding" in code else "coding"] = code
         else:
             inputs.update({"code": code, "system": system, "systemVersion": version, "display": display})
-        inputs = {k: v for k, v in inputs.items() if v is not None}
-        return CodeCheck(self.operation("ValueSet/$validate-code", inputs=inputs, project=project))
+        return CodeCheck(self.operation("ValueSet/$validate-code", inputs=_stated(inputs), project=project))
 
     def lookup(self, system: str, code: str, *, version: Optional[str] = None, project: ProjectLike = None) -> Concept:
         """A code looked up in its code system (FHIR's $lookup): its display, definition,
         designations and properties, as a `Concept`. A code system that is not in context, or
         a code it lacks, raises FhirError."""
-        inputs = {k: v for k, v in (("system", system), ("code", code), ("version", version)) if v is not None}
+        inputs = _stated({"system": system, "code": code, "version": version})
         return Concept(system, code, self.operation("$lookup", inputs=inputs, project=project))
 
     def subsumes(self, system: str, code_a: str, code_b: str, *, version: Optional[str] = None,
                  project: ProjectLike = None) -> str:
         """How code A relates to code B in their code system's hierarchy (FHIR's $subsumes):
         "equivalent", "subsumes" (A is broader), "subsumed-by" (A is narrower) or "not-subsumed"."""
-        inputs = {k: v for k, v in (("system", system), ("codeA", code_a), ("codeB", code_b), ("version", version)) if v is not None}
+        inputs = _stated({"system": system, "codeA": code_a, "codeB": code_b, "version": version})
         answer = self.operation("$subsumes", inputs=inputs, project=project)
         return _params(answer.get("parameter", [])).get("outcome")
 
@@ -571,7 +562,7 @@ class FhirContext:
             inputs["sourceCodeableConcept" if "coding" in code else "sourceCoding"] = code
         else:
             inputs.update({"sourceCode": code, "system": system})
-        answer = self.operation("$translate", inputs={k: v for k, v in inputs.items() if v is not None}, project=project)
+        answer = self.operation("$translate", inputs=_stated(inputs), project=project)
         found = _params(answer.get("parameter", []))
         return [Match(m) for m in _listed(found.get("match"))]
 
@@ -641,6 +632,14 @@ def _as(model: Any, resource: Any) -> Any:
     return resource if model is None else typed(model, resource)
 
 
+def _stated(inputs: Mapping[str, Any]) -> Dict[str, Any]:
+    """An operation's inputs without those that were not given."""
+    return {name: value for name, value in inputs.items() if value is not None}
+
+
+_URL = re.compile(r"^https?://\S+$")       # a canonical, as against a VCL expression
+
+
 def _table(answer: Dict[str, Any]) -> Table:
     """A function's answer as a Table; what it notes besides its rows is warned of, at the caller's line."""
     table = Table(answer)
@@ -671,10 +670,8 @@ def _resource(resource: Any) -> Any:
 
 def _resources(resources: Any) -> Any:
     """Several resources as the functions take them: a list (each as `_resource` takes one), or one resource (a Bundle)."""
-    if resources is None or isinstance(resources, dict):
-        return resources
     if isinstance(resources, (list, tuple, set, frozenset)) or hasattr(resources, "__next__"):
-        return [_resource(r) if isinstance(r, (str, bytes, os.PathLike)) else r for r in resources]
+        return [_resource(r) for r in resources]
     return _resource(resources)
 
 
@@ -691,7 +688,7 @@ def _parameters(parameters: Optional[Mapping[str, str]]) -> Optional[Dict[str, s
 def _value_set_url(value_set: str) -> str:
     """A value set as `$validate-code` takes it: a url as it is; a VCL expression as the implicit
     value set VCL defines (`http://fhir.org/VCL?v1=` and the expression, percent-encoded)."""
-    if re.match(r"^https?://\S+$", value_set):
+    if _URL.match(value_set):
         return value_set
     return "http://fhir.org/VCL?v1=" + urllib.parse.quote(value_set, safe="")
 

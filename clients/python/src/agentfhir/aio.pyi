@@ -12,11 +12,12 @@ import urllib.parse
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 from ._functions import Functions
 from ._server import Server
-from .errors import Diagnostic, FhirError, FhirSourceError, FhirUsageError, warn
+from .errors import Diagnostic, FhirSourceError, FhirUsageError, warn
 from .models import typed
 from .results import CodeCheck, Commit, Compiled, Concept, Match, Outcome, Stage, Table, _listed, _params
 import asyncio
 import functools
+import inspect
 from typing import Any, Optional, Sequence
 from .results import Commit, Stage
 from .context import FhirContext
@@ -45,7 +46,8 @@ class AsyncFhirContext:
 
     def __repr__(self) -> str: ...
 
-    async def commit(self, stage: Stage, reason: Optional[str] = None, *, agent: Optional[str] = None) -> Commit:
+    async def commit(self, stage: Stage, reason: Optional[str] = None, *, agent: Optional[str] = None,
+                     remote: bool = False) -> Commit:
         """A stage's commit (`stage.commit(reason)`), awaited."""
         ...
 

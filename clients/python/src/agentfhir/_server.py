@@ -2,7 +2,6 @@
 import json
 import os
 import re
-import secrets
 import shlex
 import shutil
 import subprocess
@@ -10,18 +9,18 @@ import threading
 from typing import Any, Dict, List, Optional, Sequence
 
 from ._functions import PROTOCOL
-from .errors import FhirError, FhirProcessError, FhirTimeout, FhirEngineNotFound, failure, warn
+from .errors import FhirProcessError, FhirTimeout, FhirEngineNotFound, failure, warn
 from .models import model_json, plain
 
 #: the environment variable that names the command to start, e.g. "raco fhir-api"
 COMMAND_VARIABLE = "FHIR_API_COMMAND"
 
 
-def bundled_command(tool: str = "fhir-api") -> Optional[List[str]]:
-    """The executable `tool` a wheel carries, beside this module, when it does."""
+def bundled_command() -> Optional[List[str]]:
+    """The engine's executable a wheel carries, beside this module, when it does."""
     here = os.path.dirname(os.path.abspath(__file__))
-    # bin/<tool> on Unix and macOS; on Windows the executable is at the top of the build
-    for parts in (("bin", tool), (tool + ".exe",), ("bin", tool + ".exe")):
+    # bin/fhir-api on Unix and macOS; on Windows the executable is at the top of the build
+    for parts in (("bin", "fhir-api"), ("fhir-api.exe",), ("bin", "fhir-api.exe")):
         candidate = os.path.join(here, "_bin", *parts)
         if os.path.isfile(candidate):
             return [candidate]
@@ -54,11 +53,36 @@ def find_command(command: Optional[Sequence[str]] = None) -> List[str]:
     )
 
 
+def start(arguments: Sequence[str], what: str = "the FHIR engine") -> "subprocess.Popen[bytes]":
+    """A process of the engine, spoken to over its standard input and output."""
+    try:
+        return subprocess.Popen(list(arguments), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    except OSError as e:
+        raise FhirEngineNotFound("could not start %s (%s): %s" % (what, " ".join(arguments), e)) from e
+
+
+def stop(process: "subprocess.Popen[bytes]", grace: float = 10) -> None:
+    """End a process `start` made: its input is closed, at which the engine ends by itself; it is
+    killed when it has not ended `grace` seconds later (0: at once, before anything is waited for)."""
+    try:
+        if not grace:
+            process.kill()
+        if process.stdin and not process.stdin.closed:
+            process.stdin.close()
+        process.wait(timeout=grace)
+    except Exception:
+        process.kill()
+        process.wait()
+    finally:
+        if process.stdout and not process.stdout.closed:
+            process.stdout.close()
+
+
 # A model object among a call's arguments is written by its own library (pydantic writes JSON in
 # compiled code), and that text goes into the request as it is: a mark stands where it belongs
 # while the rest is encoded, and is replaced after. The mark holds a number nobody else knows, so
 # no text a caller gives can be taken for one.
-_NONCE = secrets.token_hex(8)
+_NONCE = os.urandom(8).hex()
 _MARK = "\x00fhir:%s:%%d\x00" % _NONCE
 _MARKED = re.compile('"\\\\u0000fhir:%s:(\\d+)\\\\u0000"' % _NONCE)
 
@@ -119,10 +143,7 @@ class Server:
         arguments = find_command(self._command) + ["serve", "--fhir-version", self.fhir_version]
         for package in self.packages:
             arguments += ["--package", str(package)]
-        try:
-            self._process = subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        except OSError as e:
-            raise FhirEngineNotFound("could not start the FHIR engine (%s): %s" % (" ".join(arguments), e)) from e
+        self._process = start(arguments)
         self._greeted = False
         self.generation += 1
 
@@ -141,21 +162,11 @@ class Server:
     def running(self) -> bool:
         return self._process is not None and self._process.poll() is None
 
-    def close(self) -> None:
+    def close(self, grace: float = 10) -> None:
         """Stop the process (it starts again at the next call)."""
         process, self._process = self._process, None
-        if process is None:
-            return
-        try:
-            if process.stdin and not process.stdin.closed:
-                process.stdin.close()
-            process.wait(timeout=10)
-        except Exception:
-            process.kill()
-            process.wait()
-        finally:
-            if process.stdout and not process.stdout.closed:
-                process.stdout.close()
+        if process is not None:
+            stop(process, grace)
 
     # ---- a call ---------------------------------------------------------------------------------
     def _exchange(self, name: str, arguments: Dict[str, Any], timed: bool = True) -> Any:
@@ -176,15 +187,15 @@ class Server:
             watchdog.daemon = True
             watchdog.start()
         try:
-            try:
-                process.stdin.write(line_out)
-                process.stdin.flush()
-                line = process.stdout.readline()
-            except (BrokenPipeError, OSError, ValueError):
-                line = b""
+            process.stdin.write(line_out)
+            process.stdin.flush()
+            line = process.stdout.readline()
+        except (OSError, ValueError):
+            line = b""
         except BaseException:
-            # interrupted with the answer still on its way: it must not be the next call's
-            self._abandon(process)
+            # interrupted with the answer still on its way: it must not be the next call's, so the
+            # process is stopped without waiting on what it was doing
+            self.close(grace=0)
             raise
         finally:
             if watchdog is not None:
@@ -209,21 +220,6 @@ class Server:
         if error:
             raise failure(error.get("message", "the call failed"), error.get("code"), error.get("data") or {})
         return reply.get("result")
-
-    def _abandon(self, process: "subprocess.Popen") -> None:
-        """Stop a process in the middle of a call, without waiting on what it was doing."""
-        self._process = None
-        try:
-            process.kill()
-            process.wait(timeout=10)
-        except Exception:
-            pass
-        for pipe in (process.stdin, process.stdout):
-            try:
-                if pipe and not pipe.closed:
-                    pipe.close()
-            except Exception:
-                pass
 
     def call(self, name: str, arguments: Dict[str, Any]) -> Any:
         """One function called by name: its answer as JSON values, or FhirError."""

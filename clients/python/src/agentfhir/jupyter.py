@@ -79,9 +79,9 @@ _VIEW_NAME = re.compile(r"^\s*CREATE\s+VIEW\s+([A-Za-z_][A-Za-z0-9_]*)", re.MULT
 _MAP_NAME = re.compile(r"""^///\s*name\s*=\s*["']([^"']+)["']""", re.MULTILINE)
 
 
-def _file_name(given: Optional[str], found: Optional["re.Match[str]"], fallback: str, ending: str) -> str:
+def _file_name(given: Optional[str], found: Optional["re.Match[str]"], ending: str) -> str:
     """The project file a cell is kept as: the name given, else what the cell defines first."""
-    stem = given or (found.group(1) if found else fallback)
+    stem = given or (found.group(1) if found else "cell")
     stem = re.sub(r"[^A-Za-z0-9_.-]", "-", stem)
     return stem if stem.endswith(ending) else stem + ending
 
@@ -111,10 +111,12 @@ class FhirMagics(Magics):
         if name:
             self.shell.user_ns[name] = value
 
-    def _answer(self, thunk) -> Any:
-        """A magic's answer, or its problems printed (to stderr) and None."""
+    def _answer(self, thunk, out: Optional[str] = None) -> Any:
+        """A magic's answer, kept as the variable `out` names; or its problems printed (to stderr) and None."""
         try:
-            return thunk()
+            answer = thunk()
+            self._keep(out, answer)
+            return answer
         except FhirError as error:
             # each problem at its place in the cell (`A1c.cql:6:3: error: …`), else what was said
             for line in [str(d) for d in error.diagnostics] or [str(error)]:
@@ -129,23 +131,20 @@ class FhirMagics(Magics):
     def fsh(self, line: str, cell: str) -> None:
         """FHIR Shorthand: the cell's entities compiled, its examples validated, kept in the project."""
         options = parse_argstring(self.fsh, line)
-        name = _file_name(options.name, _FSH_ENTITY.search(cell), "cell", ".fsh")
+        name = _file_name(options.name, _FSH_ENTITY.search(cell), ".fsh")
 
         def run() -> None:
-            before = notebook.project
-            notebook.define(name, cell)
-            try:
-                table = notebook.context.run(name, project=notebook.project)
-            except FhirError:
-                notebook.project = before          # a cell that does not parse defines nothing
-                raise
+            # the cell is kept only when it has no error: one that does not parse, or whose examples
+            # break their profile, defines nothing (fix the cell and run it again)
+            project = notebook.project.with_file(name, cell)
+            table = notebook.context.run(name, project=project)
             problems = table.summary.get("problems", [])
             for p in problems:
                 print("%s:%s:%s: %s: %s" % (p.get("source", name), p.get("line", "?"), p.get("column", "?"),
                                             p.get("severity"), p.get("message")), file=sys.stderr)
             if any(p.get("severity") == "error" for p in problems):
-                notebook.project = before          # nor does one with errors: fix the cell and run it again
                 return
+            notebook.project = project
             resources = [row["resource"] for row in table.rows]
             self._keep(options.out, resources)
             for row in table.rows:
@@ -169,10 +168,9 @@ class FhirMagics(Magics):
             entry = options.entry.strip("\"'") if options.entry else None
             answer = _shown(notebook.context.cql(cell, data, project=notebook.project, entry=entry))
             notebook.define(name, cell)
-            self._keep(options.out, answer)
             return answer
 
-        return self._answer(run)
+        return self._answer(run, options.out)
 
     @magic_arguments()
     @argument("-d", "--data", help="the variable holding the data: resources, or a path as text")
@@ -188,10 +186,9 @@ class FhirMagics(Magics):
             named = _VIEW_NAME.search(cell)
             if named:
                 notebook.define(named.group(1) + ".sof", cell)
-            self._keep(options.out, answer)
             return answer
 
-        return self._answer(run)
+        return self._answer(run, options.out)
 
     @magic_arguments()
     @argument("-d", "--data", help="the variable holding the data: resources, or a path as text")
@@ -203,11 +200,9 @@ class FhirMagics(Magics):
 
         def run() -> Any:
             data = self._named(options.data, "%%fhir_sql -d names the data")
-            answer = _shown(notebook.context.sql(cell, project=notebook.project, data=data))
-            self._keep(options.out, answer)
-            return answer
+            return _shown(notebook.context.sql(cell, project=notebook.project, data=data))
 
-        return self._answer(run)
+        return self._answer(run, options.out)
 
     @magic_arguments()
     @argument("-d", "--data", required=True, help="the variable holding one resource")
@@ -223,11 +218,9 @@ class FhirMagics(Magics):
             if not expressions:
                 raise FhirUsageError("the cell holds no expression")
             values = {e: notebook.context.fhirpath(e, resource) for e in expressions}
-            answer = values[expressions[0]] if len(expressions) == 1 else values
-            self._keep(options.out, answer)
-            return answer
+            return values[expressions[0]] if len(expressions) == 1 else values
 
-        return self._answer(run)
+        return self._answer(run, options.out)
 
     @magic_arguments()
     @argument("-n", "--name", help="keep the value set in the project under this name (its canonical ends in it)")
@@ -241,11 +234,10 @@ class FhirMagics(Magics):
             text = " ".join(part.strip() for part in cell.splitlines() if part.strip())
             answer = _shown(notebook.context.query("vcl", text, project=notebook.project))
             if options.name:
-                notebook.define(_file_name(options.name, None, "cell", ".vcl"), text)
-            self._keep(options.out, answer)
+                notebook.define(_file_name(options.name, None, ".vcl"), text)
             return answer
 
-        return self._answer(run)
+        return self._answer(run, options.out)
 
     @magic_arguments()
     @argument("-d", "--data", required=True, help="the variable holding the resource to convert")
@@ -258,11 +250,10 @@ class FhirMagics(Magics):
         def run() -> Any:
             source = self._named(options.data, "%%fml -d names the resource to convert")
             answer = notebook.context.transform(cell, source, project=notebook.project)
-            notebook.define(_file_name(None, _MAP_NAME.search(cell), "cell", ".map"), cell)
-            self._keep(options.out, answer)
+            notebook.define(_file_name(None, _MAP_NAME.search(cell), ".map"), cell)
             return answer
 
-        return self._answer(run)
+        return self._answer(run, options.out)
 
     @line_magic
     def fhir(self, line: str) -> Optional[List[str]]:

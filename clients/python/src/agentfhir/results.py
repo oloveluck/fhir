@@ -5,7 +5,8 @@ import io
 import json
 from typing import Callable, Any, Dict, Iterator, List, Optional
 
-from .errors import Diagnostic, FhirError, FhirSourceError, FhirUsageError, FhirValidationError
+from .errors import Diagnostic, FhirSourceError, FhirUsageError, FhirValidationError
+from .models import typed
 
 
 class Table:
@@ -40,17 +41,15 @@ class Table:
     def to_models(self, model: Any) -> List[Any]:
         """Each row as an object of `model`: a pydantic model (or a dataclass) whose fields are
         the columns. pydantic reads the cells as its fields say (a date from its text)."""
-        from .models import typed
-        return [typed(model, row) for row in self.rows]
+        return typed(model, self.rows)
 
     def resources(self, model: Any = None) -> List[Any]:
         """The FHIR resources behind a search's rows, as FHIR JSON — or, with `model` (a class
         of a model library), as objects of it."""
-        from .models import typed
         if "json" not in self.columns and not any("json" in row for row in self.rows):
             raise FhirUsageError("these rows are no resources (a search's rows are; the columns here: %s)" % ", ".join(self.columns))
         found = [row["json"] for row in self.rows if isinstance(row.get("json"), dict)]
-        return found if model is None else [typed(model, resource) for resource in found]
+        return found if model is None else typed(model, found)
 
     @property
     def notes(self) -> List[str]:
@@ -87,17 +86,14 @@ class Table:
         def cell(value: Any) -> Any:
             return "" if value is None else json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict)) else value
 
-        def write(out: Any) -> None:
-            writer = csv.writer(out, lineterminator="\n")
-            writer.writerow(self.columns)
-            writer.writerows([cell(row.get(c)) for c in self.columns] for row in self.rows)
-
+        out = io.StringIO()
+        writer = csv.writer(out, lineterminator="\n")
+        writer.writerow(self.columns)
+        writer.writerows([cell(row.get(c)) for c in self.columns] for row in self.rows)
         if path is None:
-            out = io.StringIO()
-            write(out)
             return out.getvalue()
-        with open(path, "w", newline="", encoding="utf-8") as out:
-            write(out)
+        with open(path, "w", newline="", encoding="utf-8") as file:
+            file.write(out.getvalue())
         return None
 
     def __repr__(self) -> str:

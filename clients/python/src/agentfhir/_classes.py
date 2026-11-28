@@ -14,10 +14,12 @@ import json
 import keyword
 from typing import Annotated, Any, Callable, ClassVar, Dict, ForwardRef, List, Literal, Optional, Tuple, Union
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, GetCoreSchemaHandler, create_model, model_validator
-from pydantic_core import core_schema
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, WrapValidator, create_model, model_validator
 
 __all__ = ["FhirModel", "classes_of"]
+
+#: the module the classes made here say they are of (where a user finds `FhirModel` and `model_of`)
+MODULE = "agentfhir.pydantic"
 
 #: how a FHIR primitive is written in JSON (any not named here: a string)
 PRIMITIVES: Dict[str, Any] = {
@@ -75,22 +77,9 @@ class _Absent:
 _ABSENT = _Absent()
 
 
-class _OrOnlyExtensions:
-    """On a required primitive: FHIR counts the element as there when its `_name` sibling is
-    (a value that is absent for a stated reason). Such a field reads as None; the schema is the
-    primitive's own."""
-
-    def __get_pydantic_core_schema__(self, source: Any, handler: GetCoreSchemaHandler) -> core_schema.CoreSchema:
-        inner = handler(source)
-        return core_schema.no_info_wrap_validator_function(
-            lambda value, validate: None if value is _ABSENT else validate(value), inner,
-            serialization=core_schema.plain_serializer_function_ser_schema(lambda value: value, when_used="unless-none"))
-
-    def __get_pydantic_json_schema__(self, schema: core_schema.CoreSchema, handler: Any) -> Dict[str, Any]:
-        return handler(schema["schema"])
-
-
-_OR_ONLY_EXTENSIONS = _OrOnlyExtensions()
+# On a required primitive: FHIR counts the element as there when its `_name` sibling is (a value
+# that is absent for a stated reason). Such a field reads as None.
+_OR_ONLY_EXTENSIONS = WrapValidator(lambda value, validate: None if value is _ABSENT else validate(value))
 
 
 def _field_name(key: str) -> str:
@@ -155,7 +144,13 @@ def _assigned(field: Dict[str, Any]) -> Any:
 
 
 def _many(field: Dict[str, Any]) -> bool:
-    return field.get("many", field["max"] not in ("0", "1"))
+    """Is the element written as a JSON array (the engine says: by its type, not by a profile's maximum)?"""
+    return field["many"]
+
+
+def _required_primitive(field: Dict[str, Any]) -> bool:
+    """A required single primitive: the one kind of element that may be there as its `_name` alone."""
+    return field["min"] >= 1 and "primitive" in field["type"] and not _many(field)
 
 
 class _Plan:
@@ -230,7 +225,7 @@ def _definition(field: Dict[str, Any], plan: _Plan) -> Tuple[Any, Any]:
     one = _annotation(field, plan.classes)
     many = _many(field)
     required = field["min"] >= 1
-    if required and not many and "primitive" in field["type"]:
+    if _required_primitive(field):
         one = Annotated[one, _OR_ONLY_EXTENSIONS]
     whole = List[one] if many else one
     options: Dict[str, Any] = {"description": _described(field) or None}
@@ -263,8 +258,8 @@ def _choice(stem: str, members: List[str]) -> property:
     return property(chosen)
 
 
-def classes_of(structure: Dict[str, Any], *, check: Optional[Callable[[Any], Any]] = None, extra: str = "allow",
-               module: str = "agentfhir.pydantic") -> Dict[str, type]:
+def classes_of(structure: Dict[str, Any], *, check: Optional[Callable[[Any], Any]] = None,
+               extra: str = "allow") -> Dict[str, type]:
     """The classes of a structure, by name; `structure["root"]` names the one asked for.
 
     `check`, when given, is run on each object of the root class after pydantic has read it
@@ -280,7 +275,7 @@ def classes_of(structure: Dict[str, Any], *, check: Optional[Callable[[Any], Any
             fields["resourceType"] = (Literal[shape["type"]], Field(shape["type"], description="The resource's type."))
         for field in shape["elements"]:
             fields[_field_name(field["name"])] = _definition(field, plan)
-        required = tuple(f["name"] for f in shape["elements"] if f["min"] >= 1 and "primitive" in f["type"] and not _many(f))
+        required = tuple(f["name"] for f in shape["elements"] if _required_primitive(f))
         attributes: Dict[str, Any] = {"fhir_required_primitives": required}
         if required:
             attributes["_extension_only"] = model_validator(mode="before")(classmethod(_extension_only))
@@ -294,10 +289,8 @@ def classes_of(structure: Dict[str, Any], *, check: Optional[Callable[[Any], Any
             if stem not in fields and _field_name(stem) == stem:
                 attributes[stem] = _choice(stem, members)
         base = type(name + "Base", (FhirModel,), {
-            "__module__": module,
-            "__annotations__": {"fhir_required_primitives": ClassVar[Tuple[str, ...]]},
-            "model_config": ConfigDict(extra=extra), **attributes})
-        made = create_model(name, __base__=base, __module__=module, __doc__=shape.get("doc") or None, **fields)
+            "__module__": MODULE, "model_config": ConfigDict(extra=extra), **attributes})
+        made = create_model(name, __base__=base, __module__=MODULE, __doc__=shape.get("doc") or None, **fields)
         made.fhir_type = shape["type"]
         classes[name] = made
     for made in classes.values():

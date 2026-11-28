@@ -235,7 +235,7 @@ def model_of(of: str, *, context: Optional[FhirContext] = None, project: Project
     profile = structure["url"] if structure.get("profile") else None
     resource = structure["shapes"][structure["root"]]["kind"] == "resource"
     valid = Valid(profile, context=asked, project=project)
-    classes = classes_of(structure, check=valid.check if validate and resource else None, extra=extra, module=__name__)
+    classes = classes_of(structure, check=valid.check if validate and resource else None, extra=extra)
     made = classes[structure["root"]]
     made.fhir_definition = structure["url"] or None
     made.fhir_profile = profile

@@ -17,17 +17,16 @@ Give the FhirContext a `timeout` to stop a call itself.
 """
 import asyncio
 import functools
+import inspect
 from typing import Any, Optional, Sequence
 
 from .results import Commit, Stage
 from .context import FhirContext
 
-#: the FhirContext's methods that are calls of the engine (each is a coroutine here)
-CALLS = (
-    "version", "guide", "structure", "model", "fhirpath", "fhirpath_each", "load", "validate", "validate_each", "decompile", "transform",
-    "operation", "compile", "check", "elm", "run", "query", "explain", "fsh", "cql", "view", "sql", "search",
-    "expand", "validate_code", "lookup", "subsumes", "translate", "stage", "write",
-)
+#: the FhirContext's methods that are calls of the engine (each is a coroutine here): its public
+#: methods, but `close`, which has its own forms below
+CALLS = tuple(name for name, value in vars(FhirContext).items()
+              if inspect.isfunction(value) and not name.startswith("_") and name != "close")
 
 
 class AsyncFhirContext:
@@ -55,9 +54,10 @@ class AsyncFhirContext:
     def __repr__(self) -> str:
         return "Async" + repr(self.sync)
 
-    async def commit(self, stage: Stage, reason: Optional[str] = None, *, agent: Optional[str] = None) -> Commit:
+    async def commit(self, stage: Stage, reason: Optional[str] = None, *, agent: Optional[str] = None,
+                     remote: bool = False) -> Commit:
         """A stage's commit (`stage.commit(reason)`), awaited."""
-        return await asyncio.to_thread(stage.commit, reason, agent=agent)
+        return await asyncio.to_thread(stage.commit, reason, agent=agent, remote=remote)
 
     async def aclose(self) -> None:
         """Stop the engine's processes."""
