@@ -3756,6 +3756,47 @@ at 1:1 of the query; `sql` over resources given in a call (no table per type the
 that the statement names none of the tables; a resource's own keys still print by name
 (`resourceType` is not first in a dict the engine answers).
 
+## Modules that keep what their build computed (2026-11-29)
+The owner asked whether the languages "compile with macro expansion directly to native", then to
+build what the answer described. They did not: a `#lang cql` or `#lang fsh` module was CHECKED when
+built (the reader translated or compiled it and threw the result away) and compiled again each
+time a process loaded it — CQL a third time at its first `evaluate` — with the whole compiler
+loaded to do it. Measured first (one machine): a small CQL library 93 ms a load and a measure
+library with eight includes 130-150 ms, on top of 0.48 s of module language; a small FSH profile
+29 ms and whole mCODE as one module 1.5 s, on top of 0.45 s.
+Now a built module holds the result as a literal and loads no compiler (cql/CLAUDE.md, "A built
+module runs from the translation its build made"; fsh/CLAUDE.md, "A built module keeps the
+resources its build compiled"):
+- **CQL** keeps the library's ELM and the ELM of every library its includes reach; `evaluate` links
+  runtime libraries from them. Held to the source route over the four eCQMs and 76 patients:
+  2,051 definitions, none differ.
+- **FSH** keeps the compiled resources when the file compiles on its own (its text, its
+  sushi-config.yaml, the packages) under its own FHIR version's types; a file that needs a name
+  another module defines, or that defines a Logical model, is compiled when loaded, as before.
+  Held to `compile-project`: whole mCODE as one module, 349 of 349 resources the same.
+- **What a build read is a dependency** (`register-external-file`, from the module-begin macro):
+  included `.cql` files, the bundled FHIRHelpers, `sushi-config.yaml`, dependency packages. `raco
+  make` rebuilds a module when one changes; a program run over compiled files without it runs
+  what was last built, as any Racket program does (consistently: a CQL module holds its includes'
+  translations too).
+- **Measured, whole process, best of 5** (Racket alone is 70 ms): a program that only runs a small
+  CQL library 474 -> 302 ms; one that only requires a small FSH profile 451 -> ~170 ms;
+  fhir-examples' intake pipeline (FSH + the mapping language + CQL) 1,050 -> 824 ms — what is left
+  there is the mapping language, which runs a map and validates its result by the FHIR types at
+  run time. Compiled files grow (a measure library with eight includes 49 -> 138 KB; mCODE 590 ->
+  656 KB).
+- **Found on the way, in the old FSH module language**: a module beside a configuration with
+  dependencies failed when loaded and its build silently skipped the rule checks (fsh 3f2b34e);
+  an R4 project's Instances were compiled by R5's types (39 of mCODE's 349 resources differed), and
+  a configured R4 project without dependencies against the R5 core package; a configured module's
+  definitions took the compiler's `active`, not the configuration's status. All four follow
+  `compile-project` now.
+- **Decided against**: generating Racket code from a library (the closure compiler is ~5% over the
+  tree walker on the eCQMs, whose time is retrieval and navigation: a third evaluator to hold
+  equal to two, for a few percent). **Not done, named**: the mapping language and VCL modules
+  (FML still parses for positions and checks at load); the bundled FHIRHelpers precompiled for
+  the routes that run CQL from text (the workspace, `raco cql`, fhir-api: ~30 ms a process).
+
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.
