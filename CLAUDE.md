@@ -3826,15 +3826,47 @@ modules but in what every process LOADED before doing anything.
   they are not), fsh's kept-module test (`resources` leaves the compiler undeclared). Suites: vcl
   349, fml 484, cql 950, fsh 884, fhir-tx 124 and 601/601, fhir-mcp + fhir-api + fhir-lsp 2,128,
   fhir-examples 4,802, the Python client 108; every floor where it was.
-- **Decided against, with what was measured**: the bundled FHIRHelpers precompiled for the
-  routes that run CQL from text. It costs a process about 25 ms (parse 11, translation the
-  rest); the grammar those same routes loaded for nothing cost 76 and is one line to defer. A
-  second kept form, with its own staleness rules, is not worth the remainder.
+- **Decided against then, built after** (third part, below): the bundled FHIRHelpers
+  precompiled for the routes that run CQL from text. It costs a process about 25 ms (parse 11,
+  translation the rest); the grammar those same routes loaded for nothing cost 76 and is one
+  line to defer. The objection was a second STORED form with its own staleness rules; the
+  owner's answer needs none.
 - A lesson of the pattern, met three times in this work: a macro template that names a pattern
   variable like an identifier of the module it writes (`expression`, `document`) substitutes the
   DATA for the name (`(define #s(vcl-sub …) …)`). Name pattern variables apart (`kept-…`).
   And a `for-syntax` require of the compiler still DECLARES it in every process that loads the
   built module: do the build's work in the reader, which only a build loads.
+
+**Third part: the engine's own libraries, and the rule in one place** (the same day; the owner:
+"FHIRHelpers could be precompiled in the engine as native code. No need for it to be stored as
+ELM or CQL? Just the source can be. I want to do a pass on the quality of the implementation of
+this idea").
+- **`fhir/lang/kept`** (new, the foundation) states the rule the four module languages follow —
+  the reader does the build's work and writes ONE form; the module language quotes it and
+  requires no parser or compiler at any phase; what the build read is registered; what only some
+  programs ask for is made on first use — and holds what they each had a copy of:
+  `define-forced` (a module's value made when first used), `define-reader-form` (the reader's
+  form used anywhere else is a syntax error naming the language), and, as `(submod
+  fhir/lang/kept testing)`, what a language's build test needs (`build!`, `in-new-namespace`,
+  `declared?`, `external-dependencies`). cql, fsh, fml and vcl use them; their four tests no
+  longer each carry their own `managed-compile-zo` and `.dep` reading.
+- **The engine's own CQL** (cql/CLAUDE.md, "The libraries the engine ships are translated when
+  the engine is built"): `cql/bundled` parses and translates `libraries/*.cql` while it is
+  compiled, by a macro that loads the parser and the translator only while it expands; the
+  repository stores the `.cql` alone, an edit to one rebuilds the module, and a process that
+  runs CQL parses and translates no FHIRHelpers (19.5 -> 2.7 ms where it is included; a `#lang
+  cql` module that includes it no longer carries a copy: 58 -> 33 KB). Whole commands move
+  inside their noise: this is the right shape more than a speed-up.
+- **What the pass removed**: cql's `shared-translation` and `library-file`, the dead "no form"
+  branches of its module language and an ELM JSON text written at every load; fsh's unused
+  `with-config`, a table of canonicals rebuilt at every `canonical-of`, a stale sentence; three
+  spellings of the reader-form error.
+- **"As native code"**, answered with a measurement: what a build keeps is DATA (ELM, FHIR
+  JSON, an AST) inside a compiled module whose Racket code is machine code; the CQL itself is
+  run by the closure-compiling evaluator, as before. Machine code for each CQL function means
+  generating Racket from ELM — a third evaluator to hold equal to two. What it could win: a
+  FHIRHelpers conversion costs about 2 µs a call (`ToString`), 8 µs (`ToConcept`), against a
+  measure's retrieval and navigation. Not built.
 
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam

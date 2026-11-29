@@ -69,6 +69,13 @@ class TheReadme(unittest.TestCase):
                         raise
                     left_out.append(missing_library(error))
                     continue
+                except NameError as error:
+                    # an example builds on the ones before it: one that needs a name an example
+                    # left out would have defined is left out with it
+                    if not left_out:
+                        raise
+                    left_out.append(f"{error.name} (of an example left out)")
+                    continue
                 if i + 1 < len(blocks) and blocks[i + 1][0] == "text":
                     self.assertEqual(printed, blocks[i + 1][1], "the example\n" + text)
         finally:

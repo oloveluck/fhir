@@ -119,6 +119,14 @@ repo's "Snapshot generation + validation" section.
 The one struct a generated tower's `operations.rkt` produces. Lives in the foundation so the
 towers depend only on fhir; `capability/runtime` (main package) re-exports it.
 
+## Modules that keep what their build computed (`lang/kept.rkt`)
+The rule the languages' `#lang` modules follow (the reader does the build's work and writes one
+form; the module language quotes it and requires no parser or compiler at any phase; what the
+build read is registered; what few ask for is made on first use), with the two forms they share
+(`define-forced`, `define-reader-form`) and, as its `testing` submodule, what a language's test
+needs to build a module and see what loading it declared. The root CLAUDE.md, "Modules that keep
+what their build computed", has the history and the measurements.
+
 ## Parallelism (`parallel.rkt`)
 `parallel-map` runs a NAMED function (module path + export) over items on every core, in order,
 with worker `racket` processes fed one item at a time (work stealing) and a sequential path for one
