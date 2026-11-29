@@ -3793,9 +3793,48 @@ resources its build compiled"):
   `compile-project` now.
 - **Decided against**: generating Racket code from a library (the closure compiler is ~5% over the
   tree walker on the eCQMs, whose time is retrieval and navigation: a third evaluator to hold
-  equal to two, for a few percent). **Not done, named**: the mapping language and VCL modules
-  (FML still parses for positions and checks at load); the bundled FHIRHelpers precompiled for
-  the routes that run CQL from text (the workspace, `raco cql`, fhir-api: ~30 ms a process).
+  equal to two, for a few percent). The mapping language and VCL modules, named here as not
+  done, are the next paragraph.
+
+**Second part: the mapping language, VCL, and what loads to start** (the same day; the owner:
+"Continue with the next steps"). Measured first, as before; the larger finding was not in the
+modules but in what every process LOADED before doing anything.
+- **VCL** (vcl/CLAUDE.md): the reader compiles the expression and the built module quotes its
+  source, AST, compose and ValueSet; it requires neither parser nor compiler at any phase.
+- **The mapping language** (fml/CLAUDE.md): a built module keeps the AST, the StructureMap and
+  WHERE each rule, source and target was written (`fml/located`: the parser keeps places beside
+  the AST by node identity, so a quoted copy had none and the module parsed its own text again at
+  its first transform). A rule that fails at run time is still named at its line.
+- **Loaded when first needed, not to start** (`lazy-require`, which a standalone build carries):
+  brag's parser of the grammar in vcl, fml, cql and fsh (44, ~120 with what it brings, 76 and
+  43 ms — fhirpath's already was; descent reads every correct text, or nearly); in fml the
+  terminology service (130 ms: only `translate` by ConceptMap and `memberOf()` ask it),
+  FHIRPath's text reader (50 ms: only a StructureMap read back from JSON has expression text),
+  `racket/random` (40 ms, 170 files of the foreign-function library, for `uuid()`) and the
+  checker (at the first `#:validate`); in fsh the typed nodes (`resources`) without the compiler
+  (`fsh/types`).
+- **Measured, one machine, back to back, best of 10, whole process** (Racket alone ~95 ms; the
+  two "after" runs given, the machine was not quiet): a program that requires one `.vcl` module
+  227 -> 185-188 ms; one `.map` module 399 -> 276-304; fhir-examples' intake pipeline (FSH + map
+  + CQL, validated) 864 -> 663-740; `raco cql` running a small library over a patient 589 ->
+  ~533; `raco fsh check` on a small project 622 -> 460-527; `raco vcl <expr>` 262 -> 193-214;
+  `raco fml --transform` 704 -> 578-612. What a first transform still pays is its FHIR version's
+  types (~140 ms) and, validated, the validator with FHIRPath's reader (invariants are text).
+- **Tests**: vcl `tests/module-test.rkt` (no test had ever BUILT a `#lang vcl` module: a slip in
+  the module language's template passed the whole suite), fml `tests/kept-module-test.rkt` and
+  `located.rkt`'s own (the places put back onto copies of all 58 corpus maps; 59 checks fail when
+  they are not), fsh's kept-module test (`resources` leaves the compiler undeclared). Suites: vcl
+  349, fml 484, cql 950, fsh 884, fhir-tx 124 and 601/601, fhir-mcp + fhir-api + fhir-lsp 2,128,
+  fhir-examples 4,802, the Python client 108; every floor where it was.
+- **Decided against, with what was measured**: the bundled FHIRHelpers precompiled for the
+  routes that run CQL from text. It costs a process about 25 ms (parse 11, translation the
+  rest); the grammar those same routes loaded for nothing cost 76 and is one line to defer. A
+  second kept form, with its own staleness rules, is not worth the remainder.
+- A lesson of the pattern, met three times in this work: a macro template that names a pattern
+  variable like an identifier of the module it writes (`expression`, `document`) substitutes the
+  DATA for the name (`(define #s(vcl-sub …) …)`). Name pattern variables apart (`kept-…`).
+  And a `for-syntax` require of the compiler still DECLARES it in every process that loads the
+  built module: do the build's work in the reader, which only a build loads.
 
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam

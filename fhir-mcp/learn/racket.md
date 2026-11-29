@@ -108,9 +108,9 @@ In tests (the template's `tests.rkt` uses each):
   JSON) and the answer's text, and the command line in a `(module+ main …)` (a plain script runs
   when `tests.rkt` requires it). A missing element is reported at its Instance's first line (no rule
   wrote it), so an expectation for it names that line.
-- A run of `main.rkt` takes about a second after `raco make`: loading the mapping language and
-  the FHIR types it runs by, not the work itself (the `.fsh` and `.cql` files were compiled by the
-  build, and loading them compiles nothing). A program that handles many inputs pays it once.
+- A run of `main.rkt` takes about 0.7 s after `raco make`: loading the FHIR types the map runs
+  by and the validator, not the work itself (the `.fsh`, `.map` and `.cql` files were compiled by
+  the build, and loading them compiles nothing). A program that handles many inputs pays it once.
   After editing a file — or a `.cql` file another includes, or `sushi-config.yaml` — run `raco make`
   again: a program run over compiled files uses what was last built.
 

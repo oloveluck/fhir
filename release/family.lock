@@ -1,8 +1,8 @@
 # The commits of the family's other repositories a release is built from.
 # Written by release/lock-family.sh; read by release/install-family.sh.
 fhirpath d05e8b26ba2891d4edbce11cb6c600ef580acd6a
-vcl ec9ae07cb3ccede57cc4d8f295b7ec37de89a316
-cql 5581ab6078702a84cb3a7dc244ca7e183095f518
-fml 61f28c17fc0f304c854f9184b386291ce6867c37
-fsh 02e03f93f7e9a456d71bef4240ff5d3d50d1e390
+vcl 44ece969bf44831d0d4c0b92a7444a8a74d4e555
+cql 7318c20b4bbabe24b9ec5eeda0ca2814ca7ea03a
+fml 15bf4cd60c3986048db8dc25f457228ecabeab44
+fsh 9a62bf35e21baddb54bff2955a50b3b92c7a8846
 sql-on-fhir 93b3c6d269739a7ce095648a86eb3d1128bef47a
