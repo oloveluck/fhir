@@ -4,6 +4,8 @@ Written by clients/python/generate.py from context.py (each call of FhirContext,
 and aio.py (what the class defines itself).
 """
 import atexit
+import datetime
+import decimal
 import threading
 import json
 import os
@@ -193,32 +195,42 @@ class AsyncFhirContext:
         ...
 
     async def run(self, path: str, *, project: ProjectLike, data: DataLike = None, entry: Optional[str] = None,
-            over: Optional[str] = None, parameters: Optional[Mapping[str, str]] = None) -> Table:
+            over: Optional[str] = None, parameters: Optional[Mapping[str, Any]] = None) -> Table:
         """One file of the project run over the data."""
         ...
 
     async def query(self, language: str, text: str, *, project: ProjectLike = None, data: DataLike = None,
-              entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Mapping[str, str]] = None,
+              entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Mapping[str, Any]] = None,
               strict: Optional[bool] = None) -> Table:
         """A text asked of the data: "fhirpath", "cql", "vcl", "search", "find", "view" or "sql"."""
         ...
 
     async def explain(self, path: str, subject: str, *, project: ProjectLike, data: DataLike = None, entry: Optional[str] = None,
-                over: Optional[str] = None, parameters: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
+                over: Optional[str] = None, parameters: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
         """Why a file answered what it did for one subject, each step at its place in the source."""
         ...
 
     async def fsh(self, text: str, *, project: ProjectLike = None, canonical: Optional[str] = None, model: Any = None) -> List[Any]:
         """FHIR Shorthand compiled: the resources its entities define.
 
-        An error (a rule that names no element, an example that breaks its
-        profile) raises FhirError with the line it is at.
+        The text may name what the project defines (an Instance of one of its
+        profiles); the answer is what the TEXT defines, not the project's
+        other files. An error (a rule that names no element, an example that
+        breaks its profile) raises FhirError with the line it is at.
         """
         ...
 
     async def cql(self, text: str, data: DataLike, *, project: ProjectLike = None, entry: Optional[str] = None,
-            parameters: Optional[Mapping[str, str]] = None) -> Table:
-        """A CQL library run over the data: one row per patient, one column per define."""
+            parameters: Optional[Mapping[str, Any]] = None, over: Optional[str] = None) -> Table:
+        """A CQL library run over the data: one row per patient, one column per define.
+
+        `entry` answers one define alone; `over` one patient ("Patient/ann").
+        `parameters` gives the library's parameters by name: a Python value
+        (a number, a boolean, a `date` or `datetime`, a tuple of two for an
+        Interval), or a CQL expression as text.
+
+            fhir.cql(library, data, parameters={"Measurement Period": (date(2025, 1, 1), date(2025, 12, 31))})
+        """
         ...
 
     async def view(self, text: str, data: DataLike, *, project: ProjectLike = None) -> Table:

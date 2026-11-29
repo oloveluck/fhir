@@ -148,6 +148,27 @@
   (check-equal? (hash-ref e 'value) #t)
   (check-equal? (hash-ref (car (hash-ref e 'uses)) 'define) "Latest"))
 (check-regexp-match #rx"no file nope.cql in the project" (message (call "run" (hasheq 'path "nope.cql"))))
+;; every patient of a run reads their own records and those that name no patient (a type's records
+;; are sorted to their patients once for the run, not held to each patient in turn)
+(let* ([counts "library Counts version '1'\nusing FHIR version '4.0.1'\ncontext Patient\ndefine \"Results\": Count([Observation])\n"]
+       [of (lambda (id patient) (let ([o (hash-set observation 'id id)]) (if patient (hash-set o 'subject (hasheq 'reference patient)) (hash-remove o 'subject))))]
+       [people (list patient (hash-set patient 'id "bob") (hash-set patient 'id "cy"))]
+       [results (list (of "o1" "Patient/ann") (of "o2" "Patient/bob") (of "o3" "Patient/ann") (of "o4" #f) (of "o5" "Patient/zed"))]
+       [t (call "run" (hasheq 'path "Counts.cql" 'files (hasheq 'Counts.cql counts) 'data (append people results)))])
+  (check-equal? (for/list ([r (in-list (hash-ref t 'rows))]) (cons (hash-ref r 'patient) (hash-ref r 'Results)))
+                '(("ann" . 3) ("bob" . 2) ("cy" . 1))))
+;; a misspelt element in CQL is a problem at the element (it translated, and answered null)
+(let ([r (call "run" (hasheq 'path "T.cql" 'data data
+                             'files (hasheq 'T.cql "library T version '1'\nusing FHIR version '4.0.1'\ncontext Patient\ndefine \"G\": Patient.gendr\n")))])
+  (check-true (failed? r))
+  (define d (car (hash-ref (hash-ref (cdr r) 'data) 'diagnostics)))
+  (check-equal? (list (hash-ref d 'source) (hash-ref d 'line) (hash-ref d 'column) (hash-ref d 'message))
+                '("T.cql" 4 21 "in define \"G\": Patient has no element 'gendr' (did you mean `gender`?)")))
+;; a view's too, when it is asked without a file
+(let ([r (call "query" (hasheq 'language "view" 'text "SELECT id, gendr FROM Patient" 'data data))])
+  (check-true (failed? r))
+  (define d (car (hash-ref (hash-ref (cdr r) 'data) 'diagnostics)))
+  (check-equal? (list (hash-ref d 'line) (hash-ref d 'column) (hash-ref d 'message)) '(1 12 "no element Patient.gendr (did you mean `gender`?)")))
 
 ;; ---- writing: stage, then commit -----------------------------------------------------------------
 (define store-dir (make-temporary-file "fhir-api-store-~a" 'directory))
@@ -238,6 +259,8 @@
 ;; ---- transform, operation --------------------------------------------------------------------------
 (check-equal? (call "transform" (hasheq 'map fml 'source patient))
               (hasheq 'resourceType "Patient" 'birthDate "1980-02-28" 'gender "female"))
+;; the same map again gives the same answer (its text is parsed once)
+(check-equal? (call "transform" (hasheq 'map fml 'source patient)) (call "transform" (hasheq 'map fml 'source patient)))
 (let ([r (call "transform" (hasheq 'map (string-replace fml "tgt.gender" "tgt.gendr") 'source patient))])
   (check-true (failed? r))
   (check-regexp-match #rx"gendr" (message r))

@@ -89,7 +89,10 @@
   (unless temporary
     (define f (make-temporary-file "fhir-app-~a.db"))
     (delete-file f)
-    (define (remove!) (for ([x (list f (path-add-extension f #"-wal") (path-add-extension f #"-shm"))])
+    ;; (the log's two files are named by appending: `path-add-extension` writes the name's own dot
+    ;; as `_`, so they were never found, and each temporary store left two files behind)
+    (define (beside suffix) (bytes->path (bytes-append (path->bytes f) suffix)))
+    (define (remove!) (for ([x (list f (beside #"-wal") (beside #"-shm"))])
                         (with-handlers ([exn:fail? void]) (when (file-exists? x) (delete-file x)))))
     ;; the default plumber is flushed as the process ends (as capability/workspace stops its servers)
     (void (plumber-add-flush! (current-plumber) (lambda (_) (remove!))))

@@ -661,7 +661,15 @@
         (step "query" (hasheq 'language "search" 'text "Patient?gender=female" 'data (list patient)))
         (step "compile" (hasheq 'files (hasheq 'warm.fsh "Profile: WarmPatient\nParent: Patient\n* birthDate 1..1\n")))
         (step "run" (hasheq 'path "Warm.cql" 'data (list patient)
-                            'files (hasheq 'Warm.cql "library Warm version '1'\nusing FHIR version '4.0.1'\ninclude FHIRHelpers version '4.0.1'\ncontext Patient\ndefine \"Is Female\": Patient.gender = 'female'\n")))))
+                            'files (hasheq 'Warm.cql "library Warm version '1'\nusing FHIR version '4.0.1'\ninclude FHIRHelpers version '4.0.1'\ncontext Patient\ndefine \"Is Female\": Patient.gender = 'female'\n")))
+        ;; a value set's codes (the terminology of the packages), a map (the mapping language)
+        (step "operation" (hasheq 'operation "$expand" 'inputs (hasheq 'url "http://hl7.org/fhir/ValueSet/administrative-gender")))
+        (step "query" (hasheq 'language "vcl" 'text "(http://hl7.org/fhir/administrative-gender)(female)"))
+        (step "transform" (hasheq 'source patient
+                                  'map (string-append "/// url = \"http://example.org/StructureMap/warm\"\n/// name = \"warm\"\n"
+                                                      "uses \"http://hl7.org/fhir/StructureDefinition/Patient\" as source\n"
+                                                      "uses \"http://hl7.org/fhir/StructureDefinition/Patient\" as target\n"
+                                                      "group warm(source src : Patient, target tgt : Patient) {\n  src.gender as g -> tgt.gender = g;\n}\n")))))
 
 ;; ---- the table as data ---------------------------------------------------------------------------
 ;; param-schema : Param -> jsexpr   a JSON Schema for the value

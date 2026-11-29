@@ -4,6 +4,8 @@ method to what the function server answers. The server is started as `FhirContex
 
     python3 -m unittest discover -s clients/python/tests
 """
+import datetime
+import decimal
 import inspect
 import json
 import os
@@ -220,6 +222,11 @@ class TheContext(unittest.TestCase):
         # an example that breaks its profile, with the profile it instantiates given as the project
         with self.assertRaisesRegex(FhirError, "Patient.birthDate: minimum required = 1"):
             self.fhir.fsh("Instance: bo\nInstanceOf: AdultPatient\n* gender = #male\n", project={"p.fsh": PROFILE})
+        # the answer is what the TEXT defines: the project's own definitions are not handed back with it
+        made = self.fhir.fsh("Instance: bo\nInstanceOf: AdultPatient\n* birthDate = \"1990-01-01\"\n", project={"p.fsh": PROFILE})
+        self.assertEqual([(r["resourceType"], r["id"]) for r in made], [("Patient", "bo")])
+        self.assertEqual(made[0]["meta"]["profile"], ["http://example.org/StructureDefinition/AdultPatient"])
+        self.assertEqual(self.fhir.fsh("Alias: $L = http://loinc.org\n"), [])
 
     def test_compile_and_check(self):
         project = {"p.fsh": PROFILE, "A1c.cql": CQL, "p2p.map": MAP,
@@ -271,13 +278,65 @@ class TheContext(unittest.TestCase):
         with self.assertRaises(KeyError):
             table.column("Nope")
 
-    def test_cql_parameters_are_cql_expressions(self):
-        library = ("library P\nusing FHIR version '4.0.1'\ninclude FHIRHelpers version '4.0.1'\nparameter Threshold Integer default 9\n"
-                   "context Patient\ndefine \"Above\": exists([Observation] O where (O.value as Quantity).value > Threshold)\n")
-        self.assertEqual(self.fhir.cql(library, DATA).column("Above"), [True])
-        self.assertEqual(self.fhir.cql(library, DATA, parameters={"Threshold": "10"}).column("Above"), [False])
-        with self.assertRaisesRegex(TypeError, "CQL expression as text"):
-            self.fhir.cql(library, DATA, parameters={"Threshold": 10})
+    def test_cql_parameters_are_python_values_or_cql_text(self):
+        library = ("library P\nusing FHIR version '4.0.1'\ninclude FHIRHelpers version '4.0.1'\nparameter Threshold Decimal default 9.0\n"
+                   "parameter \"As Of\" Date\nparameter Period Interval<Date>\n"
+                   "context Patient\ndefine \"Above\": exists([Observation] O where (O.value as Quantity).value > Threshold)\n"
+                   "define \"Age\": AgeInYearsAt(\"As Of\")\ndefine \"Days\": difference in days between start of Period and end of Period\n")
+        self.assertEqual(self.fhir.cql(library, DATA, entry="Above").column("Above"), [True])
+        # a CQL expression as text, as ever
+        self.assertEqual(self.fhir.cql(library, DATA, entry="Above", parameters={"Threshold": "10.0"}).column("Above"), [False])
+        # Python values: a number, a date, a tuple of two for an Interval
+        answered = self.fhir.cql(library, DATA, parameters={"Threshold": 10, "As Of": datetime.date(2026, 1, 1),
+                                                           "Period": (datetime.date(2025, 1, 1), datetime.date(2025, 12, 31))})
+        self.assertEqual(answered.rows, [{"patient": "ann", "Above": False, "Age": 45, "Days": 364}])
+        with self.assertRaisesRegex(TypeError, "CQL parameter 'Threshold' is a number, a boolean, a date"):
+            self.fhir.cql(library, DATA, parameters={"Threshold": object()})
+
+    def test_python_values_as_cql_writes_them(self):
+        from agentfhir.context import cql_literal
+        east = datetime.timezone(datetime.timedelta(hours=-5))
+        for value, written in [(8, "8"), (8.0, "8.0"), (1e-7, "0.0000001"), (decimal.Decimal("9.50"), "9.50"), (True, "true"), (None, "null"),
+                               (datetime.date(2026, 1, 1), "@2026-01-01"),
+                               (datetime.datetime(2026, 1, 1, 12, 30, 5, 120000), "@2026-01-01T12:30:05.120"),
+                               (datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.timezone.utc), "@2026-01-01T12:00:00.000Z"),
+                               (datetime.datetime(2026, 1, 1, 12, tzinfo=east), "@2026-01-01T12:00:00.000-05:00"),
+                               (datetime.time(8, 30), "@T08:30:00.000"), ((1, 3), "Interval[1, 3]"), ([1, 2], "{ 1, 2 }"), ("it's", "'it\\'s'")]:
+            self.assertEqual(cql_literal(value), written, repr(value))
+
+    def test_cql_over_one_patient(self):
+        other = dict(PATIENT, id="bob")
+        self.assertEqual(self.fhir.cql(CQL, DATA + [other]).column("patient"), ["ann", "bob"])
+        self.assertEqual(self.fhir.cql(CQL, DATA + [other], over="Patient/bob").rows, [{"patient": "bob", "Latest": None, "Above 9": None}])
+
+    def test_a_tables_rows_read_in_the_columns_order(self):
+        table = self.fhir.view("SELECT id, name.family.first() AS family, birthDate AS born FROM Patient", DATA)
+        self.assertEqual(table.columns, ["id", "family", "born"])
+        self.assertEqual([list(row) for row in table.rows], [["id", "family", "born"]])
+        self.assertEqual(list(self.fhir.cql(CQL, DATA).rows[0]), ["patient", "Latest", "Above 9"])
+        # what a row holds besides its columns comes after them
+        self.assertEqual(list(Table({"columns": ["b", "a"], "rows": [{"a": 1, "b": 2, "z": 3, "c": 4}]}).rows[0]), ["b", "a", "z", "c"])
+
+    def test_a_source_error_says_where_in_every_language(self):
+        mistakes = {
+            "fhirpath": (lambda: self.fhir.fhirpath("name.given.", PATIENT), "1:11: error: the expression ends after `.`"),
+            "cql": (lambda: self.fhir.cql(CQL.replace("Last(", "Lst("), DATA), "A1c.cql:5:18: error: in define \"Latest\": unknown function 'Lst' (did you mean `Last`?)"),
+            "cql element": (lambda: self.fhir.cql(CQL + 'define "G": Patient.gendr\n', DATA),
+                            "A1c.cql:7:21: error: in define \"G\": Patient has no element 'gendr' (did you mean `gender`?)"),
+            "fsh": (lambda: self.fhir.fsh("Profile: P\nParent: Patient\n* nmae 1..1\n"),
+                    "input.fsh:3:3: error: profile: P: `nmae` is not an element of Patient (did you mean `name`?)"),
+            "fml": (lambda: self.fhir.transform(MAP.replace("tgt.gender", "tgt.gendr"), PATIENT),
+                    "map:7:22: error: `gendr` is not an element of Patient (did you mean `gender`?)"),
+            "fml syntax": (lambda: self.fhir.transform(MAP.replace("as g ->", "as g =>"), PATIENT), "map:7:19: error: unexpected `=`"),
+            "vcl": (lambda: self.fhir.expand("(http://hl7.org/fhir/administrative-gender)(female;"), "1:51: error: the expression ends after `;`"),
+            "view": (lambda: self.fhir.view("SELECT id, gendr FROM Patient", DATA), "1:12: error: no element Patient.gendr (did you mean `gender`?)"),
+            "view syntax": (lambda: self.fhir.view("SELECT id, FROM Patient", DATA), "1:12: error: unexpected `FROM`"),
+        }
+        for language, (mistake, said) in mistakes.items():
+            with self.assertRaises(agentfhir.FhirSourceError, msg=language) as raised:
+                mistake()
+            self.assertEqual(str(raised.exception), said, language)
+            self.assertEqual(str(raised.exception.diagnostics[0]), said, language)
 
     def test_run_and_explain(self):
         project = Project({"A1c.cql": CQL})

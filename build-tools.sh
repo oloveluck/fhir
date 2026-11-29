@@ -46,7 +46,7 @@ operations="fhir/sd/operations fhir/conformance/operations fhir/terminology/oper
 store="fhir/store/fhir-sqlite fhir/store/ig-server fhir/store/load fhir/store/fhir-engine fhir/store/measure fhir/http/server"
 
 # what the hub (fhir-mcp's, which the function server is built on) loads by name beside the languages
-hub="fml/project fml/print fsh/compile fsh/decompile fsh/ig fsh/instance-of fsh/project sql-on-fhir/compile fhir/store/bundle fhir/store/census fhir/store/data-source fhir/store/ig-params fhir/package fhir/sd/sd-index fhir/conformance/validate"
+hub="fml/project fml/print fsh/compile fsh/decompile fsh/ig fsh/instance-of fsh/project sql-on-fhir/compile fhir/store/bulk fhir/store/bundle fhir/store/census fhir/store/data-source fhir/store/ig-params fhir/package fhir/sd/sd-index fhir/conformance/validate"
 
 # tool | the module its raco command runs | the modules it loads by name
 tools=(

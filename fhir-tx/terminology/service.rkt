@@ -28,7 +28,8 @@
          (only-in fhirpath/ucum ucum-valid? ucum-commensurable?)
          (only-in fhir/serialize/jsexpr-util drop-false)
          (only-in fhir/serialize/from-json from-json)
-         (only-in fhir/result/result ok? ok-value)
+         (only-in fhir/result/result ok? ok-value err? err-error validation-error-message)
+         (only-in fhir/diagnostic attached-diagnostic diagnostic-message diagnostic-loc loc-line loc-column)
          (only-in fhir/canonical canonical-url canonical-version)
          "index.rkt")
 (provide
@@ -64,6 +65,8 @@
   [terminology-capabilities (->* ((listof hash?)) (#:url (or/c string? #f)) hash?)]
   ;; the ValueSet an implicit VCL url (http://fhir.org/VCL?v1=<expression>) stands for, else #f
   [implicit-vcl-valueset (-> string? (or/c hash? #f))]
+  ;; what is wrong with an implicit VCL url's expression, when it does not compile (else #f)
+  [implicit-vcl-problem (-> string? (or/c string? #f))]
   ;; the code systems a value set selects from by rule whose content is not here: its expansion
   ;; is short of them (marked valueset-unclosed) and membership of their codes is undecided
   [rule-systems-without-content (->* (resolver/c string?) ((or/c string? #f) (listof string?)) (listof string?))]
@@ -222,10 +225,27 @@
 
 ;; the spec's implicit-ValueSet form: decode ?v1= and compile the VCL expression to a compose
 (define (implicit-vcl-valueset url)
+  (define r (implicit-vcl-compose url))
+  (and r (ok? r) (hasheq 'resourceType "ValueSet" 'url url 'compose (ok-value r))))
+
+;; implicit-vcl-compose : url -> Result<compose> | #f   the compose an implicit VCL url's expression
+;; compiles to (or why it does not); #f for any other url
+(define (implicit-vcl-compose url)
   (define m (regexp-match #px"^https?://fhir\\.org/VCL\\?v1=(.*)$" url))
-  (and m
-       (let ([r (vcl->compose (uri-decode (cadr m)))])
-         (and (ok? r) (hasheq 'resourceType "ValueSet" 'url url 'compose (ok-value r))))))
+  (and m (vcl->compose (uri-decode (cadr m)))))
+
+;; implicit-vcl-problem : url -> string | #f   for an implicit VCL url whose expression does not
+;; compile: what is wrong with the expression, at its place in it ("1:13: the expression ends
+;; after `;`"). Such a url used to be "not in the data source or the packages", which is true of
+;; it and says nothing of the mistake.
+(define (implicit-vcl-problem url)
+  (define r (implicit-vcl-compose url))
+  (and r (err? r)
+       (let ([d (attached-diagnostic (err-error r))])
+         (cond [(and d (diagnostic-loc d) (loc-line (diagnostic-loc d)))
+                (format "~a:~a: ~a" (loc-line (diagnostic-loc d)) (or (loc-column (diagnostic-loc d)) 1) (diagnostic-message d))]
+               [d (diagnostic-message d)]
+               [else (validation-error-message (err-error r))]))))
 
 ;; a compose.include/exclude entry -> (listof member): its explicit `concept`s, else the whole
 ;; CodeSystem named by `system`, else (system-less / valueSet-only) nothing.

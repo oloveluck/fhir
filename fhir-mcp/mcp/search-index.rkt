@@ -2,15 +2,15 @@
 
 ;;; search-index.rkt — FHIR search over data that is files. A directory of FHIR JSON has no search
 ;;; engine of its own, so the first search builds one: the resources go into a fhir-server store (a
-;;; SQLite file in the temporary directory) as one transaction of PUTs, which keeps every id, so the
-;;; references between them still hold; the search parameters are the packages' own (the core
+;;; SQLite file in the temporary directory) under their own ids, so the references between them
+;;; still hold; the search parameters are the packages' own (the core
 ;;; package's SearchParameters, then the workspace's IGs'). A search answers the ORIGINAL resources
 ;;; (the store stamps meta), read back by type and id from the data.
 ;;;
 ;;; fhir-server is loaded on demand (fhir-mcp does not depend on it); without it there is no index and
 ;;; the caller says so.
 
-(require racket/contract racket/list racket/file
+(require racket/contract racket/list racket/file (only-in json jsexpr->bytes)
          (only-in fhir/data-source bundle-resources))
 
 (provide
@@ -55,20 +55,33 @@
 (struct search-index (search store))
 
 (define (build-search-index resources packages tower)
+  (dynamic-require tower #f)                           ; the resources are typed in this process
   (define sps (catalog packages))
   (define db (make-temporary-file "fhir-mcp-search-~a.db"))
   (delete-file db)                                     ; the store creates it, with its schema
+  ;; the file is the index of a process: gone with it (as the process ends, the default plumber is
+  ;; flushed). Left behind, every process that searched data in memory added three files to the
+  ;; temporary directory: 972 of them were found there, after a day's tests.
+  (void (plumber-add-flush! (current-plumber) (lambda (_) (remove-store-files! db))))
   (define store ((from 'fhir/store/fhir-sqlite 'open-fhir-store) db))
-  (define all (remove-duplicates (append-map bundle-resources resources)
-                                 (lambda (a b) (and (hash-ref a 'id #f) (equal? (key a) (key b))))))
-  (define keyed (filter (lambda (r) (and (string? (hash-ref r 'resourceType #f)) (string? (hash-ref r 'id #f)))) all))
-  ((from 'fhir/store/bundle 'load-bundle!)
-   store
-   (hasheq 'resourceType "Bundle" 'type "transaction"
-           'entry (for/list ([r (in-list keyed)])
-                    (hasheq 'resource r
-                            'request (hasheq 'method "PUT" 'url (format "~a/~a" (hash-ref r 'resourceType) (hash-ref r 'id))))))
-   #:search-params sps #:tower tower)
+  ;; the resources that have a type and an id, the first of each (found by its key: compared
+  ;; pair by pair, 1,200 resources took as long as writing them)
+  (define keyed
+    (for/fold ([seen (hash)] [kept '()] #:result (reverse kept)) ([r (in-list (append-map bundle-resources resources))])
+      (if (and (string? (hash-ref r 'resourceType #f)) (string? (hash-ref r 'id #f)) (not (hash-ref seen (key r) #f)))
+          (values (hash-set seen (key r) #t) (cons r kept))
+          (values seen kept))))
+  ;; written as a bulk load writes (fhir-server store/bulk.rkt), prepared in this process, which
+  ;; holds the types: a resource is two statements and its index rows go 24 to a statement, into
+  ;; indexes made once at the end. As a transaction of PUTs each resource was some thirty
+  ;; statements (1,200 resources: 1.6 s before the first search answered; 0.45 s so).
+  (define loader ((from 'fhir/store/bulk 'make-bulk-loader) sps #f))
+  (define lines (open-output-bytes))
+  (for ([r (in-list keyed)]) (write-bytes (jsexpr->bytes r) lines) (newline lines))
+  (dynamic-wind
+   void
+   (lambda () ((from 'fhir/store/bulk 'bulk-load!) loader store (list (lambda (use) (use (open-input-bytes (get-output-bytes lines)))))))
+   (lambda () ((from 'fhir/store/bulk 'close-bulk-loader) loader)))
   (define originals (for/hash ([r (in-list keyed)]) (values (key r) r)))
   (define search (from 'fhir/store/fhir-engine 'fhir-search/page))
   (search-index
@@ -76,6 +89,12 @@
      (define-values (rs ignored total) (search store type params #:search-params sps))
      (values (for/list ([r (in-list rs)]) (hash-ref originals (key r) r)) ignored total))
    store))
+
+;; remove-store-files! : path -> void   a SQLite file and the two files its write-ahead log keeps beside it
+(define (remove-store-files! db)
+  ;; (named by appending: `path-add-extension` writes the name's own dot as `_`, so the two were never found)
+  (for ([file (in-list (list db (bytes->path (bytes-append (path->bytes db) #"-wal")) (bytes->path (bytes-append (path->bytes db) #"-shm"))))])
+    (with-handlers ([exn:fail? void]) (when (file-exists? file) (delete-file file)))))
 
 ;; search-param-names : catalog type -> (listof string)   the parameters a type searches on
 (define (search-param-names sps type)
@@ -119,4 +138,11 @@
     (let-values ([(rs _i total) (search "Observation" '(("_count" . "1")))])
       (check-equal? (list (length rs) total) '(1 3)))
     ;; the original resources, not the store's stamped copies
-    (check-false (hash-ref (car (found "Patient" '(("gender" . "male")))) 'meta #f))))
+    (check-false (hash-ref (car (found "Patient" '(("gender" . "male")))) 'meta #f)))
+  ;; an index's store is removed with its process: the file and the two its log keeps beside it
+  (let* ([db (make-temporary-file "fhir-mcp-search-test-~a.db")]
+         [beside (lambda (suffix) (bytes->path (bytes-append (path->bytes db) suffix)))])
+    (for ([f (list (beside #"-wal") (beside #"-shm"))]) (with-output-to-file f void))
+    (remove-store-files! db)
+    (check-equal? (filter file-exists? (list db (beside #"-wal") (beside #"-shm"))) '())
+    (remove-store-files! db)))                         ; (nothing there: nothing raised)

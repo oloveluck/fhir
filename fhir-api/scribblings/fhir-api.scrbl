@@ -146,9 +146,18 @@ Several views in a project are tables of their names, and @tt{sql} runs a statem
 @section{Clinical logic}
 
 @tt{cql} runs a library over the data and answers one row for each patient, one column for each
-definition. @tt{translate} answers the library's ELM, the form other CQL engines run.
+definition. @tt{elm} answers the library's ELM, the form other CQL engines run.
 
 @(example "library A1c version")
+
+A library's parameters are given by name as Python values: a number, a boolean, a @tt{date} or
+@tt{datetime}, a tuple of two for an Interval (or as CQL text). @tt{over} asks for one patient.
+
+@(example "measure = \"\"\"")
+
+A mistake in a library is a @tt{FhirSourceError} whose message says where: an element its type
+does not have (@tt{A1c.cql:7:21: error: in define "G": Patient has no element 'gendr' (did you
+mean `gender`?)}), a function or a name that is not there.
 
 @section{Writing data}
 
@@ -290,7 +299,8 @@ task costs, not as one engine against another.
 behind it. While your program does something else, the process loads what first calls need
 (the FHIR types, the definitions, the view engine, CQL). Asked straight away instead, a first
 call waits for what it needs. Counted from making the @tt{FhirContext}: about 0.7 s to a first
-FHIRPath answer, 0.9 s to a first validation, 1.3 s to a first view, 2 s to a first CQL run.
+FHIRPath answer, 0.9 s to a first validation, 1.3 s to a first view, 2 s to a first CQL run,
+1.8 s to a first map.
 Asked after a pause of a few seconds, each first call takes milliseconds. (Those are from a
 source checkout; the executable a wheel carries reads all of its code when it starts, about
 0.6 s more: 1.2 s to a first FHIRPath answer, 1.5 s to a first validation.)}
@@ -311,6 +321,12 @@ model, whose text goes into the call as it is.}
 @item{@bold{The same data again.} @tt{load} it: a view over 5,000 Observations takes 152 ms
 with the resources sent in the call and 85 ms over loaded data; the same view asked again
 takes 7 ms (its rows are kept), and SQL over it about 1 ms.}
+@item{@bold{The languages.} A CQL library of four defines over 200 patients and their 1,000
+results takes about 30 ms (data loaded), a map over one resource 0.5 ms, a profile and an
+example of it in FHIR Shorthand 16 ms to compile and check, a value set expanded from a VCL
+expression 2 ms. A text given twice is read once: a map, a library or a view asked again costs
+the run, not the parse. The first search over loaded data builds its index (0.4 s for 1,200
+resources); each one after takes about 3 ms.}
 @item{@bold{Beside pure Python.} Walking dicts in the same process, a compiled @tt{fhirpathpy}
 expression answers one resource in 0.04 ms and a model library checks a Patient's shape in
 0.03 ms: for one small in-memory thing at a time they are quicker, and they check less.}]

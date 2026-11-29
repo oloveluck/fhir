@@ -39,12 +39,10 @@ class Diagnostic:
         return self.severity == "error"
 
     def __str__(self) -> str:
-        where = self.source or ""
+        place = [self.source] if self.source else []
         if self.line is not None:
-            where += ":%d" % self.line
-            if self.column is not None:
-                where += ":%d" % self.column
-        return "%s%s%s: %s" % (where, ": " if where else "", self.severity, self.message)
+            place += [str(self.line)] + ([str(self.column)] if self.column is not None else [])
+        return "%s%s: %s" % (":".join(place) + ": " if place else "", self.severity, self.message)
 
 
 class FhirError(Exception):
@@ -133,7 +131,10 @@ def failure(message: str, code: Optional[int], data: Dict[str, Any]) -> FhirErro
         kind = FhirNotFound if first == "not-found" else FhirOperationError
     else:
         kind = FhirError
-    return kind(message, diagnostics=diagnostics, outcome=outcome, code=code)
+    # problems that have places are the message, each at its place (whatever the engine's own
+    # sentence about them was: some named the place, some did not)
+    said = "\n".join(str(d) for d in diagnostics) if diagnostics else message
+    return kind(said, diagnostics=diagnostics, outcome=outcome, code=code)
 
 
 _HERE = os.path.dirname(os.path.abspath(__file__))

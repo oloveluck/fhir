@@ -25,6 +25,8 @@ Data used by several calls is given once: `clinic = fhir.load(resources)`, then
 `validate_each`, or a view.
 """
 import atexit
+import datetime
+import decimal
 import threading
 import json
 import os
@@ -453,20 +455,20 @@ class FhirContext:
         return answer["elm"]
 
     def run(self, path: str, *, project: ProjectLike, data: DataLike = None, entry: Optional[str] = None,
-            over: Optional[str] = None, parameters: Optional[Mapping[str, str]] = None) -> Table:
+            over: Optional[str] = None, parameters: Optional[Mapping[str, Any]] = None) -> Table:
         """One file of the project run over the data."""
         return _table(self.raw.run(path, entry=entry, over=over, parameters=_parameters(parameters), data=as_data(data),
                                    **as_project(project).arguments()))
 
     def query(self, language: str, text: str, *, project: ProjectLike = None, data: DataLike = None,
-              entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Mapping[str, str]] = None,
+              entry: Optional[str] = None, over: Optional[str] = None, parameters: Optional[Mapping[str, Any]] = None,
               strict: Optional[bool] = None) -> Table:
         """A text asked of the data: "fhirpath", "cql", "vcl", "search", "find", "view" or "sql"."""
         return _table(self.raw.query(language, text, entry=entry, over=over, parameters=_parameters(parameters), strict=strict,
                                      data=as_data(data), **as_project(project).arguments()))
 
     def explain(self, path: str, subject: str, *, project: ProjectLike, data: DataLike = None, entry: Optional[str] = None,
-                over: Optional[str] = None, parameters: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
+                over: Optional[str] = None, parameters: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
         """Why a file answered what it did for one subject, each step at its place in the source."""
         return self.raw.explain(path, subject, entry=entry, over=over, parameters=_parameters(parameters), data=as_data(data),
                                 **as_project(project).arguments())
@@ -475,18 +477,33 @@ class FhirContext:
     def fsh(self, text: str, *, project: ProjectLike = None, canonical: Optional[str] = None, model: Any = None) -> List[Any]:
         """FHIR Shorthand compiled: the resources its entities define.
 
-        An error (a rule that names no element, an example that breaks its
-        profile) raises FhirError with the line it is at.
+        The text may name what the project defines (an Instance of one of its
+        profiles); the answer is what the TEXT defines, not the project's
+        other files. An error (a rule that names no element, an example that
+        breaks its profile) raises FhirError with the line it is at.
         """
         base = as_project(project)
-        resources = self.compile(Project(base.with_file("input.fsh", text).files, canonical=canonical or base.canonical)).resources
-        return _as(model, resources)
+        whole = Project(base.with_file("input.fsh", text).files, canonical=canonical or base.canonical)
+        answer = self.raw.run("input.fsh", **whole.arguments())
+        errors = [d for d in (Diagnostic.from_json(j) for j in answer["summary"].get("problems", [])) if d.is_error]
+        if errors:
+            raise FhirSourceError("\n".join(str(d) for d in errors), diagnostics=errors)
+        return _as(model, [row["resource"] for row in answer["rows"]])
 
     def cql(self, text: str, data: DataLike, *, project: ProjectLike = None, entry: Optional[str] = None,
-            parameters: Optional[Mapping[str, str]] = None) -> Table:
-        """A CQL library run over the data: one row per patient, one column per define."""
+            parameters: Optional[Mapping[str, Any]] = None, over: Optional[str] = None) -> Table:
+        """A CQL library run over the data: one row per patient, one column per define.
+
+        `entry` answers one define alone; `over` one patient ("Patient/ann").
+        `parameters` gives the library's parameters by name: a Python value
+        (a number, a boolean, a `date` or `datetime`, a tuple of two for an
+        Interval), or a CQL expression as text.
+
+            fhir.cql(library, data, parameters={"Measurement Period": (date(2025, 1, 1), date(2025, 12, 31))})
+        """
         name = _library_file(text)
-        return self.run(name, project=as_project(project).with_file(name, text), data=data, entry=entry, parameters=parameters)
+        return self.run(name, project=as_project(project).with_file(name, text), data=data, entry=entry, over=over,
+                        parameters=parameters)
 
     def view(self, text: str, data: DataLike, *, project: ProjectLike = None) -> Table:
         """A view's rows: SQL on FHIR source text (`SELECT id, birthDate FROM Patient`), or a ViewDefinition as JSON text."""
@@ -675,14 +692,53 @@ def _resources(resources: Any) -> Any:
     return _resource(resources)
 
 
-def _parameters(parameters: Optional[Mapping[str, str]]) -> Optional[Dict[str, str]]:
-    """CQL parameter values are CQL expressions as text: `{"Measurement Period": "Interval[@2025-01-01, @2025-12-31]"}`."""
+def _parameters(parameters: Optional[Mapping[str, Any]]) -> Optional[Dict[str, str]]:
+    """CQL parameter values as the CQL expressions the engine takes: a Python value as the literal
+    it is (`cql_literal`), text as the CQL expression it already is."""
     if parameters is None:
         return None
-    for name, value in parameters.items():
-        if not isinstance(value, str):
-            raise TypeError("the value of CQL parameter %r is a CQL expression as text (got %r)" % (name, value))
-    return dict(parameters)
+    return {name: value if isinstance(value, str) else cql_literal(value, "CQL parameter %r" % name)
+            for name, value in parameters.items()}
+
+
+def _clock(at: Any) -> str:
+    """A time of day as CQL writes it, to the millisecond."""
+    return "%02d:%02d:%02d.%03d" % (at.hour, at.minute, at.second, at.microsecond // 1000)
+
+
+def cql_literal(value: Any, what: str = "the value") -> str:
+    """A Python value as CQL writes it.
+
+    A number, a boolean, None, a `date`, `datetime` or `time`, a `Decimal`; a
+    tuple of two is the closed Interval between them, a list a List. Text is
+    a String here (quoted) — as a parameter's value, text is a CQL expression
+    and is not passed through this.
+    """
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, (float, decimal.Decimal)):
+        text = format(decimal.Decimal(repr(value)) if isinstance(value, float) else value, "f")
+        return text if "." in text else text + ".0"
+    if isinstance(value, datetime.datetime):
+        zone = value.strftime("%z")
+        return "@%sT%s%s" % (value.date().isoformat(), _clock(value),
+                             "Z" if zone == "+0000" else zone[:3] + ":" + zone[3:5] if zone else "")
+    if isinstance(value, datetime.date):
+        return "@" + value.isoformat()
+    if isinstance(value, datetime.time):
+        return "@T" + _clock(value)
+    if isinstance(value, str):
+        return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    if isinstance(value, tuple) and len(value) == 2:
+        return "Interval[%s, %s]" % (cql_literal(value[0], what), cql_literal(value[1], what))
+    if isinstance(value, list):
+        return "{ %s }" % ", ".join(cql_literal(item, what) for item in value)
+    raise TypeError("%s is a number, a boolean, a date, a datetime or a time, a tuple of two (an Interval), a list, "
+                    "or a CQL expression as text (got %r)" % (what, value))
 
 
 def _value_set_url(value_set: str) -> str:

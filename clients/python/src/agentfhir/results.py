@@ -9,6 +9,19 @@ from .errors import Diagnostic, FhirSourceError, FhirUsageError, FhirValidationE
 from .models import typed
 
 
+def _in_order(columns: List[str], rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Each row with its keys in the columns' order, as a table reads (the engine writes an object's
+    keys by name: a patient's row printed its `patient` last). What a row holds besides the
+    columns comes after them."""
+    def ordered(row: Dict[str, Any]) -> Dict[str, Any]:
+        out = {c: row[c] for c in columns if c in row}
+        if len(out) != len(row):
+            out.update((k, v) for k, v in row.items() if k not in out)
+        return out
+
+    return [ordered(row) for row in rows]
+
+
 class Table:
     """Rows with named columns: what `run` and `query` answer.
 
@@ -20,7 +33,7 @@ class Table:
     def __init__(self, js: Dict[str, Any]):
         self.kind: str = js.get("kind", "rows")
         self.columns: List[str] = list(js.get("columns", []))
-        self.rows: List[Dict[str, Any]] = list(js.get("rows", []))
+        self.rows: List[Dict[str, Any]] = _in_order(self.columns, js.get("rows", []))
         self.summary: Dict[str, Any] = js.get("summary") or {}
 
     def __len__(self) -> int:

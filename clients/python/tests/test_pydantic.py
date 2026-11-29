@@ -174,7 +174,7 @@ class Workers(unittest.TestCase):
             self.assertEqual(three.fhirpath_each("id", patients), one.fhirpath_each("id", patients))
             self.assertEqual([o.resource for o in three.validate_each(patients)], [o.resource for o in one.validate_each(patients)])
             self.assertEqual(three.fhirpath_each("id", patients[:5]), [["p%d" % i] for i in range(5)])   # a short list: this process
-            with self.assertRaisesRegex(Exception, "parse error"):                                     # a mistake is raised once
+            with self.assertRaisesRegex(Exception, "the expression ends after"):                                   # a mistake is raised once
                 three.fhirpath_each("nosuch(", patients)
             self.assertEqual(three.fhirpath_each("id", patients[:70])[69], ["p69"])                    # and the workers go on
         with self.assertRaises(ValueError):

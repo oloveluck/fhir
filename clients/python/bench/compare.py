@@ -59,6 +59,71 @@ def shown(ms):
     return "%.0f ms" % ms if ms >= 20 else "%.2f ms" % ms if ms >= 0.1 else "%.3f ms" % ms
 
 
+LIBRARY = """library Cohort version '1.0'
+using FHIR version '4.0.1'
+include FHIRHelpers version '4.0.1'
+codesystem "LOINC": 'http://loinc.org'
+code "HbA1c": '4548-4' from "LOINC"
+context Patient
+define "Results": [Observation: "HbA1c"]
+define "Highest": Max("Results" O return (O.value as Quantity).value)
+define "Above 9": "Highest" > 9
+define "Age": AgeInYearsAt(@2026-01-01)
+"""
+PROFILE = """Profile: A1cResult
+Parent: Observation
+* status = #final
+* code = http://loinc.org#4548-4
+* subject 1..1
+* value[x] only Quantity
+
+Instance: example
+InstanceOf: A1cResult
+* subject = Reference(Patient/p1)
+* valueQuantity = 7.1 '%' "%"
+"""
+MAP = """/// url = "http://example.org/StructureMap/summary"
+/// name = "summary"
+uses "http://hl7.org/fhir/StructureDefinition/Patient" as source
+uses "http://hl7.org/fhir/StructureDefinition/Patient" as target
+group summary(source src : Patient, target tgt : Patient) {
+  src.gender as g -> tgt.gender = g;
+  src.birthDate as b -> tgt.birthDate = b;
+}
+"""
+
+
+def languages(fhir, patients=200, results=1000):
+    """(task, time) for each language the engine runs: what a program that writes and runs them pays."""
+    rows = []
+    people = [patient(i) for i in range(patients)]
+    cohort = fhir.load(people + [dict(observation(i), subject={"reference": "Patient/p%d" % (i % patients)}) for i in range(results)])
+    over = "%d patients and their %d results (data loaded)" % (patients, results)
+    assert sum(1 for above in fhir.cql(LIBRARY, cohort).column("Above 9") if above) > 0
+    rows.append(("CQL: a library of four defines over %s" % over, shown(median_ms(lambda i: fhir.cql(LIBRARY, cohort), 5))))
+    # an edited library is translated again: each timing runs a text not run before
+    rows.append(("…the library edited between runs",
+                 shown(median_ms(lambda i: fhir.cql(LIBRARY + 'define "Edit %d": %d\n' % (i, i), cohort), 5))))
+    rows.append(("CQL: a library translated to ELM",
+                 shown(median_ms(lambda i: fhir.elm(LIBRARY + 'define "Elm %d": %d\n' % (i, i)), 5))))
+    assert [r["resourceType"] for r in fhir.fsh(PROFILE)] == ["StructureDefinition", "Observation"]
+    rows.append(("FSH: a profile and an example of it compiled and checked",
+                 shown(median_ms(lambda i: fhir.fsh(PROFILE + "// %d\n" % i), 5))))
+    assert fhir.transform(MAP, people[0]) == {"resourceType": "Patient", "gender": "female", "birthDate": "1980-02-28"}
+    rows.append(("Mapping language: a map over one resource", shown(median_ms(lambda i: fhir.transform(MAP, people[i]), 100))))
+    genders = "(http://hl7.org/fhir/administrative-gender)(female;male)"
+    assert len(fhir.expand(genders)) == 2
+    rows.append(("VCL: a value set expanded from its expression", shown(median_ms(lambda i: fhir.expand(genders), 100))))
+    rows.append(("…a code checked against it",
+                 shown(median_ms(lambda i: fhir.validate_code(genders, "female", "http://hl7.org/fhir/administrative-gender"), 100))))
+    started = time.perf_counter()
+    assert len(fhir.search("Observation?subject=Patient/p3", cohort)) == results // patients
+    rows.append(("Search: the first over that data (its index is built)", shown((time.perf_counter() - started) * 1000)))
+    rows.append(("…and each search after", shown(median_ms(lambda i: fhir.search("Observation?subject=Patient/p%d" % (i % patients), cohort), 20))))
+    cohort.close()
+    return rows
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--resources", type=int, default=5000, help="how many resources the tasks over many read")
@@ -144,6 +209,12 @@ def main(argv):
     print("|---|---|---|---|")
     for task, ours, theirs, models in rows:
         print("| %s | %s | %s | %s |" % (task, ours or "—", theirs or "—", models or "—"))
+
+    print()
+    print("| the languages | agentfhir |")
+    print("|---|---|")
+    for task, ours in languages(fhir):
+        print("| %s | %s |" % (task, ours))
 
     print()
     print("What each refuses (validation is not the same work in each):")

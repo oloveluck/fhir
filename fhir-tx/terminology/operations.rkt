@@ -22,7 +22,7 @@
          (only-in "service.rkt" packages->resolver resources->resolver packages->code-systems
                   expand/json validate-code/json cs-validate-code/json lookup/json translate/json
                   subsumes/json find-matches/json closure-relation terminology-capabilities policy-of
-                  implicit-vcl-valueset current-terminology-strict? exn:fail:terminology? translate-between/json
+                  implicit-vcl-valueset implicit-vcl-problem current-terminology-strict? exn:fail:terminology? translate-between/json
                   exn:fail:terminology-code))
 
 (provide
@@ -105,7 +105,9 @@
                   (operation-error "required" "~a needs a ValueSet (piped), valueSet, or url" what)))
   (define resolver (current-terminology-resolver (if inline* (list inline*) '())))
   (unless (resolver url (input in "valueSetVersion"))
-    (operation-error "not-found" "~a: ValueSet ~a is not in the data source or the packages" what url))
+    (cond [(implicit-vcl-problem url)
+           => (lambda (problem) (operation-error "invalid" "~a: the VCL expression is not a value set: ~a" what problem))]
+          [else (operation-error "not-found" "~a: ValueSet ~a is not in the data source or the packages" what url)]))
   (values url resolver))
 
 (define $expand
@@ -330,4 +332,11 @@
                             'compose (hasheq 'include (list (hasheq 'system "http://hl7.org/fhir/administrative-gender"
                                                                     'concept (list (hasheq 'code "male")))))))
       (parameterize ([current-data-source (resources->data-source (list local))])
-        (check-equal? (hash-ref (hash-ref ($expand #:url "http://example.org/vs") 'expansion) 'total) 1)))))
+        (check-equal? (hash-ref (hash-ref ($expand #:url "http://example.org/vs") 'expansion) 'total) 1))))
+  ;; an implicit VCL url whose expression does not compile is refused for what is wrong with the
+  ;; expression, at its place in it (it was "not in the data source or the packages")
+  (let ([refused (lambda (thunk) (with-handlers ([exn:fail:operation? (lambda (e) (hash-ref (car (hash-ref (exn:fail:operation-outcome e) 'issue)) 'diagnostics))]) (thunk) #f))])
+    (check-equal? (refused (lambda () (apply-operation $validate-code #:url "http://fhir.org/VCL?v1=(http%3A%2F%2Fx)(a%3B" #:code "a" #:system "http://x")))
+                  "$validate-code: the VCL expression is not a value set: 1:13: the expression ends after `;`")
+    (check-regexp-match #rx"^[$]expand: ValueSet http://example.org/ValueSet/none is not in the data source or the packages"
+                        (refused (lambda () (apply-operation $expand #:url "http://example.org/ValueSet/none"))))))

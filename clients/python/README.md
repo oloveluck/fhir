@@ -231,11 +231,36 @@ print(fhir.elm(library)["library"]["identifier"])
 ```
 
 ```text
-[{'Above 9': True, 'Latest': 'Observation/a1', 'patient': 'ann'}]
+[{'patient': 'ann', 'Latest': 'Observation/a1', 'Above 9': True}]
 {'id': 'A1c', 'version': '1.0'}
 ```
 
 `cql` answers one row per patient and one column per define; `elm` gives the library translated to ELM.
+A library's parameters are given by name, as Python values — a number, a `date` or `datetime`, a
+tuple of two for an Interval — or as CQL text; `over` asks for one patient:
+
+```python
+from datetime import date
+
+measure = """
+library Adults version '1.0'
+using FHIR version '4.0.1'
+parameter "Measurement Period" Interval<Date>
+parameter "Adult From" Integer default 18
+context Patient
+define "Age": AgeInYearsAt(end of "Measurement Period")
+define "Adult": "Age" >= "Adult From"
+"""
+
+year = (date(2025, 1, 1), date(2025, 12, 31))
+print(fhir.cql(measure, data, parameters={"Measurement Period": year}).rows)
+print(fhir.cql(measure, data, parameters={"Measurement Period": year, "Adult From": 65}, over="Patient/ann").rows)
+```
+
+```text
+[{'patient': 'ann', 'Age': 45, 'Adult': True}]
+[{'patient': 'ann', 'Age': 45, 'Adult': False}]
+```
 
 ## The other languages
 
@@ -256,7 +281,7 @@ print(fhir.decompile(patient))
 ```
 
 ```text
-[{'code': 'female', 'display': 'Female', 'system': 'http://hl7.org/fhir/administrative-gender'}, {'code': 'male', 'display': 'Male', 'system': 'http://hl7.org/fhir/administrative-gender'}]
+[{'system': 'http://hl7.org/fhir/administrative-gender', 'code': 'female', 'display': 'Female'}, {'system': 'http://hl7.org/fhir/administrative-gender', 'code': 'male', 'display': 'Male'}]
 {'birthDate': '1980-02-28', 'resourceType': 'Patient'}
 Instance: ann
 InstanceOf: Patient
@@ -626,8 +651,8 @@ clinic.close()
 
 ```text
 Data(2 resources)
-[{'birthDate': '1980-02-28', 'id': 'ann'}]
-[{'highest': 9.4, 'results': 1}]
+[{'id': 'ann', 'birthDate': '1980-02-28'}]
+[{'results': 1, 'highest': 9.4}]
 ['Observation/a1']
 ```
 
@@ -702,7 +727,7 @@ print(table.notes == [str(said[0].message)])
 ```
 
 ```text
-[{'at': None, 'id': 'w1'}]
+[{'id': 'w1', 'at': None}]
 FhirWarning: 1 of 1 Observation resources holds a value at `effectiveDateTime` that is not valid FHIR and was not read (the first: Observation/w1: "2025-03-01T08:00:00" — a time needs a time zone, such as Z or +01:00)
 True
 ```
@@ -752,7 +777,7 @@ FhirSourceError: Bad.cql:2:11: error: in define "A": unknown function 'Lst' (did
 
 | class | when | also a |
 |---|---|---|
-| `FhirSourceError` | a source you gave (FSH, CQL, a map, a view) has errors; `.diagnostics` places each | |
+| `FhirSourceError` | a source you gave (FSH, CQL, a map, a view, an expression) has errors: its message is each one as `file:line:column: error: …`, and `.diagnostics` has them as values | |
 | `FhirValidationError` | a resource was refused: `write` wrote nothing, or `raise_for_errors()` was asked; `.result` is the `Outcome` or `Stage` | |
 | `FhirNotFound` | a value set, code system, ConceptMap or profile nothing in context defines, or a code its system lacks | `LookupError` |
 | `FhirOperationError` | an operation refused otherwise; `.outcome` is FHIR's OperationOutcome, `.issue_code` its code | |
@@ -854,11 +879,30 @@ codes against their value sets and the rules of profiles (it refuses `"gender": 
 itself in a thousandth of a millisecond, and its text goes into the call as it is. The machine
 these were taken on varies by about a fifth from run to run.
 
+The languages, from the same script (one machine, medians; 200 patients with 1,000 results
+loaded once):
+
+| the languages | agentfhir |
+|---|---|
+| CQL: a library of four defines over the 200 patients | 32 ms |
+| …the library edited between runs (translated again) | 35 ms |
+| CQL: a library translated to ELM | 1.0 ms |
+| FSH: a profile and an example of it, compiled and checked | 16 ms |
+| mapping language: a map over one resource | 0.5 ms |
+| VCL: a value set expanded from its expression | 2 ms |
+| …a code checked against it | 0.5 ms |
+| search: the first over that data (its index is built) | 0.43 s |
+| …and each search after | 3 ms |
+
+A text you give twice is read once: a map, a library or a view asked again costs the run, not
+the parse.
+
 The first call of each kind loads what only it needs. Counted from the start of a new process,
 a first FHIRPath answer comes after about 0.7 s, a first validation after 0.9 s, a first view
-after 1.3 s and a first CQL run after 2 s. The process does that loading by itself whenever
-nobody is asking, so after a few idle seconds (a notebook between cells, a program reading its
-input) each first call takes milliseconds.
+after 1.3 s, a first CQL run after 2 s and a first map after 1.8 s. The process does that
+loading by itself whenever nobody is asking, so after a few idle seconds (a notebook between
+cells, a program reading its input) each first call takes milliseconds — a map, a value set and
+a CQL library among them.
 
 Those starting times are from a source checkout. The executable a wheel carries reads all of
 its code when it starts, which adds about 0.6 s: built on the same machine it gave a first

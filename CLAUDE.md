@@ -3695,6 +3695,67 @@ not done: a `FhirContext` is held until the interpreter exits (`atexit`), so a p
 makes many keeps them and the classes `model` cached; the notebook starts its process at the
 first magic, not at `%load_ext` (the first cell pays about a second).
 
+## The Python client, third pass: the languages (2026-11-28)
+The owner: "Do another pass on improving the performance and api quality for the python access
+to the fhir languages." Measured first (each language timed from Python, first call and again),
+then used as a newcomer would, mistakes included. `clients/python/bench/compare.py` prints a
+second table, "the languages"; the README has it.
+What was slow, each found by a profile:
+- **A CQL library over many patients** held every record of a class to every patient (cql's
+  CLAUDE.md: `patients-data`): 200 patients and 1,000 observations 1.4 s -> 16 ms in the engine,
+  32 ms from Python for a library of four defines.
+- **A map's text was parsed at every transform** (fml's `parse-fml` remembers it): 5.3 -> 0.5 ms.
+- **A first search over loaded data wrote each resource as some thirty statements**
+  (fhir-mcp `mcp/search-index.rkt` `build-search-index`): it is written as a bulk load writes
+  (fhir-server `store/bulk.rkt`, prepared in this process: a pool of one worker is the process
+  itself), and the resources are deduplicated by key (pair by pair, 1,200 took as long as writing
+  them). 1,200 resources: 1.6 s -> 0.45 s before the first search answers.
+- **First calls the warming did not cover.** `warm-steps` (fhir-api `api/functions.rkt`) gained a
+  value set's expansion, a VCL expression and a map: after a few idle seconds a first transform
+  is 11 ms (0.9 s) and a first expansion 4 ms (0.7 s). And two loads nobody needed: `$transform`
+  loaded R5's types in an R4 process (fml), and vcl's `run` waited for every package's
+  operations to find `$expand` (vcl).
+What was wrong or awkward, each with a test doing what the newcomer did:
+- **CQL said nothing of a misspelt element** (`Patient.gendr` was null for every patient) **and
+  made an empty Concept of an inline Coding** — both in cql's CLAUDE.md. The second was a wrong
+  answer, silently: `[Observation: code ~ ToConcept(Coding { … })]` found nothing.
+- **A source error's message is its problems at their places**, in every language (Python
+  `errors.py` `failure`: `file:line:column: error: …` a line each, from the diagnostics the
+  server sends). The engine's own sentence named the place for some (FSH) and not for others (a
+  map: "unexpected `>`"; CQL when run; a view), and VCL's was wrapped in `VCL: invalid encoding
+  "…" (see https://…)`. A `Diagnostic` with no file prints `1:11: error: …` (it began with a
+  colon).
+- **A view asked without a file says where its misspelt element is** (sql-on-fhir's `run`), and
+  **a broken VCL expression given to `$validate-code` or `$expand` is refused for what is wrong
+  with it** (fhir-tx `service.rkt` `implicit-vcl-problem`, `operations.rkt` `target-valueset`:
+  it was "ValueSet http://fhir.org/VCL?v1=… is not in the data source or the packages").
+- **CQL parameters take Python values** (`context.py` `cql_literal`, `_parameters`): a number, a
+  boolean, a `date`, `datetime` or `time`, a `Decimal`, a tuple of two as an Interval, a list;
+  text is still a CQL expression. `parameters={"Measurement Period": (date(2025, 1, 1),
+  date(2025, 12, 31))}`. `cql(…, over="Patient/ann")` asks for one patient.
+- **`fsh(text, project=)` answers what the TEXT defines** (it runs the text as a file of the
+  project, the fsh workspace's `run`): it handed back the project's own profiles with it.
+- **A table's rows read in the columns' order** (`results.py` `_in_order`: the engine writes an
+  object's keys by name, so a patient's row printed `patient` last). Done in Python, 3.5 ms for
+  20,000 rows of three columns; an ordered object in the engine's JSON writer was weighed and
+  left (a new value kind in the foundation for the order of a printed dict).
+- **A search index's temporary store is removed with its process** (fhir-mcp `mcp/search-index.rkt`
+  `remove-store-files!`, at the plumber's flush): every process that searched data given in a
+  call left three files in the temporary directory — 972 of them were there after a day's
+  tests, on a disk with 250 MB left. And fhir-server's temporary app store
+  (`capability/store.rkt`) had always left two: `path-add-extension` writes the name's own dot
+  as `_` (`x_db-wal`), so the log's files were never the ones removed. Both name them by
+  appending.
+Gates: cql 940 tests, fml 350, vcl 338, sql-on-fhir 1,591, fhir-tx 124 and its suite 601/601,
+fhir-api and fhir-mcp 2,041, fhir-server 1,077, fhir-examples 4,802; the Python client 108, its
+README's examples run. Every conformance floor where it was. `build-tools.sh` names
+`fhir/store/bulk` for the function server (the search index loads it by name).
+Not done, named: a descent reader for the mapping language (0.3 s of a process's first map is
+loading brag's tables; a cold first transform is 1.8 s); an ad-hoc CQL query's error is placed
+at 1:1 of the query; `sql` over resources given in a call (no table per type there) says only
+that the statement names none of the tables; a resource's own keys still print by name
+(`resourceType` is not first in a dict the engine answers).
+
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.
