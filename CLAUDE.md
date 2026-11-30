@@ -399,6 +399,23 @@ four comparisons of the ROUTE and no win; the win is S, the executable specifica
 prose. The docs front page says so. What every arm's tuner built, in its own route's terms,
 was the rules applied once in a library and a short prompt over it.
 
+Two more of the programme (2026-11-30; fhir-examples' RESULTS.md, "S2" and "A1's untangling").
+**S2** repeats S on profiles: six US Core profiles implemented as validators by independent
+agents from the guide's page (its words, up to the formal views) or from the profile as FSH
+(fsh's decompiler, held to the published differential), truth HL7's validator's. On the cases
+stated before the run, no difference (97.0% and 97.4%): those cases are single changes that
+know nothing of the profile, and nearly all turn on FHIR itself. On a second set stated before
+it was made (every single change to the held-out examples, sorted by HL7's validator against
+the profile and against the type alone), the 80 cases the profile decides: narrative 89.0%,
+FSH 96.8% (+7.8 points, +3.5 to +13.0), the JSON definition 92.2%; level everywhere else. Two
+kinds of artifact now, one direction: the specification against prose, not one syntax against
+another. **A1** separates what M left confounded on FHIR-AgentBench's 150 held-out questions:
+REST and Python unprepared 126 right, prepared with the training split 144; the tables with
+their schema alone 133, as tuned 148. The training material is ten to twelve points on either
+route; the route is three to five (under the protocol's bar), and a quarter of the tokens
+unprepared. Given the same material the general route's tuner built the benchmark's tables in
+Python over the FHIR server. The docs front page says both.
+
 ## Conventions
 - Contracts on module boundaries (`contract-out`); `match` over multi-branch `cond`.
 - Every module has a `module+ test` with living examples; `raco test` runs them.

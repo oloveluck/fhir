@@ -67,8 +67,13 @@ What those numbers do not show is that the tools alone beat REST. Tested on its 
 harness, the data alone, 150 questions neither side had been run on, the protocol written
 before the run) the workspace's reading tools and a plain REST server with Python are level:
 125 and 126 right, at 25 and 30 thousand tokens a question. The difference above comes from the
-tables defined over the store, given with examples from the benchmark's training questions;
-which of the two carries it has not been separated. The protocol and the result are in
+tables defined over the store, given with examples from the benchmark's training questions,
+and the two have since been separated on those 150 questions. The training questions carry
+most of it: given them, and an agent to prepare with them, REST and Python go from 126 right
+to 144, and the tables from 133 to 148. The tables themselves are three to five questions in a
+hundred, and a quarter of the tokens before anything is prepared (7 thousand against 30). And
+what the agent preparing the REST route built from the training questions was the same tables,
+in Python: the schema is the idea, whichever language states it. The protocol and the results are in
 @hyperlink["https://github.com/oloveluck/fhir-examples/tree/main/value-experiment"]{fhir-examples}.
 
 Where a language does show is in what is built from it. Four published quality measures were
@@ -78,6 +83,16 @@ narrative, 98% from the CQL, 99% with the CQL run by the engine; the implementer
 each other on 88% of cases from the narrative and 96% from the CQL. The English left open what
 the specification states: which encounters count as "a visit", whether a diagnosis "during" a
 period must start in it. Four measures and one model, so a result to repeat, in the same place.
+
+It was repeated on another kind of artifact: six profiles of a published guide (US Core),
+implemented as validators by independent agents from the words of the guide's page or from the
+profile written in FHIR Shorthand, and held to HL7's validator. Over every single change to the
+guide's examples the two are level (97%), because nearly all of those cases turn on FHIR itself,
+which both were given alike. On the 80 cases that turn on the profile, the narrative's
+implementers were right on 89% and the language's on 97%: the page says a prescription
+"supports" a requester, the profile says an order must have one. The first comparison, as it
+was stated before the run, showed no difference; the second was stated after it and before its
+cases were made, so it is a second look, and both are reported.
 
 Where a declaration did not show: three operations were built as servers by independent agents,
 five declared in the capability language and five by hand in Python each, kept up through three
