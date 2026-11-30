@@ -390,7 +390,11 @@ times the input tokens; not one write refused in 720 sessions. Computing an answ
 patient of a population: CQL, SQL over views and Python each right on every one of 5,406
 answers; tokens a task 4.6k, 4.3k and 3.6k. By the protocol's own definition the languages do
 not add significant value for an agent of this model at this difficulty, and both experiments
-are at the ceiling, so they cannot say more. With M (level) and D (worse, then level) that is
+are at the ceiling, so they cannot say more. The same tasks on a larger model: every arm right
+everywhere. On a smaller one: the languages ahead by 2.1 and 2.8 points (intervals above zero,
+below the protocol's five), the general route's misses being the hand-off (a long JSON body
+that did not parse; answers computed rightly and never handed in) and no write refused for any
+model in 1,680 sessions. With M (level) and D (worse, then level) that is
 four comparisons of the ROUTE and no win; the win is S, the executable specification against
 prose. The docs front page says so. What every arm's tuner built, in its own route's terms,
 was the rules applied once in a library and a short prompt over it.

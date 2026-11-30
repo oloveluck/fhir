@@ -98,8 +98,11 @@ The languages, and FHIR JSON with REST and Python under the same harness, were r
 language route cost one and a half times the tokens when writing and a fifth to a quarter more
 when computing. No check fired under either route: with the rules in its prompt this model wrote
 conforming records the first time, so there was nothing to catch, and the tasks are at the
-ceiling for it. What made each route right and cheap was the same thing: the rules stated once
-in a form a machine applies.
+ceiling for it. Run with a larger model the result is the same; with a smaller one the
+languages are ahead by two to three points, less than the experiment counts as a difference,
+and what the other route missed there was the hand-off (a long JSON body that did not parse, an
+answer computed rightly and never handed in), not the data. What made each route right and
+cheap was the same thing: the rules stated once in a form a machine applies.
 
 And asked to write 24 published profiles from their stated requirements, a model got
 1427 of 1431 constraints right in FHIR Shorthand at half the tokens of the JSON. The harnesses, the
