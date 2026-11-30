@@ -380,6 +380,21 @@ advantage for the declared route; the run found two defects in it, fixed here af
 With both fixed the same 120 servers are right on every request, level with the hand-built ones
 (reported apart in fhir-examples' RESULTS.md, as after the fact).
 
+Experiments B and C (2026-11-30; fhir-examples' RESULTS.md, "B and C together") are the two
+the protocol called what a claim should rest on: truth by construction, tasks by an agent that
+has not seen the toolkit, each route tuned by an agent on its side, a sealed set, three passes.
+Writing clinic notes into a store under rules with traps: the language route (query, stage FSH,
+commit, the profile enforced) right in 99.2% of sessions, FHIR JSON over REST on a server that
+validates the same profile 99.6%, a server that checks nothing 99.6%; the language route at 1.49
+times the input tokens; not one write refused in 720 sessions. Computing an answer for every
+patient of a population: CQL, SQL over views and Python each right on every one of 5,406
+answers; tokens a task 4.6k, 4.3k and 3.6k. By the protocol's own definition the languages do
+not add significant value for an agent of this model at this difficulty, and both experiments
+are at the ceiling, so they cannot say more. With M (level) and D (worse, then level) that is
+four comparisons of the ROUTE and no win; the win is S, the executable specification against
+prose. The docs front page says so. What every arm's tuner built, in its own route's terms,
+was the rules applied once in a library and a short prompt over it.
+
 ## Conventions
 - Contracts on module boundaries (`contract-out`); `match` over multi-branch `cond`.
 - Every module has a `module+ test` with living examples; `raco test` runs them.

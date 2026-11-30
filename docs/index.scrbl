@@ -88,6 +88,19 @@ framework (a value sent under another type's key was converted), since fixed; wi
 same servers are level. An agent writes those checks by hand correctly, so there the declaration
 is no advantage to it.
 
+And where the route as a whole did not show. Two experiments were built to be what a claim
+rests on: tasks and their answers written by an agent that had not seen the toolkit, each route
+tuned by an agent whose only goal was that route's win, a sealed set run three times. In one an
+agent records clinic notes in a store under the clinic's rules, with traps (80 notes); in the
+other it answers a question about every patient of a population of messy records (60 questions).
+The languages, and FHIR JSON with REST and Python under the same harness, were right as often:
+99.2% and 99.6% of the writing sessions, every one of 5,406 patients' answers under each. The
+language route cost one and a half times the tokens when writing and a fifth to a quarter more
+when computing. No check fired under either route: with the rules in its prompt this model wrote
+conforming records the first time, so there was nothing to catch, and the tasks are at the
+ceiling for it. What made each route right and cheap was the same thing: the rules stated once
+in a form a machine applies.
+
 And asked to write 24 published profiles from their stated requirements, a model got
 1427 of 1431 constraints right in FHIR Shorthand at half the tokens of the JSON. The harnesses, the
 runs and every miss are in @hyperlink["https://github.com/oloveluck/fhir-examples"]{fhir-examples}.
