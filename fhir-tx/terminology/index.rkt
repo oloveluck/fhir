@@ -62,7 +62,7 @@
               ([e (in-list (package-entries tgz-path))]
                #:when (member (package-entry-kind e) '("CodeSystem" "ValueSet" "ConceptMap"))
                #:when (package-entry-url e))
-      (define entry (delay (let ([js (with-handlers ([exn:fail? (lambda (_) #f)]) (fast-bytes->jsexpr (entry-bytes e)))])
+      (define entry (delay/sync (let ([js (with-handlers ([exn:fail? (lambda (_) #f)]) (fast-bytes->jsexpr (entry-bytes e)))])
                              (and (hash? js) js))))
       (hash-update! table (package-entry-url e) (lambda (l) (cons entry l)) '())
       (if (equal? (package-entry-kind e) "CodeSystem") (cons entry systems) systems)))
@@ -205,7 +205,10 @@
 (define package-indexes (make-hash))
 (define (index-of tgz)
   (hash-ref! package-indexes (path->string (simplify-path (path->complete-path tgz)))
-             (lambda () (delay (load-index tgz)))))
+             ;; delay/sync: a server answers each request on a thread of its own, and two that
+             ;; reach a cold index together must both get it (a plain promise raises
+             ;; "reentrant promise" in the second)
+             (lambda () (delay/sync (load-index tgz)))))
 (define (packages->resolver tgzs)
   (define indexes (map index-of tgzs))
   (lambda (url [version #f])
@@ -230,7 +233,7 @@
 
 ;; ---- living examples ----------------------------------------------------------------------------
 (module+ test
-  (require rackunit (only-in fhir/spec-package spec-package-path))
+  (require rackunit (only-in racket/file make-temporary-file) (only-in fhir/spec-package spec-package-path))
   (check-true (version-matches? "1.0.0" "1.x.x")) (check-false (version-matches? "2.0.0" "1.x.x"))
   (check-true (wildcard-version? "1.x")) (check-false (wildcard-version? "1.0"))
   (let-values ([(u v) (split-canonical "http://x|2.0")]) (check-equal? (list u v) '("http://x" "2.0")))
@@ -271,6 +274,22 @@
   (check-equal? (dedup (list m1 (make-member "http://x/cs" "a" "other display" "1.0.0") (make-member "http://x/cs" "a" "A" "2.0.0")))
                 (list m1 (make-member "http://x/cs" "a" "A" "2.0.0")))
   ;; a package index, when fhir-spec is there: the R5 core's administrative-gender
+  ;; a cold index reached by several threads at once is one index: every thread gets its answer
+  ;; (a server answers each request on its own thread; as a plain promise the second thread to
+  ;; arrive was refused with "reentrant promise")
+  (let ([r4 (spec-package-path "hl7.fhir.r4.core.tgz" #:optional? #t)])
+    (when r4
+      (define copy (make-temporary-file "tx-index-~a.tgz"))
+      (copy-file r4 copy #t)
+      (define answers (make-vector 12 #f))
+      (for-each thread-wait
+                (for/list ([i (in-range 12)])
+                  (thread (lambda ()
+                            (vector-set! answers i
+                                         (with-handlers ([exn:fail? exn-message])
+                                           (hash-ref ((packages->resolver (list copy)) "http://hl7.org/fhir/ValueSet/observation-status") 'id #f)))))))
+      (check-equal? (remove-duplicates (vector->list answers)) '("observation-status"))
+      (delete-file copy)))
   (define core (spec-package-path "hl7.fhir.r5.core.tgz" #:optional? #t))
   (when core
     (define pr (packages->resolver (list core)))

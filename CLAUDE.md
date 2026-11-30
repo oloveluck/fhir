@@ -3941,6 +3941,18 @@ SQLite was the smaller part of what it did:
   closes the connection after each request and has no time or size limits: what "production
   grade" would take is in the owner's answer of that day, not built.
 
+## A package index reached by two threads at once (2026-11-30)
+Found by fhir-examples' value experiment (its B runs score sessions on threads of one process):
+`force: reentrant promise` from the terminology index. A package's index (`fhir-tx/terminology/
+index.rkt` `index-of`), each of its lazily read entries, the definitions index's entries
+(`fhir/sd/sd-index.rkt` `load-index`) and a store data source's lazily built search catalogue
+(`fhir-server/store/data-source.rkt`) were plain promises, and a plain promise forced by a second
+thread while the first is still inside it raises. Racket's own threads are enough to meet it: the
+HTTP layer answers each request on a thread of its own, so two validated writes reaching a cold
+index together could fail one of them. They are `delay/sync` now (the second thread waits and
+gets the value). The terminology index's test reaches a cold copy of the R4 core package from
+twelve threads. Gates as they were (terminology 601/601, the validator's and the server's tests).
+
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.

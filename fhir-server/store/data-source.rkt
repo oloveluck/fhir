@@ -18,7 +18,7 @@
 (provide (contract-out [store->data-source (->* (fhir-store?) (#:search-params (or/c hash? (-> hash?))) data-source?)]))
 
 (define (store->data-source store #:search-params [given default-search-params])
-  (define catalog (if (procedure? given) (delay (given)) given))
+  (define catalog (if (procedure? given) (delay/sync (given)) given))
   (define-syntax-rule (sps) (if (promise? catalog) (force catalog) catalog))
   (define (all type) (fhir-search store type '() #:search-params (sps)))
   (define (read type id) (fhir-read store type id))

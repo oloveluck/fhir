@@ -86,7 +86,7 @@
 (define (load-index tgz)
   (define tables (for/hash ([k (in-list entry-kinds)]) (values k (make-hash))))
   (for ([e (in-list (package-entries tgz))])
-    (define entry (delay (parsed (entry-bytes e))))
+    (define entry (delay/sync (parsed (entry-bytes e))))   ; forced by any thread, read once
     (define table (hash-ref tables (package-entry-kind e)))
     (for ([k (in-list (list (package-entry-url e) (package-entry-name e) (package-entry-id e)))] #:when k)
       (unless (hash-has-key? table k) (hash-set! table k entry))))
