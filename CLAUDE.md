@@ -2228,7 +2228,8 @@ for one patient's observations, 41 ms through the reference index — the store'
 offered to SQL yet); a count over every resource of a type by a JSON path (2.9 s for 813,540);
 a patient's observations of one code (144 ms for 1,362: mostly producing 1,362 resources); the
 process start of each shell call. The loading process is now the limit of a load (SQLite and the
-hand-offs share one OS thread); the next step there is workers that write shard files to merge.
+hand-offs share one OS thread); the next step there is workers that write shard files to merge
+(built on 2026-11-30: "A bulk load's workers write; the store copies", below).
 
 ## Data an agent has not seen (2026-11-14)
 The FHIR-AgentBench pilot (twenty questions over MIMIC-IV on FHIR, workspace verbs against a plain
@@ -3867,6 +3868,63 @@ this idea").
   generating Racket from ELM — a third evaluator to hold equal to two. What it could win: a
   FHIRHelpers conversion costs about 2 µs a call (`ToString`), 8 µs (`ToConcept`), against a
   measure's retrieval and navigation. Not built.
+
+## A bulk load's workers write; the store copies (2026-11-30)
+The owner: "Almost 2 minutes to load under 1 million resources doesn't seem great", then "Profile
+the load writer and make it faster too". Measured first, on the 61,396-resource sample (one store
+of 305 MB fits on this disk; the whole dataset's does not). What I had said before profiling — the
+single SQLite writer is the limit — was wrong in its cause. The writing PROCESS was the limit, and
+SQLite was the smaller part of what it did:
+- **Where the 14 seconds went.** The workers handed back each resource prepared (its text, hash and
+  index rows): 102 MB of answers for 61,396 resources. The one process that writes spent 3.4 s
+  reading them off the pipes and about 7 s binding them to statements, value by value, and the
+  workers' 8.8 s of preparing (on four cores) barely overlapped with it.
+- **A worker writes a shard** (`store/bulk.rkt`: Chunk `(list 'shard now bytes dir)`, `write-shard!`,
+  `shard-schema`): the chunk's resources (made JSONB there) and their index rows go into a small
+  SQLite file of the worker's own, with the store's table names and columns, no keys and no
+  indexes. What crosses back is the file's name, how many resources, and whether an id comes twice.
+  The store ATTACHes it and copies table by table (`copied-shard!`, `copy-statements`: `INSERT …
+  SELECT … ORDER BY rowid`, the dictionary `INSERT OR IGNORE`), one transaction a shard: no row
+  passes through Racket.
+- **Only what is new is copied.** A shard holds version 1 of each resource, so it is copied when
+  none of them has a version in the store (`stored-already`, asked of `fhir_history`'s key) and
+  none comes twice in it. Otherwise that chunk is asked for again PREPARED and written statement by
+  statement as before (`write-prepared!`: the version looked up, the text stamped again, the old
+  index rows replaced), and so are the groups not yet asked for: a load that meets one stored
+  resource is most likely a load of stored resources. The two routes are held to `fhir-update!`
+  table by table: `tests/bulk-test.rkt` (each route alone, with workers and in this process) and
+  `tests/shard-test.rkt` (a load that meets both: an id again in a later chunk, an id twice in one
+  chunk, new resources into a store that is not empty, some stored and some new; nothing left in
+  the temporary directory). `tests/store-contents.rkt` is the comparison the two share.
+- A worker remembers which dictionary rows (what a code is called) it has put in a shard, for ONE
+  load: a load is known by its directory (`prepare-chunks`), since a loader may serve several stores.
+- Groups of 32 chunks, not 8: the workers were idle between groups (10.4 s, 9.0 s, and 9.4 s at 128).
+- **Index extraction** (a worker's largest part: 113 of its ~270 µs a resource; an Observation 166
+  -> 119 µs), by profile: a date was parsed twice (once for its UTC range, once for the range as
+  written) by a large regexp and written with `format` — `date-ranges` reads it once,
+  `full-parts` reads the two usual forms a character at a time (held to the pattern,
+  `pattern-parts`, over 31,360 texts), `pad2` is a table; a reference's target is read from the
+  end of the text (`reference-target`, held to `reference-target/pattern` over 24,641 texts); and
+  `path-branches` hashed each search parameter's whole expression text for every parameter of
+  every resource (FHIR's `date` is 1,500 characters: an eighth of extraction) — remembered by the
+  string itself (`branches-of-string`, weak, by identity) before the text.
+- **Measured**, one machine, three runs each, one after the other (`store-bench.rkt load`): the
+  sample's load 13.6-14.1 s -> 9.3-9.5 s; index extraction in one process 7.2-7.5 s -> 4.9-5.2 s.
+  Of the 9.4 s about 1 s is making the loader and another 1 to 1.5 s the workers loading the
+  types (fixed costs: a sixth of a sample, nothing of a large load), about 2 s the search indexes
+  built at the end and the checkpoint; the rest is four workers and the copying process on four
+  cores. NOT measured: the whole MIMIC load (3 min 19 s before, on another machine). From the
+  sample's steady rate it should be near half that; that is an estimate until someone loads it.
+- Tried and taken out: `PRAGMA threads` for the final index build (no difference on the sample).
+- Left, named: fhirpath's contracted `fp-eval` is about a tenth of extraction (its `unchecked`
+  interface is for its own modules); each search parameter is evaluated on its own, though many
+  share a path's first steps; a worker's JSON is parsed, stamped and written out again where
+  splicing `meta` into the bytes would do; the final index build is one thread.
+- From the same session, for the server (measured, not changed): the HTTP layer answers
+  a read in 1.0 ms (median, a connection a request), about 930 requests a second from one client
+  and 1,900 from eight on this machine; a search of ten 2.9 ms; a validated create 3.6 ms. It
+  closes the connection after each request and has no time or size limits: what "production
+  grade" would take is in the owner's answer of that day, not built.
 
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam

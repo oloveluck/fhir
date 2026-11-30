@@ -190,9 +190,43 @@
           [else #f]))
   (cond
     [(not ref) '()]
-    [(regexp-match #px"(?:^|/)([A-Z][A-Za-z]+)/([A-Za-z0-9.-]{1,64})(?:/_history/[^/]+)?$" ref)
-     => (lambda (m) (list (reference-row (cadr m) (caddr m))))]
+    [(reference-target ref) => (lambda (target) (list (reference-row (car target) (cdr target))))]
     [else (list (reference-row #f ref))]))
+
+;; reference-target : string -> (cons type id) | #f
+;; The resource a literal reference names: `[base/]Type/id`, with `/_history/version` after it or
+;; not. The type is a capital and one letter or more, the id one to 64 of FHIR's id characters.
+;; Read from the end, a character at a time; `reference-target/pattern` is the definition, and the
+;; test holds the two equal.
+(define (reference-target ref)
+  (define n (string-length ref))
+  ;; segment-start : end -> index   where the text between the last `/` before `end` and `end` begins
+  (define (segment-start end)
+    (let loop ([i end]) (if (and (> i 0) (not (char=? (string-ref ref (sub1 i)) #\/))) (loop (sub1 i)) i)))
+  ;; type+id : end -> (cons type id) | #f   `Type/id` ending at `end`, at the start or after a `/`
+  (define (type+id end)
+    (define id-start (segment-start end))
+    (and (<= 1 (- end id-start) 64) (>= id-start 3)
+         (for/and ([i (in-range id-start end)]) (id-char? (string-ref ref i)))
+         (let ([type-start (segment-start (sub1 id-start))])
+           (and (>= (- id-start 1 type-start) 2)
+                (char<=? #\A (string-ref ref type-start) #\Z)
+                (for/and ([i (in-range type-start (sub1 id-start))]) (ascii-letter? (string-ref ref i)))
+                (cons (substring ref type-start (sub1 id-start)) (substring ref id-start end))))))
+  ;; versioned : -> (cons type id) | #f   `Type/id/_history/version`
+  (define (versioned)
+    (define version-start (segment-start n))
+    (define marker (- version-start 10))                 ; where `/_history/` would begin
+    (and (< version-start n) (>= marker 0)
+         (string=? (substring ref marker version-start) "/_history/")
+         (type+id marker)))
+  (or (versioned) (type+id n)))
+(define (ascii-letter? c) (or (char<=? #\A c #\Z) (char<=? #\a c #\z)))
+(define (id-char? c) (or (ascii-letter? c) (char<=? #\0 c #\9) (char=? c #\.) (char=? c #\-)))
+(define (reference-target/pattern ref)
+  (match (regexp-match #px"(?:^|/)([A-Z][A-Za-z]+)/([A-Za-z0-9.-]{1,64})(?:/_history/[^/]+)?$" ref)
+    [(list _ type id) (cons type id)]
+    [#f #f]))
 
 ;; fold-string : string -> string   lower-cased, accents stripped (NFD minus combining marks)
 (define (fold-string s)
@@ -221,17 +255,16 @@
   (define (dated l h wl wh)
     (if (and (equal? l wl) (equal? h wh)) (date-row l h #f #f) (date-row l h wl wh)))
   (cond
-    [(scalar it) => (lambda (s) (let ([r (and (string? s) (date-range s))])
-                                  (if r
-                                      (let ([w (written-range s)]) (list (dated (car r) (cdr r) (car w) (cdr w))))
+    [(scalar it) => (lambda (s) (let ([b (and (string? s) (date-ranges s))])
+                                  (if b
+                                      (list (dated (car (car b)) (cdr (car b)) (car (cdr b)) (cdr (cdr b))))
                                       '())))]
     ;; a Period's bounds are read as FHIR writes them (`scalar`: the JSON text). They were read as
     ;; the parsed value printed (`#(struct:t-datetime …)`), which is no date: no Period was ever
     ;; indexed, so `Encounter?date=…` matched nothing and `_sort=date` sorted nothing
     [(type-is? it 'Period)
      ;; bound : key -> (cons utc-range written-range) | #f
-     (define (bound k) (let* ([f (fhir-ref it k #f)] [s (and f (scalar f))] [r (and (string? s) (date-range s))])
-                         (and r (cons r (written-range s)))))
+     (define (bound k) (let* ([f (fhir-ref it k #f)] [s (and f (scalar f))]) (and (string? s) (date-ranges s))))
      (define lo (bound 'start))
      (define hi (bound 'end))
      (if (or lo hi)
@@ -257,8 +290,16 @@
 (define min-instant "0001-01-01T00:00:00.000")
 (define max-instant "9999-12-31T23:59:59.999")
 
-(define (pad2 n) (if (< n 10) (format "0~a" n) (number->string n)))
-(define (pad4 n) (let ([s (number->string n)]) (string-append (make-string (max 0 (- 4 (string-length s))) #\0) s)))
+;; pad : width -> (number -> string)   a number written with at least `width` digits
+(define ((pad width) n)
+  (define s (number->string n))
+  (define missing (- width (string-length s)))
+  (if (positive? missing) (string-append (make-string missing #\0) s) s))
+(define pad3 (pad 3))
+(define pad4 (pad 4))
+;; pad2 : the two-digit texts are the ones nearly every date is made of, so they are made once
+(define two-digits (for/vector #:length 100 ([n (in-range 100)]) ((pad 2) n)))
+(define (pad2 n) (if (and (fixnum? n) (<= 0 n 99)) (vector-ref two-digits n) ((pad 2) n)))
 (define (days-in y m)
   (case m [(1 3 5 7 8 10 12) 31] [(4 6 9 11) 30]
     [else (if (and (zero? (modulo y 4)) (or (not (zero? (modulo y 100))) (zero? (modulo y 400)))) 29 28)]))
@@ -268,7 +309,64 @@
 ;; its zone's offset in minutes (#f: it names no zone).
 ;; A space where the zone's sign stands is a `+`: in a query string an unencoded `+` arrives decoded
 ;; as a space (`date=ge2023-11-12T10:15:00+00:00` written by hand), and nothing else puts one there.
-(define (date-parts s)
+(define (date-parts s) (or (full-parts s) (pattern-parts s)))
+
+;; full-parts : string -> (list low high offset) | #f
+;; date-parts for the two shapes nearly every stored value has, read a character at a time: a
+;; full date, and a full dateTime with seconds (a fraction or none; a zone or none). #f for
+;; anything else, which the pattern then reads: it answers only what the pattern would.
+(define (full-parts s)
+  (define n (string-length s))
+  (define (at? i c) (char=? (string-ref s i) c))
+  (and (>= n 10) (at? 4 #\-) (at? 7 #\-)
+       (let ([Y (digits s 0 4)] [M (digits s 5 7)] [D (digits s 8 10)])
+         (and Y M D (<= 1 M 12) (<= 1 D (days-in Y M))
+              (cond
+                [(= n 10) (list (list Y M D 0 0 0 0) (list Y M D 23 59 59 999) #f)]
+                [(and (>= n 19) (at? 10 #\T) (at? 13 #\:) (at? 16 #\:))
+                 (let ([h (digits s 11 13)] [mi (digits s 14 16)] [se (digits s 17 19)])
+                   (and h mi se (<= h 23) (<= mi 59) (<= se 59)
+                        (let* ([fraction? (and (> n 20) (at? 19 #\.) (digit-at s 20) #t)]
+                               [end (if fraction? (digits-end s 20) 19)]
+                               [ms (if fraction? (milliseconds s 20 end) 0)]
+                               [off (zone-offset s end)])
+                          (and (not (eq? off 'none))
+                               (let ([lo (list Y M D h mi se ms)])
+                                 (list lo (if fraction? lo (list Y M D h mi se 999)) off))))))]
+                [else #f])))))
+
+;; digit-at : string index -> 0..9 | #f   the ASCII digit there
+(define (digit-at s i)
+  (define d (- (char->integer (string-ref s i)) 48))
+  (and (<= 0 d 9) d))
+;; digits : string start end -> natural | #f   the number the ASCII digits of [start, end) write
+(define (digits s start end)
+  (let loop ([i start] [n 0])
+    (cond [(= i end) n]
+          [(digit-at s i) => (lambda (d) (loop (add1 i) (+ (* 10 n) d)))]
+          [else #f])))
+;; digits-end : string start -> index   where the run of digits from `start` ends
+(define (digits-end s start)
+  (let loop ([i start]) (if (and (< i (string-length s)) (digit-at s i)) (loop (add1 i)) i)))
+;; milliseconds : string start end -> 0..999   a fraction's first three digits (fewer: zeros after)
+(define (milliseconds s start end)
+  (for/fold ([n 0]) ([i (in-range start (+ start 3))])
+    (+ (* 10 n) (if (< i end) (digit-at s i) 0))))
+;; zone-offset : string index -> minutes | #f | 'none
+;; the zone that is the rest of the text from `index`: #f for no text, 'none for text that is no zone
+(define (zone-offset s i)
+  (define left (- (string-length s) i))
+  (cond [(zero? left) #f]
+        [(and (= left 1) (char=? (string-ref s i) #\Z)) 0]
+        [(and (= left 6) (memv (string-ref s i) '(#\+ #\- #\space)) (char=? (string-ref s (+ i 3)) #\:))
+         (let ([h (digits s (+ i 1) (+ i 3))] [m (digits s (+ i 4) (+ i 6))])
+           (if (and h m)
+               (* (if (char=? (string-ref s i) #\-) -1 1) (+ (* 60 h) m))
+               'none))]
+        [else 'none]))
+
+;; pattern-parts : string -> (list low high offset) | #f   date-parts for every form, by the pattern
+(define (pattern-parts s)
   (match (regexp-match #px"^(\\d{4})(?:-(\\d{2})(?:-(\\d{2})(?:T(\\d{2}):(\\d{2})(?::(\\d{2})(?:\\.(\\d+))?)?)?)?)?(Z|[+ -]\\d{2}:\\d{2})?$" s)
     [#f #f]
     [(list _ y mo d h mi se fr tz)
@@ -290,6 +388,19 @@
                            (+ (* 60 (string->number (caddr m))) (string->number (cadddr m)))))]))
      (list lo hi off)]
     [_ #f]))
+
+;; date-ranges : string -> (cons utc-range written-range), or #f
+;; both ranges of one value, each a (cons low high), from one reading of it. A value that names
+;; no zone, or UTC, has one range: the two are the same pair.
+(define (date-ranges s)
+  (match (date-parts s)
+    [(list lo hi off)
+     (define written (cons (fmt lo) (fmt hi)))
+     (cons (if (and off (not (zero? off)))
+               (cons (fmt (shift lo (- off))) (fmt (shift hi (- off))))
+               written)
+           written)]
+    [#f #f]))
 
 ;; date-range : string -> (cons low high), or #f
 ;; low/high are "YYYY-MM-DDThh:mm:ss.fff"; a value with a zone is shifted to UTC.
@@ -330,8 +441,7 @@
   (match-let ([(list Y M D h mi s ms) c])
     (if (> Y 9999)                       ; past the last year the text compares by (a bound moved by `shift`)
         max-instant
-    (format "~a-~a-~aT~a:~a:~a.~a" (pad4 Y) (pad2 M) (pad2 D) (pad2 h) (pad2 mi) (pad2 s)
-            (let ([x (number->string ms)]) (string-append (make-string (- 3 (string-length x)) #\0) x))))))
+    (string-append (pad4 Y) "-" (pad2 M) "-" (pad2 D) "T" (pad2 h) ":" (pad2 mi) ":" (pad2 s) "." (pad3 ms)))))
 
 ;; ==== compilation =============================================================================
 
@@ -572,6 +682,56 @@
   (check-equal? (date-parts "2024-02-29T10:00+09:00") '((2024 2 29 10 0 0 0) (2024 2 29 10 0 59 999) 540))
   (check-equal? (caddr (date-parts "2024-02-29T10:00Z")) 0)
   (check-false (caddr (date-parts "2024-02-29")))
+  ;; the forms read by character are read as the pattern reads them: every text made of a date, a
+  ;; time, a fraction and a zone from these parts (the edges of the calendar and the clock, digits
+  ;; that are not ASCII's, a part cut short), 31,360 of them, and whatever the reader answers itself
+  ;; is the pattern's answer
+  (let ([texts (for*/list ([d (in-list '("2024-02-29" "2023-02-29" "1999-12-31" "2024-13-01" "2024-00-10" "2024-04-31"
+                                         "0001-01-01" "2024-1-01" "2024-02-3" "٢٠٢٤-02-29" "2024/02/29" "2024-02" "2024"
+                                         "20240229"))]
+                           [t (in-list '("" "T00:00:00" "T23:59:59" "T24:00:00" "T12:60:00" "T12:00:60" "T12:00" "T12"
+                                         "T1٢:00:00" "t12:00:00" " 12:00:00" "T12-00-00" "T12:00:0" "T"))]
+                           [f (in-list '("" ".0" ".5" ".12" ".123" ".999" ".1234567" "." ".x" ",5"))]
+                           [z (in-list '("" "Z" "z" "+00:00" "-05:00" " 05:30" "+14:00" "-99:99" "+0500" "+05:0" "+5:00"
+                                         "+05:00 " "ZZ" "-٠5:00" "+05-00" "x"))])
+                 (string-append d t f z))])
+    (check-equal? (length texts) 31360)
+    (for ([s (in-list texts)])
+      (define read (full-parts s))
+      (when read (check-equal? read (pattern-parts s) s))
+      (check-equal? (date-parts s) (pattern-parts s) s))
+    ;; and it does read the usual ones itself
+    (check-true (for/and ([s (in-list '("2024-02-29" "2024-02-29T10:00:00Z" "2024-02-29T10:00:00.123-05:00"
+                                        "2024-02-29T10:00:00" "2024-02-29T10:00:00.5 05:30"))])
+                  (and (full-parts s) #t)))
+    (check-false (full-parts "2024-02"))
+    ;; both ranges from one reading are the two ranges
+    (for ([s (in-list texts)])
+      (define both (date-ranges s))
+      (check-equal? (and both (car both)) (date-range s) s)
+      (check-equal? (and both (cdr both)) (written-range s) s)))
+  ;; a reference's target, read by character as the pattern reads it: every text of up to five
+  ;; of five parts, every four of twelve (24,641 texts), and the forms a reference takes
+  (let* ([parts '("Patient" "P" "patient" "a1" "A-1.b" "_history" "3" "" "Pa" "x y" "http:" "Ünit")]
+         [texts (for*/list ([k (in-range 1 6)]
+                            [chosen (in-list (let loop ([k k])
+                                               (if (zero? k) '(())
+                                                   (for*/list ([p (in-list (take parts 5))] [rest (in-list (loop (sub1 k)))])
+                                                     (cons p rest)))))])
+                  (string-join chosen "/"))]
+         [more (for*/list ([a (in-list parts)] [b (in-list parts)] [c (in-list parts)] [d (in-list parts)])
+                 (string-join (list a b c d) "/"))])
+    (for ([s (in-list (append texts more
+                              (list "Patient/a" "http://x.org/fhir/Patient/a/_history/2" "Patient/a/_history/"
+                                    "urn:uuid:0d4b" "#c1" "Patient/" "/Patient/a" "Patient//a"
+                                    (string-append "Patient/" (make-string 64 #\a))
+                                    (string-append "Patient/" (make-string 65 #\a)))))])
+      (check-equal? (reference-target s) (reference-target/pattern s) s))
+    (check-equal? (reference-target "http://x.org/fhir/Patient/a/_history/2") (cons "Patient" "a"))
+    (check-equal? (reference-target "Observation/o-1.b") (cons "Observation" "o-1.b"))
+    (check-false (reference-target "urn:uuid:0d4b")))
+  (check-equal? (pad2 7) "07") (check-equal? (pad2 31) "31") (check-equal? (pad2 123) "123")
+  (check-equal? (pad3 5) "005") (check-equal? (pad4 12345) "12345") (check-equal? (pad4 1) "0001")
   ;; a search value with a zone is compared as instants; one without, with each value as written —
   ;; after the UTC range within a zone's reach, which the index is read by
   (let ([zoned (date-clause "date" "ge2024-03-01T01:30:00+02:00")]

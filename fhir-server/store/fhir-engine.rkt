@@ -286,16 +286,25 @@
 
 ;; path-branches : fhirpath-text -> (listof AST)   the operands of the expression's top-level
 ;; unions; none when the text is not FHIRPath
-(define branches-of (make-hash))
+;; Remembered twice over: by the text, and by the string itself. A catalogue's entries are the
+;; same strings for every resource, and looking a text up hashes all of it (FHIR's `date` is
+;; 1,500 characters; a type has twenty to forty parameters): that was an eighth of indexing.
+(define branches-of (make-hash))                       ; text -> (listof AST)
+(define branches-of-string (make-weak-hasheq))         ; the string itself -> (listof AST)
 (define (path-branches text)
   (define (branches ast)
     (if (and (fp-binop? ast) (eq? (fp-binop-op ast) 'union))
         (append (branches (fp-binop-lhs ast)) (branches (fp-binop-rhs ast)))
         (list ast)))
-  (hash-ref! branches-of text
-             (lambda ()
-               (define ast (with-handlers ([exn:fail? (lambda (_) #f)]) (parse-fhirpath text)))
-               (if ast (branches ast) '()))))
+  (define (by-text)
+    (hash-ref! branches-of text
+               (lambda ()
+                 (define ast (with-handlers ([exn:fail? (lambda (_) #f)]) (parse-fhirpath text)))
+                 (if ast (branches ast) '()))))
+  (or (hash-ref branches-of-string text #f)
+      (let ([found (by-text)])
+        (hash-set! branches-of-string text found)
+        found)))
 
 ;; branch-applies? : AST type|#f -> boolean   does the branch pass the static check for a resource
 ;; of this type (remembered per branch and type, for as long as the registry is what it was)

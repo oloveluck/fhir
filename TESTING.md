@@ -62,6 +62,11 @@ as "now": timings from different machines, or different days on a shared one, ar
 | every observation of one code, counted (19,330) | 58 ms | 9 ms |
 | SQL over raw JSON: a patient's observations by `subject.reference` | 2.0 s | 2.0 s (56 ms through the reference index) |
 
+Since that table (2026-11-30, another machine, so a pair of its own): the sample's load took 13.6
+to 14.1 s with the code of the table's "now" column and takes 9.3 to 9.5 s, three runs each, one
+after the other. The whole dataset has not been loaded again (its store does not fit on the disk
+this was measured on).
+
 ```sh
 racket fhir-server/bench/store-bench.rkt sample <ndjson-dir> sample/     # the first 4,000 lines of each file
 racket fhir-server/bench/store-bench.rkt load sample/                    # read, index and load, timed apart
