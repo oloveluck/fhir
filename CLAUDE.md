@@ -4031,7 +4031,7 @@ the generated servers; mCODE from FSH 283/283):
 RESULTS.md "N, after the fact"): 98.0% against the JSON route's 99.1% (−1.1 points, −1.9 to
 −0.2), a conforming record refused under an FSH guide 20 times in 9,384 where it was 1,061, the
 two validators the same on 99.2% of that run's records. Measured on the material the changes
-were read from: it confirms nothing about another use case (that is N2, not run). What is left
+were read from: it confirms nothing about another use case (that is N2, below). What is left
 is the other direction — 132 records that should be refused for where a reference points, said
 in FSH as `only Reference(Patient)`, which HL7's validator given a record alone does not hold
 (the JSON arm's agents wrote an invariant on the reference's text), and neither does this one.
@@ -4046,6 +4046,16 @@ the reference accepts. HL7's does hold it when it can follow the reference or is
 -assumeValidRestReferences. Named, not changed: a code its code system lacks is not reported
 under a binding whose value set nothing defines (the rule exists for terminology.hl7.org
 systems a core package copies; a guide's own code system could be told apart by its package).
+
+**N2, on four use cases nobody had seen** (2026-12-01; fhir-examples' RESULTS.md "N2"; the
+toolkit fixed at 804ee14 before the author started): FSH with this toolkit 97.2%, JSON with
+HL7's validator 99.6% (−2.3 points, −4.8 to −0.6), the two validators the same on 98.7% of
+the FSH route's records. So the changes above carry to guides they were not read from, and
+the route is still behind. What N2 found in this repository: the validator checks neither an
+element's `minValue[x]`/`maxValue[x]` nor where an extension may be used (`context`); and a
+value set of codes from a code system nothing defines, bound to an element of type `code`,
+passes here and is refused code by code by HL7's validator (75 of the route's 229 wrong
+verdicts, one lineage).
 
 The lesson is about the gates, not one defect: every oracle this validator was held to was a
 PUBLISHED guide with its examples, which measures refusing wrongly; nothing measured passing

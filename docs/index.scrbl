@@ -130,8 +130,10 @@ answers nothing, a slice told by a value beside its discriminator, anything said
 slice), and it knew nothing of where the reference departs from the specification (a negative
 number before @tt{and}, a function it lacks). The validator now holds a guide's own rules as
 the reference does, and the check says where the reference would differ. Run again on the same
-use cases the Shorthand route is at 98%, a point behind, in seven tenths of the time; that is
-measured on the material the fix was read from, and a confirmation needs new use cases.
+use cases the Shorthand route is at 98%, a point behind; and on four use cases nobody had seen
+(a physiotherapy clinic, a blood donation service, a pharmacy, a dental practice), with the
+toolkit fixed beforehand, at 97% against the JSON route's 99.6%: the fix carries, and writing
+the JSON directly is still right more often, by two points, at the same cost.
 
 And asked to write 24 published profiles from their stated requirements, a model got
 1427 of 1431 constraints right in FHIR Shorthand at half the tokens of the JSON. The harnesses, the
