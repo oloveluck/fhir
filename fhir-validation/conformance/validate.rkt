@@ -342,10 +342,12 @@
                  (define at (here))
                  (define loc (child-loc path leaf))
                  (define (placed x i)
-                   (if at
-                       (at-place loc (if i (format "~a.~a[~a]" at k i) (format "~a.~a" at k))
-                                 (lambda () (value-issues idx ce tc loc x tx)))
-                       (value-issues idx ce tc loc x tx)))
+                   (define where (and at (if i (format "~a.~a[~a]" at k i) (format "~a.~a" at k))))
+                   (define (checked)
+                     (if key
+                         (value-issues idx ce tc loc x tx)
+                         (append (value-issues idx ce tc loc x tx) (type-slice-issues idx ce k loc where x tx))))
+                   (if at (at-place loc where checked) (checked)))
                  (if (list? v)
                      (for/fold ([out '()] #:result (reverse out)) ([x (in-list v)] [i (in-naturals)])
                        (append (reverse (placed x i)) out))
@@ -353,6 +355,21 @@
                matched)
    (primitive-element-issues idx ce path leaf (vector-ref facts 3) matched obj tx)
    (slice-issues idx path ce obj tx)))
+
+;; type-slice-issues : Index ElementDef key loc location|#f value tx -> (listof Issue)
+;; A choice element's slice by type (`Observation.value[x]:valueQuantity`, what FSH's
+;; `* valueQuantity …` compiles to) says more of a value of that type: its fixed or pattern value,
+;; its range, its binding and constraints, and — below it — what a Quantity's `code` or `value`
+;; must be. The walk read such a slice only inside a named slice, so `* valueInteger
+;; ^maxValueInteger = 5` and `* valueQuantity.code = #kg` on a profile's own element held nothing.
+(define (type-slice-issues idx ce k loc where x tx)
+  (define id (hash-ref ce 'id #f))
+  (define sl (and (string? id) (index-by-id idx (format "~a:~a" id k))))
+  (if sl
+      (append (fixed-pattern-issues sl loc x) (range-issues sl loc x) (binding-issues sl loc x tx)
+              (constraint-issues-at sl loc where)
+              (if (hash? x) (slice-member-issues idx (hash-ref sl 'id) (symbol->string k) loc where x tx) '()))
+      '()))
 
 ;; primitive-element-issues : Index ElementDef path leaf key|#f (listof key) jsexpr tx -> (listof Issue)
 ;; A primitive's `_key` object (FHIR JSON's place for its id and extensions) held to the element:
@@ -403,6 +420,7 @@
     (lambda ()
       (append (empty-object-issues loc v)
               (fixed-pattern-issues ce loc v)
+              (range-issues ce loc v)
               (primitive-issues tc loc v)
               (ucum-issues tc loc v)
               (unknown-code-issues tc loc v)
@@ -554,8 +572,39 @@
   (append (extension-content-issues loc v)
           (cond [(not idx) '()]
                 [(and sd (core-copy? sd)) (parameterize ([bindings-decided? #f]) (re-rooted "Extension" (lambda () (walk idx "Extension" v tx))))]
-                [else (re-rooted "Extension" (lambda () (append (walk idx "Extension" v tx)
-                                                                (if sd (extension-constraint-issues idx) '()))))])))
+                [else (append (if sd (extension-context-issues loc sd) '())
+                              (re-rooted "Extension" (lambda () (append (walk idx "Extension" v tx)
+                                                                        (if sd (extension-constraint-issues idx) '())))))])))
+
+;; extension-context-issues : loc StructureDefinition -> (listof Issue)   where an extension may be
+;; used: its definition's `context`. Decided only when every context names an element of a
+;; resource by its path (`Observation.component`, `Patient`) and the extension sits in a resource's
+;; own element — at the resource or in one of its backbone elements. An extension inside a
+;; datatype (the walk is then the datatype's and does not know the element), a context given as
+;; FHIRPath or as another extension, or as a datatype or an abstract type, decides nothing. It
+;; was not read at all: an extension defined for `Observation.component` passed on the
+;; Observation itself (fhir-examples' experiment N2; HL7's validator refuses it).
+(define (extension-context-issues loc sd)
+  (define holder (regexp-replace #rx"[.](modifierExtension|extension)$" loc ""))
+  (define contexts (let ([c (hash-ref sd 'context '())]) (if (list? c) c '())))
+  (define expressions
+    (for/list ([c (in-list contexts)])
+      (and (hash? c) (equal? (hash-ref c 'type #f) "element") (hash-ref c 'expression #f))))
+  (define (plain p) (regexp-replace* #rx"\\[x\\]" (regexp-replace* #rx":[^.]+" p "") ""))
+  (cond
+    [(or (null? contexts) (not (andmap string? expressions))) '()]
+    [(not (and (resource-rooted? holder) (andmap resource-rooted? expressions))) '()]
+    [(member (plain holder) (map plain expressions)) '()]
+    [else
+     (list (issue "error" "invalid" loc
+                  (format "the extension ~a is not allowed here, on ~a: its definition allows it on ~a"
+                          (hash-ref sd 'url "") holder (string-join expressions ", "))))]))
+
+;; resource-rooted? : path -> boolean   the path begins at a concrete resource type
+(define (resource-rooted? path)
+  (define sd (with-handlers ([exn:fail? (lambda (_) #f)]) (resolve-sd-raw (car (string-split path ".")))))
+  (and (hash? sd) (equal? (hash-ref sd 'kind #f) "resource") (not (eq? (hash-ref sd 'abstract #f) #t))
+       (not (equal? (hash-ref sd 'derivation #f) "constraint"))))
 
 ;; extension-constraint-issues : Index -> (listof Issue)   the constraints an extension's own
 ;; definition states (`Extension: SalineBolus` with `* valueQuantity.value obeys ext-saline`),
@@ -664,6 +713,59 @@
    (cond [(choice-value ce "pattern") => (lambda (pt) (if (json-contains? (prune pt) (prune v)) '()
                                                          (list (issue "error" "value" loc (format "value does not match required pattern ~a" (compact pt))))))]
          [else '()])))
+
+;; ---- minValue[x], maxValue[x] ---------------------------------------------------------------
+;; An element's least and greatest permitted value (ElementDefinition.minValue[x], maxValue[x]:
+;; a number, a Quantity, a date or time). Neither was read: a profile's `* value[x]
+;; ^maxValueInteger = 24` passed 25 (fhir-examples' experiment N2; HL7's validator refuses it).
+;; range-issues : ElementDef loc value -> (listof Issue)
+(define (range-issues ce loc v)
+  (define b (bounds-of ce))
+  (if (or (car b) (cdr b))
+      (append (bound-issue (car b) v loc '< "less than permitted minimum")
+              (bound-issue (cdr b) v loc '> "greater than permitted maximum"))
+      '()))
+
+;; bounds-of : ElementDef -> (cons minValue|#f maxValue|#f)   found once an element
+(define value-limits (make-weak-hasheq))
+(define (bounds-of ce)
+  (hash-ref! value-limits ce (lambda () (cons (choice-value* ce "minValue") (choice-value* ce "maxValue")))))
+
+;; bound-issue : jsexpr|#f jsexpr loc (or '< '>) string -> (listof Issue)   the value on the wrong
+;; side of a limit; nothing when the two cannot be compared
+(define (bound-issue limit v loc side words)
+  (define order (and limit (compared v limit)))
+  (if (eq? order side)
+      (list (issue "error" "value" loc (format "value ~a is ~a value of ~a" (compact v) words (compact limit))))
+      '()))
+
+;; compared : jsexpr jsexpr -> '< | '= | '> | #f   a value against a limit. Decided for two
+;; numbers; two Quantities of one unit (the same system and code, or a limit that names none);
+;; two dates or times written to the same precision in the same zone (as text they are then in
+;; order). Anything else is not decided: a unit to convert, a partial date against a full one.
+(define (compared v limit)
+  (define (number-of x) (cond [(jnum? x) (jnum-value x)] [(real? x) x] [else #f]))
+  (define (order a b) (cond [(< a b) '<] [(> a b) '>] [else '=]))
+  (cond
+    [(and (number-of v) (number-of limit)) (order (number-of v) (number-of limit))]
+    [(and (hash? v) (hash? limit))
+     (define a (number-of (hash-ref v 'value #f)))
+     (define b (number-of (hash-ref limit 'value #f)))
+     (and a b
+          (or (not (hash-ref limit 'code #f))
+              (and (equal? (hash-ref v 'code #f) (hash-ref limit 'code #f))
+                   (equal? (hash-ref v 'system #f) (hash-ref limit 'system #f))))
+          (order a b))]
+    [(and (string? v) (string? limit) (same-form? v limit))
+     (cond [(string<? v limit) '<] [(string>? v limit) '>] [else '=])]
+    [else #f]))
+
+;; same-form? : string string -> boolean   two dates or times of one precision and zone
+(define (same-form? a b)
+  (define (zone s) (cond [(regexp-match #px"(Z|[+-]\\d\\d:\\d\\d)$" s) => car] [else ""]))
+  (and (= (string-length a) (string-length b))
+       (regexp-match? #px"^\\d" a) (regexp-match? #px"^\\d" b)
+       (equal? (zone a) (zone b))))
 
 ;; compact : jsexpr -> string   the expected value, as JSON, in the message (what a reader — or a
 ;; model fixing its output — needs to see); long values are cut
@@ -1025,7 +1127,7 @@
             (define where (and at (if i (format "~a.~a[~a]" at k i) (format "~a.~a" at k))))
             (placed here where
                     (lambda ()
-                      (append (fixed-pattern-issues ce here x) (binding-issues ce here x tx)
+                      (append (fixed-pattern-issues ce here x) (range-issues ce here x) (binding-issues ce here x tx)
                               (constraint-issues-at ce here where)
                               (if (hash? x)
                                   (append (slice-member-issues idx (hash-ref ce 'id) name here where x tx)

@@ -460,9 +460,16 @@ followed: not whether the target exists, not whether it is of an allowed type or
 @item{@bold{Extensions.} An extension is checked for its shape: its elements, the type of its value,
 and that it holds a value or nested extensions and not both. When the packages in context hold
 the definition its @tt{url} names, it is held to that definition's types, nested extensions and
-required codes. Where an extension may be used (its context), and the invariants of its own
-definition, are not checked. For an extension whose definition is the copy inside a FHIR core
-package, required codes are not checked: those value sets have grown since the release.}
+required codes and its own invariants. Where an extension may be used (its context) is checked
+when its definition names elements of a resource by their paths and the extension sits on the
+resource or in one of its backbone elements; an extension inside a datatype, or one whose
+context is a FHIRPath expression, another extension or a datatype, is not checked for its place.
+For an extension whose definition is the copy inside a FHIR core package, neither required codes
+nor its place are checked: those definitions have grown since the release.}
+@item{@bold{Ranges.} An element's least and greatest value (@tt{minValue[x]}, @tt{maxValue[x]}) are
+checked for numbers, for a Quantity against a limit in the same unit, and for dates and times
+written to the same precision. A Quantity in another unit is not converted, and a partial date is
+not compared with a full one: nothing is said of either.}
 @item{@bold{Codes where the binding is not required.} Only @italic{required} bindings are checked.
 Extensible and preferred bindings, a maximum value set and additional bindings are not. One thing
 is checked whatever the binding: a code of a code system that the packages in context hold whole

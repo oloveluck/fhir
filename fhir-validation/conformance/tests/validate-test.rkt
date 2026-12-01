@@ -599,3 +599,74 @@
   (check-regexp-match #rx"ng-7" (cadar (issues 5000)))
   (check-equal? (caar (issues 5000)) "Observation.extension[0].value[x]")
   (delete-directory/files dir))
+
+;; ---- what fhir-examples' experiment N2 found unread: an element's least and greatest value, a
+;; choice's slice by type outside a named slice, and where an extension may be used -------------
+;; minValue[x] / maxValue[x] on an element narrowed to one type
+(let ([p (new-guide (hasheq 'id "Observation.value[x]" 'path "Observation.value[x]" 'type (list (hasheq 'code "integer"))
+                            'minValueInteger 3 'maxValueInteger 24))])
+  (check-equal? (said (hash-set plain 'valueInteger 24) p "error") '())
+  (check-equal? (said (hash-set plain 'valueInteger 3) p "error") '())
+  (check-regexp-match #rx"value 25 is greater than permitted maximum value of 24" (cadar (said (hash-set plain 'valueInteger 25) p "error")))
+  (check-regexp-match #rx"value 2 is less than permitted minimum value of 3" (cadar (said (hash-set plain 'valueInteger 2) p "error"))))
+;; on a slice by type, as FSH's `* valueInteger ^maxValueInteger = 5` compiles; a Quantity against
+;; a limit of its own unit; a pattern below the slice
+(let* ([type-slicing (hasheq 'discriminator (list (hasheq 'type "type" 'path "$this")) 'rules "open")]
+       [kg (lambda (n code) (hasheq 'value n 'system "http://unitsofmeasure.org" 'code code))]
+       [p (new-guide (hasheq 'id "Observation.value[x]" 'path "Observation.value[x]" 'slicing type-slicing)
+                     (hasheq 'id "Observation.value[x]:valueInteger" 'path "Observation.value[x]" 'sliceName "valueInteger"
+                             'min 0 'max "1" 'type (list (hasheq 'code "integer")) 'maxValueInteger 5)
+                     (hasheq 'id "Observation.value[x]:valueQuantity" 'path "Observation.value[x]" 'sliceName "valueQuantity"
+                             'min 0 'max "1" 'type (list (hasheq 'code "Quantity")) 'maxValueQuantity (kg 10 "kg"))
+                     (hasheq 'id "Observation.value[x]:valueQuantity.system" 'path "Observation.value[x].system"
+                             'patternUri "http://unitsofmeasure.org"))])
+  (check-equal? (said (hash-set plain 'valueInteger 5) p "error") '())
+  (check-regexp-match #rx"greater than permitted maximum" (cadar (said (hash-set plain 'valueInteger 9) p "error")))
+  (check-equal? (said (hash-set plain 'valueQuantity (kg 10 "kg")) p "error") '())
+  (check-regexp-match #rx"greater than permitted maximum" (cadar (said (hash-set plain 'valueQuantity (kg 11 "kg")) p "error")))
+  ;; another unit is not converted: nothing is said of the range
+  (check-equal? (said (hash-set plain 'valueQuantity (kg 11000 "g")) p "error") '())
+  ;; what the slice says below itself is held
+  (check-regexp-match #rx"pattern"
+                      (cadar (said (hash-set plain 'valueQuantity (hasheq 'value 1 'system "http://example.org/units" 'code "kg")) p "error")))
+  ;; a value of another type is not the slice's
+  (check-equal? (said (hash-set plain 'valueString "nine") p "error") '()))
+;; dates of one precision are compared; a partial date against a full one is not
+(let ([p (new-guide (hasheq 'id "Observation.effective[x]" 'path "Observation.effective[x]" 'type (list (hasheq 'code "dateTime"))
+                            'minValueDateTime "2020-01-01"))])
+  (check-equal? (said (hash-set plain 'effectiveDateTime "2020-01-01") p "error") '())
+  (check-regexp-match #rx"less than permitted minimum" (cadar (said (hash-set plain 'effectiveDateTime "2019-12-31") p "error")))
+  (check-equal? (said (hash-set plain 'effectiveDateTime "2019") p "error") '()))
+;; an extension defined for one element of a resource is refused on another; inside a datatype,
+;; or with a context that is no resource's element, nothing is said
+(let* ([extension-of
+        (lambda (id context)
+          (hasheq 'resourceType "StructureDefinition" 'id id 'url (string-append "http://ex/" id) 'name id
+                  'type "Extension" 'kind "complex-type" 'baseDefinition "http://hl7.org/fhir/StructureDefinition/Extension"
+                  'derivation "constraint" 'context (list (hasheq 'type "element" 'expression context))
+                  'differential
+                  (hasheq 'element (list (hasheq 'id "Extension.url" 'path "Extension.url" 'fixedUri (string-append "http://ex/" id))
+                                         (hasheq 'id "Extension.value[x]" 'path "Extension.value[x]" 'type (list (hasheq 'code "boolean")))))))]
+       [dir (make-temporary-file "ng-ctx-~a" 'directory)]
+       [package (begin
+                  (make-directory (build-path dir "package"))
+                  (call-with-output-file (build-path dir "package" "package.json")
+                    (lambda (o) (write-json (hasheq 'name "ex.ctx" 'version "0.1.0" 'fhirVersions (list "5.0.0")) o)))
+                  (for ([e (in-list (list (extension-of "furcation" "Observation.component") (extension-of "anywhere" "Element")))])
+                    (call-with-output-file (build-path dir "package" (format "StructureDefinition-~a.json" (hash-ref e 'id)))
+                      (lambda (o) (write-json e o))))
+                  (parameterize ([current-directory dir]) (tar-gzip "ctx.tgz" "package"))
+                  (path->string (build-path dir "ctx.tgz")))]
+       [flag (lambda (id) (hasheq 'url (string-append "http://ex/" id) 'valueBoolean #t))]
+       [errors (lambda (js)
+                 (parameterize ([current-sd-packages (list package (path->string (spec-package-path "hl7.fhir.r5.core.tgz")))])
+                   (for/list ([i (in-list (validate-issues js #:invariants? #t))] #:when (equal? (issue-severity i) "error"))
+                     (list (or (issue-location i) (issue-path i)) (issue-msg i)))))]
+       [component (lambda (extensions) (hasheq 'code (hasheq 'text "c") 'valueBoolean #t 'extension extensions))])
+  (check-equal? (errors (hash-set plain 'component (list (component (list (flag "furcation")))))) '())
+  (let ([on-root (errors (hash-set plain 'extension (list (flag "furcation"))))])
+    (check-equal? (map car on-root) '("Observation.extension[0]"))
+    (check-regexp-match #rx"not allowed here, on Observation: its definition allows it on Observation.component" (cadar on-root)))
+  (check-equal? (errors (hash-set plain 'extension (list (flag "anywhere")))) '())
+  (check-equal? (errors (hash-set plain 'valueQuantity (hasheq 'value 1 'extension (list (flag "furcation"))))) '())
+  (delete-directory/files dir))

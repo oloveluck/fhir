@@ -4056,6 +4056,23 @@ element's `minValue[x]`/`maxValue[x]` nor where an extension may be used (`conte
 value set of codes from a code system nothing defines, bound to an element of type `code`,
 passes here and is refused code by code by HL7's validator (75 of the route's 229 wrong
 verdicts, one lineage).
+**Done after it** (after the fact; each with a case in `validate-test.rkt`, every gate where
+it was — seven published guides clean, validator differential fp 0 / recall 22):
+- **`minValue[x]` and `maxValue[x]`** (`range-issues`, `compared`): a number against a number, a
+  Quantity against a limit of its own unit (another unit is not converted: nothing is said), a
+  date or time against one of the same precision and zone. They were not read at all.
+- **A choice's slice by type in the ordinary walk** (`type-slice-issues`): what
+  `Observation.value[x]:valueQuantity` and the elements below it say (a pattern, a range, a
+  binding, constraints, `.code`) was held only inside a named slice, so FSH's `* valueInteger
+  ^maxValueInteger = 5` and `* valueQuantity.code = #kg` on a profile's own element held nothing.
+- **Where an extension may be used** (`extension-context-issues`): decided when every `context`
+  of its definition is an element of a resource by its path and the extension sits on the
+  resource or in one of its backbone elements; inside a datatype (the walk is the datatype's),
+  or with a FHIRPath, extension, datatype or abstract-type context, nothing is said. A core
+  package's copy of an extension decides nothing, as for its bindings.
+The value set over an undefined code system is a warning of `raco fsh check` (fsh/CLAUDE.md),
+not a refusal here: this validator's answer for such a code is the right one by the
+specification, and HL7's is a limit of running it offline.
 
 The lesson is about the gates, not one defect: every oracle this validator was held to was a
 PUBLISHED guide with its examples, which measures refusing wrongly; nothing measured passing
