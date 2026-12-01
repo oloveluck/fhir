@@ -133,7 +133,11 @@ the reference does, and the check says where the reference would differ. Run aga
 use cases the Shorthand route is at 98%, a point behind; and on four use cases nobody had seen
 (a physiotherapy clinic, a blood donation service, a pharmacy, a dental practice), with the
 toolkit fixed beforehand, at 97% against the JSON route's 99.6%: the fix carries, and writing
-the JSON directly is still right more often, by two points, at the same cost.
+the JSON directly is still right more often, by two points, at the same cost. Run once more
+after what that showed was fixed, fifteen of sixteen Shorthand guides were as right as the JSON
+ones, and the sixteenth lost most of its records to a regular expression that the reference's
+engine refuses and this toolkit took without a word: each run has found one more such silence,
+and each is now said.
 
 And asked to write 24 published profiles from their stated requirements, a model got
 1427 of 1431 constraints right in FHIR Shorthand at half the tokens of the JSON. The harnesses, the

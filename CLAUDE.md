@@ -4073,6 +4073,13 @@ it was — seven published guides clean, validator differential fp 0 / recall 22
 The value set over an undefined code system is a warning of `raco fsh check` (fsh/CLAUDE.md),
 not a refusal here: this validator's answer for such a code is the right one by the
 specification, and HL7's is a limit of running it offline.
+**Measured after them, on N2's own material** (fhir-examples' RESULTS.md "N2, after the fact"):
+the two validators the same on 8,192 of 8,288 records of N2's FSH guides (8,179); the FSH
+lineages run again 95.2% against 99.6% (−4.3, −13.2 to +0.3) — fifteen of sixteen right on
+every record but 28 wrong-system codes HL7's validator offline passes, one at 39%: a regular
+expression with `\.`, which FHIRPath's specification reads as `.` and HL7's engine refuses
+(now a note of fhirpath/reference-notes, said by `raco fsh check`). Three runs, each finding
+the check silent about the judge somewhere new: the list is not known to be complete.
 
 The lesson is about the gates, not one defect: every oracle this validator was held to was a
 PUBLISHED guide with its examples, which measures refusing wrongly; nothing measured passing
