@@ -4027,6 +4027,18 @@ the generated servers; mCODE from FSH 283/283):
 - **A closed slicing holds no entry outside its slices** (`slice-issues`): with `rules: closed`
   and every slice decidable, an entry that is certainly of none of them is an error. It was
   not checked at all.
+**Run again** (the same use cases, sixteen FSH lineages, the toolkit as changed; fhir-examples'
+RESULTS.md "N, after the fact"): 98.0% against the JSON route's 99.1% (−1.1 points, −1.9 to
+−0.2), a conforming record refused under an FSH guide 20 times in 9,384 where it was 1,061, the
+two validators the same on 99.2% of that run's records. Measured on the material the changes
+were read from: it confirms nothing about another use case (that is N2, not run). What is left
+is the other direction — 132 records that should be refused for where a reference points, said
+in FSH as `only Reference(Patient)`, which HL7's validator given a record alone does not hold
+(the JSON arm's agents wrote an invariant on the reference's text), and neither does this one.
+Named, not changed: an extension definition's own constraints are not evaluated; a code its
+code system lacks is not reported under a binding whose value set nothing defines; a literal
+reference is not held to its element's target types.
+
 The lesson is about the gates, not one defect: every oracle this validator was held to was a
 PUBLISHED guide with its examples, which measures refusing wrongly; nothing measured passing
 wrongly on rules their author has not yet debugged against the reference. N's material

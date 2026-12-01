@@ -119,6 +119,20 @@ and what the other route missed there was the hand-off (a long JSON body that di
 answer computed rightly and never handed in), not the data. What made each route right and
 cheap was the same thing: the rules stated once in a form a machine applies.
 
+And where it lost, and what that changed. Asked to write a new guide for a new use case (four
+invented by an agent that had not seen the toolkit: a home dialysis programme, a school nurse's
+screening, a wound-care service, a travel clinic; each a brief that changes twice, with 600
+records held out), agents writing FHIR Shorthand with this toolkit produced guides that HL7's
+validator judged right on 87% of the records; agents writing the JSON directly, checking with
+HL7's validator, on 99%. Every record lost was one this toolkit's validator had passed: it
+forgave what the reference refuses in rules their author had not yet debugged (a constraint that
+answers nothing, a slice told by a value beside its discriminator, anything said inside a
+slice), and it knew nothing of where the reference departs from the specification (a negative
+number before @tt{and}, a function it lacks). The validator now holds a guide's own rules as
+the reference does, and the check says where the reference would differ. Run again on the same
+use cases the Shorthand route is at 98%, a point behind, in seven tenths of the time; that is
+measured on the material the fix was read from, and a confirmation needs new use cases.
+
 And asked to write 24 published profiles from their stated requirements, a model got
 1427 of 1431 constraints right in FHIR Shorthand at half the tokens of the JSON. The harnesses, the
 runs and every miss are in @hyperlink["https://github.com/oloveluck/fhir-examples"]{fhir-examples}.
