@@ -4123,6 +4123,15 @@ stale compiled files, not on behaviour.
 Known and left for the experiment to price: a guide cannot state a rule about other stored
 resources (uniqueness, a state that may not go back), and the generated server serves no
 operation computed from the guide (CQL behind an OperationDefinition would be the way).
+**What the pilot said** (fhir-examples' RESULTS.md, "I"; two use cases, three lineages an arm):
+services built with the toolkit right on 99.3% of held-out steps, built by hand in Python on
+100.0%, the hand build at about a third of the input tokens (the toolkit's 2.74 times, 2.31 to
+3.25). Every toolkit developer wrote a guide and a program in front of the generated server,
+because the requirements held rules across records; nothing wrong was the generated server's.
+So for one small service with complete requirements, a guide is not the cheaper or the more
+correct program. Where it is still to be measured: a guide that already exists (one command
+against a hand build), standard requests nobody asked for, and two parties with an incomplete
+brief. Do not present the generated server as the cheaper way to build a bespoke service.
 
 ## A choice named by its type in a hand-written differential (2026-12-01)
 Found reading fhir-examples' N2 guides with both validators (its RESULTS.md, "N-small", last
