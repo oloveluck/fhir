@@ -43,7 +43,92 @@
        [(not parent) diff]                      ; parent unresolvable -> best effort
        [else
         (define base (reroot (snapshot-of parent) (hash-ref parent 'type) my-type))
-        (expand-dived-datatypes (apply-differential base diff))])]))
+        (expand-dived-datatypes (apply-differential base (typed-choices diff base)))])]))
+
+;; typed-choices : (listof Element) Result -> (listof Element)
+;; A differential may name a choice element by one of its types — `Observation.valueQuantity`,
+;; and elements below it — where the base has `Observation.value[x]`: a profile written by hand
+;; does, and the reference reads it as the type slice `value[x]:valueQuantity`. Each such element
+;; is rewritten to that slice's path and id (the slice's own element with its sliceName and its
+;; one type), so that it is merged, expanded and validated as a type slice is. Taken as written
+;; it was a new element with only the children the differential named, and a validation against
+;; the snapshot refused every other child of the datatype (`coding.display` "is not defined").
+;; A path the base has as written, and an id that already names a slice there, are left alone.
+;; And as the reference does, the choice element itself is then sliced by type, CLOSED: it takes
+;; the named types only, and is required when a named type is (unless the differential states the
+;; choice element itself, which is then the author's word).
+(define (typed-choices diff base)
+  (define-values (moved heads)
+    (for/fold ([moved '()] [heads '()] #:result (values (reverse moved) (reverse heads)))
+              ([d (in-list (typed-choice-elements diff base))])
+      (values (cons (car d) moved) (if (cdr d) (cons (cdr d) heads) heads))))
+  (define stated (for/hash ([d (in-list diff)]) (values (hash-ref d 'id (hash-ref d 'path "")) #t)))
+  ;; the choice elements to state, each once, before the first slice of it
+  (define choices (remove-duplicates (for/list ([h (in-list heads)] #:unless (hash-has-key? stated (car h))) (car h))))
+  (define (choice-element id)
+    (define mine (filter (lambda (h) (equal? (car h) id)) heads))
+    (define required (for/sum ([h (in-list mine)]) (cadddr h)))
+    (define el
+      (hasheq 'id id 'path (cadr (car mine))
+              'slicing (hasheq 'discriminator (list (hasheq 'type "type" 'path "$this")) 'ordered #f 'rules "closed")
+              'type (for/list ([c (in-list (remove-duplicates (map caddr mine)))]) (hasheq 'code c))))
+    (if (positive? required) (hash-set el 'min 1) el))
+  (let loop ([ds moved] [todo choices])
+    (cond [(null? ds) '()]
+          [(for/first ([id (in-list todo)] #:when (string-prefix? (hash-ref (car ds) 'id "") (string-append id ":"))) id)
+           => (lambda (id) (cons (choice-element id) (loop ds (remove id todo))))]
+          [else (cons (car ds) (loop (cdr ds) todo))])))
+
+;; typed-choice-elements : (listof Element) Result -> (listof (cons Element (or/c #f Head)))
+;; each differential element, rewritten when it names a choice by a type; with it, for the slice's
+;; own element, a Head: (list choice-id choice-path type-code min)
+(define (typed-choice-elements diff base)
+  (define by-path (for/hash ([e (in-list base)]) (values (hash-ref e 'path "") e)))
+  ;; typed : parent-path segment -> (cons stem type-code) | #f   `valueQuantity` under a parent
+  ;; whose `value[x]` takes Quantity
+  (define (typed parent seg)
+    (for/or ([i (in-range 1 (string-length seg))] #:when (char-upper-case? (string-ref seg i)))
+      (define stem (substring seg 0 i))
+      (define choice (hash-ref by-path (string-append parent "." stem "[x]") #f))
+      (define code
+        (and choice
+             (for/or ([t (in-list (let ([ts (hash-ref choice 'type '())]) (if (list? ts) ts '())))])
+               (define c (and (hash? t) (hash-ref t 'code #f)))
+               (and (string? c) (positive? (string-length c))
+                    (equal? (string-append (string-upcase (substring c 0 1)) (substring c 1)) (substring seg i))
+                    c))))
+      (and code (cons stem code))))
+  (define (rewritten d)
+    (define path (hash-ref d 'path ""))
+    (define segs (string-split path "."))
+    (define id-segs (string-split (hash-ref d 'id path) "."))
+    (define at        ; the first segment that names a choice by its type, with what it names
+      (and (= (length segs) (length id-segs))
+           (let loop ([k 1])
+             (cond [(>= k (length segs)) #f]
+                   [(hash-has-key? by-path (string-join (take segs (add1 k)) ".")) (loop (add1 k))]
+                   [(typed (string-join (take segs k) ".") (list-ref segs k)) => (lambda (found) (cons k found))]
+                   [else #f]))))
+    (cond
+      [(not at) (cons d #f)]
+      [(not (equal? (list-ref id-segs (car at)) (list-ref segs (car at)))) (cons d #f)]   ; the id says more there already
+      [else
+       (define k (car at))
+       (define stem (cadr at))
+       (define seg (list-ref segs k))
+       (define moved
+         (hash-set* d
+                    'path (string-join (list-set segs k (string-append stem "[x]")) ".")
+                    'id (string-join (list-set id-segs k (string-append stem "[x]:" seg)) ".")))
+       (define choice-id (string-join (append (take id-segs k) (list (string-append stem "[x]"))) "."))
+       (define choice-path (string-join (append (take segs k) (list (string-append stem "[x]"))) "."))
+       (if (= k (sub1 (length segs)))
+           (cons (hash-set* moved
+                            'sliceName (hash-ref d 'sliceName seg)
+                            'type (hash-ref d 'type (list (hasheq 'code (cddr at)))))
+                 (list choice-id choice-path (cddr at) (let ([m (hash-ref d 'min 0)]) (if (exact-nonnegative-integer? m) m 0))))
+           (cons moved #f))]))
+  (map rewritten diff))
 
 ;; sourced : (listof Element) url|#f -> (listof Element)   a constraint the differential states
 ;; without its `source` is the profile's own: it is written with the profile's url, as the

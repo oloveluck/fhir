@@ -670,3 +670,29 @@
   (check-equal? (errors (hash-set plain 'extension (list (flag "anywhere")))) '())
   (check-equal? (errors (hash-set plain 'valueQuantity (hasheq 'value 1 'extension (list (flag "furcation"))))) '())
   (delete-directory/files dir))
+
+;; ---- a profile written by hand that names a choice by one of its types ------------------------
+;; (fhir-examples' value experiment N2, a JSON lineage: `Observation.component.valueCodeableConcept`
+;; with `.coding` and `.coding.system` below it. The reference reads that as the type slice
+;; `value[x]:valueCodeableConcept` under a CLOSED slicing by type. Read as written it was a new
+;; element holding only the children the differential named: every conforming record with a
+;; `display` in that coding was refused, "element 'display' is not defined".)
+(let* ([p (new-guide (hasheq 'id "Observation.component.valueCodeableConcept" 'path "Observation.component.valueCodeableConcept" 'min 1 'max "1")
+                     (hasheq 'id "Observation.component.valueCodeableConcept.coding" 'path "Observation.component.valueCodeableConcept.coding" 'min 1 'max "1")
+                     (hasheq 'id "Observation.component.valueCodeableConcept.coding.system" 'path "Observation.component.valueCodeableConcept.coding.system" 'min 1))]
+       [component (lambda (value) (hash-set plain 'component (list (apply hasheq 'code (hasheq 'text "c") value))))]
+       [coding (lambda keys (list 'valueCodeableConcept (hasheq 'coding (list (apply hasheq keys)))))])
+  ;; every element of the datatype is there: a display beside the system and code is no error
+  (check-equal? (said (component (coding 'system "http://ex/s" 'code "1" 'display "One")) p "error") '())
+  ;; what the differential says below the typed path is held
+  (check-equal? (map car (said (component (coding 'code "1")) p "error")) '("Observation.component[0].valueCodeableConcept.coding[0].system"))
+  ;; the slicing is closed and the slice required: another type, and no value, are refused
+  (check-true (pair? (said (component (list 'valueString "four")) p "error")))
+  (check-true (pair? (said (component '()) p "error"))))
+;; a typed path below which nothing is required leaves the other types to the choice only when the
+;; author states the choice element itself
+(let ([p (new-guide (hasheq 'id "Observation.value[x]" 'path "Observation.value[x]" 'min 0)
+                    (hasheq 'id "Observation.valueQuantity" 'path "Observation.valueQuantity")
+                    (hasheq 'id "Observation.valueQuantity.code" 'path "Observation.valueQuantity.code" 'min 1))])
+  (check-equal? (said (hash-set plain 'valueString "x") p "error") '())
+  (check-equal? (map car (said (hash-set plain 'valueQuantity (hasheq 'value 1)) p "error")) '("Observation.valueQuantity.code")))

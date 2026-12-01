@@ -4124,6 +4124,24 @@ Known and left for the experiment to price: a guide cannot state a rule about ot
 resources (uniqueness, a state that may not go back), and the generated server serves no
 operation computed from the guide (CQL behind an OperationDefinition would be the way).
 
+## A choice named by its type in a hand-written differential (2026-12-01)
+Found reading fhir-examples' N2 guides with both validators (its RESULTS.md, "N-small", last
+paragraph): a profile written by hand as JSON stated `Observation.component.valueCodeableConcept`
+with `.coding` and `.coding.system` below it. The reference reads a choice named by one of its
+types as the type slice `value[x]:valueCodeableConcept` under a slicing by type that is CLOSED
+(its messages say so); `fhir/sd/snapshot.rkt` read it as a new element holding only the children
+the differential named, so the validator refused every other child of the datatype
+(`coding.display` "is not defined") on conforming records. `typed-choices` rewrites such
+elements, before the differential is applied, to the slice's path and id (the slice's own
+element with its sliceName and its one type) and states the choice element itself as the
+reference does — the named types only, required when a named type is — unless the differential
+states the choice element, which is then the author's word. A path the base has as written, and
+an id that already names a slice there, are left alone; this toolkit's FSH compiler never writes
+the typed form, so its guides are unaffected. Cases in
+`fhir-validation/conformance/tests/validate-test.rkt`. Gates as they were: snapshot conformance
+paths 80/80, cardinality 476/478, types 235/236; IG validation 330 clean; validator fp 0 /
+recall 22; mCODE from FSH 283/283; fsh's corpora; `raco test -p fhir-examples` (5,067 tests).
+
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.
