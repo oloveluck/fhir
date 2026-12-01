@@ -4087,6 +4087,43 @@ wrongly on rules their author has not yet debugged against the reference. N's ma
 (`fhir-examples/value-experiment/new-guide/tasks/`: briefs, records, HL7's verdicts on agents'
 guides) is the first such oracle.
 
+## An application from its guide: what a generated server holds a write to (2026-12-01)
+The owner: "I want to find a way to measure the effectiveness of developing software directly with
+this tooling. The idea of FHIR IG Driven development." The measurement is fhir-examples' value
+experiment I (its PROTOCOL.md; `value-experiment/ig-driven/`): a small FHIR service built from
+requirements and kept up through two changes, with the toolkit (a guide in FSH, served by
+`serve-ig`) or by hand in Python, judged by scenarios of HTTP requests its developers did not see.
+Walking that route by hand BEFORE the experiment's author started (an INR clinic of my own) showed
+that a generated server could not be an application yet; changed here, each with a case in
+`fhir-server/tests/app-guide-test.rkt`:
+- **The system profile** (`store/ig-server.rkt` `system-profiles`, `write-errors`'s Held): a type's
+  `rest.resource.profile` in the guide's CapabilityStatement — FHIR's "profile every resource of
+  the type on this server meets" — is held on EVERY create and update of the type (single writes,
+  a Bundle's entries, the loader's `ig-server-put!`), whatever the resource claims.
+  `supportedProfile` stays what a resource may claim. A generated server held a write only to what
+  it claimed in `meta.profile`; an application's client claims nothing, so an INR of 24 was stored.
+  A system profile nothing defines is a warning when the server starts. The example loader's
+  parallel validation does not apply it (the examples are the guide's own; an application runs
+  with `--no-examples`).
+- **`referencePolicy: enforced`** (`literal-references`, `unheld-references`, `reference-outcome`):
+  a create or update of such a type whose `Type/id` reference names a resource of a SERVED type the
+  store does not hold is a 422 naming it. Held on single creates and updates; not on delete, not
+  inside a transaction Bundle (its entries may refer to one another).
+- **`raco fhir-server serve-ig <guide directory>`** (`server-cli.rkt` `guide-package`): a folder
+  with a sushi-config.yaml is compiled and packed for the run through fsh (loaded on demand: a
+  build dependency only); its problems print as `raco fsh` prints them and an error stops there.
+- **`store/app-guide.md`**: the route on one page (a whole small guide; what each line of the
+  statement makes the server do; where each kind of rule goes; what a guide cannot say), every
+  statement run by `tests/app-guide-test.rkt`. It is what the experiment's toolkit arm is given.
+  Not yet a `learn://` topic.
+Gates as they were: US Core's server 0 unmet, 2690 search probes, mCODE from FSH 283/283, the
+measure server 60/65; the suite's other tests unchanged. After changing `ig-server`'s struct,
+`raco make fhir-server/tests/*.rkt`: three tests failed with `instantiate-linklet: mismatch` on
+stale compiled files, not on behaviour.
+Known and left for the experiment to price: a guide cannot state a rule about other stored
+resources (uniqueness, a state that may not go back), and the generated server serves no
+operation computed from the guide (CQL behind an OperationDefinition would be the way).
+
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.

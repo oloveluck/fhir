@@ -86,12 +86,20 @@ params are data (FHIRPath per type), reindexed inside the same write transaction
 raco fhir-server serve-ig hl7.fhir.us.core --port 8080     # loads the IG's examples (validated) and serves
 raco fhir-server serve-ig hl7.fhir.us.core --gaps          # the IG requirements this server does not meet
 raco fhir-server serve-ig path/to/package.tgz --db store.db --no-examples
+raco fhir-server serve-ig guide/ --port 0 --no-examples    # a guide's FSH directory: compiled, packed, served
 ```
 Everything comes from the package: FHIR version, resource types, interactions, search parameters
 (type-driven search: string/date/number/quantity/token/reference/uri, modifiers, prefixes,
 `_include`/`_revinclude`), write validation against claimed profiles (422), IG operations with an
 implementation (`$docref`, `ValueSet/$expand`, `Measure/$evaluate-measure`). Library:
 `fhir/store/ig-server` (`make-ig-server`, `load-ig-examples!`).
+
+**An application from your own guide** (`fhir-server/store/app-guide.md`, every statement tested):
+in the guide's CapabilityStatement, `rest.resource.profile` is the type's system profile — EVERY
+create and update of the type is held to it, whatever the resource claims (`supportedProfile` only
+lists what a resource may claim) — and `referencePolicy = #enforced` refuses a reference to a
+resource the server does not hold. A search of your own is a `SearchParameter` Instance. What a
+guide cannot say: a rule about other stored resources, a computed answer.
 
 ## Measure processing (CQL over the store)
 ```sh

@@ -256,6 +256,14 @@ Note what "claims" means: the resource lists the profile in its @tt{meta.profile
 without that line is a valid plain Patient and is stored. The server holds a resource to the
 profiles it says it follows, not to every profile the guide has for its type.
 
+A guide can say otherwise, in FHIR's own terms. In its CapabilityStatement, a type's
+@tt{rest.resource.profile} is the profile every resource of that type on the server meets (FHIR
+calls it the system profile; @tt{supportedProfile} only lists profiles a resource may claim): the
+server holds every create and update of the type to it, whatever the resource claims. And a type
+whose @tt{referencePolicy} includes @tt{enforced} takes no create or update that refers to a
+resource of a served type the server does not hold. These two are what turn a guide into an
+application's rules; "An application from your own guide", below, shows them.
+
 @subsection{Gaps: what the guide asks for that is not served}
 
 A guide may require something this server does not do. Rather than advertise it anyway, the server
@@ -284,8 +292,23 @@ describe a server are US Core (@tt{hl7.fhir.us.core} is 9.0.0; @tt{hl7.fhir.us.c
 (@tt{hl7.fhir.uv.crmi-2.0.0}). A guide's dependencies on other packages are found the same way. A
 package with no server CapabilityStatement cannot be served, and the command says so.
 
-A guide you wrote yourself in FHIR Shorthand works too: @tt{raco fsh <dir> --pack} writes the
-package (see @hyperlink["https://oloveluck.github.io/fsh/"]{fsh}), and @tt{serve-ig} serves it.
+A guide you wrote yourself in FHIR Shorthand works too: give @tt{serve-ig} the guide's directory
+(the folder with its @tt{sushi-config.yaml}) and it compiles and packs it first, printing any
+problem at its line; or pack it yourself with @tt{raco fsh <dir> --pack}
+(see @hyperlink["https://oloveluck.github.io/fsh/"]{fsh}).
+
+@subsection{An application from your own guide}
+
+Written this way the guide is the program: the rules a record must meet are a profile, the
+searches are a line each of the CapabilityStatement, and there is no application code.
+
+@verbatim|{$ raco fsh check guide
+$ raco fhir-server serve-ig guide --port 8080 --no-examples}|
+
+The package's @tt{store/app-guide.md} is this route on one page, with a whole small guide (a
+clinic's INR readings): what each line of the CapabilityStatement makes the server do, where each
+kind of rule goes, and what a guide cannot say (a rule about other stored resources, a computed
+answer). Every statement in it is run by the package's tests.
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @bold{option} @bold{what it does})

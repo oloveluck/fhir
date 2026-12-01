@@ -8,8 +8,14 @@
 ;;;   resources     — the IG's server CapabilityStatement (rest.mode = server): which types, which
 ;;;                   interactions, which search parameters, which supported profiles
 ;;;   search        — the catalog = the core package's SearchParameters overlaid by the IG's own
-;;;   validation    — every create/update is validated against its base type and the profiles it
-;;;                   claims in meta.profile (resolved over IG + core); errors -> HTTP 422
+;;;   validation    — every create/update is validated against its base type, the profiles it
+;;;                   claims in meta.profile (resolved over IG + core) and the type's SYSTEM PROFILE:
+;;;                   the statement's `rest.resource.profile`, which FHIR defines as the profile every
+;;;                   resource of the type on this server meets (`supportedProfile` lists profiles a
+;;;                   resource MAY claim); errors -> HTTP 422
+;;;   references    — a type whose `rest.resource.referencePolicy` holds `enforced` takes no create or
+;;;                   update whose literal reference names a resource of a served type the store
+;;;                   does not hold
 ;;;   /metadata     — the IG's OWN CapabilityStatement turned into an `instance` statement and TRIMMED
 ;;;                   to what this server executes; everything trimmed is listed in the gap report
 ;;;
@@ -33,7 +39,7 @@
 (require (only-in "validated.rkt" write-json-of))
 (require racket/contract racket/list racket/string
          (only-in fhir/package read-package)
-         (only-in fhir/sd/sd-index current-sd-packages)
+         (only-in fhir/sd/sd-index current-sd-packages resolve-sd-raw)
          (only-in fhir/serialize/from-json from-json)
          (only-in fhir/serialize/to-json node->jsexpr)
          (only-in fhir/serialize/read-json strip-jnum)
@@ -71,7 +77,8 @@
   [load-ig-examples! (-> ig-server? (values exact-nonnegative-integer? (listof (cons/c string? string?))))]))
 
 ;; app : the capability app (serve with http/server) ; gaps : (listof gap)
-(struct ig-server (plan app gaps catalog sd-packages store validate? tgz))
+;; held : Held   the system profiles every write of a type is held to
+(struct ig-server (plan app gaps catalog sd-packages store validate? tgz held))
 
 ;; the interactions the repository implements (ig-repository)
 (define supported-interactions '("read" "vread" "create" "update" "delete" "search-type"
@@ -79,9 +86,12 @@
 
 ;; ---- the app ------------------------------------------------------------------------------------
 
-;; validation-outcome : jsexpr (listof issue) -> OperationOutcome node (first issue: processing)
-(define (validation-outcome js issues)
-  (define claimed (let ([m (hash-ref js 'meta #f)]) (if (hash? m) (hash-ref m 'profile '()) '())))
+;; validation-outcome : jsexpr (listof issue) [Held] -> OperationOutcome node (first issue: processing)
+(define (validation-outcome js issues [held held-to-nothing])
+  (define claimed
+    (remove-duplicates
+     (append (let ([m (hash-ref js 'meta #f)]) (if (hash? m) (hash-ref m 'profile '()) '()))
+             (for/list ([sd (in-list (held (hash-ref js 'resourceType "")))] #:when (hash-ref sd 'url #f)) (hash-ref sd 'url)))))
   (ok-or-raise
    (from-json
     (hasheq 'resourceType "OperationOutcome"
@@ -95,26 +105,88 @@
                                    'expression (list (or (issue-path i) ""))))))
     #:lenient? #t)))
 
-;; write-errors : jsexpr validate? sd-packages -> (listof issue)   error-severity issues only
-(define (write-errors js validate? sd-packages)
+;; A Held is (string -> (listof StructureDefinition-jsexpr)): the system profiles of a resource type,
+;; those every resource of the type is held to whatever it claims
+(define (held-to-nothing type) '())
+
+;; write-errors : jsexpr validate? sd-packages [Held] -> (listof issue)   error-severity issues only
+(define (write-errors js validate? sd-packages [held held-to-nothing])
   (if validate?
       (parameterize ([current-sd-packages sd-packages])
-        (filter (lambda (i) (member (issue-severity i) '("error" "fatal"))) (validate-issues js)))
+        (filter (lambda (i) (member (issue-severity i) '("error" "fatal")))
+                (validate-issues js #:profiles (held (hash-ref js 'resourceType "")))))
       '()))
+
+;; statement-of : IgPlan string -> jsexpr   the server statement's rest.resource entry of a type
+(define (statement-of plan type)
+  (or (findf (lambda (r) (equal? (hash-ref r 'type #f) type))
+             (hash-ref (or (server-rest (ig-plan-ig-cs plan)) (hasheq)) 'resource '()))
+      (hasheq)))
+
+;; system-profiles : IgPlan sd-packages -> (values Held (listof string))
+;; each type's `rest.resource.profile`, resolved once in the server's packages; and a line for
+;; each one nothing defines (said when the server starts: a profile that is not found holds nothing)
+(define (system-profiles plan sd-packages)
+  (define-values (table missing)
+    (parameterize ([current-sd-packages sd-packages])
+      (for/fold ([table (hash)] [missing '()]) ([r (in-list (ig-plan-resources plan))])
+        (define type (ig-resource-type r))
+        (define url (let ([p (hash-ref (statement-of plan type) 'profile #f)]) (and (string? p) (car (string-split p "|")))))
+        (define sd (and url (resolve-sd-raw url)))
+        (cond [(not url) (values table missing)]
+              [sd (values (hash-set table type (list sd)) missing)]
+              [else (values table
+                            (cons (format "~a: the system profile ~a is not defined by the guide or its dependencies: writes are held to the base type only" type url)
+                                  missing))]))))
+  (values (lambda (type) (hash-ref table type '())) (reverse missing)))
+
+;; enforces-references? : IgPlan string -> boolean   the type's referencePolicy holds `enforced`
+(define (enforces-references? plan type)
+  (let ([p (hash-ref (statement-of plan type) 'referencePolicy '())]) (and (list? p) (member "enforced" p) #t)))
+
+;; literal-references : jsexpr -> (listof (cons string string))   the relative literal references
+;; (`Type/id`, a version dropped) anywhere in a resource; a contained (`#x`), absolute or urn: one
+;; is not among them
+(define (literal-references js)
+  (remove-duplicates
+   (let walk ([v js])
+     (cond [(hash? v)
+            (append (let* ([r (hash-ref v 'reference #f)]
+                           [m (and (string? r) (regexp-match #px"^([A-Z][A-Za-z]+)/([A-Za-z0-9.-]{1,64})(?:/_history/[^/]+)?$" r))])
+                      (if m (list (cons (cadr m) (caddr m))) '()))
+                    (append-map walk (hash-values v)))]
+           [(list? v) (append-map walk v)]
+           [else '()]))))
+
+;; unheld-references : jsexpr (string string -> boolean) -> (listof string)   the references to a
+;; resource `holds?` says is not there (it answers #t for a type it does not decide)
+(define (unheld-references js holds?)
+  (for/list ([r (in-list (literal-references js))] #:unless (holds? (car r) (cdr r))) (format "~a/~a" (car r) (cdr r))))
+
+;; reference-outcome : jsexpr (listof string) -> OperationOutcome node
+(define (reference-outcome js missing)
+  (ok-or-raise
+   (from-json
+    (hasheq 'resourceType "OperationOutcome"
+            'issue (list (hasheq 'severity "error" 'code "processing"
+                                 'diagnostics (format "~a refers to ~a, which this server does not hold (referencePolicy: enforced): nothing was written; create ~a first"
+                                                      (hash-ref js 'resourceType "resource") (string-join missing ", ")
+                                                      (if (= 1 (length missing)) "it" "them")))))
+    #:lenient? #t)))
 
 ;; validated-bundle : Bundle validate? packages (Bundle -> response-Bundle) -> response-Bundle
 ;; A Bundle's writes are held to what a single write is held to (base type and claimed profiles):
 ;; POST / was the one way to store a resource the server would refuse at POST /Patient. A
 ;; transaction with an invalid entry is refused whole (a raise: nothing is written); a batch
 ;; answers each invalid entry with its problems and processes the others.
-(define (validated-bundle bundle validate? sd-packages process)
+(define (validated-bundle bundle validate? sd-packages held process)
   (define entries (let ([es (hash-ref bundle 'entry '())]) (if (list? es) es '())))
   ;; problems : entry -> (listof string)   the errors of the resource an entry writes
   (define (problems e)
     (define r (and (hash? e) (hash-ref e 'resource #f)))
     (define method (let ([q (hash-ref e 'request #f)]) (and (hash? q) (hash-ref q 'method #f))))
     (if (and (hash? r) (member method '("POST" "PUT" #f)))
-        (for/list ([i (in-list (write-errors (strip-jnum r) validate? sd-packages))])
+        (for/list ([i (in-list (write-errors (strip-jnum r) validate? sd-packages held))])
           (format "~a~a" (if (issue-path i) (format "~a: " (issue-path i)) "") (issue-msg i)))
         '()))
   (define found (map problems entries))
@@ -146,15 +218,18 @@
                        [else (cons (if (pair? rest) (car rest) (hasheq)) (loop (cdr es) (cdr fs) (add1 i) (if (pair? rest) (cdr rest) '())))])))]))
 
 ;; a repository restricted to the IG's interactions, validating writes when asked
-(define (ig-repository store type catalog allowed validate? sd-packages)
+(define (ig-repository store type catalog allowed validate? sd-packages [held held-to-nothing] [holds? #f])
   (define base (store-repository store type catalog))
   (define (allowed? code) (member code allowed))
   (define (checked write)
     (lambda args
       (define node (last args))
       (define js (write-json-of node))                  ; as sent: the lenient node has dropped what it did not know
-      (define errors (write-errors js validate? sd-packages))
-      (if (null? errors) (apply write args) (validation-outcome js errors))))
+      (define errors (write-errors js validate? sd-packages held))
+      (define missing (if (and holds? (null? errors)) (unheld-references js holds?) '()))
+      (cond [(pair? errors) (validation-outcome js errors held)]
+            [(pair? missing) (reference-outcome js missing)]
+            [else (apply write args)])))
   (make-repository
    #:read   (and (allowed? "read") (repository-read base))
    #:vread  (and (allowed? "vread") (repository-vread base))
@@ -196,6 +271,11 @@
   (define gaps (plan-gaps plan served ex))
   (define capability (ok-or-raise (from-json (instance-capability plan served ex url) #:lenient? #t)))
   (define data (store->data-source store #:search-params catalog))
+  ;; what the statement holds every resource of a type to: its system profile, its references
+  (define-values (held unresolved) (system-profiles plan sd-packages))
+  (for ([line (in-list unresolved)]) (eprintf "fhir-server: warning: ~a\n" line))
+  (define served-types (map ig-resource-type served))
+  (define (holds? type id) (or (not (member type served-types)) (and (fhir-read store type id) #t)))
   (define served-ops                       ; (url . operation) for the IG's ODs with an implementation
     (for*/list ([(u od) (in-hash ods)] [op (in-value (implementation-of u ods))] #:when op) (cons u op)))
   (define app
@@ -207,7 +287,8 @@
                (for/list ([r (in-list served)])
                  (define allowed (filter (lambda (c) (member c supported-interactions)) (map car (ig-resource-interactions r))))
                  (cons (string->symbol (ig-resource-type r))
-                       (ig-repository store (string->symbol (ig-resource-type r)) catalog allowed validate? sd-packages)))
+                       (ig-repository store (string->symbol (ig-resource-type r)) catalog allowed validate? sd-packages
+                                      held (and (enforces-references? plan (ig-resource-type r)) holds?))))
                #:operations
                ;; every implemented operation at the levels and on the types its definition declares;
                ;; it reads instance subjects from the store and runs with the store as data source
@@ -221,15 +302,15 @@
                                              [current-measure-offset offset])
                                 (thunk))))))
                #:transaction (lambda (bundle-js)
-                               (validated-bundle bundle-js validate? sd-packages
+                               (validated-bundle bundle-js validate? sd-packages held
                                                  (lambda (b) (process-bundle! store b #:search-params catalog
                                                                               #:tower (ig-plan-tower plan)))))))
-  (ig-server plan app gaps catalog sd-packages store validate? tgz))
+  (ig-server plan app gaps catalog sd-packages store validate? tgz held))
 
 (define (ig-server-put! srv js0)
   (define js (strip-jnum js0))
-  (define errors (write-errors js (ig-server-validate? srv) (ig-server-sd-packages srv)))
-  (cond [(pair? errors) (validation-outcome js errors)]
+  (define errors (write-errors js (ig-server-validate? srv) (ig-server-sd-packages srv) (ig-server-held srv)))
+  (cond [(pair? errors) (validation-outcome js errors (ig-server-held srv))]
         [else (fhir-update! (ig-server-store srv) js #:search-params (ig-server-catalog srv)) 'ok]))
 
 ;; ---- IG operations ---------------------------------------------------------------------------

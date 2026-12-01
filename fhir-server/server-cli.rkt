@@ -13,7 +13,7 @@
          (only-in racket/string string-join)
          fhir/subcommands)
 
-;; raco fhir-server serve-ig <ig> [--db store.db] [--port 8080] [--bearer token] [--no-examples] [--no-validate] [--gaps]
+;; raco fhir-server serve-ig <ig|dir> [--db store.db] [--port 8080] [--bearer token] [--no-examples] [--no-validate] [--gaps]
 ;; Generate a FHIR server FROM an Implementation Guide package (store/ig-server.rkt): the IG's FHIR
 ;; version picks the tower, its server CapabilityStatement the types/interactions/parameters, its
 ;; SearchParameters (over core) the search catalog; writes are validated against claimed profiles.
@@ -23,6 +23,28 @@
 ;; --capability picks one of several server CapabilityStatements (CQF Measures: measure-calculation-
 ;; service-example serves $evaluate-measure); --load preloads data; --tz-offset is the CQL evaluation
 ;; timezone (default UTC).
+;; guide-package : string -> string   what serve-ig is given, as a package: a guide's DIRECTORY
+;; (its FSH and sushi-config.yaml) is compiled and packed for this run, through fsh, loaded when a
+;; directory is given; its problems are printed as `raco fsh` prints them and an error stops here.
+;; A package's name or file is itself.
+(define (guide-package ig)
+  (cond
+    [(directory-exists? ig)
+     (define (fsh name)
+       (with-handlers ([exn:fail:filesystem? (lambda (_) (eprintf "serve-ig: a guide's directory is compiled by the fsh package, which is not installed\n") (exit 2))])
+         (dynamic-require 'fsh/project name)))
+     (define p ((fsh 'compile-project) ig))
+     (define problems ((fsh 'project-diagnostics) p))
+     (unless (null? problems)
+       ((dynamic-require 'fhir/diagnostic 'emit-diagnostics) problems
+        #:text-of (lambda (s) (and s (hash-ref ((fsh 'project-texts) p) s #f))))
+       (when (for/or ([d (in-list problems)]) (eq? ((dynamic-require 'fhir/diagnostic 'diagnostic-severity) d) 'error))
+         (exit 1)))
+     (unless ((fsh 'project-config) p)
+       (eprintf "serve-ig: ~a has no sushi-config.yaml (the guide's id, canonical and FHIR version)\n" ig) (exit 2))
+     (path->string ((fsh 'pack-project!) p (make-temporary-file "guide-~a.tgz")))]
+    [else ig]))
+
 (define (cmd-serve-ig args)
   (define open-store (dynamic-require 'fhir/store/fhir-sqlite 'open-fhir-store))
   (define ig-package-path (dynamic-require 'fhir/store/ig-server 'ig-package-path))
@@ -36,6 +58,7 @@
   (define (opt name default) (let ([m (member name args)]) (if (and m (pair? (cdr m))) (cadr m) default)))
   (define flag? (lambda (name) (and (member name args) #t)))
   (define ig (car args))
+  (define package (guide-package ig))
   (define db (opt "--db" (path->string (make-temporary-file "fhir-ig-~a.db"))))
   (define port (string->number (opt "--port" "8080")))
   (define offset (let ([o (opt "--tz-offset" #f)])
@@ -44,7 +67,7 @@
                          [o (eprintf "serve-ig: --tz-offset is ±hh:mm\n") (exit 2)]
                          [else 0])))
   (define store (open-store db))
-  (define srv (make-ig-server store (ig-package-path ig) #:validate? (not (flag? "--no-validate"))
+  (define srv (make-ig-server store (ig-package-path package) #:validate? (not (flag? "--no-validate"))
                               #:url (format "http://localhost:~a" port)
                               #:capability (opt "--capability" #f) #:offset offset))
   (define gaps (srv-gaps srv))
@@ -317,7 +340,7 @@
     (displayln (string-join (for/list ([v (in-vector row)]) (cell v)) ","))))
 
 (define usages
-  '(("serve-ig"         "raco fhir-server serve-ig <ig> [--db store.db] [--port 8080] [--bearer token] [--capability id] [--load file|dir]… [--tz-offset ±hh:mm] [--no-examples] [--no-validate] [--gaps]")
+  '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--capability id] [--load file|dir]… [--tz-offset ±hh:mm] [--no-examples] [--no-validate] [--gaps]")
     ("check"            "raco fhir-server check <app.rkt>   the app's declarations compiled: one line per resource and operation, or its mistakes (exit 1)")
     ("serve"            "raco fhir-server serve <app.rkt> [port | --port n] [--store fhir.db] [--log]   (port 0: a free one, printed; --store: resources declared without a repository kept in that SQLite store, over the module's own #:store; --log: one line per request on stderr)")
     ("load"             "raco fhir-server load <store.db> <file|dir> [--fhir-version 4.0.1|5.0.0|6.0.0] [--validate [--package <name|file.tgz>]…]   (Bundles, resources, .cql libraries; indexed for search in that FHIR version, 4.0.1 unless said; --validate: every resource held to its type and the profiles it claims first, and nothing loaded when one has an error)")
