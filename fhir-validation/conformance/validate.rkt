@@ -30,6 +30,7 @@
          (only-in fhir/model/registry constructor-of all-types type-registered?)
          (only-in fhirpath/eval eval-fhirpath current-unresolved-references)
          (only-in fhirpath/parser/parse parse-fhirpath)
+         (only-in fhirpath/error exn:fp? exn:fp-kind)
          (only-in fhirpath/parser/ast fp-invoke fp-invoke? fp-invoke-target fp-invoke-name fp-call fp-call? fp-call-target fp-lit? fp-lit-value
                   fp-call-name fp-call-args fp-binop? fp-binop-op fp-binop-lhs fp-binop-rhs fp-unop? fp-unop-operand
                   fp-typeop? fp-typeop-operand fp-index? fp-index-target fp-var?)
@@ -151,7 +152,9 @@
                   ([i (in-list indexes)] [n (in-naturals)] #:when i)
           ;; with a profile walked too, its bindings are the ones in force (its snapshot holds the
           ;; base's elements, the bindings it changes changed): the base walk leaves codes to it
-          (define (walked) (walk i rt json tx))
+          (define (walked)
+            (thread-cell-set! current-root-node (and inv? node))
+            (begin0 (walk i rt json tx) (thread-cell-set! current-root-node #f)))
           (define issues (append (at-place rt rt (if (and (zero? n) (pair? (cdr indexes))) (lambda () (codes-left-to-profiles walked)) walked))
                                  (if inv? (invariant-issues i rt node) '())))
           (for/fold ([acc acc]) ([is (in-list issues)])
@@ -817,10 +820,27 @@
     [(or (null? slices) (not discs)) '()]
     [else
      (define leaf (elem-leaf ce path))
-     (define instances (append-map (lambda (k) (instances-of (hash-ref obj k)))
-                                   (for/list ([k (in-list (hash-keys obj))] #:when (key-targets-leaf? leaf k)) k)))
+     (define entries (entries-of obj leaf))               ; (listof (cons entry location|#f))
+     (define instances (map car entries))
      (define pinned (for/list ([sl (in-list slices)]) (cons sl (slice-pins idx sl discs))))
      (append
+      ;; a slice that gives its value beside its discriminator (below it, or above it) and nothing
+      ;; on it cannot be told
+      ;; (said once for the element: the first such slice)
+      (if (pair? entries)
+          (for*/list ([sp (in-list (let ([first-such (for/first ([sp (in-list pinned)]
+                                                                 #:when (and (not (cdr sp)) (pinned-beside idx (car sp) discs)))
+                                                      sp)])
+                                     (if first-such (list first-such) '())))]
+                      [beside (in-value (pinned-beside idx (car sp) discs))] #:when beside)
+            (define name (hash-ref (car sp) 'sliceName))
+            (issue "error" "invalid" (child-loc path leaf)
+                   (format "the slicing of `~a` cannot be evaluated: slice '~a' gives a value at `~a`, ~a its discriminator `~a`, and none on `~a` itself. ~a"
+                           leaf name (cdr beside) (if (below? beside) "below" "above") (car beside) (car beside)
+                           (if (below? beside)
+                               (format "Give the value on `~a` (in FSH: `* ~a[~a].~a = …`)" (car beside) leaf name (car beside))
+                               (format "Slice by `~a` (in FSH: `* ~a ^slicing.discriminator.path = \"~a\"`)" (cdr beside) leaf (cdr beside))))))
+          '())
       (append-map
        (lambda (sp)
          (define sl (car sp))
@@ -844,22 +864,89 @@
                               (format "slice '~a' allows ~a, found ~a" (hash-ref sl 'sliceName) maxv n)))
                  '()))]))
        pinned)
-      ;; an entry that matches exactly ONE slice is held to that slice's own children too. Every
-      ;; slice must be decidable, except one that constrains nothing at its discriminator paths (no
-      ;; value, required binding or profile there), which claims no entry; an ambiguous match, or a
-      ;; slice whose constraint we cannot read, -> skip (fail-open)
+      ;; a CLOSED slicing holds no entry outside its slices: one that is certainly of none of
+      ;; them (every slice decidable, and the entry no member of any) is an error
+      (if (and (equal? (hash-ref (hash-ref ce 'slicing (hasheq)) 'rules #f) "closed")
+               (for/and ([sp (in-list pinned)]) (cdr sp)))
+          (for/list ([entry (in-list entries)]
+                     #:when (hash? (car entry))
+                     #:when (for/and ([sp (in-list pinned)]) (eq? (slice-membership (cdr sp) (car entry) tx) 'no)))
+            (placed (child-loc path leaf) (cdr entry)
+                    (lambda ()
+                      (issue "error" "structure" (child-loc path leaf)
+                             (format "this entry is of none of the slices of `~a` (~a), and the slicing is closed"
+                                     leaf (string-join (map (lambda (sp) (hash-ref (car sp) 'sliceName "?")) pinned) ", "))))))
+          '())
+      ;; an entry that matches exactly ONE slice is held to what the slice says of it, at every
+      ;; depth. Every slice must be decidable, except one that constrains nothing at its
+      ;; discriminator paths (no value, required binding or profile there), which claims no entry;
+      ;; an ambiguous match, or a slice whose constraint we cannot read, -> skip (fail-open)
       (if (for/and ([sp (in-list pinned)]) (or (cdr sp) (slice-unconstrained? idx (car sp) discs)))
           (append-map
-           (lambda (inst)
+           (lambda (entry)
+             (define inst (car entry))
              (define memberships
                (for/list ([sp (in-list pinned)] #:when (cdr sp) #:when (hash? inst))
                  (cons (car sp) (slice-membership (cdr sp) inst tx))))
              (define hits (for/list ([m (in-list memberships)] #:when (eq? (cdr m) 'yes)) (car m)))
              (if (and (= (length hits) 1) (not (for/or ([m (in-list memberships)]) (eq? (cdr m) 'unknown))))
-                 (slice-member-issues idx (car hits) (child-loc path leaf) inst tx)
+                 (let ([sl (car hits)] [loc (child-loc path leaf)])
+                   (placed loc (cdr entry)
+                           (lambda ()
+                             (append (constraint-issues-at sl loc (cdr entry))
+                                     (slice-member-issues idx (hash-ref sl 'id "") (hash-ref sl 'sliceName "")
+                                                          loc (cdr entry) inst tx)))))
                  '()))
-           instances)
+           entries)
           '()))]))
+
+;; entries-of : jsexpr leaf -> (listof (cons jsexpr location|#f))   the values `obj` holds for an
+;; element, each with its place in the instance (`Observation.component[2]`) when the walk knows
+;; where it is
+(define (entries-of obj leaf)
+  (define at (here))
+  (for*/list ([k (in-list (hash-keys obj))] #:when (key-targets-leaf? leaf k)
+              [v (in-value (hash-ref obj k))]
+              [entry (in-list (if (list? v)
+                                  (for/list ([x (in-list v)] [i (in-naturals)]) (cons x (and at (format "~a.~a[~a]" at k i))))
+                                  (list (cons v (and at (format "~a.~a" at k))))))])
+    entry))
+
+;; placed : path location|#f (-> X) -> X   run `thunk` with the walk at this place, when there is one
+(define (placed path location thunk)
+  (if location (at-place path location thunk) (thunk)))
+
+;; pinned-beside : idx slice (listof disc-path) -> (cons disc-path value-path) | #f
+;; a discriminator path at which the slice says nothing (no fixed or pattern value, no required
+;; binding) while an element BELOW it, or ABOVE it, carries a fixed or pattern value: `component`
+;; sliced by `code` with `component[weight].code.coding.code = #29463-7`, or sliced by
+;; `code.coding.code` with `component[weight].code = $loinc#29463-7`. HL7's validator refuses
+;; every entry of such a slicing ("the discriminator [code] does not have fixed value, binding or
+;; existence assertions"); matching by the value beside it would pass records the reference refuses.
+(define (pinned-beside idx sl discs)
+  (define id (hash-ref sl 'id #f))
+  (define (value-at eid) (let ([e (index-by-id idx eid)]) (and (hash? e) (or (choice-value e "fixed") (choice-value e "pattern")))))
+  (and (string? id)
+       (for/or ([dp (in-list discs)] #:unless (equal? dp "$this"))
+         (define at (string-append id "." dp))
+         (define on (index-by-id idx at))
+         (and (not (value-at at))
+              (not (and (hash? on) (required-value-set on)))
+              (not (and (equal? dp "url") (extension-slice-url sl)))
+              (or
+               ;; below: an element under the discriminator's
+               (for/or ([ce (in-list (index-elements idx))])
+                 (define cid (hash-ref ce 'id #f))
+                 (and (string? cid) (string-prefix? cid (string-append at "."))
+                      (or (choice-value ce "fixed") (choice-value ce "pattern"))
+                      (cons dp (string-append dp (substring cid (string-length at))))))
+               ;; above: an element on the way to it
+               (let ([steps (string-split dp ".")])
+                 (for/or ([n (in-range 1 (length steps))])
+                   (define above (string-join (take steps n) "."))
+                   (and (value-at (string-append id "." above)) (cons dp above)))))))))
+;; below? : (cons disc-path value-path) -> boolean   is the value below the discriminator?
+(define (below? beside) (string-prefix? (cdr beside) (string-append (car beside) ".")))
 
 ;; slice-unconstrained? : idx slice (listof disc-path) -> boolean
 ;; does the slice leave every discriminator path open — no fixed/pattern value, no required or
@@ -884,18 +971,21 @@
                            (or (equal? cid at) (string-prefix? cid (string-append at ".")) (string-prefix? cid (string-append at ":")))
                            (constrains? ce)))))))))
 
-;; slice-member-issues : idx slice loc entry tx -> issues
-;; the slice's direct children (ids `<slice-id>.<leaf>`) against the entry: cardinality, fixed /
-;; pattern values and required bindings on what is present, and choice variants the slice does not
-;; allow. Recursion into the entry's values is the unsliced walk's (no issue twice).
-(define (slice-member-issues idx sl loc inst tx)
-  (define prefix (string-append (hash-ref sl 'id "") "."))
-  (define name (hash-ref sl 'sliceName ""))
+;; slice-member-issues : idx element-id slice-name loc location|#f entry tx -> issues
+;; What the elements below `id` (a slice's id, then each of its children's in turn) say of the
+;; entry, at every depth: cardinality, fixed / pattern values and required bindings on what is
+;; present, choice variants the slice does not allow, and the constraints the slice's elements
+;; carry, each evaluated on the value it is about. Only a slice's DIRECT children were held (a
+;; profile's `component[weight].valueQuantity.system = $ucum` and an invariant on
+;; `component[weight].valueQuantity.value` said nothing of any record). What the unsliced element
+;; says of the entry is the unsliced walk's.
+(define (slice-member-issues idx id name loc at inst tx)
+  (define prefix (string-append id "."))
   (append*
    (for/list ([ce (in-list (index-elements idx))]
-              #:when (let ([id (hash-ref ce 'id #f)])
-                       (and (string? id) (string-prefix? id prefix)
-                            (not (regexp-match? #rx"[.:]" (substring id (string-length prefix)))))))
+              #:when (let ([cid (hash-ref ce 'id #f)])
+                       (and (string? cid) (string-prefix? cid prefix)
+                            (not (regexp-match? #rx"[.:]" (substring cid (string-length prefix)))))))
      (define leaf (substring (hash-ref ce 'id) (string-length prefix)))
      (define matched (for/list ([k (in-list (hash-keys inst))] #:when (allowed-key? leaf ce k)) k))
      (define stray (for/list ([k (in-list (hash-keys inst))]
@@ -909,10 +999,48 @@
       (for/list ([k (in-list stray)])
         (issue "error" "structure" here
                (format "~a is not allowed in slice '~a' (~a: ~a)" k name leaf (string-join (elem-type-codes ce) " | "))))
-      (append-map (lambda (k)
-                    (append-map (lambda (v) (append (fixed-pattern-issues ce here v) (binding-issues ce here v tx)))
-                                (instances-of (hash-ref inst k))))
-                  matched)))))
+      (append-map
+       (lambda (k)
+         (define v (hash-ref inst k))
+         (append-map
+          (lambda (x i)
+            (define where (and at (if i (format "~a.~a[~a]" at k i) (format "~a.~a" at k))))
+            (placed here where
+                    (lambda ()
+                      (append (fixed-pattern-issues ce here x) (binding-issues ce here x tx)
+                              (constraint-issues-at ce here where)
+                              (if (hash? x)
+                                  (append (slice-member-issues idx (hash-ref ce 'id) name here where x tx)
+                                          ;; a choice's slice by type (`value[x]:valueQuantity`)
+                                          (if (choice-leaf? leaf)
+                                              (slice-member-issues idx (format "~a:~a" (hash-ref ce 'id) k) name here where x tx)
+                                              '()))
+                                  '())))))
+          (instances-of v) (if (list? v) (range (length v)) (list #f))))
+       matched)))))
+
+;; ---- a slice's constraints -----------------------------------------------------------------
+;; The walk is over the JSON; a constraint is evaluated on the typed value. So the typed resource
+;; is kept beside the walk, and the value a slice's element is about is found in it by its place
+;; (`Observation.component[2].valueQuantity.value` is FHIRPath, read leniently).
+(define current-root-node (make-thread-cell #f))
+
+;; node-at : location|#f -> item | #f   the one item at an instance location of the resource
+(define (node-at location)
+  (define root (thread-cell-ref current-root-node))
+  (and root location
+       (let ([items (with-handlers ([exn:fail? (lambda (_) '())])
+                      (eval-fhirpath (parse-fhirpath location) (list root) #:strict? #f))])
+         (and (pair? items) (null? (cdr items)) (car items)))))
+
+;; constraint-issues-at : ElementDef path location|#f -> (listof Issue)   the element's own
+;; constraints on the value at `location`; nothing when the value is not found there
+(define (constraint-issues-at ce path location)
+  (define cs (filter checked-constraint? (let ([c (hash-ref ce 'constraint '())]) (if (list? c) c '()))))
+  (define focus (and (pair? cs) (node-at location)))
+  (if focus
+      (append-map (lambda (c) (check-constraint c focus path (thread-cell-ref current-root-node))) cs)
+      '()))
 
 ;; the base element's discriminator paths — (listof path-string), but ONLY when every declared
 ;; discriminator is value/pattern (any other kind makes the whole slicing undecidable for us)
@@ -1113,23 +1241,66 @@
     [(not expr) '()]
     [else
      (define (evaluated)
-       (with-handlers ([exn:fail? (lambda (_) 'skip)])
-         (map item->system (eval-fhirpath (parse-fhirpath expr) (list focus)
+       (with-handlers ([exn:fail? (lambda (e) (unevaluated (exn-message e) (and (exn:fp? e) (eq? (exn:fp-kind e) 'execution))))])
+         ;; read leniently, as HL7's validator reads a constraint: a choice element may be named
+         ;; as the JSON names it (`doseNumberPositiveInt <= seriesDosesPositiveInt`)
+         (map item->system (eval-fhirpath (parse-fhirpath expr) (list focus) #:strict? #f
                                           #:externals (hash "resource" (list root) "rootResource" (list root)
                                                             "context" (list focus))))))
      (define result (evaluated))
-     ;; violated ONLY on a singleton #f; empty/true/unevaluable -> holds (fail-open). And a false
-     ;; that rests on a reference resolve() could not follow is not decided either: the resource it
-     ;; names is not in what is being validated (another resource of a server, of a package), so
-     ;; `provider.all(resolve() is Practitioner)` is false of a reference to a Practitioner. Asked
-     ;; again only for a false of an expression that resolves, with the misses recorded.
-     (if (and (equal? result (list #f)) (not (rests-on-unresolved? expr evaluated)))
-         (list (issue (constraint-severity c)
-                      "invariant" path
-                      (format "~a: ~a~a~a" (hash-ref c 'key "?") (hash-ref c 'human "")
-                              (found-text expr focus root)
-                              (if (best-practice? c) " (a best practice rule: reported as a warning)" ""))))
-         '())]))
+     (define (said severity why evidence)
+       (list (issue severity "invariant" path
+                    (format "~a: ~a~a~a~a" (hash-ref c 'key "?") (hash-ref c 'human "") evidence why
+                            (if (best-practice? c) " (a best practice rule: reported as a warning)" "")))))
+     ;; A constraint is met when its expression answers true (or any one value that is no
+     ;; Boolean), and not met when it answers false. Two things are read by whose constraint it is.
+     ;;
+     ;; A GUIDE's own constraint is held as HL7's validator holds it, for that is the judge its
+     ;; author writes for. One that answers NOTHING is not met: a rule written `value > 0` says
+     ;; nothing of a record without a value, and its author means `value.exists() implies
+     ;; value > 0` or has to be told. One that fails WHILE it is evaluated (several values given
+     ;; to a function of one, a text function asked of a date, a text compared with a number) is
+     ;; not met, and says why: HL7's validator answers nothing or raises there, and reports the
+     ;; constraint as failed either way. One this engine does not evaluate at all is said as a
+     ;; warning, for it was not checked: this engine refuses, before it runs, `value.ofType(Quantity)`
+     ;; asked of a CodeableConcept (US Core's us-core-3, which HL7's engine answers), and it has no
+     ;; terminology server for memberOf().
+     ;;
+     ;; A constraint of the CORE specification is reported only on a plain false, as it always
+     ;; was: several of R4's answer nothing where the rule holds (ref-1 of a Reference with no
+     ;; `reference`, que-0 of a Questionnaire with no name: R5 rewrote both with `exists()
+     ;; implies`), and some are no FHIRPath (eld-11 writes `contains(":")`).
+     ;;
+     ;; Either way, a false or an empty answer that rests on a reference resolve() could not
+     ;; follow is not decided: the resource it names is not in what is being validated (another
+     ;; resource of a server, of a package), so `provider.all(resolve() is Practitioner)` is false
+     ;; of a reference to a Practitioner. Asked again only for an expression that resolves, with
+     ;; the misses recorded.
+     (define guide? (not (core-constraint? c)))
+     (cond [(unevaluated? result)
+            (cond [(not guide?) '()]
+                  [(unevaluated-while-running? result)
+                   (said (constraint-severity c) (format " (the expression failed when evaluated, which counts as not met: ~a)" (unevaluated-why result)) "")]
+                  [else (said "warning" (format " (not checked: the expression could not be evaluated: ~a)" (unevaluated-why result)) "")])]
+           [(and (or (equal? result (list #f)) (and guide? (null? result)))
+                 (not (rests-on-unresolved? expr evaluated)))
+            (if (null? result)
+                (said (constraint-severity c) " (the expression gave no answer, which counts as not met)" "")
+                (said (constraint-severity c) "" (found-text expr focus root)))]
+           [else '()])]))
+
+;; core-constraint? : constraint -> boolean   is the constraint the core specification's own, not
+;; a guide's? Its `source` says: a definition of FHIR itself, or none (the core package states no
+;; source where a constraint is defined; a profile's snapshot, published or generated here, states
+;; the profile for each of its own).
+(define (core-constraint? c)
+  (define source (hash-ref c 'source #f))
+  (or (not (string? source)) (string-prefix? source "http://hl7.org/fhir/StructureDefinition/")))
+
+;; An Unevaluated is (unevaluated why while-running?): an expression the engine raised on, and
+;; whether it raised while evaluating it (an execution error) or before (it is not FHIRPath here,
+;; it names an element the type lacks, it calls a function this engine does not have)
+(struct unevaluated (why while-running?))
 
 ;; constraint-severity : constraint -> "error" | "warning"   a constraint's own severity, except that
 ;; one marked best practice (the `elementdefinition-bestpractice` extension: "a rule that

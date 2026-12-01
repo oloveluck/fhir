@@ -254,8 +254,16 @@ download from @hyperlink["https://packages.fhir.org"]{packages.fhir.org}.
 
 The validator has one rule above the others: @bold{it never reports what it cannot decide.} If it
 cannot find a profile, cannot work out which codes a value set holds, or cannot evaluate an
-invariant, it says nothing about that point rather than guess. (This is sometimes called
-@italic{failing open}.)
+invariant of FHIR itself, it says nothing about that point rather than guess. (This is sometimes
+called @italic{failing open}.)
+
+There is one place where it is strict on purpose: @bold{the rules a guide itself writes.} Nearly
+every guide is judged in the end by HL7's validator, so an invariant a profile adds is read as HL7's
+validator reads it. One whose formula answers nothing is not met (@tt{value > 0} says nothing of a
+record without a value: write @tt{value.exists() implies value > 0}); one whose formula fails when
+it is evaluated is not met, and the message says why; one this validator cannot evaluate at all is
+reported as a warning that it was not checked. A guide written with these messages in view is one
+HL7's validator reads the same way.
 
 That makes its two answers worth different things.
 
@@ -461,19 +469,21 @@ is checked whatever the binding: a code of a code system that the packages in co
 must be one of that system's codes. A code of a system that is not there (SNOMED CT, LOINC) is not
 checked at all.}
 @item{@bold{Some slicing.} Slices told apart by a value, a pattern or the value set their codes
-must come from are checked, for the fewest and the most entries a slice may have. Slices told
-apart by whether an element exists, by type, by profile or by position are not, and neither is a
-rule that a list may hold nothing but its slices (closed slicing).}
+must come from are checked: the fewest and the most entries a slice may have, what the slice says
+of its entries at every depth, and that a closed slicing holds nothing but its slices. A slice
+whose value is given beside its discriminator (below it, or above it) cannot be told, and a record
+with an entry there is refused, as HL7's validator refuses it. Slices told apart by whether an
+element exists, by type, by profile or by position are not checked.}
 @item{@bold{Profiles inside a resource.} A contained resource, or an entry of a Bundle, is held to
 FHIR's rules for its type but not to the profiles its own @tt{meta.profile} claims.}
 @item{@bold{The narrative.} A resource's human-readable text (@tt{text.div}) must not be empty; that
 it is well-formed XHTML is not checked.}
 @item{@bold{Some invariants.} The rules every element and every resource carries (@tt{ele-1}, the
-@tt{dom-} rules) are skipped, as is an invariant defined on a slice. (@tt{ext-1}, an extension has
+@tt{dom-} rules) are skipped. (@tt{ext-1}, an extension has
 a value or extensions, and @tt{dom-3}, a contained resource is referred to, are checked on the JSON; the invariants of datatypes, such as "a contact
 point with a value has a system", are evaluated at every value of the type.) An invariant
-that depends on following a reference (@tt{resolve()}) finds nothing to follow, and one whose formula
-cannot be evaluated counts as held.}
+that depends on following a reference (@tt{resolve()}) finds nothing to follow, and an invariant of
+FHIR itself whose formula cannot be evaluated, or answers nothing, counts as held.}
 @item{@bold{Must-support.} A profile's "must support" flags are obligations on systems, not on a
 single resource, and are not checked, by design.}
 @item{@bold{A claimed profile that is not at hand.} The resource is checked without it, and a
@@ -566,11 +576,14 @@ choice variant narrowed to its type; primitive lexemes (decimals on their lexeme
 id grammar, canonicals); @tt{fixed[x]} and @tt{pattern[x]}; required bindings, through a
 @racket[tx-service] when one is given and the value set expands offline, else through the offline
 expansions generated with the type tower; UCUM codes of quantities (a warning); value and pattern
-discriminator slicing, with an entry matched to exactly one slice held to the slice's own children;
-and, unless @racket[invariants?] is false, FHIRPath constraints — each at its element with
-@tt{%resource} and @tt{%context} bound, a violation only on a singleton false, the universal base
-keys (ele-1, ext-1, dom-*) and constraints on slices left unchecked (slice membership is not decided
-here). Invariants are on by default. Over the whole R5 core package they report nothing the package
+discriminator slicing, with an entry matched to exactly one slice held to what the slice says of it
+at every depth (its elements' constraints too), a closed slicing, and a slicing whose slice gives
+its value beside the discriminator; and, unless @racket[invariants?] is false, FHIRPath
+constraints — each at its element with @tt{%resource} and @tt{%context} bound, the universal base
+keys (ele-1, ext-1, dom-*) left unchecked. A constraint of FHIR itself is a violation only on a
+singleton false; a guide's own (its @tt{source} is not a definition of FHIR) also when it answers
+nothing or fails while it is evaluated, and a warning when it cannot be evaluated at all.
+Invariants are on by default. Over the whole R5 core package they report nothing the package
 does not itself break (ten logical models without @tt{derivation}, sdf-27; the fhir-types code system
 against the Shareable profile, scs-1). @racket[duplicates] are the paths of duplicate JSON keys from
 @racket[read-fhir-json/duplicates], each an error. Anything undecidable (an unresolvable type,

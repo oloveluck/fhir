@@ -3974,6 +3974,65 @@ index together could fail one of them. They are `delay/sync` now (the second thr
 gets the value). The terminology index's test reaches a cold copy of the R4 core package from
 twelve threads. Gates as they were (terminology 601/601, the validator's and the server's tests).
 
+## A guide written new, held as HL7's validator holds it (2026-11-30)
+fhir-examples' value experiment N (its RESULTS.md, "N"): four use cases invented by an agent that
+has not seen the toolkit, each a brief in three versions and 215 to 280 records a version with
+whether each meets it; sixteen lineages for each route write the guide and keep it up through the
+changes; every guide is judged by HL7's validator on held-out records. **FSH with this toolkit:
+86.9% of records right. FHIR JSON with HL7's validator: 99.1%** (−12.2 points, −18.8 to −6.4), at
+the same tokens. For the use case the owner named ("developing applications and data models with
+FHIR. Creating new IGs for use cases") the toolkit's route was the worse one, and the cause is
+one thing: on every one of the 1,061 conforming records HL7's validator refuses under an FSH
+guide, this validator had said valid. On published guides the two agree on 99.9% (the gates);
+on a guide nobody has published they agreed on 86.5%. Read record by record, 590 were this
+validator forgiving or not looking, 471 HL7's validator departing from the specification or
+unable to decide offline (fhirpath/CLAUDE.md has those). What changed here, each with a case in
+`fhir-validation/conformance/tests/validate-test.rkt` ("a guide written new"), every gate where
+it was (IG validation 330 clean; mCODE, CARIN, SDC, AU Core, IPA, Plan-Net, Formulary clean;
+validator differential fp 0 / recall 22; corpus 0 over-reported; R5 core invariants 2957/2968;
+the generated servers; mCODE from FSH 283/283):
+- **A constraint is read by whose it is** (`check-constraint`, `core-constraint?`). A GUIDE's own
+  (its `source` is not a definition of FHIR itself) is held as HL7's validator holds it: an
+  expression that answers NOTHING is not met (`value > 0` of a record with no value: its author
+  means `value.exists() implies …`), one that fails WHILE it is evaluated (an execution error:
+  several values given to a function of one, a text function asked of a date) is not met and
+  says why, one this engine does not evaluate at all (an element the type lacks, `memberOf()`
+  with no terminology server) is a WARNING that it was not checked. A constraint of the CORE
+  specification is reported on a plain false only, as before: R4's ref-1 and que-0 answer
+  nothing where they hold (R5 rewrote both), eld-11 is no FHIRPath. Tried first for every
+  constraint: R4's ref-1 then refused 39 published examples and que-0 warned of every
+  Questionnaire without a name; and counting every engine error as a failure refused mCODE's,
+  CARIN's and SDC's own examples (us-core-3 asks `value.ofType(Quantity)` of a CodeableConcept,
+  which this engine refuses before it runs).
+  A constraint is evaluated LENIENTLY (`#:strict? #f`), as HL7's validator reads one: a choice
+  element may be named as the JSON names it (`doseNumberPositiveInt <= seriesDosesPositiveInt`,
+  which this engine's strict reading refuses and an agent wrote).
+- **A snapshot says where each constraint is from** (`fhir/sd/snapshot.rkt` `sourced`): a
+  constraint the differential states without a `source` is written with the profile's url, as the
+  reference's snapshot generation writes it, so a profile written by hand is read as a guide's.
+- **Inside a slice, at every depth** (`slice-member-issues`, now recursive; `entries-of`,
+  `placed`). Only a slice's DIRECT children were held, and no constraint on an element of a
+  slice was evaluated ("slice membership is not decided here": it has been, since the slice
+  checks). Now the elements below a slice's id are walked with the entry — cardinality, fixed
+  and pattern values, bindings, a choice's slice by type — and each element's constraints are
+  evaluated on the value they are about (`constraint-issues-at`: the walk is over JSON, the
+  typed resource is kept beside it in `current-root-node`, and a value is found in it by its
+  instance location read as lenient FHIRPath, `node-at`). Issues are placed at the entry.
+- **A slicing that cannot be evaluated is an error** (`pinned-beside`): a slice that says
+  nothing at a value or pattern discriminator's path while an element BELOW it, or ABOVE it,
+  carries a fixed or pattern value. HL7's validator refuses every entry ("the discriminator
+  [code] does not have fixed value, binding or existence assertions"); this one matched by what
+  the slice did fix, or decided nothing. Said once for the sliced element, with what to write.
+  A slice that pins nothing anywhere still claims no entry (fail-open, as it was).
+- **A closed slicing holds no entry outside its slices** (`slice-issues`): with `rules: closed`
+  and every slice decidable, an entry that is certainly of none of them is an error. It was
+  not checked at all.
+The lesson is about the gates, not one defect: every oracle this validator was held to was a
+PUBLISHED guide with its examples, which measures refusing wrongly; nothing measured passing
+wrongly on rules their author has not yet debugged against the reference. N's material
+(`fhir-examples/value-experiment/new-guide/tasks/`: briefs, records, HL7's verdicts on agents'
+guides) is the first such oracle.
+
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.

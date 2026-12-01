@@ -34,7 +34,7 @@
 (define (generate-snapshot sd)
   (define my-type (hash-ref sd 'type))
   (define base-url (hash-ref sd 'baseDefinition #f))
-  (define diff (elements-of sd 'differential))
+  (define diff (sourced (elements-of sd 'differential) (hash-ref sd 'url #f)))
   (cond
     [(not base-url) diff]                       ; no parent (Base) -> differential is the snapshot
     [else
@@ -44,6 +44,18 @@
        [else
         (define base (reroot (snapshot-of parent) (hash-ref parent 'type) my-type))
         (expand-dived-datatypes (apply-differential base diff))])]))
+
+;; sourced : (listof Element) url|#f -> (listof Element)   a constraint the differential states
+;; without its `source` is the profile's own: it is written with the profile's url, as the
+;; reference's snapshot generation writes it. A snapshot then says of every constraint where it
+;; is from (a guide's compiler writes it; a profile written by hand need not).
+(define (sourced elements url)
+  (define (own c) (if (and (hash? c) (not (hash-ref c 'source #f))) (hash-set c 'source url) c))
+  (if (string? url)
+      (for/list ([e (in-list elements)])
+        (define cs (hash-ref e 'constraint #f))
+        (if (and (list? cs) (pair? cs)) (hash-set e 'constraint (map own cs)) e))
+      elements))
 
 ;; ---- datatype expansion (ProfileUtilities' "walk into the datatype") ------------------------
 ;; Where a profile DIVES INTO a complex-typed element (constrains `Provenance.meta.profile`), the

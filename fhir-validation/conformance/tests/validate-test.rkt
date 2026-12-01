@@ -455,3 +455,118 @@
   (check-equal? (located (hasheq 'resourceType "Patient" 'birthDate "1990-01-01"
                                  '_birthDate (hasheq 'id "b" 'extension (list (hasheq 'url "http://x" 'valueString "a")))))
                 '()))
+
+;; ---- a guide written new, held as HL7's validator holds it (fhir-examples' value experiment N:
+;; sixteen guides written in FSH and checked here were right on 86.9% of records by HL7's verdict,
+;; the same written as JSON and checked by HL7's validator on 99.1%) ----------------------------
+;; (1) a constraint that answers NOTHING is not met; (2) one this engine cannot evaluate is said,
+;; as a warning; (3) what a slice says below its direct children is held; (4) a constraint on a
+;; slice's element is evaluated on the slice's entries; (5) a slice told by a value below its
+;; discriminator cannot be evaluated, which is an error of every record with an entry.
+(define (new-guide . elements)
+  (hasheq 'resourceType "StructureDefinition" 'id "ng" 'url "http://ex/ng" 'name "NG"
+          'type "Observation" 'baseDefinition "http://hl7.org/fhir/StructureDefinition/Observation"
+          'derivation "constraint" 'differential (hasheq 'element elements)))
+(define (rule key expression) (hasheq 'key key 'severity "error" 'human key 'expression expression 'source "http://ex/ng"))
+(define (issues-of js profile)
+  (for/list ([i (in-list (validate-issues js #:profiles (list profile) #:invariants? #t))])
+    (list (issue-severity i) (issue-code i) (or (issue-location i) (issue-path i)) (issue-msg i))))
+(define (said js profile severity) (for/list ([i (in-list (issues-of js profile))] #:when (equal? (car i) severity)) (cddr i)))
+(define plain (hasheq 'resourceType "Observation" 'status "final" 'code (hasheq 'text "x")))
+;; (1) `value > 5` of a record with no value answers nothing
+(let ([p (new-guide (hasheq 'id "Observation" 'path "Observation"
+                            'constraint (list (rule "ng-1" "value.ofType(integer) > 5"))))])
+  (check-equal? (said (hash-set plain 'valueInteger 7) p "error") '())
+  (check-regexp-match #rx"ng-1: ng-1.*found" (cadar (said (hash-set plain 'valueInteger 3) p "error")))
+  (check-regexp-match #rx"gave no answer, which counts as not met" (cadar (said plain p "error")))
+  ;; written as its author meant it, a record with no value passes
+  (check-equal? (said plain (new-guide (hasheq 'id "Observation" 'path "Observation"
+                                               'constraint (list (rule "ng-1" "value.exists() implies value.ofType(integer) > 5"))))
+                      "error")
+                '()))
+;; a profile written by hand states no `source` for its constraint: the snapshot states the profile
+(let ([p (new-guide (hasheq 'id "Observation" 'path "Observation"
+                            'constraint (list (hash-remove (rule "ng-1h" "value.ofType(integer) > 5") 'source))))])
+  (check-regexp-match #rx"ng-1h.*gave no answer" (cadar (said plain p "error"))))
+;; a constraint of the core specification that answers nothing is not reported (R4's ref-1 of a
+;; Reference with no `reference`, que-0 of a Questionnaire with no name)
+(check-equal? (said (hash-set plain 'code (hasheq 'text "x")) (new-guide (hasheq 'id "Observation" 'path "Observation" 'constraint
+                                                                               (list (hash-set (rule "core-1" "value.ofType(integer) > 5")
+                                                                                               'source "http://hl7.org/fhir/StructureDefinition/Observation"))))
+                    "error")
+              '())
+;; (2) a constraint that fails while it is evaluated (a text function asked of a date) is not met;
+;; one this engine does not evaluate at all (an element the type lacks) is a warning: not checked
+(let ([p (new-guide (hasheq 'id "Observation.effective[x]" 'path "Observation.effective[x]"
+                            'constraint (list (rule "ng-2" "matches('^[0-9]{4}')"))))]
+      [dated (hash-set plain 'effectiveDateTime "2026-01-05")])
+  (check-regexp-match #rx"ng-2.*failed when evaluated, which counts as not met: fhirpath: expected a String"
+                      (cadar (said dated p "error"))))
+(let ([p (new-guide (hasheq 'id "Observation" 'path "Observation"
+                            'constraint (list (rule "ng-2b" "value.ofType(Quantity).nosuch.exists()"))))]
+      [measured (hash-set plain 'valueQuantity (hasheq 'value 1))])
+  (check-equal? (said measured p "error") '())
+  (check-regexp-match #rx"ng-2b.*not checked: the expression could not be evaluated" (cadar (said measured p "warning"))))
+;; (3)-(5) slices
+(define weight-code (hasheq 'coding (list (hasheq 'system "http://loinc.org" 'code "29463-7"))))
+(define (sliced-by-code . below-the-slice)
+  (apply new-guide
+         (hasheq 'id "Observation.component" 'path "Observation.component"
+                 'slicing (hasheq 'discriminator (list (hasheq 'type "pattern" 'path "code")) 'rules "open"))
+         (hasheq 'id "Observation.component:weight" 'path "Observation.component" 'sliceName "weight" 'min 0 'max "1")
+         (hasheq 'id "Observation.component:weight.code" 'path "Observation.component.code" 'patternCodeableConcept weight-code)
+         below-the-slice))
+(define (weighing quantity) (hash-set plain 'component (list (hasheq 'code weight-code 'valueQuantity quantity))))
+(let ([p (sliced-by-code
+          (hasheq 'id "Observation.component:weight.value[x]" 'path "Observation.component.value[x]" 'type (list (hasheq 'code "Quantity")))
+          (hasheq 'id "Observation.component:weight.value[x].system" 'path "Observation.component.value[x].system"
+                  'min 1 'fixedUri "http://unitsofmeasure.org")
+          (hasheq 'id "Observation.component:weight.value[x].value" 'path "Observation.component.value[x].value"
+                  'constraint (list (rule "ng-3" "$this > 20 and $this < 300"))))])
+  (check-equal? (said (weighing (hasheq 'value 70 'system "http://unitsofmeasure.org" 'code "kg")) p "error") '())
+  ;; (3) two levels below the slice: the system is required, and fixed
+  (check-equal? (said (weighing (hasheq 'value 70 'unit "kg")) p "error")
+                '(("Observation.component[0].valueQuantity.system" "minimum required = 1, but found 0 (slice 'weight')")))
+  (check-regexp-match #rx"fixed|must be|expected"
+                      (cadar (said (weighing (hasheq 'value 70 'system "http://example.org/units" 'code "kg")) p "error")))
+  ;; (4) the constraint on the slice's value, on the slice's entry and on no other
+  (check-regexp-match #rx"ng-3" (cadar (said (weighing (hasheq 'value 700 'system "http://unitsofmeasure.org" 'code "kg")) p "error")))
+  (check-equal? (said (hash-set plain 'component (list (hasheq 'code (hasheq 'text "height") 'valueQuantity (hasheq 'value 700)))) p "error")
+                '()))
+;; (5) the slice's value given below its discriminator
+(let ([p (new-guide
+          (hasheq 'id "Observation.component" 'path "Observation.component"
+                  'slicing (hasheq 'discriminator (list (hasheq 'type "value" 'path "code")) 'rules "open"))
+          (hasheq 'id "Observation.component:weight" 'path "Observation.component" 'sliceName "weight" 'min 0 'max "1")
+          (hasheq 'id "Observation.component:weight.code.coding.code" 'path "Observation.component.code.coding.code" 'fixedCode "29463-7"))])
+  (check-regexp-match #rx"slicing of `component` cannot be evaluated: slice 'weight' gives a value at `code.coding.code`, below its discriminator `code`"
+                      (cadar (said (weighing (hasheq 'value 70)) p "error")))
+  (check-equal? (said plain p "error") '() "a record with no entry is not refused"))
+;; (5, the other way) sliced by `code.coding.code` with the value given above it, on `code`
+(let ([p (new-guide
+          (hasheq 'id "Observation.component" 'path "Observation.component"
+                  'slicing (hasheq 'discriminator (list (hasheq 'type "value" 'path "code.coding.code")) 'rules "open"))
+          (hasheq 'id "Observation.component:weight" 'path "Observation.component" 'sliceName "weight" 'min 0 'max "1")
+          (hasheq 'id "Observation.component:weight.code" 'path "Observation.component.code" 'patternCodeableConcept weight-code)
+          (hasheq 'id "Observation.component:pulse" 'path "Observation.component" 'sliceName "pulse" 'min 0 'max "1")
+          (hasheq 'id "Observation.component:pulse.code" 'path "Observation.component.code"
+                  'patternCodeableConcept (hasheq 'coding (list (hasheq 'system "http://loinc.org" 'code "8867-4")))))])
+  (define refused (said (weighing (hasheq 'value 70)) p "error"))
+  (check-equal? (length refused) 1 "said once for the element")
+  (check-regexp-match #rx"slice 'weight' gives a value at `code`, above its discriminator `code.coding.code`.*Slice by `code`"
+                      (cadar refused)))
+;; a constraint that names a choice element as the JSON names it is evaluated (HL7's validator
+;; reads it so), and a closed slicing holds no entry outside its slices
+(let ([p (new-guide (hasheq 'id "Observation" 'path "Observation"
+                            'constraint (list (rule "ng-6" "valueInteger.empty() or valueInteger > 5"))))])
+  (check-equal? (said (hash-set plain 'valueInteger 7) p "error") '())
+  (check-regexp-match #rx"ng-6" (cadar (said (hash-set plain 'valueInteger 3) p "error")))
+  (check-equal? (said (hash-set plain 'valueInteger 3) p "warning") '()))
+(let ([p (new-guide
+          (hasheq 'id "Observation.component" 'path "Observation.component"
+                  'slicing (hasheq 'discriminator (list (hasheq 'type "pattern" 'path "code")) 'rules "closed"))
+          (hasheq 'id "Observation.component:weight" 'path "Observation.component" 'sliceName "weight" 'min 0 'max "1")
+          (hasheq 'id "Observation.component:weight.code" 'path "Observation.component.code" 'patternCodeableConcept weight-code))])
+  (check-equal? (said (weighing (hasheq 'value 70)) p "error") '())
+  (check-equal? (said (hash-set plain 'component (list (hasheq 'code (hasheq 'text "height") 'valueQuantity (hasheq 'value 170)))) p "error")
+                '(("Observation.component[0]" "this entry is of none of the slices of `component` (weight), and the slicing is closed"))))
