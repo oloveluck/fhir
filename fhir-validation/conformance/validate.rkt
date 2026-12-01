@@ -554,7 +554,25 @@
   (append (extension-content-issues loc v)
           (cond [(not idx) '()]
                 [(and sd (core-copy? sd)) (parameterize ([bindings-decided? #f]) (re-rooted "Extension" (lambda () (walk idx "Extension" v tx))))]
-                [else (re-rooted "Extension" (lambda () (walk idx "Extension" v tx)))])))
+                [else (re-rooted "Extension" (lambda () (append (walk idx "Extension" v tx)
+                                                                (if sd (extension-constraint-issues idx) '()))))])))
+
+;; extension-constraint-issues : Index -> (listof Issue)   the constraints an extension's own
+;; definition states (`Extension: SalineBolus` with `* valueQuantity.value obeys ext-saline`),
+;; evaluated on the extension the walk is at: its typed value is found in the resource by its
+;; place. They were not evaluated at all. Nothing when the extension is not found there (one on
+;; a primitive, under its `_` key).
+(define (extension-constraint-issues idx)
+  (define extension (node-at (here)))
+  (define root (thread-cell-ref current-root-node))
+  (if (and extension root)
+      (append-map
+       (lambda (st)
+         (append-map (lambda (c) (append-map (lambda (f) (check-constraint c f (site-path st) root))
+                                             (focus-items (site-rel st) extension)))
+                     (site-constraints st)))
+       (invariant-sites idx))
+      '()))
 
 ;; extension-definition : jsexpr -> StructureDefinition | #f   the definition an extension's url names
 (define (extension-definition v)

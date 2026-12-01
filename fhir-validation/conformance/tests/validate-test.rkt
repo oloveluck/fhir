@@ -5,7 +5,7 @@
 ;;; message against the Java validator).
 
 (require rackunit
-         racket/list
+         racket/list racket/file json (only-in file/tar tar-gzip)
          (only-in fhir/r5/schemas)
          (only-in fhir/terminology/service make-r5-terminology resources->resolver)
          (only-in fhir/sd/sd-index current-sd-packages)
@@ -570,3 +570,32 @@
   (check-equal? (said (weighing (hasheq 'value 70)) p "error") '())
   (check-equal? (said (hash-set plain 'component (list (hasheq 'code (hasheq 'text "height") 'valueQuantity (hasheq 'value 170)))) p "error")
                 '(("Observation.component[0]" "this entry is of none of the slices of `component` (weight), and the slicing is closed"))))
+;; an extension's own definition's constraints are evaluated on the extension
+(let* ([ext (hasheq 'resourceType "StructureDefinition" 'id "dose" 'url "http://ex/dose" 'name "Dose"
+                    'type "Extension" 'kind "complex-type" 'baseDefinition "http://hl7.org/fhir/StructureDefinition/Extension"
+                    'derivation "constraint" 'context (list (hasheq 'type "element" 'expression "Element"))
+                    'differential
+                    (hasheq 'element
+                            (list (hasheq 'id "Extension.url" 'path "Extension.url" 'fixedUri "http://ex/dose")
+                                  (hasheq 'id "Extension.value[x]" 'path "Extension.value[x]" 'min 1
+                                          'type (list (hasheq 'code "integer"))
+                                          'constraint (list (rule "ng-7" "$this >= 50 and $this <= 1000"))))))]
+       [with-dose (lambda (n) (hash-set plain 'extension (list (hasheq 'url "http://ex/dose" 'valueInteger n))))]
+       ;; an extension's definition is found in the packages in context: a package of this one
+       [dir (make-temporary-file "ng-ext-~a" 'directory)]
+       [package (begin
+                  (make-directory (build-path dir "package"))
+                  (call-with-output-file (build-path dir "package" "package.json")
+                    (lambda (o) (write-json (hasheq 'name "ex.dose" 'version "0.1.0" 'fhirVersions (list "5.0.0")) o)))
+                  (call-with-output-file (build-path dir "package" "StructureDefinition-dose.json")
+                    (lambda (o) (write-json ext o)))
+                  (parameterize ([current-directory dir]) (tar-gzip "dose.tgz" "package"))
+                  (path->string (build-path dir "dose.tgz")))]
+       [issues (lambda (n)
+                 (parameterize ([current-sd-packages (list package (path->string (spec-package-path "hl7.fhir.r5.core.tgz")))])
+                   (for/list ([i (in-list (validate-issues (with-dose n) #:invariants? #t))] #:when (equal? (issue-severity i) "error"))
+                     (list (or (issue-location i) (issue-path i)) (issue-msg i)))))])
+  (check-equal? (issues 500) '())
+  (check-regexp-match #rx"ng-7" (cadar (issues 5000)))
+  (check-equal? (caar (issues 5000)) "Observation.extension[0].value[x]")
+  (delete-directory/files dir))

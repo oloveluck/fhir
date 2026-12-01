@@ -4035,9 +4035,17 @@ were read from: it confirms nothing about another use case (that is N2, not run)
 is the other direction — 132 records that should be refused for where a reference points, said
 in FSH as `only Reference(Patient)`, which HL7's validator given a record alone does not hold
 (the JSON arm's agents wrote an invariant on the reference's text), and neither does this one.
-Named, not changed: an extension definition's own constraints are not evaluated; a code its
-code system lacks is not reported under a binding whose value set nothing defines; a literal
-reference is not held to its element's target types.
+Done after it: **the constraints of an extension's own definition are evaluated** on each
+extension of that url (`extension-constraint-issues`: `Extension: SalineBolus` with
+`* valueQuantity.value obeys ext-saline`; 23 of the rerun's records were passed here and
+refused by HL7's validator for one). **Decided against: holding a literal reference to its
+element's target types** (`Group/g1` where `only Reference(Patient)`). It was written, and the
+gate refused it: HL7's own validator test suite holds `fhirpath-good.json` valid with
+`Practitioner/2` where the element takes an Organization, and this validator never flags what
+the reference accepts. HL7's does hold it when it can follow the reference or is run with
+-assumeValidRestReferences. Named, not changed: a code its code system lacks is not reported
+under a binding whose value set nothing defines (the rule exists for terminology.hl7.org
+systems a core package copies; a guide's own code system could be told apart by its package).
 
 The lesson is about the gates, not one defect: every oracle this validator was held to was a
 PUBLISHED guide with its examples, which measures refusing wrongly; nothing measured passing
