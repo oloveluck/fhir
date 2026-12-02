@@ -736,3 +736,48 @@
                                       (hasheq 'coding (list (hasheq 'system "http://ex/cs" 'code "x" 'extension exts)))))])
   (check-equal? (said (with (list kind)) p "error") '())
   (check-regexp-match #rx"slice 'kind' allows 1, found 2" (format "~a" (said (with (list kind kind)) p "error"))))
+
+;; ---- found opening AU Core's third set and SDC (fhir-examples' "the gaps J left", second pass) --
+;; (1) A slice told by a value pinned INSIDE a slice of its discriminator's path: FHIR's blood
+;; pressure profile tells `component` by `code.coding.code` and fixes the code at
+;; `component:SystolicBP.code.coding:SBPCode.code`. Nothing was read at the discriminator's own
+;; path, so the slice was undecided and its minimum, its maximum and what it fixes held nothing.
+(let* ([p (new-guide (hasheq 'id "Observation.component" 'path "Observation.component"
+                             'slicing (hasheq 'discriminator (list (hasheq 'type "value" 'path "code.coding.code")) 'rules "open"))
+                     (hasheq 'id "Observation.component:sys" 'path "Observation.component" 'sliceName "sys" 'min 1 'max "1")
+                     (hasheq 'id "Observation.component:sys.code.coding" 'path "Observation.component.code.coding"
+                             'slicing (hasheq 'discriminator (list (hasheq 'type "value" 'path "code")) 'rules "open"))
+                     (hasheq 'id "Observation.component:sys.code.coding:loinc" 'path "Observation.component.code.coding" 'sliceName "loinc" 'min 1 'max "1")
+                     (hasheq 'id "Observation.component:sys.code.coding:loinc.code" 'path "Observation.component.code.coding.code" 'min 1 'fixedCode "8480-6")
+                     (hasheq 'id "Observation.component:sys.code.coding:local" 'path "Observation.component.code.coding" 'sliceName "local" 'min 0 'max "1")
+                     (hasheq 'id "Observation.component:sys.code.coding:local.code" 'path "Observation.component.code.coding.code" 'min 1 'fixedCode "sys"))]
+       [component (lambda (code) (hasheq 'code (hasheq 'coding (list (hasheq 'system "http://loinc.org" 'code code))) 'valueInteger 1))]
+       [with (lambda codes (hash-set plain 'component (map component codes)))])
+  (check-equal? (said (with "8480-6") p "error") '())
+  (check-equal? (said (with "8480-6" "8462-4") p "error") '() "another component is no entry of the slice")
+  ;; the required slice is missing; the slice given twice is one too many
+  (check-regexp-match #rx"sys" (format "~a" (said (with "8462-4") p "error")))
+  (check-regexp-match #rx"slice 'sys' allows 1, found 2" (format "~a" (said (with "8480-6" "8480-6") p "error"))))
+
+;; (2) A Quantity that names a system names a code of it (a dose in a code system of forms).
+(let ([dose (lambda (code) (hash-set plain 'valueQuantity (hasheq 'value 1 'system "http://hl7.org/fhir/administrative-gender" 'code code)))]
+      [errors (lambda (js) (for/list ([i (in-list (validate-issues js #:invariants? #f))] #:when (equal? (issue-severity i) "error")) (issue-msg i)))])
+  (check-equal? (errors (dose "female")) '())
+  (check-regexp-match #rx"`florp` is not a code of http://hl7.org/fhir/administrative-gender" (format "~a" (errors (dose "florp")))))
+
+;; (3) A canonical written `#id` names a resource contained in this one.
+;; (4) What an element says is said of the elements defined as it (`contentReference`): a
+;; Questionnaire's que-6 (a display item is neither required nor repeating) on an item inside an
+;; item, at any depth. It was evaluated on the outermost items alone.
+(let* ([q (lambda (items . more) (apply hasheq 'resourceType "Questionnaire" 'status "draft" 'item items more))]
+       [errors (lambda (js) (for/list ([i (in-list (validate-issues js))] #:when (equal? (issue-severity i) "error")) (issue-msg i)))]
+       [choice (hasheq 'linkId "1" 'type "coding" 'answerValueSet "#vs")]
+       [vs (hasheq 'resourceType "ValueSet" 'id "vs" 'status "draft")]
+       [display (lambda (required?) (if required? (hasheq 'linkId "d" 'type "display" 'text "t" 'required #t) (hasheq 'linkId "d" 'type "display" 'text "t")))]
+       [group (lambda (id . items) (hasheq 'linkId id 'type "group" 'item items))])
+  (check-regexp-match #rx"`#vs` names a resource contained in this one, and none contained here has the id `vs`" (format "~a" (errors (q (list choice)))))
+  (check-false (regexp-match? #rx"names a resource contained" (format "~a" (errors (q (list choice) 'contained (list vs))))))
+  (check-false (regexp-match? #rx"que-6" (format "~a" (errors (q (list (group "g" (group "h" (display #f)))))))))
+  (check-regexp-match #rx"que-6" (format "~a" (errors (q (list (display #t))))))
+  (check-regexp-match #rx"que-6" (format "~a" (errors (q (list (group "g" (display #t)))))))
+  (check-regexp-match #rx"que-6" (format "~a" (errors (q (list (group "g" (group "h" (display #t)))))))))

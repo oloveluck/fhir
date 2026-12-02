@@ -154,7 +154,10 @@
           ;; base's elements, the bindings it changes changed): the base walk leaves codes to it
           (define (walked)
             (thread-cell-set! current-root-node (and inv? node))
-            (begin0 (walk i rt json tx) (thread-cell-set! current-root-node #f)))
+            (thread-cell-set! current-contained-ids (contained-ids json))
+            (begin0 (walk i rt json tx)
+                    (thread-cell-set! current-root-node #f)
+                    (thread-cell-set! current-contained-ids #f)))
           (define issues (append (at-place rt rt (if (and (zero? n) (pair? (cdr indexes))) (lambda () (codes-left-to-profiles walked)) walked))
                                  (if inv? (invariant-issues i rt node) '())))
           (for/fold ([acc acc]) ([is (in-list issues)])
@@ -448,7 +451,7 @@
       '()))
 
 ;; unknown-code-issues : type-code loc value -> (listof Issue)
-;; A Coding names a code of its system. When the packages in context hold that CodeSystem WHOLE
+;; A Coding (and a Quantity that names a system) names a code of its system. When the packages in context hold that CodeSystem WHOLE
 ;; (content `complete`, its concepts listed) and the code is not one of them, the code does not
 ;; exist — whatever the element's binding (an extensible or example binding lets other SYSTEMS in,
 ;; not codes a system does not define). A system nothing here defines, one held in part, or a
@@ -461,7 +464,8 @@
 (define (unknown-code-issues tc loc v)
   (define system (and (hash? v) (hash-ref v 'system #f)))
   (define code (and (hash? v) (hash-ref v 'code #f)))
-  (define r (and (equal? tc "Coding") (string? system) (string? code) (context-terminology)))
+  ;; a Quantity's system and code are a coding too (a dose in `v3-orderableDrugForm`)
+  (define r (and (or (equal? tc "Coding") (member tc quantity-types)) (string? system) (string? code) (context-terminology)))
   (define cs
     (and r (with-handlers ([exn:fail? (lambda (_) #f)])
              (let ([version (hash-ref v 'version #f)]) (if (string? version) (r system version) (r system))))))
@@ -548,14 +552,24 @@
     [(not (hash? v)) '()]
     [(string? (hash-ref v 'resourceType #f))          ; an inlined independent resource
      (let ([ti (type-index (hash-ref v 'resourceType))])
-       (if ti (re-rooted (hash-ref v 'resourceType) (lambda () (walk ti (hash-ref v 'resourceType) v tx))) '()))]
+       (if ti
+           (re-rooted (hash-ref v 'resourceType)
+                      (lambda ()
+                        ;; a contained resource's `#id` names a resource contained beside it; any
+                        ;; other inlined resource (a Bundle's entry) has its own
+                        (define outer (thread-cell-ref current-contained-ids))
+                        (unless (equal? (hash-ref ce 'path #f) (string-append (root-of (hash-ref ce 'path "")) ".contained"))
+                          (thread-cell-set! current-contained-ids (contained-ids v)))
+                        (begin0 (walk ti (hash-ref v 'resourceType) v tx)
+                                (thread-cell-set! current-contained-ids outer))))
+           '()))]
     [(pair? (child-elements idx (hash-ref ce 'path)))  ; a backbone element (inline children)
      (walk idx (hash-ref ce 'path) v tx)]
     ;; an element defined as another of the same definition (`contentReference`: a
     ;; QuestionnaireResponse's `item.item` is `#QuestionnaireResponse.item`) is walked against it;
     ;; nested items, answers and their items were never checked
-    [(referenced-path idx ce)
-     => (lambda (target) (re-rooted target (lambda () (walk idx target v tx))))]
+    [(referenced-element idx ce)
+     => (lambda (target) (re-rooted (cdr target) (lambda () (walk (car target) (cdr target) v tx))))]
     [else                                               ; a complex datatype -> jump to its own SD
      ;; An Extension is walked against the Extension datatype (its url, its one value of a FHIR
      ;; type, its own extensions): it was skipped as opaque, so nothing inside an extension was
@@ -569,12 +583,20 @@
            [(type-index tc) => (lambda (ti) (re-rooted tc (lambda () (walk ti tc v tx))))]
            [else '()])]))
 
-;; referenced-path : Index ElementDef -> path | #f   the element a `contentReference` names
-;; (`#QuestionnaireResponse.item`, or `<url>#Type.element`), when the index has children there
-(define (referenced-path idx ce)
+;; referenced-element : Index ElementDef -> (cons Index path) | #f   the element a
+;; `contentReference` names, with the definition it is an element of, when that has children
+;; there. `#QuestionnaireResponse.item` is an element of this definition. `<url>#Type.element`
+;; is an element of the definition the url names: a profile's snapshot writes its nested items
+;; as `http://hl7.org/fhir/StructureDefinition/Questionnaire#Questionnaire.item`, the BASE
+;; type's item, so what the profile says of `item` (its extension slices, their maxima) is not
+;; said of an item inside an item — as HL7's validator reads it. A url that is no FHIR type's
+;; (another profile's) is read in this definition, as before.
+(define (referenced-element idx ce)
   (define r (hash-ref ce 'contentReference #f))
-  (define m (and (string? r) (regexp-match #rx"#(.+)$" r)))
-  (and m (pair? (child-elements idx (cadr m))) (cadr m)))
+  (define m (and (string? r) (regexp-match #rx"^(.*)#(.+)$" r)))
+  (define base (and m (regexp-match #rx"^http://hl7[.]org/fhir/StructureDefinition/([A-Za-z]+)$" (cadr m))))
+  (define target-index (or (and base (type-index (cadr base))) idx))
+  (and m (pair? (child-elements target-index (caddr m))) (cons target-index (caddr m))))
 
 ;; re-rooted : path (-> X) -> X   the walk continues against another definition (a datatype's, a
 ;; contained resource's) at the same place in the instance
@@ -819,7 +841,30 @@
     [(or (not tc) (not (primitive-code? tc)) (hash? v) (list? v)) '()]   ; only scalar primitives
     [else
      (define shape (json-shape-issue tc loc v))
-     (if (pair? shape) shape (lexical-issues tc loc v))]))
+     (if (pair? shape) shape (append (lexical-issues tc loc v) (local-canonical-issues tc loc v)))]))
+
+;; current-contained-ids : thread cell of (listof string) | #f   the ids of the resources contained
+;; in the resource being walked (#f outside a walk)
+(define current-contained-ids (make-thread-cell #f))
+;; contained-ids : jsexpr -> (listof string)
+(define (contained-ids resource)
+  (define cs (and (hash? resource) (hash-ref resource 'contained #f)))
+  (if (list? cs) (for/list ([c (in-list cs)] #:when (and (hash? c) (string? (hash-ref c 'id #f)))) (hash-ref c 'id)) '()))
+;; root-of : path -> string   `Questionnaire.contained` -> `Questionnaire`
+(define (root-of path) (car (string-split path "." #:trim? #f)))
+;; local-canonical-issues : type-code loc value -> (listof Issue)
+;; A canonical written `#id` names a resource contained in this one (a Questionnaire's
+;; `answerValueSet`: `#vs1`); with none of that id it names nothing. A fact of the document, as
+;; HL7's validator reports it ("no matching target").
+(define (local-canonical-issues tc loc v)
+  (define ids (thread-cell-ref current-contained-ids))
+  (cond [(and (equal? tc "canonical") (string? v) (list? ids)
+              (regexp-match? #rx"^#." v)
+              (not (member (car (string-split (substring v 1) "|")) ids)))
+         (list (issue "error" "invalid" loc
+                      (format "`~a` names a resource contained in this one, and none contained here has the id `~a`~a"
+                              v (substring v 1) (did-you-mean (substring v 1) ids))))]
+        [else '()]))
 
 ;; lexical-issues : type-code loc value -> (listof issue)   the value against its primitive's
 ;; validating constructor (the JSON shape already right)
@@ -1260,32 +1305,73 @@
 
 ;; a slice's pinned value per discriminator: fixed[x]/pattern[x] on the slice element itself
 ;; ("$this") or on its child element at <slice-id>.<disc-path>. #f when any pin is unresolvable.
+;; A discriminator whose path runs through slices of its own has a pin for each (below).
 ;; slice-pins : Index ElementDef (listof path-string) -> (listof Pin) | #f
 (define (slice-pins idx sl discs)
-  (define pins
-    (for/list ([dp (in-list discs)])
-      (define elem (if (equal? dp "$this")
-                       sl
-                       (let ([id (hash-ref sl 'id #f)])
-                         (and (string? id) (index-by-id idx (string-append id "." dp))))))
-      (define (pin-of elem)
-        (and (hash? elem)
-             (cond [(choice-value elem "fixed") => (lambda (v) (list 'fixed v))]
-                   [(choice-value elem "pattern") => (lambda (v) (list 'pattern v))]
-                   ;; a slice told by the value set its codes come from (US Core's
-                   ;; `category:us-core`: a value discriminator, a required binding)
-                   [(required-value-set elem) => (lambda (vs) (list 'binding vs))]
-                   [else #f])))
-      (define pin (or (pin-of elem)
-                      ;; the value the slice's datatype profile pins there (`identifier:hpii`,
-                      ;; an Identifier `au-hpii`, told by the profile's `Identifier.type`)
-                      (and (not (equal? dp "$this"))
-                           (let* ([pidx (datatype-profile-index sl)]
-                                  [root (and pidx (index-root pidx))])
-                             (and root (pin-of (index-by-id pidx (string-append (hash-ref root 'id "") "." dp))))))
-                      (and (equal? dp "url") (extension-slice-url sl))))
-      (and pin (cons dp pin))))
-  (and (andmap values pins) pins))
+  (define (pin-of elem)
+    (and (hash? elem)
+         (cond [(choice-value elem "fixed") => (lambda (v) (list 'fixed v))]
+               [(choice-value elem "pattern") => (lambda (v) (list 'pattern v))]
+               ;; a slice told by the value set its codes come from (US Core's
+               ;; `category:us-core`: a value discriminator, a required binding)
+               [(required-value-set elem) => (lambda (vs) (list 'binding vs))]
+               [else #f])))
+  ;; pins-at : path-string -> (listof Pin-value)   what the slice pins at one discriminator
+  (define (pins-at dp)
+    (define id (hash-ref sl 'id #f))
+    (define elem (if (equal? dp "$this") sl (and (string? id) (index-by-id idx (string-append id "." dp)))))
+    (define direct
+      (or (pin-of elem)
+          ;; the value the slice's datatype profile pins there (`identifier:hpii`, an
+          ;; Identifier `au-hpii`, told by the profile's `Identifier.type`)
+          (and (not (equal? dp "$this"))
+               (let* ([pidx (datatype-profile-index sl)]
+                      [root (and pidx (index-root pidx))])
+                 (and root (pin-of (index-by-id pidx (string-append (hash-ref root 'id "") "." dp))))))
+          (and (equal? dp "url") (extension-slice-url sl))))
+    (cond [direct (list direct)]
+          [(and (string? id) (not (equal? dp "$this"))) (nested-pins idx id dp pin-of)]
+          [else '()]))
+  (define pins (for/list ([dp (in-list discs)]) (map (lambda (pin) (cons dp pin)) (pins-at dp))))
+  (and (andmap pair? pins) (append* pins)))
+
+;; nested-pins : Index element-id path (ElementDef -> Pin-value|#f) -> (listof Pin-value)
+;; The values pinned at a discriminator's path when the path runs through slices of its own
+;; (FHIR's blood pressure profile tells `component` by `code.coding.code`, and fixes the code at
+;; `component:SystolicBP.code.coding:SBPCode.code`; AU Core adds `…coding:snomedSBP.code`): the
+;; elements below the slice whose ids, their slice names left out, are the path. An entry is the
+;; slice's when it holds EVERY value pinned inside a slice that is required all the way down, as
+;; HL7's validator decides it (a SystolicBP whose SNOMED code is another is "a matching slice is
+;; required, but not found"). A value pinned inside an optional slice tells nothing.
+(define (nested-pins idx slice-id dp pin-of)
+  (define want (string-append slice-id "." dp))
+  (remove-duplicates
+   (for*/list ([e (in-list (hash-ref (unsliced-ids idx) (without-slice-names want) '()))]
+               [eid (in-value (hash-ref e 'id ""))]
+               #:when (and (not (equal? eid want))
+                           (string-prefix? eid (string-append slice-id "."))
+                           (equal? (without-slice-names (substring eid (string-length slice-id)))
+                                   (string-append "." dp))
+                           (required-slices? idx slice-id eid))
+               [pin (in-value (pin-of e))] #:when (and pin (memq (car pin) '(fixed pattern))))
+     pin)))
+;; required-slices? : Index element-id element-id -> boolean   is every slice named in `eid`
+;; below `slice-id` required (min 1 or more)?
+(define (required-slices? idx slice-id eid)
+  (for/and ([m (in-list (regexp-match-positions* #rx":[^.:]+" eid (string-length slice-id)))])
+    (define nested (index-by-id idx (substring eid 0 (cdr m))))
+    (and nested (let ([n (hash-ref nested 'min 0)]) (and (number? n) (>= n 1))))))
+;; without-slice-names : element-id -> string   `a.b:x.c` as `a.b.c`
+(define (without-slice-names id) (regexp-replace* #rx":[^.:]+" id ""))
+;; unsliced-ids : Index -> (hash string (listof ElementDef))   an index's elements by their ids
+;; with the slice names left out
+(define unsliced-of (make-weak-hasheq))
+(define (unsliced-ids idx)
+  (hash-ref! unsliced-of idx
+             (lambda ()
+               (for/fold ([t (hash)]) ([e (in-list (reverse (index-elements idx)))])
+                 (define eid (hash-ref e 'id #f))
+                 (if (string? eid) (hash-update t (without-slice-names eid) (lambda (l) (cons e l)) '()) t)))))
 
 ;; extension-slice-url : ElementDef -> Pin-value | #f
 ;; A slice of `extension` typed by ONE extension profile holds the entries whose url is that
@@ -1363,7 +1449,12 @@
 (define index-sites (make-weak-hasheq))
 ;; invariant-sites : Index -> (listof InvariantSite)
 (define (invariant-sites idx)
-  (hash-ref! index-sites idx
+  (hash-ref! index-sites idx (lambda () (append (own-sites idx) (referenced-sites idx)))))
+
+;; own-sites : Index -> (listof InvariantSite)   the elements that state constraints themselves
+(define index-own-sites (make-weak-hasheq))
+(define (own-sites idx)
+  (hash-ref! index-own-sites idx
              (lambda ()
                (for*/list ([e (in-list (index-elements idx))]
                            ;; a constraint on a SLICE (id `Organization.identifier:NPI`) binds that
@@ -1375,6 +1466,31 @@
                            [cs (in-value (filter checked-constraint? (hash-ref e 'constraint '())))]
                            #:when (pair? cs))
                  (site (hash-ref e 'path) (rel-path (hash-ref e 'path)) cs)))))
+
+;; referenced-sites : Index -> (listof InvariantSite)
+;; An element defined as another (`contentReference`: a Questionnaire's `item.item` is its `item`)
+;; states no constraint of its own, so what the other says — que-12 on an item, que-1 — was
+;; evaluated on the outermost items alone. The constraints of the element referred to, and of
+;; the elements below it, are evaluated where the referring element stands: at every depth when
+;; the element is a child of the one it refers to (`item.repeat(item)`), else at its own path
+;; (`ValueSet.compose.exclude` as `include`). They are read in the definition the reference
+;; names (referenced-element): the base type's, for a profile that writes the reference so.
+(define (referenced-sites idx)
+  (for*/list ([q (in-list (index-elements idx))]
+              #:unless (regexp-match? #rx":" (hash-ref q 'id ""))
+              [target (in-value (referenced-element idx q))] #:when target
+              [tpath (in-value (cdr target))]
+              [qpath (in-value (hash-ref q 'path ""))]
+              [st (in-list (own-sites (car target)))]
+              #:when (or (equal? (site-path st) tpath) (string-prefix? (site-path st) (string-append tpath "."))))
+    (define below (substring (site-path st) (string-length tpath)))          ; "" or ".enableWhen"
+    (define child (and (string-prefix? qpath (string-append tpath "."))
+                       (let ([c (substring qpath (add1 (string-length tpath)))]) (and (not (regexp-match? #rx"[.]" c)) c))))
+    (site (site-path st)
+          (rel-path (if child
+                        (string-append tpath ".repeat(" child ")" below)
+                        (string-append qpath below)))
+          (site-constraints st))))
 
 ;; checked-constraint? : constraint -> boolean   has an expression and is not a universal invariant
 (define (checked-constraint? c)

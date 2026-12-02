@@ -322,6 +322,40 @@ be required like any other module: @racket[(require "profile.fsh")] gives its co
 @racket[(require "screening.cql")] a function over a patient's data. A mistake in the file stops
 the build, at its line. The @hyperlink["fhir/index.html"]{fhir} page has the details.}]
 
+@section[#:tag "versions"]{FHIR versions: R4, R5 and R6}
+
+FHIR comes in versions, and a record written for one is not a record of another: a prescription
+names its medicine as @tt{medicationCodeableConcept} in R4 and as @tt{medication.concept} in R5 and
+R6. Most published guides are written for R4 (version 4.0.1). R5 (5.0.0) is the current release. R6
+is still being balloted; what ships here is its fourth ballot (6.0.0-ballot4), so "R6" on this page
+means that ballot. A program reads one version at a time: you say which, or the guide you name
+says it.
+
+@tabular[#:style 'boxed #:sep @hspace[2]
+(list (list @bold{what} @bold{R4} @bold{R5} @bold{R6} @bold{how the version is said})
+      (list "read, check and write resources" "yes" "yes" "yes" @elem{the version's types: @tt{fhir/r4}, @tt{fhir/r5}, @tt{fhir/r6}})
+      (list "validate, against FHIR and against a guide's profiles" "yes" "yes" "yes" @elem{@tt{raco fhir-validate --fhir-version 4.0.1|5.0.0|6.0.0}; else the guide's or the resource's own})
+      (list "FHIRPath" "yes" "yes" "yes" @elem{@tt{raco fhirpath … --r4}, @tt{--r5} (when not said) or @tt{--r6}})
+      (list "FHIR Shorthand: profiles, examples, a whole guide" "yes" "yes" "yes" @elem{@tt{fhirVersion} in @tt{sushi-config.yaml}, or @tt{--fhir-version}})
+      (list "a server generated from a guide" "yes" "yes" "yes" "the guide's own version")
+      (list @elem{a server declared in @tt{#lang fhir/capability}} "no" "no" "yes" "always R6")
+      (list "the store: load, index, search" "yes" "yes" "yes" @elem{@tt{raco fhir-server load --fhir-version …}})
+      (list "SQL on FHIR views" "yes" "yes" "yes" @elem{@tt{raco sql-on-fhir run --fhir-version …}})
+      (list "terminology: value sets and code systems" "yes" "yes" "yes" @elem{the package given: @tt{--package hl7.fhir.r6.core}})
+      (list "the mapping language" "in a workspace" "yes" "no" "a workspace's version; the command line reads R5")
+      (list "CQL" "yes" "no" "no" "its FHIR model is 4.0.1 (with QI-Core, US Core and QDM)")
+      (list @elem{the agent workspace (@tt{fhir-mcp}) and Python (@tt{agentfhir})} "yes" "yes" "no" @elem{@tt{fhirVersion} in @tt{workspace.yaml}; @tt{FhirContext.r4()}, @tt{.r5()}}))]
+
+How far each is held to someone else's answers differs, and it is the honest order of trust. R4 is
+where the published guides are, so R4 is held to their own packages and examples and, case by
+case, to HL7's Java validator. R5 is held to HL7's test suites (FHIRPath, the validator's cases,
+the terminology suite). R6 has no published suites or guides yet: it is held by this project's own
+tests alone. One of them writes the same small guide in FHIR Shorthand for each of the three
+versions, packs it, serves it, and checks that each server stores a record written in its
+version's words and refuses one written in another's
+(@tt{fhir-server/tests/versions-test.rkt}); another reads, writes and reads again every resource of
+the R6 package (2,805; R5's 2,968 and R4's 4,581 the same way).
+
 @section{The packages in this repository}
 
 Each language lives in a repository of its own (the links in the table above). This repository
@@ -368,8 +402,9 @@ Each page ends with a list of what its package does not do. The largest across t
 
 @itemlist[
 @item{FHIR is read and written as JSON only, never XML.}
-@item{The server does not do conditional create, update or delete by a search, or SMART
-authorization.}
+@item{The server does not do SMART authorization.}
+@item{R6 is its fourth ballot, and CQL, the mapping language, the agent workspace and the Python
+package do not read it yet (@secref["versions"]).}
 @item{The validator does not follow references to check what they point at.}
 @item{The terminology service only knows the code systems in the packages it is given. SNOMED CT and
 LOINC are not shipped, so a value set defined by a rule over them cannot be listed out, though a

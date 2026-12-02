@@ -693,7 +693,7 @@ why), driven by an execution harness, and gated by a floor that only rises:
 | **FHIRPath vs HL7's Java engine** | **172,527 pairs: R4 core and US Core search parameters and invariants over US Core's examples, each search expression continued in 116 ways, changed copies; a fifth of the expressions read, the rest held out** | fhir-examples `value-experiment/reference/fhirpath-reference.rkt` (its test, over the kept reference answers) | **129,564/145,371 held-out pairs the same answer (89.1%); 144,123 (99.1%) apart from the reference's departures from the specification. A fresh set (IPS, mCODE: 142,488 pairs, none read): 127,795 (89.7%); 141,834 (99.5%); 66 under no class** |
 | **FML vs the validator's StructureMap engine** | **the mapping tutorial's 25 maps over its 18 sources, and both changed in one way: 887 pairs; a third of the maps read** | fhir-examples `value-experiment/reference/map-reference.rkt` (its test); fml `tests/reference-test.rkt` | **544/606 held-out pairs the same result (89.8%); 271/281 read (96.4%). Matchbox's own maps over FHIR resources, both engines as R4 (667 pairs, all read by the fourth pass): 561 the same, every difference classed, none this engine's. HL7's structure-mapping tests under the same changes (199 pairs, none read): 183** |
 | **FSH vs SUSHI, text by text** | **SUSHI 3.21.1 as a library and this compiler over 2,802 whole FSH texts: SUSHI's 515 importer test inputs, the golden texts and the guide's blocks, each also changed in one rule line; a third of the published texts read** | fhir-examples `value-experiment/reference/fsh-reference.rkt` (its test, over SUSHI's kept answers); fsh `tests/sushi-reference-test.rkt` | **the same answer on 2,799 texts (99.9%; 98.8% after the second pass, 84.0% after the first, 57.6% as first measured), the same verdict on 2,799; this compiler alone reports an error on none; the 3 left are SUSHI's own failures (2) and one SUSHI quirk** |
-| **validator vs HL7's, on changed examples** | **six US Core 9.0.0 profiles: their 28 published examples and 713 single changes to them (an element removed, a code or its system changed, a list entry doubled, a value that is no value, an element the type lacks), each judged by HL7's Java validator** | fhir-examples `value-experiment/verify/profile-cases.rkt` (`ceiling`; its test) | **740/741 verdicts agree (582/583 held out); 0 refused that HL7's passes. The next six profiles (3,145 cases, all read since): 3,145 agree. A third set (20 profiles, 1,118 cases; 1,095 unread): 1,100, one refused by decision** |
+| **validator vs HL7's, on changed examples** | **six US Core 9.0.0 profiles: their 28 published examples and 713 single changes to them (an element removed, a code or its system changed, a list entry doubled, a value that is no value, an element the type lacks), each judged by HL7's Java validator** | fhir-examples `value-experiment/verify/profile-cases.rkt` (`ceiling`; its test) | **740/741 verdicts agree (582/583 held out); 0 refused that HL7's passes. The next six profiles (3,145 cases, all read since): 3,145 agree. A third set (20 profiles, 1,118 cases; 1,095 unread): 1,112, one refused by decision. AU Core 2.0.0: 628 of 628, its third set 738 of 740; SDC 4.0.0: 717 of 736 (held where those guides are fetched)** |
 
 A later pass closed every remaining gap that needs no external terminology — the corpora drove
 these fixes, each one a real defect:
@@ -4237,6 +4237,64 @@ one refusal kept by decision as before (fhir-examples' RESULTS.md, "The gaps J l
   protocol's "as it came out" entry says so.
 Named, not done: a guide's invariant that calls `memberOf()` is a warning that it was not checked
 (constraints are given no terminology service); HL7's offline passes such records.
+
+## Two guides the validator had not met; R4, R5 and R6 said plainly (2026-12-02)
+**AU Core's third set and SDC 4.0.0** (fhir-examples' RESULTS.md, "The gaps J left, and two guides
+the validator had not been set beside HL7's on"; HL7's verdicts committed before this validator ran
+on them). As first measured, unread: AU Core 721 of 740, SDC 697 of 736. After every disagreement
+was read: 738 and 717, the rest named. What was this validator's, each with a case in
+`fhir-validation/conformance/tests/validate-test.rkt` (the last block):
+- **A slice told by a value pinned inside a slice of its discriminator's path** (`slice-pins`,
+  `nested-pins`, `required-slices?`, `unsliced-ids`): FHIR's blood pressure profile tells
+  `component` by `code.coding.code` and fixes the code at
+  `component:SystolicBP.code.coding:SBPCode.code`. Nothing was read at the discriminator's own
+  path, so the slice was undecided. An entry is the slice's when it holds EVERY value pinned in a
+  slice that is required all the way down (as HL7's validator decides it: AU Core adds a required
+  SNOMED slice beside the LOINC one). `slice-pins` answers several Pins for one discriminator.
+- **A `contentReference` is followed into the definition its url names** (`referenced-element`):
+  `http://hl7.org/fhir/StructureDefinition/Questionnaire#Questionnaire.item` in a profile's
+  snapshot is the BASE type's item, so what the profile says of `item` is not said of an item
+  inside an item. (HL7's validator alternates: asked directly, the same doubled extension is
+  refused one item deep, passed two deep, refused three deep. Not followed.)
+- **What an element says is said of the elements defined as it** (`invariant-sites` =
+  `own-sites` + `referenced-sites`): a Questionnaire's que-1 and que-6 on an item inside an item,
+  at any depth (`item.repeat(item)`); `ValueSet.compose.exclude` as `include`. They were evaluated
+  on the outermost occurrences alone.
+- **A Quantity that names a system names a code of it** (`unknown-code-issues`).
+- **A canonical written `#id` names a resource contained in this one**
+  (`local-canonical-issues`, `current-contained-ids`).
+Named, HL7's, not followed: it loads the newest extensions package it has, not the one the guide
+declares (SDC's own framingham example is refused by a context invariant that changed between
+them); it applies R4's que-12 as corrected (`> 1`; R4 publishes `> 2`). Named, not done: an
+extension's `contextInvariant` is not evaluated. Gates as they were (IG validation 330 clean, fp 0
+/ recall 22/26, corpus 0 over-reported, invariants 2957/2968, mCODE from FSH 283/283, US Core
+server 0 unmet, 2690 probes, measure 60/65; fhir-examples' US Core floors 740/741, 3,145, 1,112).
+
+**R4, R5 and R6.** The owner: "I also want to note that I can handle r4 r5 and r6?" Checked by
+running each tool under each version, then written as a table on the docs front page ("FHIR
+versions: R4, R5 and R6") and one sentence of the README. R6 is its fourth ballot (6.0.0-ballot4).
+- All three: the types and JSON (R6's core package 2,805 of 2,805 round trip:
+  `fhir/tests/example-roundtrip-r6.rkt`), the validator, FHIRPath, FSH, a server generated from a
+  guide, the store, SQL on FHIR views, terminology (by the core package given).
+- R6 only: `#lang fhir/capability`. R4 only: CQL's FHIR model. R4 and R5 only: the mapping
+  language, the workspace (fhir-mcp) and fhir-api / the Python package, each of which says so when
+  asked for 6.0.0.
+- Two things did NOT handle R6 and were said nowhere: `raco fhirpath` had no `--r6` (the engine
+  read R6 from Racket), and an FSH project stating `fhirVersion: 6.0.0-ballot4` was compiled, in
+  silence, by R5's types against R5's package. Both fixed (fhirpath/CLAUDE.md, fsh/CLAUDE.md).
+- **`fhir-server/tests/versions-test.rkt`** (`versions-guide.rkt`, one process a version): the
+  same small guide written in FSH for 4.0.1, 5.0.0 and 6.0.0-ballot4 — compiled, packed, served by
+  `make-ig-server`; `/metadata` says the version; a record in the version's words is stored and
+  found by search; one without the profile's required date is a 422 naming the profile; one in
+  another version's words (`medicationCodeableConcept` under R5 or R6, `medication.concept`
+  under R4) is a 422 naming the element that version lacks.
+What it would take for the workspace and Python: `workspace-r4?` is asked in twelve places (the
+tower and the core package, in fhir/lang/workspace, the hub, fml's and the other languages'
+workspace supports) and would become a three-way `types-module`/`core-package` as fsh's now is;
+`fhir-versions` in fhir-api's session; CQL would stay 4.0.1. Not done: R6 is a ballot and no
+guide is published for it, so there is nothing yet to hold a workspace to.
+Also from that day: the front page's Limits said the server does no conditional writes (done on
+2026-11-27).
 
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam

@@ -50,7 +50,7 @@ hub="fml/project fml/print fsh/compile fsh/decompile fsh/ig fsh/instance-of fsh/
 
 # tool | the module its raco command runs | the modules it loads by name
 tools=(
-  "fhirpath|fhirpath/cli|$towers"
+  "fhirpath|fhirpath/cli|$towers fhir/r6/types"
   "cql|cql/cli|$cqlmodels"
   "vcl|vcl/cli|"
   "fml|fml/cli|$towers fhir/conformance/validate"

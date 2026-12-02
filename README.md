@@ -9,6 +9,8 @@ unchecked, and every write can be traced.
 It is written in [Racket](https://racket-lang.org) and used from Racket (each language is a
 `#lang`, each tool a `raco` command), from Python ([`agentfhir`](clients/python/README.md)),
 from a shell, or by an agent as an MCP server (`fhir-mcp`; `agentfhir mcp` from Python).
+It reads FHIR R4, R5 and the R6 ballot; the docs' "FHIR versions" section says which tool reads
+which.
 
 A stored reading is corrected by the rules that change, and the store keeps who changed what:
 
