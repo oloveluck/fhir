@@ -194,7 +194,7 @@ OR diastolic ≥ 90 (`CASE WHEN avg(b.systolic) >= 140 OR avg(b.diastolic) >= 90
 
 ## workspace.yaml
 ```yaml
-fhirVersion: 4.0.1                 # or 5.0.0; every language follows it (CQL's model is 4.0.1)
+fhirVersion: 4.0.1                 # or 5.0.0, or 6.0.0-ballot4; every language follows it
 canonical: http://example.org/fhir # the base of what the workspace defines
 packages:                          # FHIR packages in context, by file or name
   - hl7.fhir.us.core-6.1.0

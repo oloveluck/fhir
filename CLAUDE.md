@@ -4296,6 +4296,43 @@ guide is published for it, so there is nothing yet to hold a workspace to.
 Also from that day: the front page's Limits said the server does no conditional writes (done on
 2026-11-27).
 
+## R6 in the mapping language, CQL and the agent workspace (2026-12-02)
+The owner, the same day as the versions table: "Can I get FHIR r6 to work with mapping language cql
+and the agent workspace?" The table had said no to all three. Each now reads R6 (its fourth
+ballot), CQL also R5; Python (fhir-api, `agentfhir`) still does not, and is the only "no" left on
+the docs front page beside the capability language's R6-only.
+- **The workspace's release is one question** (`fhir/lang/workspace`): `workspace-release` ("R4" |
+  "R5" | "R6"), `workspace-types-module` (`fhir/r4/schemas`, `fhir/r5/schemas`, `fhir/r6/types`),
+  and `workspace-core-package` three ways; a `fhirVersion` of 6.x is no longer warned about.
+  fhir-mcp's hub, search index and commit ask it (they chose between R4 and R5 in four places),
+  `raco fhir-mcp init --fhir-version 6.0.0-ballot4`. fhirpath's, fml's and cql's workspace supports
+  ask it too (their repositories). `workspace-r4?` stays for what is R4-or-not (CRMI's package).
+- **The trail in R6's shapes** (`mcp/trail.rkt`): R6's AuditEvent names the event as R4 did,
+  `type` and `subtype`, as CodeableConcepts (R5 has `code`); a commit in an R6 workspace wrote
+  R5's shape and `check data:=true` then refused the trail's own record. Found with it, a defect
+  in R5 workspaces since `audit: all` existed: a failed run's reason was written as R4's
+  `outcomeDesc`, which R5 lacks; from R5 on it is `outcome.detail`.
+- **The mapping language** (fml's CLAUDE.md): one loader of a version's types, `raco fml
+  --fhir-version 4.0.1|5.0.0|6.0.0`, results validated against that version's package.
+- **CQL** (cql's CLAUDE.md): the reference translator publishes a FHIR model for 4.0.1 alone, so
+  the models for 5.0.0 and 6.0.0-ballot4 are GENERATED from each version's core package by the
+  rules the 4.0.1 document follows (`cql/model/core-package.rkt`), with a FHIRHelpers for each.
+  The generator is held to the reference: made from the R4 package, the model is the reference's
+  684 classes, each with the same base, elements, types and code path. What cannot be held is the
+  ELM of an R5 or R6 library: no reference translator has a model for those versions.
+- **`fhir-mcp/tests/r6-workspace-test.rkt`** runs one R6 workspace through every language: FSH
+  written, staged, committed; an R4-shaped element and a broken profile rule refused; search,
+  FHIRPath, a view, SQL's `trail`; the trail's own records valid R6; a change as rules and its
+  history; a map writing `medication.concept`; a CQL library and an ad-hoc query through the
+  6.0.0-ballot4 model, a library for 4.0.1 told which model reads the workspace.
+- `build-tools.sh`: the standalone `fml`, `fsh` and `fhir-mcp` carry `fhir/r6/types`.
+- Method: after `fhir/lang/workspace.rkt` changed, the first R6 call failed with an arity error
+  deep in a contract wrapper: fsh's compiled workspace support was stale. `raco setup --pkgs` the
+  languages after ANY change to the foundation's workspace module, before reading an error.
+- Not done, named: fhir-api and the Python package (`fhir-versions` in `api/session.rkt`, the tower
+  choice in `api/functions.rkt`, the R6 core package in the wheel); a `uses …|4.0.1` map under R6
+  runs against R6's type with a warning, as under R5 (one version to a process).
+
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.

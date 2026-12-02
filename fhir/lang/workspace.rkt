@@ -108,6 +108,12 @@
   [workspace-files (-> workspace? (listof path?))]
   ;; workspace-r4? : workspace -> boolean
   [workspace-r4? (-> workspace? boolean?)]
+  ;; workspace-release : workspace -> "R4" | "R5" | "R6"   the FHIR release its version is of
+  ;; (4.x, 6.x, anything else R5): which types read its data and which core package defines them
+  [workspace-release (-> workspace? string?)]
+  ;; workspace-types-module : workspace -> module-path   the module that registers that release's
+  ;; types (a process holds one release's: fhir/model/registry)
+  [workspace-types-module (-> workspace? symbol?)]
   ;; file-canonical : workspace kind path -> url   `<canonical>/<kind>/<file stem>`: the canonical a
   ;; file that names none is given (a VCL value set, a ViewDefinition)
   [file-canonical (-> workspace? string? path-string? string?)]
@@ -242,8 +248,8 @@
   (define unknown (for/list ([kv (in-list kvs)] #:unless (member (car kv) known-keys))
                     (format "workspace.yaml: unknown key `~a` (known: ~a)" (car kv) (string-join known-keys ", "))))
   (define version-warning
-    (if (regexp-match? #rx"^[45][.]" version) '()
-        (list (format "workspace.yaml: fhirVersion ~a is not one this workspace runs (4.0.1 or 5.0.0)" version))))
+    (if (regexp-match? #rx"^[456][.]" version) '()
+        (list (format "workspace.yaml: fhirVersion ~a is not one this workspace runs (4.0.1, 5.0.0 or 6.0.0-ballot4)" version))))
   (values (ws-config version
                      (regexp-replace #rx"/+$" (str "canonical" (ws-config-canonical default-ws-config)) "")
                      (strings "packages")
@@ -283,8 +289,8 @@
                        ;; the guide's profiles of a type ahead of workspace.yaml's
                        [profiles (for/fold ([h (ws-config-profiles c)]) ([g (in-list (reverse (ig-config-globals guide)))])
                                    (hash-update h (car g) (lambda (l) (remove-duplicates (cons (cdr g) l))) '()))])
-          (append (if (and version (not (regexp-match? #rx"^[45][.]" version)))
-                      (list (format "~a: fhirVersion ~a is not one this workspace runs (4.0.1 or 5.0.0)" named version))
+          (append (if (and version (not (regexp-match? #rx"^[456][.]" version)))
+                      (list (format "~a: fhirVersion ~a is not one this workspace runs (4.0.1, 5.0.0 or 6.0.0-ballot4)" named version))
                       '())
                   (differs "canonical" (ws-config-canonical c) canonical)
                   (differs "fhirVersion" (ws-config-fhir-version c) version))))
@@ -316,6 +322,11 @@
         [else (values (workspace root c) warnings)]))
 
 (define (workspace-r4? ws) (regexp-match? #rx"^4[.]" (ws-config-fhir-version (workspace-config ws))))
+(define (workspace-release ws)
+  (define v (ws-config-fhir-version (workspace-config ws)))
+  (cond [(regexp-match? #rx"^4[.]" v) "R4"] [(regexp-match? #rx"^6[.]" v) "R6"] [else "R5"]))
+(define (workspace-types-module ws)
+  (case (workspace-release ws) [("R4") 'fhir/r4/schemas] [("R6") 'fhir/r6/types] [else 'fhir/r5/schemas]))
 
 (define (workspace-files ws)
   (define root (workspace-root ws))
@@ -365,7 +376,9 @@
   (and m (let-values ([(found _missing) (dependency-packages (list (cons (cadr m) (caddr m))))])
            (and (pair? found) (car found)))))
 (define (workspace-core-package ws)
-  (spec-package-path (if (workspace-r4? ws) "hl7.fhir.r4.core.tgz" "hl7.fhir.r5.core.tgz") #:optional? #t))
+  (spec-package-path (case (workspace-release ws)
+                       [("R4") "hl7.fhir.r4.core.tgz"] [("R6") "hl7.fhir.r6.core.tgz"] [else "hl7.fhir.r5.core.tgz"])
+                     #:optional? #t))
 
 (define (file-stem p)
   (define n (path->string (file-name-from-path p)))
@@ -416,8 +429,11 @@
                   (hash "Patient" '("http://example.org/clinic/StructureDefinition/a" "http://example.org/clinic/StructureDefinition/b"
                                     "http://x/StructureDefinition/p")))
     (check-equal? warnings '("workspace.yaml: canonical http://x differs from sushi-config.yaml's http://example.org/clinic, which is used")))
-  (let-values ([(_c warnings) (with-guide default-ws-config '() (parse-ig-config "fhirVersion: 6.0.0-ballot3\n"))])
-    (check-regexp-match #rx"6.0.0-ballot3 is not one" (car warnings)))
+  (let-values ([(_c warnings) (with-guide default-ws-config '() (parse-ig-config "fhirVersion: 3.0.2\n"))])
+    (check-regexp-match #rx"3.0.2 is not one" (car warnings)))
+  (let-values ([(c warnings) (with-guide default-ws-config '() (parse-ig-config "fhirVersion: 6.0.0-ballot4\n"))])
+    (check-equal? (ws-config-fhir-version c) "6.0.0-ballot4")
+    (check-false (ormap (lambda (w) (regexp-match? #rx"is not one" w)) warnings)))
   (define-values (c ws)
     (parse-workspace-config
      (string-append "# a workspace\nfhirVersion: 4.0.1\ncanonical: http://example.org/fhir/  # trailing slash dropped\n"
@@ -445,6 +461,15 @@
   (check-equal? d default-ws-config)
   (define-values (_c3 w3) (parse-workspace-config "fhirVersion: 3.0.2\n"))
   (check-regexp-match #rx"3.0.2 is not one" (car w3))
+  ;; R6 is a version a workspace runs: its own types, its own core package
+  (define-values (c6 w6) (parse-workspace-config "fhirVersion: 6.0.0-ballot4\n"))
+  (check-equal? w6 '())
+  (define ws6 (workspace (current-directory) c6))
+  (check-equal? (workspace-release ws6) "R6")
+  (check-equal? (workspace-types-module ws6) 'fhir/r6/types)
+  (check-false (workspace-r4? ws6))
+  (check-equal? (workspace-release (workspace (current-directory) d)) "R4")
+  (check-equal? (workspace-types-module (workspace (current-directory) d)) 'fhir/r4/schemas)
   ;; files: the languages and JSON, not the data directory, hidden or compiled directories
   (define dir (make-temporary-directory))
   (for ([f '("a.cql" "v.vcl" "q.view.json" "notes.md" "data/Patient-1.json" ".git/x.cql" "compiled/y.cql" "sub/p.fsh")])

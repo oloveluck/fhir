@@ -78,12 +78,12 @@ Observation.component.where(code.coding.code = '8480-6').value.ofType(Quantity).
 ## FHIR versions here
 | Where | Version | Note |
 |---|---|---|
-| a workspace (`workspace.yaml` `fhirVersion`) | 4.0.1 (default) or 5.0.0 | validation, search and the FHIRPath types follow it |
+| a workspace (`workspace.yaml` `fhirVersion`) | 4.0.1 (default), 5.0.0 or 6.0.0-ballot4 | validation, search, FHIRPath, maps and CQL follow it |
 | FSH (`raco fsh`, `#lang fsh`) | sushi-config.yaml's `fhirVersion`, else 5.0.0; in a workspace, the workspace's | |
-| CQL (`using FHIR version '4.0.1'`) | 4.0.1 | the model shipped; an R5 workspace is told so at the `using` |
-| FML (`raco fml`, `#lang fml`) | R5 types | reads R4 resources leniently |
+| CQL (`using FHIR version '4.0.1'`) | 4.0.1, 5.0.0 or 6.0.0-ballot4 | in a workspace, the workspace's: a library over another is told so at its `using` |
+| FML (`raco fml`, `#lang fml`) | R5 unless `--fhir-version` says 4.0.1 or 6.0.0; in a workspace, the workspace's | a resource of another version is read leniently |
 | capability apps (`#lang fhir/capability`) | R6 (6.0.0-ballot) types | data in an R4 store is served leniently: an element R6 renamed is not served |
-| `raco fhir-validate`, `$validate` | the resource's own (R4 or R5 core in context) | |
+| `raco fhir-validate`, `$validate` | `--fhir-version`, else the resource's own (the version's core package in context) | |
 
 ## Doing things with FHIR here
 | To | Use |

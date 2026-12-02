@@ -338,7 +338,7 @@ which tool for which job, and a whole session from creating data to a table.
 
 Every line is optional.
 
-@verbatim|{fhirVersion: 4.0.1                 # or 5.0.0; every language follows it
+@verbatim|{fhirVersion: 4.0.1                 # or 5.0.0, or 6.0.0-ballot4; every language follows it
 canonical: http://example.org/fhir # where the addresses of your definitions begin
 data: fhir.db                      # the store; or a folder of JSON, or a FHIR server
 export: export/                    # where the definitions are written as text for git
@@ -401,8 +401,12 @@ for one kind its codes, references, dates and elements.}]
 
 @itemlist[
 @item{One workspace to a server, one request at a time, over standard input and output.}
-@item{CQL's FHIR model is version 4.0.1; a library that uses FHIR in a 5.0.0 workspace is told so at
-its @tt{using} line.}
+@item{A CQL library names the FHIR version the workspace's data is (@tt{using FHIR version
+'4.0.1'}, @tt{'5.0.0'} or @tt{'6.0.0-ballot4'}); one that names another is told so at its @tt{using}
+line. Only the 4.0.1 model is the reference CQL translator's: the other two are made here from the
+version's core package.}
+@item{R6 is FHIR's fourth ballot. A workspace runs in it, held by this project's own tests: no
+published guide or suite is written for R6 yet.}
 @item{Listing a value set's codes uses the code systems in the packages. SNOMED CT and LOINC are not
 shipped, so a value set defined by a rule over them cannot be listed, though one that lists its
 codes works.}

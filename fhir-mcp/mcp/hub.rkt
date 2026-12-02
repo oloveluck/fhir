@@ -101,7 +101,7 @@
   ;; the workspace's own tower, pinned: a language loaded later that brings another (sql-on-fhir's
   ;; ViewDefinition model is built over R6) adds its new types and replaces none of these
   (unpin-registered-types!)
-  (dynamic-require (if (workspace-r4? ws*) 'fhir/r4/schemas 'fhir/r5/schemas) #f)
+  (dynamic-require (workspace-types-module ws*) #f)
   (pin-registered-types!)
   (define-values (ds label data-warnings) (open-data ws* (append pkgs (if core (list core) '()))))
   (set-hub-ws! h ws*)

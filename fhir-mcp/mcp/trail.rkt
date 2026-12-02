@@ -120,9 +120,12 @@
             #:when (cdr kv))
     (hash-set p (car kv) (cdr kv))))
 
-;; the AuditEvent shape differs between R4 (type: Coding, outcome: code) and R5 (code, outcome.code)
+;; the AuditEvent shape differs between R4 (type: Coding, outcome: code), R5 (code, outcome.code)
+;; and R6 (type and subtype again, as CodeableConcepts; R5's outcome)
 (define (r4? v) (regexp-match? #rx"^4[.]" v))
+(define (r6? v) (regexp-match? #rx"^6[.]" v))
 (define (audit-event v action subtype outcome-ok? outcome-text agent now entities)
+  (define interaction (hasheq 'coding (list (hasheq 'system "http://hl7.org/fhir/restful-interaction" 'code subtype))))
   (define base
     (if (r4? v)
         (hasheq 'resourceType "AuditEvent"
@@ -133,16 +136,21 @@
                 'agent (list (hasheq 'who (agent-who agent) 'requestor #t))
                 'source (hasheq 'observer (hasheq 'display "fhir-mcp"))
                 'entity entities)
-        (hasheq 'resourceType "AuditEvent"
-                'code (hasheq 'coding (list (hasheq 'system "http://hl7.org/fhir/restful-interaction" 'code subtype)))
-                'action action 'recorded now
-                'outcome (hasheq 'code (hasheq 'system "http://terminology.hl7.org/CodeSystem/audit-event-outcome" 'code (if outcome-ok? "0" "8")))
-                'agent (list (hasheq 'who (agent-who agent) 'requestor #t))
-                'source (hasheq 'observer (hasheq 'display "fhir-mcp"))
-                'entity entities)))
-  (if (and (not outcome-ok?) outcome-text)
-      (hash-set base 'outcomeDesc outcome-text)          ; R4's element; R5 reads outcome.detail
-      base))
+        (let ([event (hasheq 'resourceType "AuditEvent"
+                             'action action 'recorded now
+                             'outcome (hasheq 'code (hasheq 'system "http://terminology.hl7.org/CodeSystem/audit-event-outcome" 'code (if outcome-ok? "0" "8")))
+                             'agent (list (hasheq 'who (agent-who agent) 'requestor #t))
+                             'source (hasheq 'observer (hasheq 'display "fhir-mcp"))
+                             'entity entities)])
+          (if (r6? v)
+              (hash-set* event
+                         'type (hasheq 'coding (list (hasheq 'system "http://terminology.hl7.org/CodeSystem/audit-event-type" 'code "rest" 'display "RESTful Operation")))
+                         'subtype (list interaction))
+              (hash-set event 'code interaction)))))
+  ;; why it failed: R4's outcomeDesc; from R5 on, a detail of the outcome
+  (cond [(or outcome-ok? (not outcome-text)) base]
+        [(r4? v) (hash-set base 'outcomeDesc outcome-text)]
+        [else (hash-update base 'outcome (lambda (o) (hash-set o 'detail (list (hasheq 'text outcome-text)))))]))
 
 (define (commit-audit v targets agent now)
   (audit-event v (if (andmap (lambda (t) (eq? (cadr t) 'create)) targets) "C" "U") "transaction" #t #f agent now
@@ -189,6 +197,14 @@
   (check-equal? (hash-ref (commit-audit "4.0.1" (list (list "Patient/a/_history/1" 'create)) "x" "t") 'outcome) "0")
   (check-equal? (hash-ref (commit-audit "4.0.1" (list (list "Patient/a/_history/2" 'update)) "x" "t") 'action) "U")
   (check-true (hash? (hash-ref (commit-audit "5.0.0" (list (list "Patient/a/_history/1" 'create)) "x" "t") 'outcome)))
+  ;; R6 names the kind of event as R4 did, as CodeableConcepts
+  (let ([a6 (commit-audit "6.0.0-ballot4" (list (list "Patient/a/_history/1" 'create)) "x" "t")])
+    (check-equal? (hash-ref (car (hash-ref (hash-ref a6 'type) 'coding)) 'code) "rest")
+    (check-equal? (hash-ref (car (hash-ref (car (hash-ref a6 'subtype)) 'coding)) 'code) "transaction")
+    (check-false (hash-has-key? a6 'code)))
   (define ex (execution-audit "4.0.1" "query sql" (hasheq 'kind "result" 'language "sql" 'text "SELECT 1") "no such column: x" "x" "t"))
   (check-equal? (hash-ref ex 'outcome) "8")
-  (check-equal? (hash-ref ex 'outcomeDesc) "no such column: x"))
+  (check-equal? (hash-ref ex 'outcomeDesc) "no such column: x")
+  (let ([ex5 (execution-audit "5.0.0" "query sql" (hasheq 'kind "result" 'language "sql" 'text "SELECT 1") "no such column: x" "x" "t")])
+    (check-false (hash-has-key? ex5 'outcomeDesc))
+    (check-equal? (hash-ref (hash-ref ex5 'outcome) 'detail) (list (hasheq 'text "no such column: x")))))

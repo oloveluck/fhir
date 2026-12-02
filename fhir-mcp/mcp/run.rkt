@@ -531,7 +531,7 @@
   (and (search-index-available?)
        (hash-ref! file-indexes (hub-data h)
                   (lambda () (build-search-index (data-resources h) (hub-packages h)
-                                                 (if (workspace-r4? (hub-ws h)) 'fhir/r4/schemas 'fhir/r5/schemas))))))
+                                                 (workspace-types-module (hub-ws h)))))))
 
 ;; ---- FHIR JSON ---------------------------------------------------------------------------------
 ;; run-json : hub text options -> run-result   a Measure evaluated, any other resource validated

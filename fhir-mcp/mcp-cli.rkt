@@ -34,7 +34,7 @@
     ("call"  ,(format "raco fhir-mcp call <tool> ['<json>' | -] [key=value | key=@file | key:=<json> | key:=@file.json]… ~a   run one tool: arguments as a JSON object (- reads it from stdin) and/or one by one, a file's text with @" flags))
     ("batch" ,(format "raco fhir-mcp batch [<file> | -] ~a   many calls in one process: one per line, `<tool> key=value key=@file key:=<json> …` (quoted as a shell would, \\n inside double quotes a newline; # starts a comment; a line starting with ! is expected to fail), each answer after a `### <line>` header" flags))
     ("export" ,(format "raco fhir-mcp export [--check] ~a   write the store's definitions as text into workspace.yaml's `export` directory (a commit of definitions does it); --check writes nothing and exits 1 when the directory is not up to date (for CI)" flags))
-    ("init"  "raco fhir-mcp init [<dir>] [--fhir-version 4.0.1|5.0.0]   make a directory a workspace an agent can use: workspace.yaml (data: fhir.db, a SQLite FHIR store), .mcp.json, CLAUDE.md")
+    ("init"  "raco fhir-mcp init [<dir>] [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4]   make a directory a workspace an agent can use: workspace.yaml (data: fhir.db, a SQLite FHIR store), .mcp.json, CLAUDE.md")
     ("guide" "raco fhir-mcp guide [<topic> [--blocks | --block N|name]]   a guide (learn://<topic>) as text, its code blocks listed, or one (to save as a file); without a topic, the topics")))
 
 ;; An Opts is (opts workspace packages data rest indent? verbs), verbs #f (all) or a list of names
@@ -279,7 +279,7 @@
     (let loop ([as args] [dir #f] [fv "4.0.1"])
       (cond [(null? as) (values (or dir ".") fv)]
             [(and (equal? (car as) "--fhir-version") (pair? (cdr as)))
-             (unless (member (cadr as) '("4.0.1" "5.0.0")) (usage-error "fhir-mcp" usages "init" (format "--fhir-version ~a: 4.0.1 or 5.0.0" (cadr as))))
+             (unless (member (cadr as) '("4.0.1" "5.0.0" "6.0.0-ballot4")) (usage-error "fhir-mcp" usages "init" (format "--fhir-version ~a: 4.0.1, 5.0.0 or 6.0.0-ballot4" (cadr as))))
              (loop (cddr as) dir (cadr as))]
             [(and (not dir) (not (regexp-match? #rx"^-" (car as)))) (loop (cdr as) (car as) fv)]
             [else (usage-error "fhir-mcp" usages "init" (format "unexpected ~a" (car as)))])))

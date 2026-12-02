@@ -556,7 +556,7 @@
                                           (hasheq 'method "PUT" 'url (format "~a/~a" (hash-ref r 'resourceType) (hash-ref r 'id)))
                                           (hasheq 'method "POST" 'url (hash-ref r 'resourceType)))))))
   (define resp ((dynamic-require 'fhir/store/bundle 'process-bundle!) store bundle #:search-params catalog
-                #:tower (if (workspace-r4? (hub-ws h)) 'fhir/r4/schemas 'fhir/r5/schemas)))
+                #:tower (workspace-types-module (hub-ws h))))
   (for/list ([e (in-list (hash-ref resp 'entry '()))] [ch (in-list todo)])
     (define r (hash-ref e 'response (hasheq)))
     (define status (hash-ref r 'status ""))
