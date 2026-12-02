@@ -102,6 +102,7 @@
 (define-runtime-module-path-index conformance-operations 'fhir/conformance/operations)
 (define-runtime-module-path-index r4-tower 'fhir/r4/schemas)
 (define-runtime-module-path-index r5-tower 'fhir/r5/schemas)
+(define-runtime-module-path-index r6-tower 'fhir/r6/types)
 
 ;; from : module name -> value   the module's export, or a user error naming the package to install.
 ;; Looked up once: `dynamic-require` resolves the module's name on disk at every call (2.3 ms each,
@@ -225,7 +226,7 @@
 (define (tower! s)
   (hash-ref! towers (session-fhir-version s)
              (lambda ()
-               (dynamic-require (if (equal? (session-fhir-version s) "4.0.1") r4-tower r5-tower) #f)
+               (dynamic-require (case (session-release s) [("R4") r4-tower] [("R6") r6-tower] [else r5-tower]) #f)
                (pin-registered-types!)
                #t))
   (void))
@@ -253,7 +254,7 @@
       (define drops (lenient-drops js (ok-value node)))
       (when (pair? drops)
         (warn! (format "~a ~a" what (drops-message drops (hash-ref js 'resourceType)
-                                                   #:fhir (if (equal? (session-fhir-version s) "4.0.1") "FHIR R4" "FHIR R5"))))))))
+                                                   #:fhir (format "FHIR ~a" (session-release s)))))))))
 
 ;; ---- the functions ------------------------------------------------------------------------------
 ;; the same resource is listed once: a map beside FSH is found by fsh's project and by fml's support
@@ -661,7 +662,8 @@
         (step "query" (hasheq 'language "search" 'text "Patient?gender=female" 'data (list patient)))
         (step "compile" (hasheq 'files (hasheq 'warm.fsh "Profile: WarmPatient\nParent: Patient\n* birthDate 1..1\n")))
         (step "run" (hasheq 'path "Warm.cql" 'data (list patient)
-                            'files (hasheq 'Warm.cql "library Warm version '1'\nusing FHIR version '4.0.1'\ninclude FHIRHelpers version '4.0.1'\ncontext Patient\ndefine \"Is Female\": Patient.gender = 'female'\n")))
+                            'files (hasheq 'Warm.cql (format "library Warm version '1'\nusing FHIR version '~a'\ninclude FHIRHelpers version '~a'\ncontext Patient\ndefine \"Is Female\": Patient.gender = 'female'\n"
+                                                             (session-fhir-version s) (session-fhir-version s)))))
         ;; a value set's codes (the terminology of the packages), a map (the mapping language)
         (step "operation" (hasheq 'operation "$expand" 'inputs (hasheq 'url "http://hl7.org/fhir/ValueSet/administrative-gender")))
         (step "query" (hasheq 'language "vcl" 'text "(http://hl7.org/fhir/administrative-gender)(female)"))

@@ -11,6 +11,7 @@
          (only-in json jsexpr->string write-json)
          (only-in racket/file make-temporary-file)
          (only-in racket/string string-join)
+         (only-in fhir/release release-of release-types release-core load-release-types! fhir-version-list)
          fhir/subcommands)
 
 ;; raco fhir-server serve-ig <ig|dir> [--db store.db] [--port 8080] [--bearer token] [--no-examples] [--no-validate] [--gaps]
@@ -206,12 +207,10 @@
 ;; a FHIR version (loaded), its core package and its search catalogue: the core package's over the
 ;; engine's own (as a declared server searches); the engine's alone when the package is not installed
 (define (version-catalog version command)
-  (define-values (tower core)
-    (cond [(regexp-match? #rx"^(?i:r?4)" version) (values 'fhir/r4/schemas "hl7.fhir.r4.core.tgz")]
-          [(regexp-match? #rx"^(?i:r?5)" version) (values 'fhir/r5/schemas "hl7.fhir.r5.core.tgz")]
-          [(regexp-match? #rx"^(?i:r?6)" version) (values 'fhir/r6/types "hl7.fhir.r6.core.tgz")]
-          [else (eprintf "fhir-server ~a: --fhir-version takes 4.0.1, 5.0.0 or 6.0.0 (got ~a)\n" command version) (exit 2)]))
-  (dynamic-require tower #f)
+  (define r (or (release-of version)
+                (begin (eprintf "fhir-server ~a: --fhir-version takes ~a (got ~a)\n" command fhir-version-list version) (exit 2))))
+  (define-values (tower core) (values (release-types r) (release-core r)))
+  (load-release-types! r)
   (define default-params (dynamic-require 'fhir/store/fhir-engine 'default-search-params))
   (define core-tgz ((dynamic-require 'fhir/spec-package 'spec-package-path) core #:optional? #t))
   (values tower core
@@ -286,8 +285,13 @@
 ;;                                   [--tz-offset ±hh:mm]
 ;; run a Measure's CQL over the store (store/measure.rkt) and print the MeasureReport (individual
 ;; with --subject, else summary). --tz-offset is the evaluation timezone (default: UTC).
+;; --fhir-version is the version the store's resources are read by (4.0.1 unless said); the
+;; Measure's library says which FHIR model its CQL is written for.
 (define (cmd-evaluate-measure args)
-  (dynamic-require 'fhir/r4/schemas #f)
+  (define asked (let ([m (member "--fhir-version" args)]) (if (and m (pair? (cdr m))) (cadr m) "4.0.1")))
+  (load-release-types!
+   (or (release-of asked)
+       (begin (eprintf "fhir-server evaluate-measure: --fhir-version takes ~a (got ~a)\n" fhir-version-list asked) (exit 2))))
   (define open-store (dynamic-require 'fhir/store/fhir-sqlite 'open-fhir-store))
   (define fhir-read (dynamic-require 'fhir/store/fhir-engine 'fhir-read))
   (define fhir-search (dynamic-require 'fhir/store/fhir-engine 'fhir-search))
@@ -346,10 +350,10 @@
   '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--capability id] [--load file|dir]… [--tz-offset ±hh:mm] [--no-examples] [--no-validate] [--gaps]")
     ("check"            "raco fhir-server check <app.rkt>   the app's declarations compiled: one line per resource and operation, or its mistakes (exit 1)")
     ("serve"            "raco fhir-server serve <app.rkt> [port | --port n] [--store fhir.db] [--log]   (port 0: a free one, printed; --store: resources declared without a repository kept in that SQLite store, over the module's own #:store; --log: one line per request on stderr)")
-    ("load"             "raco fhir-server load <store.db> <file|dir> [--fhir-version 4.0.1|5.0.0|6.0.0] [--validate [--package <name|file.tgz>]…]   (Bundles, resources, .cql libraries; indexed for search in that FHIR version, 4.0.1 unless said; --validate: every resource held to its type and the profiles it claims first, and nothing loaded when one has an error)")
-    ("reindex"          "raco fhir-server reindex <store.db> [--fhir-version 4.0.1|5.0.0|6.0.0] [--param <name>]… [--kind <kind>]…   (every stored resource indexed for search again, in one transaction: after an upgrade that changed how values are indexed, or for a store loaded as another FHIR version; --param: those parameters only; --kind date|token|…: the parameters of that kind only)")
+    ("load"             "raco fhir-server load <store.db> <file|dir> [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4] [--validate [--package <name|file.tgz>]…]   (Bundles, resources, .cql libraries; indexed for search in that FHIR version, 4.0.1 unless said; --validate: every resource held to its type and the profiles it claims first, and nothing loaded when one has an error)")
+    ("reindex"          "raco fhir-server reindex <store.db> [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4] [--param <name>]… [--kind <kind>]…   (every stored resource indexed for search again, in one transaction: after an upgrade that changed how values are indexed, or for a store loaded as another FHIR version; --param: those parameters only; --kind date|token|…: the parameters of that kind only)")
     ("sql"              "raco fhir-server sql <store.db> \"SELECT …\"   (read-only; a view per type: id, versionId, lastUpdated, resource; resources, history; CSV out)")
-    ("evaluate-measure" "raco fhir-server evaluate-measure <store.db> <Measure id|url> --period-start D --period-end D [--subject Patient/x] [--tz-offset ±hh:mm]")))
+    ("evaluate-measure" "raco fhir-server evaluate-measure <store.db> <Measure id|url> --period-start D --period-end D [--subject Patient/x] [--tz-offset ±hh:mm] [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4]")))
 
 (module+ main
   (define (arg as n) (and (> (length as) n) (list-ref as n)))

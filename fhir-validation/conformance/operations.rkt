@@ -16,7 +16,8 @@
          (only-in fhir/r5/operations validate-definition)
          fhir/operation fhir/data-source
          (only-in fhir/sd/operations resolve-structure-definition)
-         (only-in fhir/sd/sd-index current-sd-packages)
+         (only-in fhir/sd/sd-index current-sd-packages sd-context)
+         (only-in fhir/release releases release-of release-in-force release-name release-version release-core)
          (only-in fhir/registry registered-resources)
          (only-in fhir/serialize/read-json strip-jnum)
          (only-in fhir/conformance/validate validate-issues issue-severity issue-code issue-path issue-msg issue-location)
@@ -84,10 +85,11 @@
   (string-append (if (null? all) "" (format " against ~a" (string-join all ", ")))
                  (let ([v (validated-in)]) (if v (format " (FHIR ~a)" v) ""))))
 
-;; validated-in : -> string|#f   the FHIR version of the core package validation reads: the last core
-;; package of current-sd-packages, else R5 (sd-index's default)
+;; validated-in : -> string|#f   the FHIR version of the core package validation reads, as a message
+;; says it ("R4 (4.0.1)"): the last core package of the packages in context — those the caller set,
+;; else the default, which is the core of the release whose types the program loaded (sd-index)
 (define (validated-in)
-  (define pkgs (or (current-sd-packages) '()))
+  (define pkgs (or (current-sd-packages) (sd-context)))
   ;; the same list is asked about for every resource validated: found by identity first
   (define kept (hash-ref versions-of-lists pkgs #f))
   (cond [kept (unbox kept)]
@@ -96,14 +98,15 @@
               v]))
 (define versions-of-lists (make-weak-hasheq))     ; the package list itself -> (box answer)
 (define versions-read (make-weak-hash))           ; package list -> what validated-in answers for it
+;; version-read : (listof path-string) -> string|#f   the release whose core package is the last
+;; core package named (fhir/release's table); with no package at all, the release in force, else R5
 (define (version-read pkgs)
-  (define core (for/last ([p (in-list pkgs)]
-                          #:when (regexp-match? #rx"hl7[.]fhir[.]r[456][.]core" (if (path? p) (path->string p) p)))
-                 (if (path? p) (path->string p) p)))
-  (cond [(not core) (and (null? pkgs) "R5 (5.0.0)")]
-        [(regexp-match? #rx"r4[.]core" core) "R4 (4.0.1)"]
-        [(regexp-match? #rx"r5[.]core" core) "R5 (5.0.0)"]
-        [else "R6 (6.0.0-ballot4)"]))
+  (define (core-of p)
+    (define name (if (path? p) (path->string p) p))
+    (for/first ([r (in-list releases)] #:when (regexp-match? (regexp-quote (release-core r)) name)) r))
+  (define r (or (for/last ([p (in-list pkgs)] #:when (core-of p)) (core-of p))
+                (and (null? pkgs) (or (release-in-force) (release-of "R5")))))
+  (and r (format "~a (~a)" (release-name r) (release-version r))))
 
 (register-operation! $validate)
 

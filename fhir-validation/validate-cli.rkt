@@ -21,23 +21,18 @@
          (only-in fhir/serialize/to-json node->jsexpr)
          (only-in fhir/conformance/validate validate-json)
          (only-in fhir/sd/sd-index current-sd-packages)
-         (only-in fhir/spec-package spec-package-path)
+         (only-in fhir/release release-of release-core-package load-release-types! fhir-version-choices fhir-version-list)
          (only-in fhir/package-set package-file package-set package-fhir-version missing-dependencies-note)
          (only-in racket/list remove-duplicates))
 
-;; version-of : string|#f -> 'r4|'r5|'r6|#f   "4.0.1", "r4", "6.0.0-ballot4" ...
-(define (version-of v)
-  (cond [(not (string? v)) #f]
-        [(regexp-match? #rx"^(?i:r?4)" v) 'r4]
-        [(regexp-match? #rx"^(?i:r?5)" v) 'r5]
-        [(regexp-match? #rx"^(?i:r?6)" v) 'r6]
-        [else #f]))
+;; version-of : string|#f -> Release | #f   "4.0.1", "r4", "6.0.0-ballot4" … (fhir/release)
+(define (version-of v) (and (string? v) (release-of v)))
 
 (provide validate-file)
 
 (define usage-text
   (string-append
-   "usage: raco fhir-validate <resource.json> [profile.json…] [--package <name|file.tgz>]… [--format outcome|text|json] [--fhir-version 4.0.1|5.0.0|6.0.0]\n"
+   "usage: raco fhir-validate <resource.json> [profile.json…] [--package <name|file.tgz>]… [--format outcome|text|json] [--fhir-version " fhir-version-choices "]\n"
    "  --package   a published guide whose profiles the resource may claim (hl7.fhir.us.core-6.1.0, or a .tgz file);\n"
    "              the packages it depends on come with it. Repeat for more.\n"))
 (define (usage [code 2])
@@ -69,10 +64,9 @@
   (define version (or (version-of asked)
                       (version-of (and (hash? js) (let ([v (hash-ref js 'fhirVersion #f)]) (and (string? v) v))))
                       (for/or ([p (in-list packages)]) (version-of (package-fhir-version p)))
-                      'r5))
-  (dynamic-require (case version [(r4) 'fhir/r4/schemas] [(r6) 'fhir/r6/types] [else 'fhir/r5/schemas]) #f)
-  (define core (spec-package-path (case version [(r4) "hl7.fhir.r4.core.tgz"] [(r6) "hl7.fhir.r6.core.tgz"] [else "hl7.fhir.r5.core.tgz"])
-                                  #:optional? #t))
+                      (release-of "R5")))
+  (load-release-types! version)
+  (define core (release-core-package version))
   (define profiles (for/list ([f (in-list profile-files)]) (let-values ([(j _) (read-file f (lambda (p) (values (read-json p) #f)))]) j)))
   ;; the guides first, in the order given, each with its dependencies; then the core of the version
   ;; validated in (a guide's own core, when it is another, stays behind it)
@@ -108,7 +102,7 @@
     [(findf (lambda (f) (not (file-exists? f))) args)
      => (lambda (f) (eprintf "fhir-validate: no such file: ~a\n" f) (exit 2))]
     [(and fv (not (version-of fv)))
-     (eprintf "fhir-validate: --fhir-version takes 4.0.1, 5.0.0 or 6.0.0 (got ~a)\n" fv) (exit 2)]
+     (eprintf "fhir-validate: --fhir-version takes ~a (got ~a)\n" fhir-version-list fv) (exit 2)]
     [(findf (lambda (p) (not (package-file p))) package-refs)
      => (lambda (p) (eprintf "fhir-validate: no such package: ~a (a .tgz file, or a package's name such as hl7.fhir.us.core or hl7.fhir.us.core-6.1.0; raco fhir fetch <name> [version] gets one)\n" p) (exit 2))]
     [else (for ([p (in-list package-refs)])

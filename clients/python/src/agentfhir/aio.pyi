@@ -46,6 +46,11 @@ class AsyncFhirContext:
         """FHIR R5 (5.0.0)."""
         ...
 
+    @classmethod
+    def r6(cls, **options: Any) -> "AsyncFhirContext":
+        """FHIR R6, its fourth ballot (6.0.0-ballot4)."""
+        ...
+
     def __repr__(self) -> str: ...
 
     async def commit(self, stage: Stage, reason: Optional[str] = None, *, agent: Optional[str] = None,

@@ -9,7 +9,9 @@
 ;;;
 ;;; The packages searched are `current-sd-packages` — a list, searched in order, so an IG's profiles
 ;;; resolve before the core package it builds on: (list us-core.tgz r4-core.tgz). The default is the
-;;; R5 core package from the OPTIONAL `fhir-spec` package. Without any package the index is empty:
+;;; core package (from the OPTIONAL `fhir-spec` package) of the FHIR release whose types the
+;;; process has loaded — a program that requires R4's types and names no package is answered from
+;;; R4's definitions — and R5's when it has loaded none. Without any package the index is empty:
 ;;; resolve-sd-raw returns #f and snapshot generation degrades to differential-only.
 ;;; Consumers that cache derived data (element-index's type cache) key it by `sd-context`.
 
@@ -20,7 +22,8 @@
                   entry-bytes entry-kinds)
          (only-in racket/list last)
          (only-in fhir/serialize/fast-json fast-bytes->jsexpr)
-         (only-in fhir/spec-package spec-package-path))
+         (only-in fhir/model/registry type-registry-generation)
+         (only-in fhir/release release-in-force release-of release-name release-core-package))
 
 (provide (contract-out
           [resolve-sd-raw (-> string? (or/c hash? #f))]
@@ -41,18 +44,30 @@
 ;; sd-context : -> (listof path)   the effective packages, normalised. Asked on every lookup (and as
 ;; a cache key on every datatype jump), so the normal form is kept per package list (by identity)
 ;; when every path in it is complete — a relative one resolves against the current directory, so
-;; it is normalised afresh. The default (fhir-spec's R5 core, an absolute path) is computed once.
+;; it is normalised afresh. The default is one list per FHIR release (the same object each time:
+;; what is derived from a context is found by its identity), looked up again only when the type
+;; registry has changed since it was last asked for.
 (define contexts (make-weak-hasheq))
-(define default-context #f)
+(define default-contexts (make-hash))    ; a release's name -> its default context
+(define default-seen (cons -1 '()))      ; the registry's generation when last asked, and the context then
+;; default-context : -> (listof path)   the core package of the release in force (fhir/release); of
+;; R5 when no release's types are loaded. It was R5's whatever was loaded: an R4 program's valid
+;; resource was held to R5's definitions, and an R6 program's was "All OK (FHIR R5)".
+(define (default-context)
+  (define generation (type-registry-generation))
+  (unless (eqv? generation (car default-seen))
+    (define r (or (release-in-force) (release-of "R5")))
+    (set! default-seen
+          (cons generation
+                (hash-ref! default-contexts (release-name r)
+                           (lambda () (normalise (let ([core (release-core-package r)]) (if core (list core) '()))))))))
+  (cdr default-seen))
 (define (sd-context)
   (define pkgs (current-sd-packages))
   (cond
     [(and pkgs (andmap complete-path? pkgs)) (hash-ref! contexts pkgs (lambda () (normalise pkgs)))]
     [pkgs (normalise pkgs)]
-    [else (unless default-context
-            (set! default-context
-                  (normalise (let ([core (spec-package-path "hl7.fhir.r5.core.tgz" #:optional? #t)]) (if core (list core) '())))))
-          default-context]))
+    [else (default-context)]))
 (define (normalise pkgs) (map (lambda (p) (simplify-path (path->complete-path p))) pkgs))
 
 ;; What is derived from the packages is kept per context. A table keyed by the context itself

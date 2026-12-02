@@ -258,7 +258,7 @@ class FhirMagics(Magics):
     @line_magic
     def fhir(self, line: str) -> Optional[List[str]]:
         """`%fhir`: the files the notebook has defined. `%fhir reset [version]`: forget them
-        (and read FHIR 4.0.1 or 5.0.0 from now on). `%fhir forget <file>`: forget one."""
+        (and read FHIR 4.0.1, 5.0.0 or 6.0.0-ballot4 from now on). `%fhir forget <file>`: forget one."""
         words = line.split()
         if not words:
             return sorted(notebook.project.files or {})
@@ -268,7 +268,7 @@ class FhirMagics(Magics):
         if words[0] == "forget" and len(words) == 2:
             notebook.forget(words[1])
             return None
-        print("%fhir, %fhir reset [4.0.1|5.0.0], %fhir forget <file>", file=sys.stderr)
+        print("%fhir, %fhir reset [4.0.1|5.0.0|6.0.0-ballot4], %fhir forget <file>", file=sys.stderr)
         return None
 
 

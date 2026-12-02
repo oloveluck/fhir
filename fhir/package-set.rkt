@@ -18,7 +18,8 @@
          racket/file file/gunzip file/untar file/sha1
          (only-in "package.rkt" read-package)
          (only-in "package-store.rkt" fhir-cache-directory)
-         (only-in "spec-package.rkt" spec-package-path current-package-directories))
+         (only-in "spec-package.rkt" spec-package-path current-package-directories)
+         (only-in "release.rkt" release-of release-core))
 
 (provide
  (contract-out
@@ -131,11 +132,8 @@
 
 ;; core-package-file : fhir-version | #f -> file-name | #f   the core package of a FHIR version
 (define (core-package-file v)
-  (cond [(not v) #f]
-        [(regexp-match? #rx"^4[.]0" v) "hl7.fhir.r4.core.tgz"]
-        [(regexp-match? #rx"^5[.]0" v) "hl7.fhir.r5.core.tgz"]
-        [(regexp-match? #rx"^6[.]" v) "hl7.fhir.r6.core.tgz"]
-        [else #f]))
+  (define r (and v (release-of v)))                ; fhir/release: the one table of versions
+  (and r (release-core r)))
 
 ;; package-set : path -> PackageSet   the package, what it depends on, and the core of its version
 ;; (a core package is its own set; a package naming no known version brings no core)

@@ -7,7 +7,7 @@
         fhir.validate(patient).ok                         # True
         fhir.view("SELECT id, birthDate FROM Patient", data).to_pandas()
 
-A `FhirContext` is FHIR at one version (4.0.1 unless asked: `FhirContext.r5()`): one process
+A `FhirContext` is FHIR at one version (4.0.1 unless asked: `FhirContext.r5()`, `FhirContext.r6()`): one process
 of the engine, started in the background when the context is made and kept for every call. A PROJECT is the sources a call may refer to — profiles
 in FSH, CQL libraries, maps, value sets in VCL, views, FHIR JSON definitions —
 given as a dict of file name -> text, as a directory, or as a `Project`. DATA
@@ -208,8 +208,9 @@ class FhirContext:
     """FHIR at one version: the engine's process, its packages, and every call.
 
     Args:
-        fhir_version: "4.0.1" (the default) or "5.0.0". A process reads one
-            version; make a second FhirContext for the other.
+        fhir_version: "4.0.1" (the default), "5.0.0" or "6.0.0-ballot4" (R6's
+            fourth ballot; "6.0.0" names it too). A process reads one version;
+            make another FhirContext for another.
         packages: FHIR packages in context for every call, by name
             ("hl7.fhir.us.core-6.1.0") or as .tgz paths.
         command: the command that starts the engine, when it should not be
@@ -257,6 +258,11 @@ class FhirContext:
     def r5(cls, **options: Any) -> "FhirContext":
         """FHIR R5 (5.0.0); `options` as for the constructor."""
         return cls("5.0.0", **options)
+
+    @classmethod
+    def r6(cls, **options: Any) -> "FhirContext":
+        """FHIR R6, its fourth ballot (6.0.0-ballot4); `options` as for the constructor."""
+        return cls("6.0.0-ballot4", **options)
 
     def __repr__(self) -> str:
         return "FhirContext(FHIR %s, %s%s)" % (self._server.fhir_version, "running" if self._server.running else "not started",

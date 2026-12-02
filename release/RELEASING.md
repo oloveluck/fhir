@@ -11,7 +11,7 @@ step (PyPI) is yours.
 - a SQLite of its own (`release/build-sqlite.sh`, the version and hash in
   `release/sqlite.lock`): the store needs SQLite 3.45 or newer, and neither Ubuntu 22.04's nor
   the one Racket's macOS distribution carries is;
-- the FHIR R4 and R5 core packages;
+- the FHIR R4, R5 and R6 core packages (one for each version a context reads);
 - the Python client (`clients/python`).
 
 One wheel per platform: Linux (built on Ubuntu 22.04, so it installs where the C library is

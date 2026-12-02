@@ -345,8 +345,7 @@
                                         ;; the commit's time, as the trail and the Provenance say it
                                         (cons 'recorded (hash-ref pv 'recorded #f))
                                         (cons 'agent (let ([a (hash-ref pv 'agent '())]) (and (pair? a) (let ([w (hash-ref (car a) 'who (hasheq))]) (or (hash-ref w 'display #f) (hash-ref w 'reference #f))))))
-                                        (cons 'reason (or (let ([r (hash-ref pv 'reason '())]) (and (pair? r) (hash-ref (car r) 'text #f)))
-                                                          (hash-ref pv 'why #f)))
+                                        (cons 'reason (provenance-reason pv))
                                         ;; the source as the trail keeps it (relative to the workspace), its
                                         ;; SHA-1 apart, and where in it this version was written — the same
                                         ;; values as SQL's `trail` (one form everywhere)

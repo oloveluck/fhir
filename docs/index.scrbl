@@ -329,23 +329,26 @@ names its medicine as @tt{medicationCodeableConcept} in R4 and as @tt{medication
 R6. Most published guides are written for R4 (version 4.0.1). R5 (5.0.0) is the current release. R6
 is still being balloted; what ships here is its fourth ballot (6.0.0-ballot4), so "R6" on this page
 means that ballot. A program reads one version at a time: you say which, or the guide you name
-says it.
+says it. Every command says it the same way, @tt{--fhir-version}, and takes the version
+(@tt{4.0.1}), the release (@tt{R4}) or, for the ballot, @tt{6.0.0}; one the toolkit does not read is
+refused with the list of those it does.
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @bold{what} @bold{R4} @bold{R5} @bold{R6} @bold{how the version is said})
       (list "read, check and write resources" "yes" "yes" "yes" @elem{the version's types: @tt{fhir/r4}, @tt{fhir/r5}, @tt{fhir/r6}})
-      (list "validate, against FHIR and against a guide's profiles" "yes" "yes" "yes" @elem{@tt{raco fhir-validate --fhir-version 4.0.1|5.0.0|6.0.0}; else the guide's or the resource's own})
-      (list "FHIRPath" "yes" "yes" "yes" @elem{@tt{raco fhirpath … --r4}, @tt{--r5} (when not said) or @tt{--r6}})
+      (list "validate, against FHIR and against a guide's profiles" "yes" "yes" "yes" @elem{@tt{raco fhir-validate --fhir-version …}; else the guide's or the resource's own; a program's own loaded version})
+      (list "FHIRPath" "yes" "yes" "yes" @elem{@tt{raco fhirpath … --fhir-version …} (R5 when not said)})
       (list "FHIR Shorthand: profiles, examples, a whole guide" "yes" "yes" "yes" @elem{@tt{fhirVersion} in @tt{sushi-config.yaml}, or @tt{--fhir-version}})
       (list "a server generated from a guide" "yes" "yes" "yes" "the guide's own version")
       (list @elem{a server declared in @tt{#lang fhir/capability}} "no" "no" "yes" "always R6")
       (list "the store: load, index, search" "yes" "yes" "yes" @elem{@tt{raco fhir-server load --fhir-version …}})
+      (list "measures: CQL evaluated over a store" "yes" "yes" "yes" @elem{@tt{raco fhir-server evaluate-measure --fhir-version …}; the report in the version's shape})
       (list "SQL on FHIR views" "yes" "yes" "yes" @elem{@tt{raco sql-on-fhir run --fhir-version …}})
-      (list "terminology: value sets and code systems" "yes" "yes" "yes" @elem{the package given: @tt{--package hl7.fhir.r6.core}})
-      (list "the mapping language" "yes" "yes" "yes" @elem{@tt{raco fml … --fhir-version 4.0.1|5.0.0|6.0.0} (R5 when not said); a workspace's own version})
+      (list "terminology: value sets and code systems" "yes" "yes" "yes" @elem{@tt{raco fhir-tx … --fhir-version …} (the version's core package), with any @tt{--package}})
+      (list "the mapping language" "yes" "yes" "yes" @elem{@tt{raco fml … --fhir-version …} (R5 when not said); a workspace's own version})
       (list "CQL" "yes" "yes" "yes" @elem{@tt{using FHIR version '4.0.1'}, @tt{'5.0.0'} or @tt{'6.0.0-ballot4'}; QI-Core, US Core and QDM read 4.0.1})
       (list @elem{the agent workspace (@tt{fhir-mcp})} "yes" "yes" "yes" @elem{@tt{fhirVersion} in @tt{workspace.yaml} or @tt{sushi-config.yaml}; @tt{raco fhir-mcp init --fhir-version …}})
-      (list @elem{Python (@tt{agentfhir})} "yes" "yes" "no" @elem{@tt{FhirContext.r4()}, @tt{.r5()}}))]
+      (list @elem{Python (@tt{agentfhir}), and the function server under it} "yes" "yes" "yes" @elem{@tt{FhirContext.r4()}, @tt{.r5()}, @tt{.r6()}; @tt{raco fhir-api --fhir-version …}}))]
 
 How far each is held to someone else's answers differs, and it is the honest order of trust. R4 is
 where the published guides are, so R4 is held to their own packages and examples and, case by
@@ -355,9 +358,14 @@ tests alone. One of them writes the same small guide in FHIR Shorthand for each 
 versions, packs it, serves it, and checks that each server stores a record written in its
 version's words and refuses one written in another's
 (@tt{fhir-server/tests/versions-test.rkt}); another reads, writes and reads again every resource of
-the R6 package (2,805; R5's 2,968 and R4's 4,581 the same way); a third runs one workspace in R6
-through every language: FHIR Shorthand staged and committed, search, FHIRPath, a view, SQL, a map
-and a CQL library (@tt{fhir-mcp/tests/r6-workspace-test.rkt}).
+the R6 package (2,805; R5's 2,968 and R4's 4,581 the same way); a third runs one workspace session
+in each version through every language: FHIR Shorthand staged and committed, search, FHIRPath, a
+view, SQL and the trail, a map and a CQL library (@tt{fhir-mcp/tests/versions-workspace-test.rkt});
+a fourth asks every command line the same things under each version, a measure evaluated over a
+store among them (@tt{fhir-examples/tests/family-versions-test.rkt}); and the Python package asks a
+context of each version the same things (@tt{clients/python/tests/test_versions.py}). Writing them
+found the R5 trail's reason written in an element R5 does not have, and a measure's report in R4's
+shape under every version.
 
 CQL needs one more sentence. CQL reads data through a model of it, and the reference CQL
 translator publishes a FHIR model for 4.0.1 only. The models for 5.0.0 and 6.0.0-ballot4 are made

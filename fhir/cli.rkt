@@ -4,9 +4,12 @@
 ;;;
 ;;;   raco fhir regen [r6|r4|r5|all]          regenerate the type tower(s) from fhir-spec
 ;;;   raco fhir check [r6|r4|r5|all]          verify the committed towers match a fresh regen (CI guard)
-;;;   raco fhir roundtrip <file.json> [Type]  parse FHIR JSON to a typed node and re-serialize
-;;;   raco fhir roundtrip-tck [r4|r5]         round-trip the whole core corpus
-;;;   raco fhir snapshot <sd.json>            generate a StructureDefinition's snapshot
+;;;   raco fhir roundtrip <file.json> [Type] [--fhir-version v]   parse FHIR JSON to a typed node and
+;;;                                           re-serialize (by R6's types unless a version is asked for)
+;;;   raco fhir roundtrip-tck [r4|r5|r6]      round-trip the whole core corpus
+;;;   raco fhir snapshot <sd.json> [--fhir-version v]   generate a StructureDefinition's snapshot (over
+;;;                                           the core package of the version asked for, else of the
+;;;                                           definition's own fhirVersion, else R5's)
 ;;; Validation is `raco fhir-validate` (fhir-validation), serving `raco fhir-server` (fhir-server); the
 ;;; languages have their own: raco fhirpath | cql | fsh | vcl | fml.
 
@@ -20,6 +23,8 @@
          fhir/result/result
          fhir/serialize/from-json
          fhir/serialize/to-json
+         (only-in fhir/release release-of release-name release-core-package load-release-types!
+                  fhir-version-choices fhir-version-list)
          fhir/subcommands)
 
 (define (targets-of arg)
@@ -40,8 +45,19 @@
      (for ([f (in-list drift)]) (eprintf "  ~a\n" f))
      (exit 1)]))
 
-(define (cmd-roundtrip file type)
-  (dynamic-require 'fhir/r6/types #f)   ; load the R6 tower so its types are registered
+;; version-option : args command -> (values Release|#f args)   `--fhir-version v` taken out of the
+;; arguments: its release, or #f when it is not given; a version that names none is a usage error
+(define (version-option as command)
+  (define at (member "--fhir-version" as))
+  (cond [(not at) (values #f as)]
+        [(null? (cdr at)) (usage-error "fhir" usages command "--fhir-version needs a value")]
+        [else (values (or (release-of (cadr at))
+                          (usage-error "fhir" usages command
+                                       (format "--fhir-version takes ~a (got ~a)" fhir-version-list (cadr at))))
+                      (append (take as (- (length as) (length at))) (cddr at)))]))
+
+(define (cmd-roundtrip file type [release #f])
+  (load-release-types! (or release (release-of "R6")))   ; the types the resource is read by
   (define js (call-with-input-file file read-fhir-json))
   (define r (from-json js #:type (and type (string->symbol type))))
   (cond
@@ -55,13 +71,20 @@
        (eprintf "roundtrip: WARNING — re-serialized JSON differs from input (may be key order / _field).\n"))]))
 
 ;; raco fhir snapshot <sd.json> — generate + print a StructureDefinition's snapshot
-(define (cmd-snapshot file)
-  (dynamic-require 'fhir/r5/schemas #f)
-  (unless ((dynamic-require 'fhir/sd/sd-index 'sd-index-available?))
-    (eprintf "snapshot: needs the R5 core package: raco pkg install fhir-spec\n") (exit 1))
-  (define generate-snapshot (dynamic-require 'fhir/sd/snapshot 'generate-snapshot))
+;; The base definitions are the core package's of ONE release: the one asked for, else the one the
+;; definition says it is written for (`fhirVersion`), else R5.
+(define (cmd-snapshot file [asked #f])
   (define sd (call-with-input-file file read-json))
-  (define snap (generate-snapshot sd))
+  (define release (or asked
+                      (let ([v (and (hash? sd) (hash-ref sd 'fhirVersion #f))]) (and (string? v) (release-of v)))
+                      (release-of "R5")))
+  (load-release-types! release)
+  (define core (release-core-package release))
+  (unless core
+    (eprintf "snapshot: needs the ~a core package: raco pkg install fhir-spec\n" (release-name release)) (exit 1))
+  (define generate-snapshot (dynamic-require 'fhir/sd/snapshot 'generate-snapshot))
+  (define snap (parameterize ([(dynamic-require 'fhir/sd/sd-index 'current-sd-packages) (list core)])
+                 (generate-snapshot sd)))
   (displayln (jsexpr->string (hash-set sd 'snapshot (hasheq 'element snap)))))
 
 ;; raco fhir new pipeline <dir> — a copy of the Racket pipeline template (fhir-examples'
@@ -183,9 +206,9 @@
 (define usages
   '(("regen"         "raco fhir regen [r6|r4|r5|all]   regenerate the type tower(s) from fhir-spec")
     ("check"         "raco fhir check [r6|r4|r5|all]   committed towers match a fresh regen")
-    ("roundtrip"     "raco fhir roundtrip <file.json> [Type]")
-    ("roundtrip-tck" "raco fhir roundtrip-tck [r4|r5]")
-    ("snapshot"      "raco fhir snapshot <sd.json>")
+    ("roundtrip"     "raco fhir roundtrip <file.json> [Type] [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4]   (R6's types unless said)")
+    ("roundtrip-tck" "raco fhir roundtrip-tck [r4|r5|r6]")
+    ("snapshot"      "raco fhir snapshot <sd.json> [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4]   (the definition's own fhirVersion unless said)")
     ("check-files"   "raco fhir check-files [dir|file …]   compile every #lang .fsh/.map/.cql/.vcl file (default: this directory) and report each one's problem, all in one run")
     ("new"           "raco fhir new pipeline <dir> | tests [dir]   copy the Racket pipeline template (FSH + FML + CQL + main.rkt) to <dir>, or its tests.rkt alone into [dir] (default .)")
     ("fetch"         "raco fhir fetch <package> [version] [--into dir]   a published package (a guide) with everything it depends on, from packages.fhir.org, where the commands find it")
@@ -201,13 +224,19 @@
    (make-immutable-hash
     (list (cmd "regen" (lambda (as) (cmd-regen (arg as 0))))
           (cmd "check" (lambda (as) (cmd-check (arg as 0))))
-          (cmd "roundtrip" (lambda (as) (needs-file as) (cmd-roundtrip (arg as 0) (arg as 1))))
+          (cmd "roundtrip" (lambda (given)
+                             (define-values (release as) (version-option given "roundtrip"))
+                             (needs-file as)
+                             (cmd-roundtrip (arg as 0) (arg as 1) release)))
           (cmd "roundtrip-tck"
                (lambda (as)
                  (define v (or (arg as 0) "r5"))
-                 (unless (member v '("r4" "r5")) (usage-error "fhir" usages "roundtrip-tck"))
+                 (unless (member v '("r4" "r5" "r6")) (usage-error "fhir" usages "roundtrip-tck"))
                  (dynamic-require `(submod ,(string->symbol (string-append "fhir/tests/example-roundtrip-" v)) main) #f)))
-          (cmd "snapshot" (lambda (as) (needs-file as) (cmd-snapshot (arg as 0))))
+          (cmd "snapshot" (lambda (given)
+                            (define-values (release as) (version-option given "snapshot"))
+                            (needs-file as)
+                            (cmd-snapshot (arg as 0) release)))
           (cmd "guide" (lambda (as) (cmd-guide (arg as 0) (if (pair? as) (cdr as) '()))))
           (cmd "check-files" (lambda (as) (cmd-check-files as)))
           (cmd "fetch" (lambda (as) (cmd-fetch as)))

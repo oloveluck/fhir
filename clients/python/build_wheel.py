@@ -6,7 +6,7 @@
 
 The standalone build (bin/ — on Windows the executable itself —, lib/, share/fhir-packages/)
 is copied into the package as agentfhir/_bin, a wheel is built and tagged for this platform,
-and the copy is removed again. `--packages core` (the default) carries the FHIR R4 and R5 core packages only; `all`
+and the copy is removed again. `--packages core` (the default) carries the FHIR R4, R5 and R6 core packages only; `all`
 carries every package the build holds (US Core, IPS, mCODE and the rest: a larger file).
 A package the wheel does not carry is given to `FhirContext(packages=[…])` as a .tgz path.
 """
@@ -21,7 +21,9 @@ import sysconfig
 
 HERE = pathlib.Path(__file__).resolve().parent
 BUNDLE = HERE / "src" / "agentfhir" / "_bin"
-CORE = ("hl7.fhir.r4.core.tgz", "hl7.fhir.r5.core.tgz")
+# a core package for each FHIR release the toolkit reads (fhir/release): a context of any of them
+# works from a wheel with nothing else installed
+CORE = ("hl7.fhir.r4.core.tgz", "hl7.fhir.r5.core.tgz", "hl7.fhir.r6.core.tgz")
 
 
 def executable_machine(executable):

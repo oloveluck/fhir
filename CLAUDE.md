@@ -4320,7 +4320,8 @@ the docs front page beside the capability language's R6-only.
   The generator is held to the reference: made from the R4 package, the model is the reference's
   684 classes, each with the same base, elements, types and code path. What cannot be held is the
   ELM of an R5 or R6 library: no reference translator has a model for those versions.
-- **`fhir-mcp/tests/r6-workspace-test.rkt`** runs one R6 workspace through every language: FSH
+- **`fhir-mcp/tests/r6-workspace-test.rkt`** (since the next section `versions-session.rkt`, run
+  for each version by `versions-workspace-test.rkt`) runs one R6 workspace through every language: FSH
   written, staged, committed; an R4-shaped element and a broken profile rule refused; search,
   FHIRPath, a view, SQL's `trail`; the trail's own records valid R6; a change as rules and its
   history; a map writing `medication.concept`; a CQL library and an ad-hoc query through the
@@ -4332,6 +4333,73 @@ the docs front page beside the capability language's R6-only.
 - Not done, named: fhir-api and the Python package (`fhir-versions` in `api/session.rkt`, the tower
   choice in `api/functions.rkt`, the R6 core package in the wheel); a `uses …|4.0.1` map under R6
   runs against R6's type with a warning, as under R5 (one version to a process).
+
+## Every version from every route (2026-12-02)
+The owner: "Get the FHIR library working across all FHIR versions from anywhere." "All versions" is
+the three this toolkit has types for: R4 (4.0.1), R5 (5.0.0) and R6 (6.0.0-ballot4). R4B (4.3.0) is
+read as R4, whose types it shares but for a few resources; STU3 and earlier are not read. "Anywhere"
+is every route: each command line, a Racket program, the agent workspace, the function server and
+Python, a server generated from a guide.
+- **One table of releases** (`fhir/release`, new): a Release is its name, its version, the module
+  that registers its types, its core package and how a message names it. `release-of` reads a
+  version as every route writes one ("4.0.1", "4.0", "4.3.0", "6.0.0", "6.0.0-ballot4", "R5", "r6");
+  `release-named` raises naming the versions there are; `release-in-force` is the release whose
+  types the process has loaded; `fhir-version-choices`/`fhir-version-list` are the usage line and
+  the sentence. The workspace (`workspace-release` and the rest), the validator's, server's,
+  terminology's and foundation's command lines, `package-set`, `ig-plan`, fhir-api's session, and
+  in the language repos fml's `schema.rkt`, fsh's `types.rkt` and `pack.rkt`, fhirpath's and
+  sql-on-fhir's command lines, cql's workspace and model generator all read it: there were a dozen
+  version tables, each with its own pattern and its own list of what it took.
+- **What was wrong, found by asking every route the same thing under each version** (the matrix
+  is now three tests, below):
+  - **Python and the function server read R4 and R5 only.** `fhir-versions` holds every release's
+    version, `tower!` loads R6's types, `FhirContext.r6()` / `AsyncFhirContext.r6()`; a session is
+    opened under its release's own version however it is named. The wheel carries R6's core
+    package (`build_wheel.py` `CORE`) and the `fhir-api` and `fhir-tx` build rows `fhir/r6/types`.
+  - **An R5 workspace's trail wrote its reason as R6's `why`**, which R5 does not have, and SQL's
+    `trail` failed on it (`no element Provenance.why`). Each release has its own place: R4
+    `reason` (a CodeableConcept's text), R5 `authorization` (a CodeableReference's concept), R6
+    `why` (`trail.rkt` `reason-element`); `provenance-reason` reads any of the three (so a trail
+    written before this, with R5's `why`, still reads). `views.rkt`'s `trail` view reads each.
+  - **A Racket program was validated by R5's definitions whatever it had loaded**: an R4 program's
+    R4 resource was refused, an R6 program's said "All OK (FHIR R5)". The definitions index's
+    default context is the core package of the release in force (`sd-index.rkt`
+    `default-context`, looked up again only when the type registry changes), and `$validate`
+    names that release (`operations.rkt` `version-read`).
+  - **Command lines**: `--fhir-version` on every one that reads FHIR, taking the same spellings —
+    `raco fhirpath` had only `--r4/--r5/--r6` (kept as short forms); `raco fhir roundtrip` read R6
+    alone and `snapshot` R5 alone (now the version asked for, else the definition's own); `raco
+    fhir-tx` read R5's core whatever was asked (now the version's core after any `--package`);
+    `raco fsh --decompile` read every resource by R5's types (now the version asked for, else the
+    resource's own); `raco fsh --fhir-version 3.0.2` compiled as R5 without a word and `6.0.0`
+    did not name the ballot; `raco sql-on-fhir` took `6.0.0` and refused `6.0.0-ballot4`, `raco
+    fhir-mcp init` the reverse; `raco fhir-server evaluate-measure` loaded R4 always.
+  - **A package packed for R6 named R4's core package as its dependency** (fsh `pack.rkt`
+    `core-of`: R4B keeps its own `hl7.fhir.r4b.core`).
+  - **A measure evaluated over a store could not find the shipped FHIRHelpers** (cql `measure.rkt`
+    `include-resolver` falls back to `bundled-library`, as every other route does), **and its
+    report was R4's shape under every version** (`measureScore` is a Quantity in R4 and a choice
+    from R5 on: `measureScoreQuantity`; cql `score-key`, by the release in force).
+  - **A built map run by a program that had loaded no FHIR types read its source by a logical model**
+    of FHIR's own Patient (fml/CLAUDE.md): fhir-examples' intake pipeline wrote a Patient with no
+    gender, which only showed once its modules were built before its test ran (building them in the
+    test's process loaded R5's types).
+  - **A context for a version the toolkit does not read failed with "the process ended (exit status
+    2)"**: the Python client now relays the engine's standard error itself and names its last line
+    in the error (`_server.py` `start`, `last_said`).
+- **Tests, one a route**: `fhir-examples/tests/family-versions-test.rkt` (every command line under
+  each version, and the spellings `6.0.0`, `R6` and a refused `3.0.2` for each: 40 checks);
+  `fhir-mcp/tests/versions-workspace-test.rkt` (one workspace session, `versions-session.rkt`, in a
+  process a version); `clients/python/tests/test_versions.py` (a context a version, and the
+  spellings); `fhir-server/tests/versions-test.rkt` (a guide served, from before). Each turns on
+  where a MedicationRequest names its medication (R4's `medicationCodeableConcept`, R5's and R6's
+  `medication.concept`), so a route reading the wrong version answers wrongly, not merely
+  differently.
+- Still R6 only, by design: `#lang fhir/capability` (its declarations are checked against R6's
+  types when the module compiles, and its handlers build R6 values). Still R4-or-R6-shaped, named:
+  `#lang fhir/r4` and `#lang fhir/r5` do not exist (the R4 and R5 towers are generated without
+  form macros, `#:forms? #f`, to keep them small); an R4 or R5 resource is read and written as
+  JSON. CQL's QI-Core, US Core and QDM models are 4.0.1's, as published.
 
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam

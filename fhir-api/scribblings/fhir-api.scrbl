@@ -433,9 +433,9 @@ when it is a FHIR OperationOutcome. Problems in a source you gave to @tt{compile
 @item{Values are JSON. Objects of a model library are converted on the way in and out, and a class the engine makes from a definition (@tt{fhir.model}) is a pydantic class.}
 @item{A class made from a profile has a class for each named entry of a sliced list, for writing; read, a list's entries are the element's own class, and the engine checks which slice each is of. A choice is a field for each type it may take, not one field of a union.}
 @item{@tt{Workspace} runs the tools; it calls no model. The loop, and the model, are yours.}
-@item{A process reads one version of FHIR, 4.0.1 or 5.0.0. @tt{FhirContext.r5()} is a second process.}
+@item{A process reads one version of FHIR: 4.0.1, 5.0.0 or 6.0.0-ballot4 (R6's fourth ballot). @tt{FhirContext.r5()} and @tt{FhirContext.r6()} are other processes.}
 @item{Numbers pass through JSON: a decimal written @tt{1.50} arrives as @tt{1.5}.}
-@item{A wheel carries the FHIR R4 and R5 core packages. Any other implementation guide is given by its package file.}
+@item{A wheel carries the FHIR R4, R5 and R6 core packages. Any other implementation guide is given by its package file.}
 @item{Writing to a FHIR server is a request for each resource, not one transaction, and leaves no Provenance there. A stage is kept by the process that made it: commit it from the same @tt{FhirContext}.}
 @item{Wheels are built for Linux and macOS. Windows has not been built.}
 @item{A table defined over a large SQLite store is computed again by each new process: for that, use a workspace.}]
@@ -445,7 +445,7 @@ when it is a FHIR OperationOutcome. Problems in a source you gave to @tt{compile
 The server's functions are each called as a client calls them, in every language, in
 @tt{fhir-api/tests} (among them a process for FHIR 5.0.0). The Python package's
 tests (@tt{clients/python/tests}) hold its generated functions to the table and call every
-method against the server; they are run again against a built wheel, in a clean environment
+method against the server, and ask the same things of a context of each version, R4, R5 and R6; they are run again against a built wheel, in a clean environment
 with nothing else on the PATH. Every example on this page is run by a test and compared with the
 output shown, the notebook cells in an IPython shell.
 

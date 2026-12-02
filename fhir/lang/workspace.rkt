@@ -65,6 +65,7 @@
 (require racket/contract racket/string racket/list racket/path racket/file
          (only-in "support.rkt" language-id-of)
          (only-in "../spec-package.rkt" spec-package-path)
+         (only-in "../release.rkt" release-of release-name release-types release-core-package fhir-version-list)
          (only-in "../yaml.rkt" exn:fail:yaml?)
          "../ig-config.rkt")
 
@@ -248,8 +249,8 @@
   (define unknown (for/list ([kv (in-list kvs)] #:unless (member (car kv) known-keys))
                     (format "workspace.yaml: unknown key `~a` (known: ~a)" (car kv) (string-join known-keys ", "))))
   (define version-warning
-    (if (regexp-match? #rx"^[456][.]" version) '()
-        (list (format "workspace.yaml: fhirVersion ~a is not one this workspace runs (4.0.1, 5.0.0 or 6.0.0-ballot4)" version))))
+    (if (release-of version) '()
+        (list (format "workspace.yaml: fhirVersion ~a is not one this workspace runs (~a)" version fhir-version-list))))
   (values (ws-config version
                      (regexp-replace #rx"/+$" (str "canonical" (ws-config-canonical default-ws-config)) "")
                      (strings "packages")
@@ -289,8 +290,8 @@
                        ;; the guide's profiles of a type ahead of workspace.yaml's
                        [profiles (for/fold ([h (ws-config-profiles c)]) ([g (in-list (reverse (ig-config-globals guide)))])
                                    (hash-update h (car g) (lambda (l) (remove-duplicates (cons (cdr g) l))) '()))])
-          (append (if (and version (not (regexp-match? #rx"^[456][.]" version)))
-                      (list (format "~a: fhirVersion ~a is not one this workspace runs (4.0.1, 5.0.0 or 6.0.0-ballot4)" named version))
+          (append (if (and version (not (release-of version)))
+                      (list (format "~a: fhirVersion ~a is not one this workspace runs (~a)" named version fhir-version-list))
                       '())
                   (differs "canonical" (ws-config-canonical c) canonical)
                   (differs "fhirVersion" (ws-config-fhir-version c) version))))
@@ -321,12 +322,13 @@
                   (values (workspace root c*) (append warnings more)))]
         [else (values (workspace root c) warnings)]))
 
-(define (workspace-r4? ws) (regexp-match? #rx"^4[.]" (ws-config-fhir-version (workspace-config ws))))
-(define (workspace-release ws)
-  (define v (ws-config-fhir-version (workspace-config ws)))
-  (cond [(regexp-match? #rx"^4[.]" v) "R4"] [(regexp-match? #rx"^6[.]" v) "R6"] [else "R5"]))
-(define (workspace-types-module ws)
-  (case (workspace-release ws) [("R4") 'fhir/r4/schemas] [("R6") 'fhir/r6/types] [else 'fhir/r5/schemas]))
+;; release-of-workspace : workspace -> Release   the release its fhirVersion names (fhir/release);
+;; a version that names none has been warned about and is read as R5
+(define (release-of-workspace ws)
+  (or (release-of (ws-config-fhir-version (workspace-config ws))) (release-of "R5")))
+(define (workspace-release ws) (release-name (release-of-workspace ws)))
+(define (workspace-r4? ws) (equal? (workspace-release ws) "R4"))
+(define (workspace-types-module ws) (release-types (release-of-workspace ws)))
 
 (define (workspace-files ws)
   (define root (workspace-root ws))
@@ -375,10 +377,7 @@
   (define m (regexp-match #px"^(.*)-([0-9][0-9A-Za-z.]*(?:-[0-9A-Za-z.]+)?)$" name))
   (and m (let-values ([(found _missing) (dependency-packages (list (cons (cadr m) (caddr m))))])
            (and (pair? found) (car found)))))
-(define (workspace-core-package ws)
-  (spec-package-path (case (workspace-release ws)
-                       [("R4") "hl7.fhir.r4.core.tgz"] [("R6") "hl7.fhir.r6.core.tgz"] [else "hl7.fhir.r5.core.tgz"])
-                     #:optional? #t))
+(define (workspace-core-package ws) (release-core-package (release-of-workspace ws)))
 
 (define (file-stem p)
   (define n (path->string (file-name-from-path p)))

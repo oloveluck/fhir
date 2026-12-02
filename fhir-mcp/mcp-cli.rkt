@@ -20,6 +20,7 @@
          racket/list racket/string racket/port racket/file json
          (only-in fhir/subcommands run-subcommands usage-error)
          (only-in fhir/suggest did-you-mean)
+         (only-in fhir/release release-of release-version fhir-version-list)
          "mcp/server.rkt" "mcp/tools.rkt" "mcp/workspace.rkt" "mcp/verbs.rkt"
          racket/match (only-in "mcp/resources.rkt" current-result-resources learn-topics learn-text guide-blocks guide-block-text)
          (only-in "mcp/trail.rkt" current-agent))
@@ -279,8 +280,10 @@
     (let loop ([as args] [dir #f] [fv "4.0.1"])
       (cond [(null? as) (values (or dir ".") fv)]
             [(and (equal? (car as) "--fhir-version") (pair? (cdr as)))
-             (unless (member (cadr as) '("4.0.1" "5.0.0" "6.0.0-ballot4")) (usage-error "fhir-mcp" usages "init" (format "--fhir-version ~a: 4.0.1, 5.0.0 or 6.0.0-ballot4" (cadr as))))
-             (loop (cddr as) dir (cadr as))]
+             ;; written as the release's own version, whichever way it was named (6.0.0, R6)
+             (loop (cddr as) dir
+                   (release-version (or (release-of (cadr as))
+                                        (usage-error "fhir-mcp" usages "init" (format "--fhir-version ~a: ~a" (cadr as) fhir-version-list)))))]
             [(and (not dir) (not (regexp-match? #rx"^-" (car as)))) (loop (cdr as) (car as) fv)]
             [else (usage-error "fhir-mcp" usages "init" (format "unexpected ~a" (car as)))])))
   (for ([r (in-list (init-workspace! dir #:fhir-version fv))])

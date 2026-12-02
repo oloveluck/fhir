@@ -1,10 +1,12 @@
 """The engine's process: found, started, and spoken to a line at a time."""
+import collections
 import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 import threading
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -54,11 +56,39 @@ def find_command(command: Optional[Sequence[str]] = None) -> List[str]:
 
 
 def start(arguments: Sequence[str], what: str = "the FHIR engine") -> "subprocess.Popen[bytes]":
-    """A process of the engine, spoken to over its standard input and output."""
+    """A process of the engine, spoken to over its standard input and output.
+
+    What it writes to its standard error (what a library prints, a warning, why it would not
+    start) is passed on to this program's, a line at a time, and its last lines are kept as the
+    process's `said`, so that an error about the process can give its reason."""
     try:
-        return subprocess.Popen(list(arguments), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        process = subprocess.Popen(list(arguments), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except OSError as e:
         raise FhirEngineNotFound("could not start %s (%s): %s" % (what, " ".join(arguments), e)) from e
+    process.said = collections.deque(maxlen=5)
+
+    def relay() -> None:
+        for raw in process.stderr:
+            text = raw.decode("utf-8", "replace")
+            process.said.append(text.rstrip("\n"))
+            try:
+                sys.stderr.write(text)
+                sys.stderr.flush()
+            except Exception:
+                pass
+
+    process.relay = threading.Thread(target=relay, daemon=True)
+    process.relay.start()
+    return process
+
+
+def last_said(process: "subprocess.Popen[bytes]") -> str:
+    """The last line an ended process wrote to its standard error, as a clause: ": <line>", or ""."""
+    relay = getattr(process, "relay", None)
+    if relay is not None:
+        relay.join(timeout=1)
+    said = [line for line in getattr(process, "said", ()) if line.strip()]
+    return (": " + said[-1].strip()) if said else ""
 
 
 def stop(process: "subprocess.Popen[bytes]", grace: float = 10) -> None:
@@ -76,6 +106,12 @@ def stop(process: "subprocess.Popen[bytes]", grace: float = 10) -> None:
     finally:
         if process.stdout and not process.stdout.closed:
             process.stdout.close()
+        # the standard error is read to its end by the relay, then closed
+        relay = getattr(process, "relay", None)
+        if relay is not None:
+            relay.join(timeout=1)
+        if process.stderr and not process.stderr.closed and not (relay and relay.is_alive()):
+            process.stderr.close()
 
 
 # A model object among a call's arguments is written by its own library (pydantic writes JSON in
@@ -206,8 +242,8 @@ class Server:
                 raise FhirTimeout("%s did not answer within %s s: the FHIR engine's process was stopped; it starts again at the "
                                 "next call" % (name, self.timeout))
             status = process.poll()
-            raise FhirProcessError("the FHIR engine's process ended%s while answering %s; it starts again at the next call"
-                            % ("" if status is None else " (exit status %s)" % status, name))
+            raise FhirProcessError("the FHIR engine's process ended%s while answering %s%s; it starts again at the next call"
+                            % ("" if status is None else " (exit status %s)" % status, name, last_said(process)))
         reply = json.loads(line)
         if reply.get("id") != self._id:
             self.close()

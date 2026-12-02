@@ -25,6 +25,7 @@
 
 (require racket/contract racket/file racket/list racket/path racket/string json file/sha1
          (only-in fhir/lang/workspace open-workspace workspace-config ws-config-fhir-version)
+         (only-in fhir/release releases release-of release-named release-name release-version)
          (only-in fhir/data-source resources->data-source bundle-resources)
          (only-in fhir/mcp/hub hub? open-hub refresh! settle! settled? hub-root use-source! open-place))
 
@@ -32,6 +33,7 @@
  (struct-out session)
  (contract-out
   [fhir-versions (listof string?)]
+  [session-release (-> session? (or/c "R4" "R5" "R6"))]
   ;; open-session : [#:fhir-version v] [#:packages ps] -> session
   [open-session (->* () (#:fhir-version string? #:packages (listof string?)) session?)]
   [close-session! (-> session? void?)]
@@ -56,15 +58,20 @@
 (struct session (dir fhir-version packages hubs [recent #:mutable] loaded [loads #:mutable]))
 (struct loaded (source label place resources))
 
-(define fhir-versions '("4.0.1" "5.0.0"))
+;; the versions a session may be opened for: each release's own (fhir/release)
+(define fhir-versions (map release-version releases))
+
+;; session-release : session -> "R4" | "R5" | "R6"
+(define (session-release s) (release-name (release-of (session-fhir-version s))))
 ;; the base of the canonicals a project given as files defines when it states none (FSH's own default)
 (define default-canonical "http://example.org")
 ;; how many projects given as files a session keeps open; the least recently used goes first
 (define kept-projects 8)
 
-(define (open-session #:fhir-version [v "4.0.1"] #:packages [packages '()])
-  (unless (member v fhir-versions)
-    (raise-user-error 'fhir-api "FHIR version ~a is not one this toolkit reads (~a)" v (string-join fhir-versions ", ")))
+;; A session's version is its release's own, however it was asked for ("6.0.0", "R6" and
+;; "6.0.0-ballot4" are one session: R6 is its fourth ballot).
+(define (open-session #:fhir-version [asked "4.0.1"] #:packages [packages '()])
+  (define v (release-version (release-named asked #:who 'fhir-api)))
   (session (make-temporary-file "fhir-api-~a" 'directory) v packages (make-hash) '() (make-hash) 0))
 
 (define (close-session! s)
@@ -106,7 +113,7 @@
 (define (check-version! s dir)
   (define-values (ws _warnings) (open-workspace dir))
   (define v (ws-config-fhir-version (workspace-config ws)))
-  (unless (equal? v (session-fhir-version s))
+  (unless (equal? (release-of v) (release-of (session-fhir-version s)))
     (raise-user-error 'fhir-api "the project is FHIR ~a and this process reads FHIR ~a: start one for ~a (a process reads one version)~a"
                       v (session-fhir-version s) v
                       (if (equal? v "4.0.1") "; a project that states no version is 4.0.1: say fhirVersion in workspace.yaml or sushi-config.yaml" ""))))

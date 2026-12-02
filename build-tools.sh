@@ -58,13 +58,13 @@ tools=(
   "sql-on-fhir|sql-on-fhir/cli|$towers sql-on-fhir/operations sql-on-fhir/workspace"
   "fhir|fhir/cli|fhir/r6/types $towers fhir/sd/sd-index fhir/sd/snapshot fhir/mcp/resources fhir/package-fetch fhir/package-set $workspaces"
   "fhir-validate|fhir/validate-cli|$towers fhir/r6/types"
-  "fhir-tx|fhir/tx-cli|$towers fhir/capability/operations fhir/terminology/operations fhir/http/server"
+  "fhir-tx|fhir/tx-cli|$towers fhir/r6/types fhir/capability/operations fhir/terminology/operations fhir/http/server"
   "fhir-server|fhir/server-cli|$towers fhir/r6/schemas fhir/r6/types fhir/store/ig-params fhir/spec-package fhir/package-set fhir/conformance/validate fhir/sd/sd-index $store"
   "fhir-lsp|fhir/lsp-cli|$towers $languages fml/project"
   "fhir-mcp|fhir/mcp-cli|$towers fhir/r6/types $workspaces $cqlmodels fml/project fml/print $operations"
   # the function server (clients/python's wheel carries this one): the hub's languages and
   # operations, and the store behind a `data` that names one
-  "fhir-api|fhir/api-cli|$towers $workspaces $cqlmodels $hub $operations $store"
+  "fhir-api|fhir/api-cli|$towers fhir/r6/types $workspaces $cqlmodels $hub $operations $store"
 )
 
 # installed? : module-path -> status   the module's source file exists in an installed collection

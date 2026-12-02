@@ -50,10 +50,12 @@
       (format "iif(~a.exists(), ~a, ~a)" (car exprs) (car exprs) (first-of (cdr exprs)))))
 
 (define (r4? v) (regexp-match? #rx"^4[.]" v))
+(define (r6? v) (regexp-match? #rx"^6[.]" v))
 
 ;; trail-view : version -> ViewDefinition
 ;; A target is `Type/id/_history/v` (a commit names the version it wrote); `at` is the target's
-;; source-line extension; the reason is R4's `reason.text`, R5's `why`.
+;; source-line extension; the reason is R4's `reason.text`, R5's
+;; `authorization.concept.text`, R6's `why`.
 (define (trail-view v)
   (define ref "reference")
   (view "trail" "Provenance"
@@ -65,7 +67,9 @@
                                     (col "at" (format "extension('~a').value.ofType(string)" source-line-url))))
               (hasheq 'column (list (col "recorded" "recorded")
                                     (col "agent" "agent.first().who.select(iif(display.exists(), display, reference))")
-                                    (col "reason" (if (r4? v) "reason.text.first()" "why"))
+                                    (col "reason" (cond [(r4? v) "reason.text.first()"]
+                                                       [(r6? v) "why"]
+                                                       [else "authorization.concept.text.first()"]))
                                     (col "source" "entity.first().what.display")
                                     (col "sha1" (format "entity.first().what.identifier.where(system = '~a').value" sha1-system))
                                     (col "provenance" "'Provenance/' + getResourceKey()"))))))
@@ -120,5 +124,6 @@
   (check-equal? (map (lambda (c) (hash-ref c 'name)) (hash-ref (car (hash-ref p 'select)) 'column))
                 '("id" "versionId" "name" "date"))
   (check-regexp-match #rx"reason[.]text" (hash-ref (list-ref (hash-ref (cadr (hash-ref (trail-view "4.0.1") 'select)) 'column) 2) 'path))
-  (check-equal? (hash-ref (list-ref (hash-ref (cadr (hash-ref (trail-view "5.0.0") 'select)) 'column) 2) 'path) "why")
+  (check-equal? (hash-ref (list-ref (hash-ref (cadr (hash-ref (trail-view "5.0.0") 'select)) 'column) 2) 'path) "authorization.concept.text.first()")
+  (check-equal? (hash-ref (list-ref (hash-ref (cadr (hash-ref (trail-view "6.0.0-ballot4") 'select)) 'column) 2) 'path) "why")
   (check-equal? (first-of '("a" "b")) "iif(a.exists(), a, b)"))

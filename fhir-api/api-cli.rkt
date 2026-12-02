@@ -30,9 +30,9 @@
 
 (define usage-text
   (string-append
-   "raco fhir-api [serve] [--fhir-version 4.0.1|5.0.0] [--package <name|file.tgz>]…   the functions over JSON lines on stdin/stdout (JSON-RPC 2.0, one message to a line)\n"
+   "raco fhir-api [serve] [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4] [--package <name|file.tgz>]…   the functions over JSON lines on stdin/stdout (JSON-RPC 2.0, one message to a line)\n"
    "raco fhir-api functions [--json]   the functions: names, parameters, what each answers (--json: with a JSON Schema for each)\n"
-   "raco fhir-api call <function> ['<json arguments>' | -] [--fhir-version 4.0.1|5.0.0] [--package <name|file.tgz>]…   one call: its answer as JSON (- reads the arguments from stdin)\n"
+   "raco fhir-api call <function> ['<json arguments>' | -] [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4] [--package <name|file.tgz>]…   one call: its answer as JSON (- reads the arguments from stdin)\n"
    "raco fhir-api mcp [<what raco fhir-mcp takes>]   the MCP server over a workspace, and its commands (serve, tools, call, batch, init, guide, export): `raco fhir-api mcp --help`\n"))
 
 ;; take-options : (listof string) -> (values options rest) | usage-error

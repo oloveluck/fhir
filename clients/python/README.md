@@ -14,7 +14,8 @@ workflow (its artifacts), and it carries the engine itself, so nothing else has 
 pip install agentfhir-0.1.0-py3-none-<your platform>.whl
 ```
 
-A `FhirContext` is FHIR at one version (`FhirContext()` is R4, `FhirContext.r5()` R5). Calls go
+A `FhirContext` is FHIR at one version (`FhirContext()` is R4, `FhirContext.r5()` R5,
+`FhirContext.r6()` R6's fourth ballot). Calls go
 to one process of the engine. It starts in the background when you make the context (making one
 does not wait for it) and answers each call in well under a millisecond of overhead. While your
 program does something else, it loads what your first calls will need, so that they do not wait
@@ -1014,10 +1015,11 @@ A `Table` has `.rows`, `.columns`, `.notes`, `.column(name)`, `.to_pandas()`, `.
 - `Workspace` runs the tools and calls no model: the loop, and the model, are yours.
 - Writing to a FHIR server is a request for each resource, not one transaction, and leaves no
   Provenance of its own there.
-- A `FhirContext` reads one version of FHIR: `FhirContext.r5()` is a second process for R5. R4
-  (4.0.1) is the default.
+- A `FhirContext` reads one version of FHIR: `FhirContext.r5()` and `FhirContext.r6()` are
+  other processes, for R5 and for R6 (its fourth ballot, 6.0.0-ballot4). R4 (4.0.1) is the
+  default.
 - Numbers pass through JSON, so a decimal written `1.50` arrives as `1.5`.
-- A wheel carries the FHIR R4 and R5 core packages. An implementation guide is given by its
+- A wheel carries the FHIR R4, R5 and R6 core packages. An implementation guide is given by its
   package file: `FhirContext(packages=["hl7.fhir.us.core-6.1.0.tgz"])`.
 
 ## From a source checkout

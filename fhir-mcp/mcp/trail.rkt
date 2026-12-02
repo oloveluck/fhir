@@ -26,6 +26,7 @@
   ;; provenance : fhir-version targets source reason agent now -> Provenance
   ;;   targets: (listof (list reference action)) — "Type/id[/_history/v]", 'create | 'update
   [provenance (-> string? (listof list?) hash? (or/c string? #f) string? string? hash?)]
+  [provenance-reason (-> hash? (or/c string? #f))]
   ;; commit-audit : fhir-version targets agent now -> AuditEvent   the transaction that wrote them
   [commit-audit (-> string? (listof list?) string? string? hash?)]
   ;; execution-audit : fhir-version what source outcome agent now -> AuditEvent   a run, query or apply
@@ -112,13 +113,29 @@
                                              'who (agent-who agent))))])
             ([kv (in-list (list (cons 'contained (and doc (list doc)))
                                 (cons 'activity act)
-                                ;; why: R4's reason (a CodeableConcept's text); R5 has no `reason`, its `why`
-                                ;; (markdown) says it
-                                (cons (if (r4? v) 'reason 'why) (and reason (if (r4? v) (list (hasheq 'text reason)) reason)))
+                                (reason-element v reason)
                                 (cons 'entity (and (not (equal? (hash-ref src 'kind "resources") "resources"))
                                                    (list (hasheq 'role "source" 'what what))))))]
             #:when (cdr kv))
     (hash-set p (car kv) (cdr kv))))
+
+;; reason-element : version (string | #f) -> (cons key (jsexpr | #f))
+;; Why a commit was made, where each release has a place for it: R4's `reason` (a CodeableConcept's
+;; text); R5 renamed it `authorization` and made it a CodeableReference (its concept's text); R6 has
+;; `why`, a text of its own. (Until 2026-12-02 an R5 Provenance was written with R6's `why`, which R5
+;; does not define: `provenance-reason` still reads one.)
+(define (reason-element v reason)
+  (cond [(r4? v) (cons 'reason (and reason (list (hasheq 'text reason))))]
+        [(r6? v) (cons 'why reason)]
+        [else (cons 'authorization (and reason (list (hasheq 'concept (hasheq 'text reason)))))]))
+
+;; provenance-reason : Provenance -> string | #f   the reason a Provenance of any release holds
+(define (provenance-reason pv)
+  (define (first-of key) (let ([r (hash-ref pv key '())]) (and (pair? r) (hash? (car r)) (car r))))
+  (or (let ([r (first-of 'reason)]) (and r (hash-ref r 'text #f)))
+      (let ([a (first-of 'authorization)])
+        (and a (or (hash-ref (hash-ref a 'concept (hasheq)) 'text #f) (hash-ref a 'text #f))))
+      (let ([w (hash-ref pv 'why #f)]) (and (string? w) w))))
 
 ;; the AuditEvent shape differs between R4 (type: Coding, outcome: code), R5 (code, outcome.code)
 ;; and R6 (type and subtype again, as CodeableConcepts; R5's outcome)
@@ -187,8 +204,13 @@
                 (hasheq 'system "urn:ietf:rfc:3174" 'value (text-sha1 fsh)))
   ;; R5 has no Provenance.reason: the reason is its `why`
   (define p5 (provenance "5.0.0" (list (list "Patient/ann/_history/1" 'create)) (hasheq 'kind "fsh" 'text fsh) "intake" "x" "t"))
-  (check-equal? (hash-ref p5 'why) "intake")
+  (check-equal? (hash-ref p5 'authorization) (list (hasheq 'concept (hasheq 'text "intake"))))
   (check-false (hash-ref p5 'reason #f))
+  (check-false (hash-ref p5 'why #f) "R5's Provenance has no `why`")
+  (check-equal? (provenance-reason p5) "intake")
+  (check-equal? (provenance-reason p) "intake from the clinic's form")
+  (check-equal? (provenance-reason (hasheq 'why "as R6 writes it")) "as R6 writes it")
+  (check-false (provenance-reason (hasheq 'resourceType "Provenance")))
   ;; mixed creates and updates: no single activity; resources given directly: no source entity
   (define p2 (provenance "4.0.1" (list (list "Patient/a/_history/2" 'update) (list "Patient/b/_history/1" 'create)) (hasheq 'kind "resources") #f "x" "t"))
   (check-false (hash-ref p2 'activity #f))

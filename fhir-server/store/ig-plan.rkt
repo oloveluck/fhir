@@ -24,6 +24,7 @@
 (require racket/contract racket/list racket/string racket/match
          (only-in fhir/package read-package)
          (only-in fhir/spec-package spec-package-path)
+         (only-in fhir/release release-named release-types release-core)
          ;; a package's manifest and the packages it builds on are the foundation's (fhir/package-set):
          ;; the validator's command line reads the same set
          (only-in fhir/package-set package-manifest version-matches?
@@ -55,11 +56,8 @@
 
 ;; tower-for : fhir-version -> (values tower-module core-package-file)
 (define (tower-for v)
-  (match v
-    [(regexp #rx"^4[.]0") (values 'fhir/r4/schemas "hl7.fhir.r4.core.tgz")]
-    [(regexp #rx"^5[.]0") (values 'fhir/r5/schemas "hl7.fhir.r5.core.tgz")]
-    [(regexp #rx"^6[.]") (values 'fhir/r6/types "hl7.fhir.r6.core.tgz")]
-    [_ (raise-user-error 'fhir "unsupported FHIR version ~a (expected 4.0.x, 5.0.x or 6.x)" v)]))
+  (define r (release-named v #:who 'fhir))
+  (values (release-types r) (release-core r)))
 
 ;; jlist : jsexpr -> list   a field that may be absent or not a list, as a list
 (define (jlist x) (if (list? x) x '()))
@@ -140,7 +138,7 @@
 (module+ test
   (require rackunit)
   (let-values ([(tower core) (tower-for "4.0.1")]) (check-equal? (list tower core) '(fhir/r4/schemas "hl7.fhir.r4.core.tgz")))
-  (check-exn #rx"unsupported FHIR version" (lambda () (tower-for "3.0.2")))
+  (check-exn #rx"FHIR version 3.0.2 is not one this toolkit reads" (lambda () (tower-for "3.0.2")))
 
   (define shall (hasheq 'url expectation-url 'valueCode "SHALL"))
   (check-equal? (expectation-of (hasheq 'code "read" 'extension (list shall))) "SHALL")

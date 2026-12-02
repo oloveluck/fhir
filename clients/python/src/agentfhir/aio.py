@@ -51,6 +51,11 @@ class AsyncFhirContext:
         """FHIR R5 (5.0.0)."""
         return cls("5.0.0", **options)
 
+    @classmethod
+    def r6(cls, **options: Any) -> "AsyncFhirContext":
+        """FHIR R6, its fourth ballot (6.0.0-ballot4)."""
+        return cls("6.0.0-ballot4", **options)
+
     def __repr__(self) -> str:
         return "Async" + repr(self.sync)
 
