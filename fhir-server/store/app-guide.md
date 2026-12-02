@@ -164,6 +164,52 @@ One profile holds a whole type. When a type has several kinds of record (two kin
 write one profile for the type and say each kind's rules as invariants that begin with what tells
 the kind: `code.coding.where(system = 'http://loinc.org' and code = '6301-6').exists() implies …`.
 
+## A service over a guide that exists
+
+A published guide (US Core, AU Core, IPS) comes with a CapabilityStatement of its own, and
+`serve-ig <its package>` serves what THAT says — which is what the guide requires of every
+server, often read and search and no write (AU Core's asks for none: every PUT is a 405). A
+service of your own is a guide of your own: it names the published guide as a dependency and
+says what this service takes. `service/sushi-config.yaml`:
+
+```yaml
+id: example.uscore.service
+canonical: http://example.org/uscore-service
+name: UsCoreService
+status: draft
+version: 0.1.0
+fhirVersion: 4.0.1
+FSHOnly: true
+dependencies:
+  hl7.fhir.us.core: 6.1.0
+```
+
+and `service/server.fsh`:
+
+```fsh
+// service
+Instance: uscore-write-service
+InstanceOf: CapabilityStatement
+Usage: #definition
+* status = #active
+* date = "2026-12-02"
+* kind = #requirements
+* fhirVersion = #4.0.1
+* format = #json
+* rest.mode = #server
+* rest.resource[+].type = #Patient
+* rest.resource[=].profile = "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient"
+* rest.resource[=].interaction[+].code = #read
+* rest.resource[=].interaction[+].code = #create
+* rest.resource[=].interaction[+].code = #update
+```
+
+`raco fhir-server serve-ig service --no-examples` then holds every Patient written to US Core's
+profile, with the published guide's value sets, extensions and datatype profiles in context: a
+Patient with no identifier is a 422 that names the profile. With `supportedProfile` in place of
+`profile`, a record is held to the profile only when it claims it. The dependency is found
+among the packages the toolkit ships, in `FHIR_PACKAGE_PATH`, or beside the guide.
+
 ## Rules: where each kind goes
 
 - A required element, how many, a fixed value, a type: profile rules (`1..1`, `= #final`, `only Quantity`).

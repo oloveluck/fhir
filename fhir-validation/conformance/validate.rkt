@@ -344,9 +344,9 @@
                  (define (placed x i)
                    (define where (and at (if i (format "~a.~a[~a]" at k i) (format "~a.~a" at k))))
                    (define (checked)
-                     (if key
-                         (value-issues idx ce tc loc x tx)
-                         (append (value-issues idx ce tc loc x tx) (type-slice-issues idx ce k loc where x tx))))
+                     (append (value-issues idx ce tc loc x tx)
+                             (if key '() (type-slice-issues idx ce k loc where x tx))
+                             (datatype-profile-issues ce loc where x tx)))
                    (if at (at-place loc where checked) (checked)))
                  (if (list? v)
                      (for/fold ([out '()] #:result (reverse out)) ([x (in-list v)] [i (in-naturals)])
@@ -1015,7 +1015,8 @@
                            (lambda ()
                              (append (constraint-issues-at sl loc (cdr entry))
                                      (slice-member-issues idx (hash-ref sl 'id "") (hash-ref sl 'sliceName "")
-                                                          loc (cdr entry) inst tx)))))
+                                                          loc (cdr entry) inst tx)
+                                     (datatype-profile-issues sl loc (cdr entry) inst tx)))))
                  '()))
            entries)
           '()))]))
@@ -1174,6 +1175,49 @@
                            (let ([p (hash-ref d 'path #f)]) (and (string? p) p))))])
          (and (andmap values paths) paths))))
 
+;; ---- a datatype profile named by a type ------------------------------------------------------
+;; An element, or a slice, may type its values with a PROFILE of a datatype: AU Core's
+;; `Practitioner.identifier:hpii` is an Identifier `au-hpii` (a type, a fixed system, a required
+;; value, three invariants). Nothing held a value to such a profile, and a slice told by a value
+;; the profile pins (its `type`, by pattern) was not told at all (fhir-examples' value
+;; experiment J: seventeen records HL7's validator refuses went through).
+
+;; datatype-profile-index : ElementDef -> Index | #f
+;; the profile the element's ONE type names, when it names exactly one and the packages in
+;; context hold it as a constraint on that complex datatype. An Extension's profile is its
+;; definition (extension-issues reads it); several profiles are a choice among them, a profile
+;; nothing here defines or whose snapshot cannot be made says nothing (fail-open).
+(define datatype-profile-indexes (context-memo make-weak-hasheq))   ; per context: ElementDef -> Index | #f
+(define (datatype-profile-index ce)
+  (define types (let ([t (hash-ref ce 'type '())]) (if (list? t) t '())))
+  (define t (and (pair? types) (null? (cdr types)) (hash? (car types)) (car types)))
+  (define ps (if t (let ([ps (hash-ref t 'profile '())]) (if (list? ps) ps '())) '()))
+  (and (pair? ps) (null? (cdr ps)) (string? (car ps))
+       (hash-ref! (datatype-profile-indexes) ce
+                  (lambda ()
+                    (define tc (hash-ref t 'code #f))
+                    (define sd (and (string? tc) (not (equal? tc "Extension")) (not (opaque-type? tc))
+                                    (resolve-sd-raw (canonical-url (car ps)))))
+                    (and (hash? sd) (equal? (hash-ref sd 'type #f) tc)
+                         (equal? (hash-ref sd 'kind #f) "complex-type")
+                         (equal? (hash-ref sd 'derivation #f) "constraint")
+                         (idx-of sd))))))
+
+;; datatype-profile-issues : ElementDef loc location|#f jsexpr tx -> (listof Issue)
+;; what the datatype profile the element's type names says of one value: the profile's own
+;; constraints on it, and its elements walked as a type's are (cardinality, fixed and pattern
+;; values, bindings, its slices)
+(define (datatype-profile-issues ce loc at v tx)
+  (define pidx (and (hash? v) (datatype-profile-index ce)))
+  (define root (and pidx (index-root pidx)))
+  (cond [(not root) '()]
+        [else
+         (define path (hash-ref root 'path ""))
+         (placed loc at
+                 (lambda ()
+                   (append (constraint-issues-at root loc at)
+                           (re-rooted path (lambda () (walk pidx path v tx))))))]))
+
 ;; a slice's pinned value per discriminator: fixed[x]/pattern[x] on the slice element itself
 ;; ("$this") or on its child element at <slice-id>.<disc-path>. #f when any pin is unresolvable.
 ;; slice-pins : Index ElementDef (listof path-string) -> (listof Pin) | #f
@@ -1184,13 +1228,21 @@
                        sl
                        (let ([id (hash-ref sl 'id #f)])
                          (and (string? id) (index-by-id idx (string-append id "." dp))))))
-      (define pin (or (and (hash? elem)
-                           (cond [(choice-value elem "fixed") => (lambda (v) (list 'fixed v))]
-                                 [(choice-value elem "pattern") => (lambda (v) (list 'pattern v))]
-                                 ;; a slice told by the value set its codes come from (US Core's
-                                 ;; `category:us-core`: a value discriminator, a required binding)
-                                 [(required-value-set elem) => (lambda (vs) (list 'binding vs))]
-                                 [else #f]))
+      (define (pin-of elem)
+        (and (hash? elem)
+             (cond [(choice-value elem "fixed") => (lambda (v) (list 'fixed v))]
+                   [(choice-value elem "pattern") => (lambda (v) (list 'pattern v))]
+                   ;; a slice told by the value set its codes come from (US Core's
+                   ;; `category:us-core`: a value discriminator, a required binding)
+                   [(required-value-set elem) => (lambda (vs) (list 'binding vs))]
+                   [else #f])))
+      (define pin (or (pin-of elem)
+                      ;; the value the slice's datatype profile pins there (`identifier:hpii`,
+                      ;; an Identifier `au-hpii`, told by the profile's `Identifier.type`)
+                      (and (not (equal? dp "$this"))
+                           (let* ([pidx (datatype-profile-index sl)]
+                                  [root (and pidx (index-root pidx))])
+                             (and root (pin-of (index-by-id pidx (string-append (hash-ref root 'id "") "." dp))))))
                       (and (equal? dp "url") (extension-slice-url sl))))
       (and pin (cons dp pin))))
   (and (andmap values pins) pins))

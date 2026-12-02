@@ -98,6 +98,27 @@
 
 (close-fhir-store store)
 
+;; a service over a guide that exists: the guide's two files as written, over US Core
+(let ()
+  (define service (build-path dir "service"))
+  (make-directory* service)
+  (display-to-file (block "yaml" "id: example.uscore.service") (build-path service "sushi-config.yaml"))
+  (display-to-file (block "fsh" "// service") (build-path service "server.fsh"))
+  (define compiled (compile-project service))
+  (check-equal? (filter (lambda (d) (eq? (diagnostic-severity d) 'error)) (project-diagnostics compiled)) '())
+  (define package (build-path dir "service.tgz"))
+  (pack-project! compiled package)
+  (define service-store (open-fhir-store (build-path dir "service.db")))
+  (define service-app (ig-server-app (make-ig-server service-store package)))
+  (define (put id body) (answer service-app "PUT" (string-append "/Patient/" id) host (jsexpr->string body)))
+  (define bare (hasheq 'resourceType "Patient" 'id "a" 'gender "female" 'name (list (hasheq 'family "Ng"))))
+  (define refused (put "a" bare))
+  (check-equal? (response-status refused) 422 "no identifier: US Core's profile holds a write that claims nothing")
+  (check-true (string-contains? (bytes->string/utf-8 (response-body refused)) "us-core-patient"))
+  (check-equal? (response-status (put "a" (hash-set bare 'identifier (list (hasheq 'system "http://example.org/mrn" 'value "1"))))) 201)
+  (check-equal? (response-status (answer service-app "DELETE" "/Patient/a" host "")) 405)
+  (close-fhir-store service-store))
+
 ;; the command takes the guide's directory
 (define racket (find-system-path 'exec-file))
 (define-values (out err status)

@@ -696,3 +696,16 @@
                     (hasheq 'id "Observation.valueQuantity.code" 'path "Observation.valueQuantity.code" 'min 1))])
   (check-equal? (said (hash-set plain 'valueString "x") p "error") '())
   (check-equal? (map car (said (hash-set plain 'valueQuantity (hasheq 'value 1)) p "error")) '("Observation.valueQuantity.code")))
+
+;; ---- a datatype profile named by a type (fhir-examples' value experiment J) -------------------
+;; `Observation.referenceRange.low` is a Quantity `SimpleQuantity`: the profile forbids a
+;; comparator, which the Quantity datatype allows. Nothing held a value to the profile its
+;; element's type names; AU Core types its identifier slices with AU Base's Identifier profiles,
+;; and a provider number of another system, or with no value, went through (the slice route is
+;; held to HL7's verdicts on AU Core in fhir-examples' ig-driven/given.rkt, which has the guide).
+(let* ([range (lambda (low) (hash-set plain 'referenceRange (list (hasheq 'low low))))]
+       [errors (lambda (js) (for/list ([i (in-list (validate-issues js #:invariants? #f))] #:when (equal? (issue-severity i) "error"))
+                              (list (issue-path i) (issue-msg i))))])
+  (check-equal? (errors (range (hasheq 'value 3 'unit "mmol/L"))) '())
+  ;; with invariants off (sqty-1 says the same): the profile's own `comparator 0..0`
+  (check-equal? (map car (errors (range (hasheq 'value 3 'unit "mmol/L" 'comparator "<")))) '("Quantity.comparator")))

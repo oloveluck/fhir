@@ -4151,6 +4151,48 @@ the typed form, so its guides are unaffected. Cases in
 paths 80/80, cardinality 476/478, types 235/236; IG validation 330 clean; validator fp 0 /
 recall 22; mCODE from FSH 283/283; fsh's corpora; `raco test -p fhir-examples` (5,067 tests).
 
+## A datatype profile named by a type; a service over a guide that exists (2026-12-02)
+fhir-examples' value experiment J (its RESULTS.md, "J"): a published guide the validator had
+never been set beside HL7's on (AU Core 2.0.0), six profiles, 628 records judged by HL7's
+validator, and a service that must accept exactly the valid ones. A server generated from the
+package AS PUBLISHED refused every write (405): AU Core's own CapabilityStatement asks for read
+and search only, and the server does what the statement says. A 25-line guide that depends on
+AU Core and states the writes was right on 96.1% of the 493 held-out records with no valid one
+refused and no session; Python by hand 94.7%, by hand with HL7's validator to check against
+96.8%, with `fhir.resources` and `fhirpathpy` 94.1%, `pyfhircheck` off the shelf 65.9%. The
+first comparison of the route that meets the protocol's second bar (not worse by three points
+at two thirds of the cost); not the first (five points). Do not say more than that.
+- **The validator holds a value to the datatype profile its element's type names**
+  (fhir-validation `validate.rkt` `datatype-profile-index`, `datatype-profile-issues`). 17 of
+  the 19 records it wrongly passed were one cause: AU Core types the slices of `identifier`
+  with AU Base's Identifier profiles (`identifier:hpii` is an Identifier `au-hpii`: a type by
+  pattern, a fixed system, a required value, three invariants), the slicing's discriminator
+  (`type`) is pinned in that PROFILE, and nothing read it. Now: an element or slice whose one
+  type names one profile that the packages hold as a constraint on that complex datatype walks
+  each value against the profile (cardinality, fixed and pattern values, bindings, its own
+  slices) and evaluates the profile's root constraints on it; `slice-pins` falls back to what
+  the profile pins at the discriminator's path, so such a slice is told and its maximum held.
+  An Extension's profile is its definition (as before); several profiles on a type, or one
+  nothing here defines, decide nothing. AU Core's 628 cases: the same verdict as HL7's on 605
+  before, **623** after, none refused that HL7's passes either way (fhir-examples
+  `ig-driven/given.rkt`'s test holds 623 as a floor where the guide is fetched; a core-only case
+  is in `validate-test.rkt`: SimpleQuantity's `comparator 0..0`). Scored again after the fact,
+  the service guide is at 99.6% (491 of 493). Left: three sample cases that need the extensions
+  package in context (a nested extension given twice), an extension slice's maximum inside a
+  typed choice's coding, a code its terminology.hl7.org system lacks under an undecided binding.
+  Gates as they were: IG validation 330 clean, validator fp 0 / recall 22, corpus 0
+  over-reported, invariants 2957/2968; fhir-server (mCODE 283/283, US Core 0 unmet, 2690
+  probes, measure 60/65); fsh 912 tests with every corpus floor; fhir-examples 5,082 tests (the
+  fetched guides, the US Core floors 740/741, 3,145, 1,100).
+- **`store/app-guide.md`, "A service over a guide that exists"**: the pattern J's first arm
+  lacked, on US Core 6.1.0 (vendored): a sushi-config.yaml naming the guide under
+  `dependencies` and one CapabilityStatement in FSH whose `rest.resource.profile` is the
+  published profile. `tests/app-guide-test.rkt` builds it as written (a Patient with no
+  identifier is a 422 naming us-core-patient; a delete is a 405).
+The lesson is the same as N's, a fourth time: a published guide's own examples all passing
+says nothing about records that are WRONG; only a third party's verdicts on changed copies
+showed this, on the first guide tried that profiles its datatypes.
+
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.
