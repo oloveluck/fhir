@@ -470,7 +470,7 @@
                (equal? (hash-ref cs 'content #f) "complete") (pair? (hash-ref cs 'concept '()))))
      '()]
     [(find-concept cs code) '()]
-    [(undecided-binding? code system) '()]
+    [(undecided-binding? code system cs) '()]
     ;; a code system that is not case sensitive holds the code in any case
     [(and (not (eq? (hash-ref cs 'caseSensitive #f) #t))
           (for/or ([k (in-hash-keys (csix-by-code (cs-index cs)))]) (and (string? k) (string-ci=? k code))))
@@ -480,13 +480,33 @@
                   (format "`~a` is not a code of ~a~a" code system
                           (did-you-mean code (filter string? (hash-keys (csix-by-code (cs-index cs))))))))]))
 
-;; undecided-binding? : code system -> boolean   the coding is under a binding that cannot say
-;; whether its value set holds it, or the walk is the base type's while a profile's is made too
-(define (undecided-binding? code system)
+;; undecided-binding? : code system CodeSystem -> boolean   the walk is the base type's while a
+;; profile's is made too; or the coding is under a binding that cannot say whether its value set
+;; holds it AND the code system at hand may be a stale copy (below). A system that is whole as it
+;; stands — FHIR's own (`http://hl7.org/fhir/…`, fixed with the version), a guide's own, a
+;; terminology.hl7.org system read from the terminology package the guide declares — decides its
+;; codes whatever the binding: HL7's validator says "Unknown code … in the CodeSystem …" under an
+;; extensible binding to a value set nothing defines (fhir-examples' experiment J).
+;; Where this departs from HL7's validator, by decision: it says nothing of such a code when a
+;; sibling coding of the same concept is of a system it cannot check offline (SNOMED CT beside a
+;; v2 table: US Core's specimens). A code its code system lacks does not exist either way.
+(define (undecided-binding? code system cs)
   (define b (thread-cell-ref current-binding))
   (or (thread-cell-ref codes-left?)
-      (and b (or (partial-value-set? (car b))
-                 (eq? (member? (cdr b) (car b) code system) 'unknown)))))
+      (and b (stale-copy? cs)
+           (or (partial-value-set? (car b))
+               (eq? (member? (cdr b) (car b) code system) 'unknown)))))
+;; stale-copy? : CodeSystem -> boolean   a terminology.hl7.org code system with no terminology
+;; package in context: what is at hand is then a FHIR core package's copy, a release's snapshot,
+;; which a code added since is not in
+(define (stale-copy? cs)
+  (and (regexp-match? #rx"^http://terminology[.]hl7[.]org/" (hash-ref cs 'url ""))
+       (not (terminology-package-in-context?))))
+(define terminology-package-in-context?
+  (context-memo (lambda ()
+                  (for/or ([p (in-list (or (sd-context) '()))])
+                    (define-values (_base name _dir) (split-path p))
+                    (and (path? name) (regexp-match? #rx"^hl7[.]terminology" (path->string name)))))))
 ;; partial-value-set? : url -> boolean   the value set imports one nothing in context defines (US
 ;; Core's location types import a VSAC set): what it holds cannot be known here
 (define (partial-value-set? vs)
@@ -933,8 +953,8 @@
 ;; instances. Fail-open at every step: a slicing whose discriminators aren't all value/pattern, a
 ;; slice whose pinned value can't be resolved, or an undecidable per-instance match -> skip.
 ;; slice-issues : Index path ElementDef jsexpr [tx] -> (listof Issue)
-(define (slice-issues idx path ce obj [tx #f])
-  (define slices (element-slices idx ce))
+(define (slice-issues idx path ce obj [tx #f] #:slices [given #f])
+  (define slices (or given (element-slices idx ce)))
   (define discs (and (pair? slices) (discriminator-paths ce)))
   (cond
     [(or (null? slices) (not discs)) '()]
@@ -1120,6 +1140,12 @@
       (for/list ([k (in-list stray)])
         (issue "error" "structure" here
                (format "~a is not allowed in slice '~a' (~a: ~a)" k name leaf (string-join (elem-type-codes ce) " | "))))
+      ;; the slices this element has INSIDE the slice (`…coding.extension:medicationClass` under a
+      ;; typed choice's slice): their minima and maxima, and what each says of its entries. The
+      ;; ordinary walk never comes here (it leaves a slice's elements to this function), so an
+      ;; extension given twice inside such a coding passed.
+      (let ([nested (slices-by-id idx (hash-ref ce 'id))])
+        (if (null? nested) '() (slice-issues idx loc ce inst tx #:slices nested)))
       (append-map
        (lambda (k)
          (define v (hash-ref inst k))
@@ -1139,6 +1165,20 @@
                                   '())))))
           (instances-of v) (if (list? v) (range (length v)) (list #f))))
        matched)))))
+
+;; slices-by-id : Index element-id -> (listof ElementDef)   the slices of the element with this ID
+;; (`<id>:<name>`, no deeper): inside a slice, elements share a path with those outside it and
+;; with other slices', so the slices are told by id
+(define slices-of-id (make-weak-hasheq))            ; Index -> (hash element-id (listof ElementDef))
+(define (slices-by-id idx id)
+  (define table
+    (hash-ref! slices-of-id idx
+               (lambda ()
+                 (for/fold ([t (hash)]) ([e (in-list (reverse (index-elements idx)))])
+                   (define eid (hash-ref e 'id #f))
+                   (define m (and (string? eid) (hash-ref e 'sliceName #f) (regexp-match #rx"^(.*):[^.:]+$" eid)))
+                   (if m (hash-update t (cadr m) (lambda (l) (cons e l)) '()) t)))))
+  (hash-ref table id '()))
 
 ;; ---- a slice's constraints -----------------------------------------------------------------
 ;; The walk is over the JSON; a constraint is evaluated on the typed value. So the typed resource

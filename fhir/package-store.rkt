@@ -22,6 +22,7 @@
 ;;;   read : (-> Bytes) — the file's bytes
 
 (require racket/contract racket/file racket/fasl file/gunzip file/untar file/sha1 (only-in json bytes->jsexpr)
+         (only-in "spec-package.rkt" fhir-cache-directory)
          (only-in fhir/serialize/fast-json fast-bytes->jsexpr))
 
 (provide
@@ -36,8 +37,10 @@
   [entry-bytes (-> package-entry? bytes?)]
   ;; skim-keys : Bytes -> (list url name id) | #f   see below
   [skim-keys (-> bytes? (or/c (list/c (or/c string? #f) (or/c string? #f) (or/c string? #f)) #f))]
-  ;; fhir-cache-directory : -> Path   where the family keeps what it computes once a machine
-  [fhir-cache-directory (-> path?)]))
+  )
+ ;; fhir-cache-directory : -> Path   where the family keeps what it computes once a machine
+ ;; (spec-package.rkt's own binding, handed on)
+ fhir-cache-directory)
 
 (struct package-entry (kind url name id read))
 (define (entry-bytes e) ((package-entry-read e)))
@@ -45,9 +48,7 @@
 (define entry-kinds '("StructureDefinition" "CodeSystem" "ValueSet" "StructureMap" "ConceptMap"))
 (define file-rx #px"^package/(StructureDefinition|CodeSystem|ValueSet|StructureMap|ConceptMap)-.*\\.json$")
 
-(define (fhir-cache-directory)
-  (define d (getenv "FHIR_CACHE_DIR"))
-  (if (and d (not (string=? d ""))) (string->path d) (build-path (find-system-path 'cache-dir) "fhir-racket")))
+;; (fhir-cache-directory is spec-package.rkt's: the fetched packages are kept under it too)
 
 ;; ---- one list a package, for as long as the process lives ---------------------------------------
 (define loaded (make-hash))                      ; complete path -> (listof PackageEntry)

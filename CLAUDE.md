@@ -4193,6 +4193,51 @@ The lesson is the same as N's, a fourth time: a published guide's own examples a
 says nothing about records that are WRONG; only a third party's verdicts on changed copies
 showed this, on the first guide tried that profiles its datatypes.
 
+## A guide's dependencies as it declares them; `raco fhir fetch` (2026-12-02)
+The owner, on J: "Deal with the gaps in my toolkit." J left five AU Core cases this validator
+passed and HL7's refuses. Two were the walk; three were not the validator at all: AU Core declares
+`hl7.fhir.uv.extensions.r4` and `hl7.terminology.r4`, `fhir/package-set` left both out of every
+context BY RULE (they were "core packages", never dependencies), and a dependency that is not
+installed was dropped without a word. After: AU Core's 628 cases, the same verdict as HL7's on
+**628** (623), none refused that HL7's passes; US Core's third set 1,100 -> **1,112** of 1,118, the
+one refusal kept by decision as before (fhir-examples' RESULTS.md, "The gaps J left").
+- **Dependencies are what the package says** (`fhir/package-set`): `core-package-name?` is the
+  core package alone (`hl7.fhir.r4.core`); a terminology or extensions package a guide declares is
+  in its `package-set` like any other. `missing-dependencies` (name and version of each declared
+  dependency nothing here provides, transitively) and `missing-dependencies-note` (one sentence
+  naming them and the command that gets them): `raco fhir-validate --package` and
+  `raco fhir-server serve-ig` print it on stderr. `package-file` takes a bare name as its newest
+  version in the package directories (`--package hl7.fhir.au.core`).
+- **`raco fhir fetch <package> [version] [--into dir]`** (`fhir/package-fetch`, loaded by name:
+  `build-tools.sh` lists it): the package and everything it depends on from packages.fhir.org
+  (`<registry>/<name>/<version>`; the entry's `dist.tarball` only as a fallback — it is another
+  host), each checked against the registry's SHA-1 and written atomically; a version pattern
+  (`3.3.x`, `latest`) resolves against the registry's list; what is already here is said as
+  `have`. Into `--into`, else `FHIR_PACKAGE_PATH`'s first directory, else
+  `<cache>/fhir-racket/fetched` (`fhir/spec-package` `fetched-package-directory`), which
+  `current-package-directories` searches when it exists. `fhir-cache-directory` moved to
+  spec-package.rkt (package-store.rkt re-exports the same binding: two contracts on one name
+  broke a manual once).
+- **A slice inside a slice** (fhir-validation `validate.rkt` `slices-by-id`, `slice-issues
+  #:slices`): `slice-member-issues` holds the slices declared under the slice's own id
+  (`medication[x]:medicationCodeableConcept.coding.extension:medicationClass`), so a nested
+  slice's maximum is enforced. `element-slices` finds slices by PATH, which is the unsliced
+  element's.
+- **A code its code system lacks, under a binding that decides nothing** (`undecided-binding?`,
+  `stale-copy?`). The rule had been: under a binding whose value set cannot say, a coding's code is
+  left alone. HL7's validator still reports "Unknown code … in the CodeSystem …" there. Now a code
+  is held to its code system whenever the packages hold that system whole, EXCEPT a
+  terminology.hl7.org system read from a core package's snapshot with no `hl7.terminology*`
+  package in context (those copies are years old: a code added since would be refused). A decided
+  departure from HL7's, measured on US Core's third set: HL7's validator says nothing of an unknown
+  code when a SIBLING coding of the same concept is in a system it cannot check offline (SNOMED
+  beside v2-0487); this validator refuses it when the system is FHIR's own, a guide's own, or read
+  from the terminology package. The stated plan ("a value set nothing defines still decides
+  nothing") was narrower than what the measurements supported and is not what was built; the
+  protocol's "as it came out" entry says so.
+Named, not done: a guide's invariant that calls `memberOf()` is a warning that it was not checked
+(constraints are given no terminology service); HL7's offline passes such records.
+
 ## Known deferrals
 - Full IG *package* generation (an IG as a `gen-target` with `delegate-base`) — the `#:delegate` seam
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.

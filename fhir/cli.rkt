@@ -153,6 +153,33 @@
   (when (null? files) (printf "(no #lang .fsh, .map, .fml, .cql or .vcl file found)\n"))
   (unless (null? bad) (exit 1)))
 
+;; cmd-fetch : (listof string) -> void   a package and what it declares, into the directory the
+;; commands look in (--into, else FHIR_PACKAGE_PATH's first directory, else the machine's own)
+(define (cmd-fetch as)
+  (define into (let ([m (member "--into" as)]) (and m (pair? (cdr m)) (cadr m))))
+  (define plain (let loop ([as as]) (cond [(null? as) '()] [(equal? (car as) "--into") (loop (if (pair? (cdr as)) (cddr as) '()))] [else (cons (car as) (loop (cdr as)))])))
+  (unless (pair? plain) (usage-error "fhir" usages "fetch"))
+  (define fetch! (dynamic-require 'fhir/package-fetch 'fetch-with-dependencies!))
+  (define missing-note (dynamic-require 'fhir/package-set 'missing-dependencies-note))
+  (define dirs (dynamic-require 'fhir/spec-package 'current-package-directories))
+  (define own (dynamic-require 'fhir/spec-package 'fetched-package-directory))
+  (define env (getenv "FHIR_PACKAGE_PATH"))
+  (define dir (cond [into (path->complete-path into)]
+                    [(and env (not (equal? env ""))) (car (path-list-string->path-list env '()))]
+                    [else (own)]))
+  (define-values (fetched left)
+    (with-handlers ([exn:fail? (lambda (e) (eprintf "raco fhir fetch: ~a\n" (exn-message e)) (exit 1))])
+      (fetch! (car plain) (if (pair? (cdr plain)) (cadr plain) "latest") dir)))
+  (for ([f (in-list fetched)])
+    (printf "~a ~a ~a (~a MB)\n" (if (cadddr f) "fetched" "have   ") (car f) (cadr f)
+            (/ (round (/ (file-size (caddr f)) 100000.0)) 10.0)))
+  (for ([l (in-list left)]) (eprintf "left out: ~a ~a (~a)\n" (car l) (cadr l) (caddr l)))
+  (printf "in ~a\n" (path->string dir))
+  (unless (or (equal? dir (own)) (member dir (map (lambda (d) (path->complete-path d)) (dirs))))
+    (printf "(name that directory in FHIR_PACKAGE_PATH for the commands to find them)\n"))
+  (define note (parameterize ([dirs (cons dir (dirs))]) (missing-note (caddr (car fetched)))))
+  (when note (eprintf "note: ~a\n" note)))
+
 (define usages
   '(("regen"         "raco fhir regen [r6|r4|r5|all]   regenerate the type tower(s) from fhir-spec")
     ("check"         "raco fhir check [r6|r4|r5|all]   committed towers match a fresh regen")
@@ -161,6 +188,7 @@
     ("snapshot"      "raco fhir snapshot <sd.json>")
     ("check-files"   "raco fhir check-files [dir|file …]   compile every #lang .fsh/.map/.cql/.vcl file (default: this directory) and report each one's problem, all in one run")
     ("new"           "raco fhir new pipeline <dir> | tests [dir]   copy the Racket pipeline template (FSH + FML + CQL + main.rkt) to <dir>, or its tests.rkt alone into [dir] (default .)")
+    ("fetch"         "raco fhir fetch <package> [version] [--into dir]   a published package (a guide) with everything it depends on, from packages.fhir.org, where the commands find it")
     ("guide"         "raco fhir guide [topic [--blocks | --block N|name]]   print a guide (workspace, fhir, cql, fsh, fml, fhirpath, vcl, sql-on-fhir, capability, …), its code blocks, or one to save")))
 
 (module+ main
@@ -182,6 +210,7 @@
           (cmd "snapshot" (lambda (as) (needs-file as) (cmd-snapshot (arg as 0))))
           (cmd "guide" (lambda (as) (cmd-guide (arg as 0) (if (pair? as) (cdr as) '()))))
           (cmd "check-files" (lambda (as) (cmd-check-files as)))
+          (cmd "fetch" (lambda (as) (cmd-fetch as)))
           (cmd "new" (lambda (as)
                        (cond [(equal? (arg as 0) "tests") (cmd-new-tests (or (arg as 1) "."))]
                              [else (unless (and (arg as 0) (arg as 1)) (usage-error "fhir" usages "new"))

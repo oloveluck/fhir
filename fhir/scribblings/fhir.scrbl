@@ -156,6 +156,7 @@ the package.
       (list @tt{raco fhir new pipeline <dir>} @elem{a copy of the Racket pipeline template in a new folder (@secref["modules"])})
       (list @tt{raco fhir new tests [dir]} @elem{the template's @tt{tests.rkt} alone, to put beside files of your own})
       (list @tt{raco fhir check-files [dir|file …]} @elem{every @tt{#lang} @tt{.fsh}, @tt{.map}, @tt{.cql} and @tt{.vcl} file compiled, each one's problem at its line, in one run})
+      (list @tt{raco fhir fetch <package> [version]} @elem{a published package (an implementation guide) and everything it depends on, from packages.fhir.org, put where the other commands find it; @litchar{--into dir} says where})
       (list @tt{raco fhir roundtrip file.json [Type]} "read one resource and write it back; a quick test that it is well-formed FHIR")
       (list @tt{raco fhir snapshot sd.json} @elem{a profile with its @italic{snapshot} filled in (@secref["words"])})
       (list @tt{raco fhir roundtrip-tck [r4|r5]} "for maintainers: read and write back every resource HL7 publishes for that version")

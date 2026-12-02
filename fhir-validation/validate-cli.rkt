@@ -22,7 +22,7 @@
          (only-in fhir/conformance/validate validate-json)
          (only-in fhir/sd/sd-index current-sd-packages)
          (only-in fhir/spec-package spec-package-path)
-         (only-in fhir/package-set package-file package-set package-fhir-version)
+         (only-in fhir/package-set package-file package-set package-fhir-version missing-dependencies-note)
          (only-in racket/list remove-duplicates))
 
 ;; version-of : string|#f -> 'r4|'r5|'r6|#f   "4.0.1", "r4", "6.0.0-ballot4" ...
@@ -110,8 +110,11 @@
     [(and fv (not (version-of fv)))
      (eprintf "fhir-validate: --fhir-version takes 4.0.1, 5.0.0 or 6.0.0 (got ~a)\n" fv) (exit 2)]
     [(findf (lambda (p) (not (package-file p))) package-refs)
-     => (lambda (p) (eprintf "fhir-validate: no such package: ~a (a .tgz file, or a package name such as hl7.fhir.us.core-6.1.0)\n" p) (exit 2))]
-    [else (validate-file (car args) (cdr args)
+     => (lambda (p) (eprintf "fhir-validate: no such package: ~a (a .tgz file, or a package's name such as hl7.fhir.us.core or hl7.fhir.us.core-6.1.0; raco fhir fetch <name> [version] gets one)\n" p) (exit 2))]
+    [else (for ([p (in-list package-refs)])
+            (define note (missing-dependencies-note (package-file p)))
+            (when note (eprintf "note: ~a\n" note)))
+          (validate-file (car args) (cdr args)
                          #:format (if (member "--format" all) fmt 'outcome)
                          #:fhir-version fv
                          #:packages (map package-file package-refs))]))

@@ -66,6 +66,9 @@
                           => (lambda (m) (* (if (equal? (cadr m) "-") -1 1) (+ (* 60 (string->number (caddr m))) (string->number (cadddr m)))))]
                          [o (eprintf "serve-ig: --tz-offset is ±hh:mm\n") (exit 2)]
                          [else 0])))
+  ;; a dependency the guide declares and nothing here provides narrows what is validated: said
+  (let ([note ((dynamic-require 'fhir/package-set 'missing-dependencies-note) (ig-package-path package))])
+    (when note (eprintf "note: ~a\n" note)))
   (define store (open-store db))
   (define srv (make-ig-server store (ig-package-path package) #:validate? (not (flag? "--no-validate"))
                               #:url (format "http://localhost:~a" port)

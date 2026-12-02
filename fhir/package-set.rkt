@@ -29,8 +29,14 @@
   [core-package-file    (-> (or/c string? #f) (or/c string? #f))]
   [package-set          (-> path-string? (listof path?))]
   [find-package         (-> string? string? (or/c path? #f))]
+  ;; the dependencies a package declares, itself or through one it depends on, that nothing here
+  ;; provides: (name . version), each once
+  [missing-dependencies (-> path-string? (listof (cons/c string? string?)))]
+  ;; one line saying so, or #f when nothing is missing
+  [missing-dependencies-note (-> path-string? (or/c string? #f))]
   [core-package-name?   (-> string? boolean?)]
-  [version-matches?     (-> string? string? boolean?)]))
+  [version-matches?     (-> string? string? boolean?)]
+  [version<?            (-> string? string? boolean?)]))
 
 ;; package-manifest : path -> jsexpr | #f   the package's package.json, remembered for as long as
 ;; the file is what it was (its size and time of writing). A guide's dependencies are found by
@@ -87,11 +93,33 @@
     (define m (and (bytes? found) (with-handlers ([exn:fail? (lambda (_) #f)]) (bytes->jsexpr found))))
     (and (hash? m) m)))
 
-;; package-file : PackageRef -> path | #f   the package's file, #f when nothing has that name
+;; package-file : PackageRef -> path | #f   the package's file, #f when nothing has that name. A
+;; bare package name (`hl7.fhir.au.core`) is its newest version among the package directories.
 (define (package-file s)
   (cond [(file-exists? s) (string->path s)]
         [(regexp-match? #rx"[.]tgz$" s) (spec-package-path s #:optional? #t)]
-        [else (spec-package-path (string-append s ".tgz") #:optional? #t)]))
+        [else (or (spec-package-path (string-append s ".tgz") #:optional? #t)
+                  (newest-package s))]))
+
+;; newest-package : name -> path | #f   <name>-<version>.tgz of the highest version, in the
+;; package directories
+(define (newest-package name)
+  (define rx (pregexp (format "^~a-([0-9][^-]*)[.]tgz$" (regexp-quote name))))
+  (define found
+    (for*/list ([d (in-list (current-package-directories))] #:when (directory-exists? d)
+                [f (in-list (directory-list d))]
+                [m (in-value (regexp-match rx (path->string f)))] #:when m)
+      (cons (cadr m) (build-path d f))))
+  (and (pair? found) (cdr (car (sort found (lambda (a b) (version<? b a)) #:key car)))))
+
+;; version<? : "3.3.2" "3.3.10" -> boolean   part by part, numbers as numbers
+(define (version<? a b)
+  (let loop ([as (string-split a ".")] [bs (string-split b ".")])
+    (cond [(null? bs) #f] [(null? as) #t]
+          [else (define x (string->number (car as))) (define y (string->number (car bs)))
+                (cond [(and x y (not (= x y))) (< x y)]
+                      [(and (not (and x y)) (not (equal? (car as) (car bs)))) (string<? (car as) (car bs))]
+                      [else (loop (cdr as) (cdr bs))])])))
 
 ;; package-fhir-version : path -> string | #f   the first FHIR version its package.json names
 (define (package-fhir-version tgz)
@@ -123,8 +151,13 @@
 ;; package-dependencies : tgz -> (listof path)
 ;; package.json `dependencies`, transitively (nearest first, each once), located as
 ;; <name>-<version>.tgz (or <name>.tgz when that IS the version) in `current-package-directories` or
-;; among the family's packages; a version may be a pattern (`3.3.x`). Core packages and ones not
-;; found are left out (the core is added separately; a missing one only narrows validation)
+;; among the family's packages; a version may be a pattern (`3.3.x`). The core package is left out
+;; (it is added separately, last). One not found is left out too, which NARROWS validation — what
+;; it defines is not checked — so `missing-dependencies` names it and the commands say so. The
+;; extensions and terminology packages a guide declares are dependencies like any other: they were
+;; never read ("never a dependency"), so an extension's own definition and a code system newer
+;; than the core package's copy were not in context even when installed (fhir-examples' value
+;; experiment J: three of the five AU Core cases HL7's validator refuses and this one passed).
 (define (package-dependencies tgz)
   (let loop ([todo (direct-dependencies tgz)] [seen '()])
     (cond [(null? todo) (reverse seen)]
@@ -133,18 +166,46 @@
 
 ;; direct-dependencies : tgz -> (listof path)   the dependencies named in its package.json and found
 (define (direct-dependencies tgz)
-  (define m (package-manifest tgz))
-  (define ds (if (and m (hash? (hash-ref m 'dependencies #f))) (hash-ref m 'dependencies) (hash)))
-  (for*/list ([(name version) (in-hash ds)]
-              #:unless (core-package-name? (symbol->string name))
-              #:when (string? version)
-              [p (in-value (find-package (symbol->string name) version))]
+  (for*/list ([d (in-list (declared-dependencies tgz))]
+              [p (in-value (find-package (car d) (cdr d)))]
               #:when p)
     p))
 
-;; core-package-name? : String -> Boolean   a core, terminology or extensions package (never a dependency)
+;; declared-dependencies : tgz -> (listof (cons name version))   what its package.json names, the
+;; core package aside, in name order (a hash's own order would differ from run to run)
+(define (declared-dependencies tgz)
+  (define m (package-manifest tgz))
+  (define ds (if (and m (hash? (hash-ref m 'dependencies #f))) (hash-ref m 'dependencies) (hash)))
+  (sort (for/list ([(name version) (in-hash ds)]
+                   #:unless (core-package-name? (symbol->string name))
+                   #:when (string? version))
+          (cons (symbol->string name) version))
+        string<? #:key car))
+
+;; missing-dependencies : tgz -> (listof (cons name version))
+(define (missing-dependencies tgz)
+  (remove-duplicates
+   (for*/list ([p (in-list (cons tgz (package-dependencies tgz)))]
+               [d (in-list (declared-dependencies p))]
+               #:unless (find-package (car d) (cdr d)))
+     d)))
+
+;; missing-dependencies-note : tgz -> string | #f
+(define (missing-dependencies-note tgz)
+  (define missing (missing-dependencies tgz))
+  (define m (package-manifest tgz))
+  (and (pair? missing)
+       (format "~a ~a depends on ~a, not installed here: what ~a is not checked (raco fhir fetch ~a ~a gets ~a)"
+               (if m (hash-ref m 'name "the package") "the package") (if m (hash-ref m 'version "") "")
+               (string-join (for/list ([d (in-list missing)]) (format "~a ~a" (car d) (cdr d))) ", ")
+               (if (null? (cdr missing)) "it defines" "they define")
+               (if m (hash-ref m 'name "<name>") "<name>") (if m (hash-ref m 'version "<version>") "<version>")
+               (if (null? (cdr missing)) "it" "them"))))
+
+;; core-package-name? : String -> Boolean   a FHIR core package (never a dependency: it is the
+;; set's last member)
 (define (core-package-name? name)
-  (regexp-match? #px"^hl7[.]fhir[.]r[0-9]+b?[.]core$|^hl7[.]terminology|[.]extensions" name))
+  (regexp-match? #px"^hl7[.]fhir[.]r[0-9]+b?[.]core$" name))
 
 ;; find-package : name version-or-pattern -> path | #f
 (define (find-package name version)
@@ -175,7 +236,9 @@
   (check-false (version-matches? "3.4.2" "3.3.x"))
   (check-false (version-matches? "3.3" "3.3.x"))
   (check-true (core-package-name? "hl7.fhir.r4.core"))
-  (check-true (core-package-name? "hl7.terminology.r4"))
+  (check-false (core-package-name? "hl7.terminology.r4"))
+  (check-true (version<? "3.3.2" "3.3.10"))
+  (check-false (version<? "5.2.0" "5.2.0"))
   (check-false (core-package-name? "hl7.fhir.us.core"))
   (check-equal? (core-package-file "4.0.1") "hl7.fhir.r4.core.tgz")
   (check-equal? (core-package-file "6.0.0-ballot4") "hl7.fhir.r6.core.tgz")

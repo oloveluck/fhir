@@ -87,7 +87,10 @@ raco fhir-server serve-ig hl7.fhir.us.core --port 8080     # loads the IG's exam
 raco fhir-server serve-ig hl7.fhir.us.core --gaps          # the IG requirements this server does not meet
 raco fhir-server serve-ig path/to/package.tgz --db store.db --no-examples
 raco fhir-server serve-ig guide/ --port 0 --no-examples    # a guide's FSH directory: compiled, packed, served
+raco fhir fetch hl7.fhir.au.core 2.0.0                     # a guide that is not installed, with what it depends on
 ```
+A dependency the guide declares that is not installed is said on stderr when the server starts
+(what it defines is not checked); `raco fhir fetch <guide> <version>` gets it.
 Everything comes from the package: FHIR version, resource types, interactions, search parameters
 (type-driven search: string/date/number/quantity/token/reference/uri, modifiers, prefixes,
 `_include`/`_revinclude`), write validation against claimed profiles (422), IG operations with an

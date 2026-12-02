@@ -280,16 +280,23 @@
   (check-regexp-match #rx"`florp` is not a code of http://hl7.org/fhir/administrative-gender"
                       (issue-msg (car (validate-issues (married "http://hl7.org/fhir/administrative-gender" "florp")))))
   (check-equal? (errs (married "http://example.org/nobody-knows" "florp")) '())
-  ;; … but a code is checked against its system as part of the binding in force, and under one
-  ;; whose value set cannot say (nothing here defines it — a VSAC set offline) nothing is said of
-  ;; the code: HL7's validator does the same. With a profile walked, its binding is the one in
-  ;; force (the base's, extensible to marital-status here, is not asked again)
+  ;; … under a binding whose value set cannot say (nothing here defines it — a VSAC set offline)
+  ;; a code of a terminology.hl7.org system is left undecided when what is at hand is the core
+  ;; package's copy of that system (a release's snapshot; no terminology package in context):
+  ;; a code added since is not in it. FHIR's own systems are whole as they stand, and a code they
+  ;; lack is refused whatever the binding. With a profile walked, its binding is the one in force
+  ;; (the base's, extensible to marital-status here, is not asked again)
   (define vsac (hasheq 'resourceType "StructureDefinition" 'id "vsac" 'url "http://ex/vsac" 'name "VSAC"
                        'type "Patient" 'baseDefinition "http://hl7.org/fhir/StructureDefinition/Patient"
                        'derivation "constraint"
                        'differential (hasheq 'element (list (hasheq 'id "Patient.maritalStatus" 'path "Patient.maritalStatus"
                                                                     'binding (hasheq 'strength "extensible" 'valueSet "http://cts.nlm.nih.gov/fhir/ValueSet/nowhere"))))))
-  (check-equal? (errs (married "http://hl7.org/fhir/administrative-gender" "florp") #:profiles (list vsac)) '())
+  (check-equal? (errs (married "http://hl7.org/fhir/administrative-gender" "florp") #:profiles (list vsac))
+                '(("code-invalid" . "CodeableConcept.coding.code")) "FHIR's own system decides its codes under any binding")
+  ;; (the terminology.hl7.org half is held where R4's core package, which copies those systems,
+  ;; is the context: fhir-examples' verify/profile-cases.rkt, US Core's third set — a v2 table's
+  ;; unknown code under a VSAC binding is not refused — and ig-driven/given.rkt, AU Core with its
+  ;; terminology package fetched, where it is)
   (define known (hash-set vsac 'differential (hasheq 'element (list (hasheq 'id "Patient.maritalStatus" 'path "Patient.maritalStatus"
                                                                            'binding (hasheq 'strength "extensible" 'valueSet "http://hl7.org/fhir/ValueSet/marital-status"))))))
   (check-equal? (errs (married "http://hl7.org/fhir/administrative-gender" "florp") #:profiles (list (hash-set known 'url "http://ex/known")))
@@ -709,3 +716,23 @@
   (check-equal? (errors (range (hasheq 'value 3 'unit "mmol/L"))) '())
   ;; with invariants off (sqty-1 says the same): the profile's own `comparator 0..0`
   (check-equal? (map car (errors (range (hasheq 'value 3 'unit "mmol/L" 'comparator "<")))) '("Quantity.comparator")))
+
+;; ---- a slice inside a typed choice's slice (fhir-examples' value experiment J) -----------------
+;; AU Core's `medication[x]:medicationCodeableConcept.coding.extension:medicationClass` allows one;
+;; the ordinary walk never reaches the elements of a slice, and the slice's own walk held only the
+;; elements without a slice name, so the extension given twice passed.
+(let* ([ext "http://ex/StructureDefinition/kind"]
+       [p (new-guide (hasheq 'id "Observation.value[x]" 'path "Observation.value[x]"
+                             'slicing (hasheq 'discriminator (list (hasheq 'type "type" 'path "$this")) 'rules "open"))
+                     (hasheq 'id "Observation.value[x]:valueCodeableConcept" 'path "Observation.value[x]" 'sliceName "valueCodeableConcept"
+                             'type (list (hasheq 'code "CodeableConcept")))
+                     (hasheq 'id "Observation.value[x]:valueCodeableConcept.coding.extension" 'path "Observation.value[x].coding.extension"
+                             'slicing (hasheq 'discriminator (list (hasheq 'type "value" 'path "url")) 'rules "open"))
+                     (hasheq 'id "Observation.value[x]:valueCodeableConcept.coding.extension:kind" 'path "Observation.value[x].coding.extension"
+                             'sliceName "kind" 'min 0 'max "1"
+                             'type (list (hasheq 'code "Extension" 'profile (list ext)))))]
+       [kind (hasheq 'url ext 'valueString "a")]
+       [with (lambda (exts) (hash-set plain 'valueCodeableConcept
+                                      (hasheq 'coding (list (hasheq 'system "http://ex/cs" 'code "x" 'extension exts)))))])
+  (check-equal? (said (with (list kind)) p "error") '())
+  (check-regexp-match #rx"slice 'kind' allows 1, found 2" (format "~a" (said (with (list kind kind)) p "error"))))

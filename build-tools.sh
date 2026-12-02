@@ -56,7 +56,7 @@ tools=(
   "fml|fml/cli|$towers fhir/conformance/validate"
   "fsh|fsh/cli|$towers fml/project $store"
   "sql-on-fhir|sql-on-fhir/cli|$towers sql-on-fhir/operations sql-on-fhir/workspace"
-  "fhir|fhir/cli|fhir/r6/types $towers fhir/sd/sd-index fhir/sd/snapshot fhir/mcp/resources $workspaces"
+  "fhir|fhir/cli|fhir/r6/types $towers fhir/sd/sd-index fhir/sd/snapshot fhir/mcp/resources fhir/package-fetch fhir/package-set $workspaces"
   "fhir-validate|fhir/validate-cli|$towers fhir/r6/types"
   "fhir-tx|fhir/tx-cli|$towers fhir/capability/operations fhir/terminology/operations fhir/http/server"
   "fhir-server|fhir/server-cli|$towers fhir/r6/schemas fhir/r6/types fhir/store/ig-params fhir/spec-package fhir/package-set fhir/conformance/validate fhir/sd/sd-index $store"

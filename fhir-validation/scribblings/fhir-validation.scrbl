@@ -231,8 +231,24 @@ claims.json: error required at Patient.identifier: minimum required = 1, but fou
 
 @tt{claims.json} is a patient that lists the US Core patient profile in its @tt{meta.profile} and
 has no identifier (it is shown in @secref["trust"]). A package is named as it is installed
-(@tt{hl7.fhir.us.core-6.1.0}) or by its file (@tt{./my-guide.tgz}); repeat the option for more than
-one. To hold a resource to one profile it does not claim, give that profile's file instead, as in
+(@tt{hl7.fhir.us.core-6.1.0}), by its name alone (the newest version installed) or by its file
+(@tt{./my-guide.tgz}); repeat the option for more than one.
+
+A guide builds on other packages (extensions, code systems, another guide) and says which in its
+own @tt{package.json}. When one of them is not installed, the command says so on standard error,
+in a line that begins @tt{note:} and names each missing package: what those packages define is
+not checked until they are there. @tt{raco fhir fetch} gets a published package and everything it
+depends on from the FHIR package registry (packages.fhir.org), checks each download against the
+registry's checksum, and puts them where the commands look:
+
+@verbatim{
+$ raco fhir fetch hl7.fhir.au.core 2.0.0
+}
+
+It prints one line for each package (@tt{fetched}, or @tt{have} for one that was already there) and
+the folder they are in. After it, @litchar{--package hl7.fhir.au.core} finds the guide.
+
+To hold a resource to one profile it does not claim, give that profile's file instead, as in
 the section above: a package is an archive of JSON files, one per profile, so
 @tt{tar -xzf hl7.fhir.us.core-6.1.0.tgz package/StructureDefinition-us-core-patient.json} takes one out.
 

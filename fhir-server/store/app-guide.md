@@ -209,6 +209,9 @@ profile, with the published guide's value sets, extensions and datatype profiles
 Patient with no identifier is a 422 that names the profile. With `supportedProfile` in place of
 `profile`, a record is held to the profile only when it claims it. The dependency is found
 among the packages the toolkit ships, in `FHIR_PACKAGE_PATH`, or beside the guide.
+A guide that is not there is fetched, with everything it depends on, by
+`raco fhir fetch hl7.fhir.au.core 2.0.0`; a dependency still missing when the server starts is
+named on stderr, and what it defines is not checked.
 
 ## Rules: where each kind goes
 

@@ -11,7 +11,9 @@
 ;;; the fhir-spec collection. The directories start as those named by the environment variable
 ;;; FHIR_PACKAGE_PATH (a path list, `:`-separated on Unix), then `share/fhir-packages` beside the
 ;;; running executable when there is one — where a standalone build of the command-line tools
-;;; (no Racket installation, so no fhir-spec collection) keeps its packages.
+;;; (no Racket installation, so no fhir-spec collection) keeps its packages — and last the directory
+;;; `raco fhir fetch` keeps what it fetched in (`fetched-package-directory`, under the machine's
+;;; cache), when it exists.
 
 (require racket/contract)
 
@@ -21,7 +23,17 @@
           ;; more directories of packages, searched before fhir-spec (a cache of fetched IGs)
           [current-package-directories (parameter/c (listof path-string?))]
           ;; is the fhir-spec package installed?
-          [spec-package-available? (-> boolean?)]))
+          [spec-package-available? (-> boolean?)]
+          ;; where the family keeps what it computes or fetches once a machine (FHIR_CACHE_DIR, else
+          ;; Racket's cache directory)
+          [fhir-cache-directory (-> path?)]
+          ;; where fetched packages are kept unless a directory is named
+          [fetched-package-directory (-> path?)]))
+
+(define (fhir-cache-directory)
+  (define d (getenv "FHIR_CACHE_DIR"))
+  (if (and d (not (string=? d ""))) (string->path d) (build-path (find-system-path 'cache-dir) "fhir-racket")))
+(define (fetched-package-directory) (build-path (fhir-cache-directory) "fetched"))
 
 ;; environment-package-directories : -> (listof path)   FHIR_PACKAGE_PATH's directories
 (define (environment-package-directories)
@@ -43,7 +55,8 @@
 ;; current-package-directories : (parameter (listof dir))
 (define current-package-directories
   (make-parameter (append (environment-package-directories)
-                          (let ([d (executable-package-directory)]) (if d (list d) '())))))
+                          (let ([d (executable-package-directory)]) (if d (list d) '()))
+                          (let ([d (fetched-package-directory)]) (if (directory-exists? d) (list d) '())))))
 
 ;; collection-file-path answers a path whenever the COLLECTION exists, whether or not the file does,
 ;; so existence is checked here: a missing file and a missing package are the same failure.

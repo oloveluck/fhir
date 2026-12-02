@@ -17,6 +17,7 @@ exits 2 with one line on stderr; a validation or language error exits 1.
 | `raco fhir roundtrip <file.json> [Type]` | parse FHIR JSON → typed node → re-serialize |
 | `raco fhir roundtrip-tck [r4\|r5]` | round-trip the HL7 examples + the whole core package |
 | `raco fhir snapshot <sd.json>` | generate a StructureDefinition snapshot |
+| `raco fhir fetch <package> [version] [--into dir]` | a published package (a guide) with everything it depends on, from packages.fhir.org, sha1-checked, into the directory the commands search (`FHIR_PACKAGE_PATH`'s first directory, else the user's cache); `raco fhir fetch hl7.fhir.au.core 2.0.0`, then `--package hl7.fhir.au.core` and `serve-ig hl7.fhir.au.core` find it |
 
 Generated files (`r4/ r5/ r6/`) carry a `DO NOT EDIT` banner — never hand-edit; run `regen`. Targets
 are defined in `fhir/codegen/target.rkt` (an IG can be a target too: whitelist + delegate base).
@@ -25,7 +26,7 @@ are defined in `fhir/codegen/target.rkt` (an IG can be a target too: whitelist +
 
 | command | what it does |
 |---|---|
-| `raco fhir-validate <resource.json> [profile.json…] [--package <name\|file.tgz>]… [--format outcome\|text\|json] [--fhir-version 4.0.1\|5.0.0\|6.0.0]` | validate against the base type, the supplied profiles and those in `meta.profile` → OperationOutcome (exit 1 on error). `--package hl7.fhir.us.core-6.1.0` puts a guide and what it depends on in context, so a claimed profile is found; one found nowhere is a WARNING saying the resource was not checked against it (read the warnings before trusting a clean answer). The version: the one asked for, else the resource's own (`fhirVersion`), else the first package's, else R5 |
+| `raco fhir-validate <resource.json> [profile.json…] [--package <name\|file.tgz>]… [--format outcome\|text\|json] [--fhir-version 4.0.1\|5.0.0\|6.0.0]` | validate against the base type, the supplied profiles and those in `meta.profile` → OperationOutcome (exit 1 on error). `--package hl7.fhir.us.core-6.1.0` puts a guide and what it depends on in context, so a claimed profile is found; one found nowhere is a WARNING saying the resource was not checked against it (read the warnings before trusting a clean answer). A dependency the guide declares that is not installed is a `note:` on stderr naming it and the `raco fhir fetch` that gets it: what it defines (extensions, code systems) is not checked until then. The version: the one asked for, else the resource's own (`fhirVersion`), else the first package's, else R5 |
 | `raco fhir-tx tck` | the hl7.fhir.uv.tx-ecosystem terminology suite (601/601; `-v` says why each skipped case is skipped) |
 
 For a whole FSH project use `raco fsh check <dir>` (fhir-authoring skill): it validates every example
