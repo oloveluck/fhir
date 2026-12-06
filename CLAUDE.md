@@ -4505,3 +4505,25 @@ were wrong before any number was kept (fhircraft asked over a dict knows no type
 need the base specification registered; fhir4ds's fast path is its own `create_connection`) —
 read a low score's first failures before believing it; and a route only a client takes (the hub
 under fhir-api) needs a corpus run through THAT route.
+
+## From Python, second pass: unread guides, where an error is, the wheel (2026-12-06)
+fhir-examples' `compare/python/` (PASS2.md, RESULTS-2.md, POSITIONING.md). The number the first
+pass could not give: on two guides this validator had never been set beside HL7's on (QI-Core
+6.0.0, CH Core 6.0.0; 1,815 published and changed examples, HL7's verdicts committed first, each
+library asked once) it gives HL7's verdict on 1,780 (98.1%) and refuses nothing HL7's passes;
+fhir.resources 79.8%, pyfhircheck 64.6%, fhircraft 43.4%. Of 978 invalid cases its report
+carries a location at the changed element for 92.5% (HL7's own: 83.2%, 97.2% counting a name in
+the words). The wheel built here (81 MB, no dependency) gives HL7's FHIRPath suite's 933 of 934
+with no Racket on the machine; first answer 1.3 s. What it found to do, none done yet:
+- **A resource inside a Bundle is not held to the profile the Bundle names for it**: 33 of the
+  35 misses (CH Core's document profiles: an entry slice typed by a profile, a reference whose
+  target profile the entry must meet, a datatype profile inside an entry).
+- An element the type lacks is reported twice (once for the datatype, once for the element's path).
+- `build-tools.sh` says nothing when a module it embeds is not compiled; the executable then
+  compiles it at every start (3 s, not 1).
+- The Python README's comparison table is the first, narrower run's.
+POSITIONING.md is how the package can be described: lead with validation (the measured gap and
+the documented pain), then the whole specification in one install, then agents — worded by what
+the owner's own experiments support (feedback with a place, tokens, end-to-end results) and not
+by "agents are more accurate", which they do not. It is not on PyPI: nothing can be said to a
+Python user before that.
