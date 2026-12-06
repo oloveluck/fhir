@@ -114,8 +114,9 @@ class AsyncFhirContext:
         """
         ...
 
-    async def fhirpath(self, expression: str, resource: Resource, *, model: Any = None) -> List[Any]:
-        """A FHIRPath expression's values over one resource.
+    async def fhirpath(self, expression: str, resource: Optional[Resource] = None, *, model: Any = None) -> List[Any]:
+        """A FHIRPath expression's values over one resource, or over none
+        (`fhir.fhirpath("1 + 2.5")`: an expression that reads no resource).
 
         An element comes back as its FHIR JSON, a System value as a number,
         a boolean or a string (a date as FHIR writes it: "1980-02-28"). With

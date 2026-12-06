@@ -192,7 +192,8 @@ class Functions:
 
         Args:
             expression: the FHIRPath expression
-            resource: the resource it is evaluated over
+            resource: the resource it is evaluated over (with neither this nor `resources`, the
+                expression is evaluated over nothing: `1 + 2.5`)
             resources: in place of `resource`: several resources (a list, or a Bundle), each
                 evaluated on its own
 

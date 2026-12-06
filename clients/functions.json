@@ -324,7 +324,7 @@
             "type": "string"
           },
           "resource": {
-            "description": "the resource it is evaluated over",
+            "description": "the resource it is evaluated over (with neither this nor `resources`, the expression is evaluated over nothing: `1 + 2.5`)",
             "type": "object"
           },
           "resources": {

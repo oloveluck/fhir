@@ -4470,3 +4470,38 @@ The owner: "I want to do another pass" (on FHIRPath and what builds on it). fhir
   one build, and the first pair of runs showed the skip as a loss. Time by the process's CPU time
   outside collection, take the minimum of many rounds, and alternate the arms.
 
+## From Python, beside what else is on PyPI (2026-12-06)
+The owner: "Once more I want to evaluate how good my FHIR tooling is compared to alternatives …
+maybe compare using FHIR from python?" fhir-examples' `compare/python/` (README.md: the method,
+committed before any scored run; RESULTS.md): agentfhir beside fhirpathpy, fhircraft, fhir4ds,
+pyfhircheck and fhir.resources, each asked through a bridge that only calls and prints, every
+truth a third party's, every verdict decided in Racket. FHIRPath (HL7's R4 suite, 934): 933,
+fhir4ds 927, fhirpathpy 788, fhircraft 617. Views (the shared suite, 144): 144, fhir4ds 144.
+Validation against a profile (HL7's validator's verdicts, 1,118 and 741 cases): 1,112 and 740 —
+on cases this validator has since been held to; as first measured, unread, 1,095 and 659 —
+against fhircraft 932 and 548, fhir.resources 912 and 632, pyfhircheck 742 and 499. Classes from
+a profile (216 examples read and written back): 216, fhircraft 197, fhir.resources 144. The
+mapping tutorial (37): 5 AS FOUND, 37 after the first fix below; fhircraft 11. Speed from
+Python: quickest over many resources in one call (44 ms for 5,000 against 68 and 85), five to
+six times slower for one small question (0.09 ms against 0.014 to 0.03: the pipe), 0.8 s to a
+first answer against 0.07 s for fhirpathpy. What it found here, each with a test:
+- **A logical model's type is never pinned** (`fhir/model/registry.rkt` `pin-registered-types!`,
+  `logical-model?`). The workspace hub pins the registered types each time it opens a project (so
+  a second FHIR version's types replace none of the first's), and that pinned every logical
+  model registered so far: in one process — fhir-api, an MCP session, a notebook — a logical
+  model defined again, or another project's model of the same name, was read by its FIRST
+  definition for good. The mapping tutorial defines `TLeft`/`TRight` anew at each step: from
+  Python every step after the first was refused (`a2 is not an element of TLeft`). fml's own
+  harness never goes through the hub, so no gate saw it.
+- **`fhirpath` with no resource** (fhir-api `run-fhirpath`; `FhirContext.fhirpath(expression)`):
+  an expression that reads no resource (`1 + 2.5`, `today()`) is evaluated over nothing; it was
+  refused for want of one.
+- `clients/python/bench/fhirpath-suite.rkt` takes `--bridge <script> <argument> --name <engine>`:
+  any bridge of its protocol (fhir-examples' asks four engines).
+Named, not done: the cost of one small call (the process boundary); validating against a heavy
+profile is 2.4 ms a resource and no cheaper in one call of a thousand; the Python README's own
+comparison table still shows the earlier, narrower run. Lessons of method: three of my adapters
+were wrong before any number was kept (fhircraft asked over a dict knows no types; its classes
+need the base specification registered; fhir4ds's fast path is its own `create_connection`) —
+read a low score's first failures before believing it; and a route only a client takes (the hub
+under fhir-api) needs a corpus run through THAT route.

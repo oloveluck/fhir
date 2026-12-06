@@ -362,15 +362,17 @@ class FhirContext:
             return self._models[key]
 
     # ---- one resource ---------------------------------------------------------------------------
-    def fhirpath(self, expression: str, resource: Resource, *, model: Any = None) -> List[Any]:
-        """A FHIRPath expression's values over one resource.
+    def fhirpath(self, expression: str, resource: Optional[Resource] = None, *, model: Any = None) -> List[Any]:
+        """A FHIRPath expression's values over one resource, or over none
+        (`fhir.fhirpath("1 + 2.5")`: an expression that reads no resource).
 
         An element comes back as its FHIR JSON, a System value as a number,
         a boolean or a string (a date as FHIR writes it: "1980-02-28"). With
         `model` (a class of a model library) each value is an object of it:
         `fhir.fhirpath("name", patient, model=HumanName)`.
         """
-        return _as(model, self.raw.fhirpath(expression, resource=_resource(resource))["values"])
+        given = None if resource is None else _resource(resource)
+        return _as(model, self.raw.fhirpath(expression, resource=given)["values"])
 
     def fhirpath_each(self, expression: str, resources: Any, *, model: Any = None) -> List[List[Any]]:
         """A FHIRPath expression's values over each of several resources, in one call.

@@ -114,10 +114,17 @@
   (void))
 ;; pin-registered-types! : -> void   the types registered now are kept against later registrations,
 ;; and with them the codes of the value sets their towers registered (binding.rkt: a value set's
-;; url is the same in every version, so the later tower's codes replaced the earlier's too)
+;; url is the same in every version, so the later tower's codes replaced the earlier's too).
+;; A logical model's type is never pinned: it is a user's definition, not a tower's, and the next
+;; definition of its name must replace it. (A process that pins at every project it opens — the
+;; workspace hub — had pinned the first project's logical models: a model defined again, or
+;; another project's model of the same name, was read by the first definition for good.)
 (define (pin-registered-types!)
-  (for ([k (in-list (hash-keys type-registry))]) (hash-set! pinned k #t))
+  (for ([(k info) (in-hash type-registry)] #:unless (logical-model? info)) (hash-set! pinned k #t))
   (pin-binding-expansions!))
+;; logical-model? : type-info -> boolean   registered by fhir/sd/logical (its spec says so)
+(define (logical-model? info)
+  (let ([spec (type-info-spec info)]) (and (fhir-spec? spec) (eq? (fhir-spec-constraint spec) 'logical))))
 ;; unpin-registered-types! : -> void   later registrations replace again (before loading another tower)
 (define (unpin-registered-types!)
   (hash-clear! pinned)
@@ -134,6 +141,18 @@
 ;; ── living examples ──────────────────────────────────────────────────────────────────────────
 (module+ test
   (require rackunit)
+  ;; a pin keeps a tower's type against a later registration, and never a logical model's
+  (register-type! 'PinnedDemo (fhir-spec 'PinnedDemo "https://example.org/PinnedDemo" 'resource))
+  (register-type! 'LogicalDemo (fhir-spec 'LogicalDemo "https://example.org/one" 'logical))
+  (pin-registered-types!)
+  (register-type! 'PinnedDemo (fhir-spec 'PinnedDemo "https://example.org/other" 'resource))
+  (register-type! 'LogicalDemo (fhir-spec 'LogicalDemo "https://example.org/two" 'logical))
+  (check-equal? (fhir-spec-url (type-spec-of 'PinnedDemo)) "https://example.org/PinnedDemo")
+  (check-equal? (fhir-spec-url (type-spec-of 'LogicalDemo)) "https://example.org/two")
+  (pin-registered-types!)                           ; pinning again does not pin the model either
+  (register-type! 'LogicalDemo (fhir-spec 'LogicalDemo "https://example.org/three" 'logical))
+  (check-equal? (fhir-spec-url (type-spec-of 'LogicalDemo)) "https://example.org/three")
+  (unpin-registered-types!)
   (define spec (fhir-spec 'demoPrim "https://example.org/demo" 'parsed))
   ;; primitive registry round-trip: register, then every accessor answers
   (register-primitive! 'demoPrim spec #:predicate number? #:constructor add1)

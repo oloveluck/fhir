@@ -283,14 +283,15 @@
 (define (run-explain s a)
   (in-project s a (lambda (h) (hub-explain h (arg a 'path) (arg a 'subject) (run-options a)))))
 
-;; run-fhirpath : one expression over one resource ({values}), or over each of several in one call
-;; ({results}: a list of values for each resource, in the order given)
+;; run-fhirpath : one expression over one resource ({values}), over each of several in one call
+;; ({results}: a list of values for each resource, in the order given), or over nothing ({values}:
+;; an expression that reads no resource, `1 + 2.5`, `today()`)
 (define (run-fhirpath s a)
   (tower! s)
   (define one (arg a 'resource))
   (define several (arg a 'resources))
-  (unless (if one (not several) several)
-    (raise-user-error 'fhirpath "give `resource` (one) or `resources` (several)"))
+  (when (and one several)
+    (raise-user-error 'fhirpath "give `resource` (one) or `resources` (several), not both"))
   (define ast ((from fhirpath-parse 'parse-fhirpath) (arg a 'expression)))
   (define eval-fhirpath (from fhirpath-eval 'eval-fhirpath))
   ;; values-of : jsexpr natural|#f -> (listof jsexpr)
@@ -299,9 +300,9 @@
     (unless (ok? node)
       (raise-user-error 'fhirpath "~a does not read as FHIR ~a" (if i (format "resource ~a" i) "the resource") (session-fhir-version s)))
     (map value-json (eval-fhirpath ast (list (ok-value node)))))
-  (if one
-      (hasheq 'values (values-of one #f))
-      (hasheq 'results (for/list ([r (in-list (asked-resources several))] [i (in-naturals)]) (values-of r i)))))
+  (cond [one (hasheq 'values (values-of one #f))]
+        [several (hasheq 'results (for/list ([r (in-list (asked-resources several))] [i (in-naturals)]) (values-of r i)))]
+        [else (hasheq 'values (map value-json (eval-fhirpath ast '())))]))
 
 ;; asked-resources : jsexpr -> (listof jsexpr)   the resources one question is asked of: a list's
 ;; items as they are — a Bundle among them is a resource like the others, so the answers line up
@@ -579,7 +580,7 @@
        run-structure)
    (fn "fhirpath" "A FHIRPath expression evaluated over one resource, or over each of several in one call."
        (list (param "expression" 'string #t "the FHIRPath expression")
-             (param "resource" 'resource #f "the resource it is evaluated over")
+             (param "resource" 'resource #f "the resource it is evaluated over (with neither this nor `resources`, the expression is evaluated over nothing: `1 + 2.5`)")
              (param "resources" 'resources #f "in place of `resource`: several resources (a list, or a Bundle), each evaluated on its own"))
        "{values: [json…]} for `resource`: FHIR JSON for an element, a JSON number, boolean or string for a System value; {results: [[json…]…]} for `resources`: the values for each, in the order given"
        run-fhirpath)

@@ -52,6 +52,10 @@
   (check-equal? (string->jsexpr out) (hasheq 'values '("Lee"))))
 (let-values ([(out err status) (run '("call" "fhirpath" "-") (format "{\"expression\":\"name.family.count()\",\"resource\":~a}" patient))])
   (check-equal? (string->jsexpr out) (hasheq 'values '(1))))
+;; an expression that reads no resource needs none
+(let-values ([(out err status) (run '("call" "fhirpath" "{\"expression\":\"1 + 2.5\"}"))])
+  (check-equal? status 0)
+  (check-regexp-match #rx"3[.]5" out))
 (let-values ([(out err status) (run '("call" "fhirpath" "{\"expresion\":\"name\"}"))])
   (check-equal? status 2)
   (check-regexp-match #rx"`expresion` is not a parameter of fhirpath" err))

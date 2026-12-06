@@ -299,7 +299,9 @@
                 (for/list ([i 5]) (list (format "Lee~a" i))))
   (check-equal? (hash-ref (call "fhirpath" (hasheq 'expression "id" 'resources bundle)) 'results) (for/list ([i 5]) (list (format "p~a" i))))
   (check-equal? (hash-ref (call "fhirpath" (hasheq 'expression "id" 'resources '())) 'results) '())
-  (check-regexp-match #rx"`resource` [(]one[)] or `resources` [(]several[)]" (message (call "fhirpath" (hasheq 'expression "id"))))
+  ;; with neither, the expression is evaluated over nothing: one that reads no resource has its answer
+  (check-equal? (hash-ref (call "fhirpath" (hasheq 'expression "id")) 'values) '())
+  (check-equal? (hash-ref (call "fhirpath" (hasheq 'expression "1 + 2.5")) 'values) '(3.5))
   (check-regexp-match #rx"`resource` [(]one[)] or `resources`" (message (call "fhirpath" (hasheq 'expression "id" 'resource patient 'resources patients))))
   (check-regexp-match #rx"resource 1 does not read as FHIR 4.0.1"
                       (message (call "fhirpath" (hasheq 'expression "id" 'resources (list patient (hasheq 'resourceType "Nope"))))))

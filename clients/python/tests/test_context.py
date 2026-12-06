@@ -143,6 +143,7 @@ class TheContext(unittest.TestCase):
         self.assertEqual(self.fhir.fhirpath("birthDate", PATIENT), ["1980-02-28"])
         self.assertEqual(self.fhir.fhirpath("birthDate < @1990-01-01", PATIENT), [True])
         self.assertEqual(self.fhir.fhirpath("name.where(use = 'old')", PATIENT), [])
+        self.assertEqual(self.fhir.fhirpath("1 + 2.5"), [3.5])          # an expression that reads no resource
         with self.assertRaisesRegex(FhirError, "no element HumanName.nmae"):
             self.fhir.fhirpath("name.nmae", PATIENT)
         with self.assertRaises(FhirError) as syntax:

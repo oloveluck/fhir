@@ -3,12 +3,15 @@
 ;;; fhirpath-suite.rkt — another FHIRPath engine held to HL7's FHIRPath test suite.
 ;;;
 ;;;   racket clients/python/bench/fhirpath-suite.rkt [--python <python>] [--show <n>]
+;;;                                                  [--bridge <script> <argument> --name <engine>]
 ;;;
 ;;; The suite is the one this family's own engine is held to (fhirpath/tests/vendor/tests-fhir-r4.xml,
 ;;; with its input resources as JSON): 934 tests, each an expression over a resource with the values
 ;;; it must give, or the kind of error it must be. `raco fhirpath --tck r4` runs this engine over it
 ;;; (932 of 934, values compared WITH their types). Here fhirpathpy is asked the same expressions,
 ;;; through a bridge that only evaluates and prints (fhirpathpy_bridge.py), and this program decides.
+;;; `--bridge` names another bridge of the same protocol and the one argument it is started with
+;;; (fhir-examples' compare/python/bridges/fhirpath_bridge.py asks several engines so).
 ;;;
 ;;; An Answer is (listof Shown) | (failed message); a Shown is (cons kind text) as the bridge writes it.
 ;;; The comparison is deliberately the kinder one: a value is right when it EQUALS the expected one —
@@ -59,22 +62,25 @@
           (for/list ([o (in-list (children t 'output))]) (cons (attr o 'type) (text-of o))))))
 
 ;; ---- asking the engine --------------------------------------------------------------------------
-;; answers : python (listof Test) -> (hash index Answer)
-(define (answers python tests)
-  (define bridge (path->string (build-path (path-only* (variable-reference->module-source (#%variable-reference))) "fhirpathpy_bridge.py")))
+(define (path-only* p) (let-values ([(dir _n _d) (split-path p)]) dir))
+;; own-bridge : path-string   the bridge beside this file, which asks fhirpathpy
+(define own-bridge
+  (path->string (build-path (path-only* (variable-reference->module-source (#%variable-reference))) "fhirpathpy_bridge.py")))
+
+;; answers : python (listof Test) [bridge argument] -> (hash index Answer)
+(define (answers python tests [bridge own-bridge] [argument "r4"])
   (define jobs (string-join (for/list ([t (in-list tests)] [i (in-naturals)])
                               (jsexpr->string (hasheq 'id i 'expression (test-expression t) 'input (or (test-input t) 'null))))
                             "\n"))
   (define out (open-output-string))
   (parameterize ([current-input-port (open-input-string jobs)] [current-output-port out])
-    (unless (system* python bridge "r4") (error 'fhirpath-suite "the bridge failed: is fhirpathpy installed for ~a?" python)))
+    (unless (system* python bridge argument) (error 'fhirpath-suite "the bridge failed: is the engine installed for ~a?" python)))
   (for/hash ([line (in-list (string-split (get-output-string out) "\n"))])
     (define js (string->jsexpr line))
     (values (hash-ref js 'id)
             (if (hash-has-key? js 'error)
                 (failed (hash-ref js 'error))
                 (for/list ([v (in-list (hash-ref js 'values))]) (cons (hash-ref v 'kind) (hash-ref v 'text)))))))
-(define (path-only* p) (let-values ([(dir _n _d) (split-path p)]) dir))
 
 ;; ---- deciding -----------------------------------------------------------------------------------
 ;; moment-of : string -> moment | #f   a date, dateTime or time however it is written (@, T or bare)
@@ -132,17 +138,22 @@
 (module+ main
   (define python "python3")
   (define show 0)
+  (define bridge own-bridge)
+  (define argument "r4")
+  (define name "fhirpathpy")
   (command-line #:program "fhirpath-suite"
                 #:once-each
-                [("--python") p "the Python that has fhirpathpy" (set! python p)]
-                [("--show") n "print the first n tests not passed" (set! show (string->number n))])
+                [("--python") p "the Python that has the engine" (set! python p)]
+                [("--show") n "print the first n tests not passed" (set! show (string->number n))]
+                [("--bridge") script arg "another bridge of the same protocol, and its one argument" (set! bridge script) (set! argument arg)]
+                [("--name") n "what to call the engine asked" (set! name n)])
   (define tests (suite-tests))
-  (define got (answers (or (find-executable-path python) python) tests))
+  (define got (answers (or (find-executable-path python) python) tests bridge argument))
   (define verdicts (for/list ([t (in-list tests)] [i (in-naturals)]) (cons t (verdict t (hash-ref got i (failed "no answer"))))))
   (define right (count (lambda (v) (eq? (cdr v) 'right)) verdicts))
   (define missed (filter (lambda (v) (not (eq? (cdr v) 'right))) verdicts))
   (printf "HL7's FHIRPath suite for R4, ~a tests with their input resources\n" (length tests))
-  (printf "  fhirpathpy: ~a right (a value right when it equals the expected one, whatever its type)\n" right)
+  (printf "  ~a: ~a right (a value right when it equals the expected one, whatever its type)\n" name right)
   (define (of reason) (count (lambda (v) (eq? (cadr v) reason)) missed))
   (printf "  not right: ~a — ~a gave other values, ~a raised an error, ~a gave an answer where an error is expected\n"
           (length missed) (of 'wrong) (of 'raised) (of 'no-error))
