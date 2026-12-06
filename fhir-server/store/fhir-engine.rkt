@@ -33,9 +33,8 @@
          (only-in fhir/result/result ok? ok-value)
          (only-in fhirpath/parser/parse parse-fhirpath)
          (only-in fhirpath/parser/ast fp-binop? fp-binop-op fp-binop-lhs fp-binop-rhs)
-         (only-in fhirpath/eval fp-eval)
+         (only-in fhirpath/eval fhirpath-procedure)
          (only-in fhirpath/analyze analyze)
-         (only-in fhirpath/environment make-env)
          (only-in fhir/model/registry type-registry-generation)
          (only-in fhir/model/node fhir? fhir-ref fhir-type)
          (only-in fhir/model/base primitive-type? primitive-type-value)
@@ -274,15 +273,32 @@
 ;; What depends only on the expression and the resource's type is worked out once: the branches
 ;; of the text, and whether a branch passes FHIRPath's static check for a type (`eval-fhirpath`
 ;; ran that check for every branch of every parameter of every resource — a quarter of indexing
-;; one). A branch that passes is evaluated as `eval-fhirpath` would.
+;; one). A branch that passes is evaluated as `eval-fhirpath` would, by a procedure made ready once
+;; (`fhirpath-procedure`: the branch compiled, its arguments checked then and not per resource).
 (define (path-values text node)
   (define type (and (fhir? node) (fhir-type node)))
+  (define roots (list node))
   (remove-duplicates
-   (for*/list ([b (in-list (path-branches text))]
-               #:when (branch-applies? b type)
-               [v (in-list (with-handlers ([exn:fail? (lambda (_) '())])
-                             (fp-eval b (list node) (make-env (list node)))))])
+   (for*/list ([run (in-list (branch-procedures text type))]
+               [v (in-list (with-handlers ([exn:fail? (lambda (_) '())]) (run roots)))])
      v)))
+
+;; branch-procedures : fhirpath-text type|#f -> (listof (roots -> items))   the branches of the
+;; expression that apply to the type, each ready to run; remembered by the string itself and the
+;; type, for as long as the registry is what it was
+(define procedures-of (make-weak-hasheq))              ; the string itself -> (hasheq type -> procedures)
+(define procedures-generation -1)
+(define (branch-procedures text type)
+  (unless (eqv? procedures-generation (type-registry-generation))
+    (hash-clear! procedures-of)
+    (set! procedures-generation (type-registry-generation)))
+  (define by-type (or (hash-ref procedures-of text #f)
+                      (let ([h (make-hasheq)]) (hash-set! procedures-of text h) h)))
+  (or (hash-ref by-type type #f)
+      (let ([ps (for/list ([b (in-list (path-branches text))] #:when (branch-applies? b type))
+                  (fhirpath-procedure b #f))])
+        (hash-set! by-type type ps)
+        ps)))
 
 ;; path-branches : fhirpath-text -> (listof AST)   the operands of the expression's top-level
 ;; unions; none when the text is not FHIRPath

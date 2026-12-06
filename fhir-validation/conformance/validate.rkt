@@ -28,7 +28,7 @@
          (only-in fhir/serialize/read-json jnum? jnum-lexeme jnum-value)
          (only-in fhir/result/result ok? ok-value ok-or-raise err)
          (only-in fhir/model/registry constructor-of all-types type-registered?)
-         (only-in fhirpath/eval eval-fhirpath current-unresolved-references)
+         (only-in fhirpath/eval eval-fhirpath fhirpath-procedure current-unresolved-references)
          (only-in fhirpath/parser/parse parse-fhirpath)
          (only-in fhirpath/error exn:fp? exn:fp-kind)
          (only-in fhirpath/parser/ast fp-invoke fp-invoke? fp-invoke-target fp-invoke-name fp-call fp-call? fp-call-target fp-lit? fp-lit-value
@@ -1231,12 +1231,24 @@
 ;; (`Observation.component[2].valueQuantity.value` is FHIRPath, read leniently).
 (define current-root-node (make-thread-cell #f))
 
+;; ready : ast 'strict|'lenient -> (roots [externals] -> items)   an expression made ready to run
+;; (fhirpath's `fhirpath-procedure`: what eval-fhirpath does, its arguments checked and the
+;; expression compiled once), one per AST and mode. A constraint is evaluated at every element it
+;; is stated on, of every resource: the procedure is what is kept. (Ephemeron tables: a procedure
+;; refers to its AST.)
+(define ready-lenient (make-ephemeron-hasheq))
+(define ready-strict (make-ephemeron-hasheq))
+(define (ready ast check)
+  (define table (if (eq? check 'strict) ready-strict ready-lenient))
+  (or (hash-ref table ast #f)
+      (let ([run (fhirpath-procedure ast check)]) (hash-set! table ast run) run)))
+
 ;; node-at : location|#f -> item | #f   the one item at an instance location of the resource
 (define (node-at location)
   (define root (thread-cell-ref current-root-node))
   (and root location
        (let ([items (with-handlers ([exn:fail? (lambda (_) '())])
-                      (eval-fhirpath (parse-fhirpath location) (list root) #:strict? #f))])
+                      ((ready (parse-fhirpath location) 'lenient) (list root)))])
          (and (pair? items) (null? (cdr items)) (car items)))))
 
 ;; constraint-issues-at : ElementDef path location|#f -> (listof Issue)   the element's own
@@ -1572,9 +1584,9 @@
        (with-handlers ([exn:fail? (lambda (e) (unevaluated (exn-message e) (and (exn:fp? e) (eq? (exn:fp-kind e) 'execution))))])
          ;; read leniently, as HL7's validator reads a constraint: a choice element may be named
          ;; as the JSON names it (`doseNumberPositiveInt <= seriesDosesPositiveInt`)
-         (map item->system (eval-fhirpath (parse-fhirpath expr) (list focus) #:strict? #f
-                                          #:externals (hash "resource" (list root) "rootResource" (list root)
-                                                            "context" (list focus))))))
+         (map item->system ((ready (parse-fhirpath expr) 'lenient)
+                            (list focus)
+                            (hash "resource" (list root) "rootResource" (list root) "context" (list focus))))))
      (define result (evaluated))
      (define (said severity why evidence)
        (list (issue severity "invariant" path
@@ -1718,7 +1730,7 @@
 
 ;; evidence : AST focus root prefix -> (listof Evidence)
 (define (evidence a focus root prefix)
-  (define (ev x [f focus]) (eval-fhirpath x (list f) #:externals (hash "resource" (list root) "rootResource" (list root) "context" (list f))))
+  (define (ev x [f focus]) ((ready x 'strict) (list f) (hash "resource" (list root) "rootResource" (list root) "context" (list f))))
   (define (false? x [f focus]) (equal? (map item->system (ev x f)) (list #f)))
   (define (values-of x vs)
     (format "~a~a = ~a" prefix (label x)
@@ -1859,7 +1871,7 @@
   (cond [(equal? rel "") (list node)]
         [else
          (define path (focus-path rel))
-         (if path (with-handlers ([exn:fail? (lambda (_) '())]) (eval-fhirpath path (list node))) '())]))
+         (if path (with-handlers ([exn:fail? (lambda (_) '())]) ((ready path 'strict) (list node))) '())]))
 
 ;; focus-path : relative-path -> AST | #f   the path as FHIRPath, #f when it is none. Kept: a path
 ;; that does not parse is not kept by the parser, and an element named as FHIRPath names an

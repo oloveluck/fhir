@@ -228,8 +228,15 @@
     [(list _ type id) (cons type id)]
     [#f #f]))
 
-;; fold-string : string -> string   lower-cased, accents stripped (NFD minus combining marks)
+;; fold-string : string -> string   lower-cased, accents stripped (NFD minus combining marks).
+;; An ASCII text has no accents to strip and is its own normal form: it is lower-cased and no more
+;; (nearly every code's display and every name is one; normalising and matching each was a sixth of
+;; extracting a resource's index rows).
 (define (fold-string s)
+  (if (for/and ([c (in-string s)]) (char<? c #\u80))
+      (string-downcase s)
+      (fold-string/unicode s)))
+(define (fold-string/unicode s)
   (string-downcase (regexp-replace* #px"\\p{Mn}" (string-normalize-nfd s) "")))
 
 (define (string-rows it)
@@ -664,6 +671,14 @@
 
 (module+ test
   (require rackunit)
+  ;; fold-string's ASCII route is the Unicode one: every text of one to three characters over an
+  ;; alphabet with both cases, digits, punctuation, an accented letter and a combining mark
+  (let ([alphabet (list #\a #\Z #\7 #\space #\- #\' #\é #\Å #\u0301 #\ß)])
+    (for* ([a alphabet] [b (cons #f alphabet)] [c (cons #f alphabet)])
+      (define text (list->string (filter values (list a b c))))
+      (check-equal? (fold-string text) (fold-string/unicode text) text)))
+  (check-equal? (fold-string "Glycated Hemoglobin") "glycated hemoglobin")
+  (check-equal? (fold-string "Müller") "muller")
   ;; numbers: eq at the value's precision, the comparisons against the exact value (FHIR search)
   (define (bounds p s) (call-with-values (lambda () (number-bounds p s)) list))
   (check-equal? (bounds 'eq "100") '(99.5 100.5))

@@ -4406,3 +4406,37 @@ Python, a server generated from a guide.
   and the sd profiling lang exercise delegation; whole-package IG codegen is not wired yet.
 - FML: `dateOp` (the specification leaves its parameters "to be documented"); a map pinned to R4
   (`uses …|4.0.1`) still runs on the R5 tower (one tower per process; the check warns).
+
+## FHIRPath made ready once: what its consumers hold (2026-12-06)
+The owner: "Using some programming language techniques to make fhirpath more efficient would be
+high leverage. Would impact many of the languages that build on it". The engine's side is
+fhirpath's CLAUDE.md and its `EXPERIMENTS.md` (a closure compiler beside the tree walker, an
+inline cache at each path step, and `fhirpath-procedure`: an expression checked and compiled once,
+then called with the input). Measured first, the cost of a short expression was mostly being
+ASKED (contracts on the entry, the environment, the static verdict looked up again), so the gain
+reaches a consumer only when it holds the procedure. In this repository:
+- **Index extraction** (fhir-server `store/fhir-engine.rkt` `path-values`, `branch-procedures`): a
+  search parameter's branches for a type are kept as procedures (by the expression's string, then
+  the type; emptied when the type registry changes). And `fold-string` (store/search-index.rkt)
+  lower-cases an all-ASCII text directly — the profile showed Unicode folding beside FHIRPath;
+  `fold-string/unicode` is the definition and the module's test holds the two equal over every
+  text of one to three characters of a mixed alphabet. Every R4 core and US Core parameter over
+  US Core's 230 examples: 131 -> 87 µs a resource (three alternating rounds). The search oracle
+  2690/2690, US Core's server 0 unmet, mCODE 283/283, measure 60/65, as they were.
+- **The validator** (fhir-validation `validate.rkt` `ready`): constraints, the node found at an
+  instance location, and the refusal evidence run through procedures kept per AST and mode.
+  Validation did NOT get faster (US Core's 222 profiled examples: 1.0–1.1 ms a resource before and
+  after): its profile holds no FHIRPath near the top. A sixth is `placed` (an issue's place) and a
+  tenth `resources-with-contained` (resource-rules.rkt) — the validator's own, named here as the
+  next thing to look at, not changed. Gates as they were: IG validation 330 clean, fp 0 / recall
+  22/26, corpus 0 over-reported, invariants 2957/2968.
+- sql-on-fhir's views (32 -> 24 µs a resource) and fml's maps (475 -> 355 µs a run) are in their
+  repositories' notes. fml showed the trap: it made a new AST for every evaluation, which the
+  engine's identity-keyed caches cannot help, and was slower with the compiled evaluator until it
+  kept the rewritten expression.
+- Not changed: fhir-api's `fhirpath`, the workspace's FHIRPath run and the capability runtime's
+  in-memory search still call `eval-fhirpath` (they get the compiled evaluator; the entry's few
+  hundred nanoseconds are nothing beside reading each resource).
+A full disk again made a suite FAIL (27 failures in fhir-server, 7 in fhir-tx; all gone on a rerun
+with space): the bulk-load test needs ~200 MB of temporary stores. Look at `df` before reading a
+failure.
