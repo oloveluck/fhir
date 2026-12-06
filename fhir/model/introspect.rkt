@@ -9,11 +9,13 @@
 
 (require racket/contract
          "schema.rkt"
-         (only-in "registry.rkt" type-schema-of))
+         (only-in "registry.rkt" type-schema-of type-registry-generation))
 
 (provide
  (contract-out
-  [full-field-specs (-> symbol? (listof field-spec?))]   ; inherited ⊕ own, as field-specs
+  ;; inherited ⊕ own, as field-specs (the range is checked as a list: the answer is remembered, and
+  ;; a mapping asks for it at every element it writes)
+  [full-field-specs (-> symbol? list?)]
   [type-parent-sym  (-> symbol? (or/c #f symbol?))]))    ; a type's framework parent
 
 (define (type-parent-sym name)
@@ -24,7 +26,22 @@
 ;; the type wins. A constraint type such as Age (parent Quantity, no fields of its own) is Quantity's
 ;; fields; reading only the type's own schema it had none, not even `value` (the same climb as
 ;; from-json's field index).
+;; Remembered per type for as long as the type registry is what it was (a logical model may be
+;; registered again under its name): the list was rebuilt at every call, and the mapping language
+;; asks for a type's fields at every element it writes — two fifths of running a map.
+(define remembered (make-hasheq))                 ; type -> (listof field-spec)
+(define remembered-generation -1)
 (define (full-field-specs name)
+  (unless (eqv? remembered-generation (type-registry-generation))
+    (hash-clear! remembered)
+    (set! remembered-generation (type-registry-generation)))
+  (or (hash-ref remembered name #f)
+      (let ([specs (read-field-specs name)])
+        (hash-set! remembered name specs)
+        specs)))
+
+;; read-field-specs : type -> (listof field-spec)   full-field-specs, worked out
+(define (read-field-specs name)
   (define sch (type-schema-of name))
   (unless sch (error 'full-field-specs "no registered schema for type ~a" name))
   (define chain                                  ; the type, then each generated ancestor
@@ -64,4 +81,13 @@
                   #:schema (type-schema 'DemoAge #f 'DemoQuantity "https://example.org/da" '() #f #f))
   (check-equal? (map field-spec-name (full-field-specs 'DemoAge)) '(id extension value))
   (check-equal? (type-parent-sym 'DemoQuantity) 'Element)
+  ;; remembered: the same list when asked again, and read again when a type is registered again
+  (check-eq? (full-field-specs 'DemoAge) (full-field-specs 'DemoAge))
+  (register-type! 'DemoQuantity (fhir-spec 'DemoQuantity "https://example.org/dq" 'type)
+                  #:schema (type-schema 'DemoQuantity #f 'Element "https://example.org/dq"
+                                        (list (schema-field 'value 0 1 (vector 'prim "decimal") #f "https://example.org/dq#value" #f)
+                                              (schema-field 'unit 0 1 (vector 'prim "string") #f "https://example.org/dq#unit" #f))
+                                        #f #f))
+  (check-equal? (map field-spec-name (full-field-specs 'DemoQuantity)) '(id extension value unit))
+  (check-equal? (map field-spec-name (full-field-specs 'DemoAge)) '(id extension value unit))
   (check-exn exn:fail? (lambda () (full-field-specs 'NoSuchType))))

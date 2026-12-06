@@ -34,6 +34,7 @@
          (only-in fhirpath/parser/parse parse-fhirpath)
          (only-in fhirpath/parser/ast fp-binop? fp-binop-op fp-binop-lhs fp-binop-rhs)
          (only-in fhirpath/eval fhirpath-procedure)
+         (only-in fhirpath/needs fhirpath-needs need-met?)
          (only-in fhirpath/analyze analyze)
          (only-in fhir/model/registry type-registry-generation)
          (only-in fhir/model/node fhir? fhir-ref fhir-type)
@@ -77,7 +78,9 @@
   ;; the catalog's indexed parameters of a type, as (name kind path) rows a worker can be handed
   [indexed-entries (-> hash? string? (listof (list/c string? symbol? string?)))]
   ;; a resource's index rows from its JSON text and those entries — what a worker process runs
-  [index-rows (-> hash? list? (listof (list/c string? string? list?)))]
+  ;; (#:skip? #f evaluates every branch of every parameter: the definition, which the test holds
+  ;; the rows to)
+  [index-rows (->* (hash? list?) (#:skip? boolean?) (listof (list/c string? string? list?)))]
   ;; what a write stamps and names a resource with (store/bulk.rkt prepares resources as the engine does)
   [stamp-meta (-> hash? exact-positive-integer? string? hash?)]
   [fresh-id (-> string?)]
@@ -254,12 +257,12 @@
 ;; index-rows : jsexpr (listof (list name kind path)) -> (listof IndexRow)
 ;; the rows every indexed parameter's path selects in the resource; a path that fails to evaluate
 ;; indexes nothing, a resource that does not parse indexes nothing
-(define (index-rows stored entries)
+(define (index-rows stored entries #:skip? [skip? #t])
   (define node (let ([r (from-json stored #:lenient? #t)]) (and (ok? r) (ok-value r))))
   (if (not node)
       '()
       (for*/list ([e (in-list entries)]
-                  [row (in-list (rows-for (cadr e) (path-values (caddr e) node)))])
+                  [row (in-list (rows-for (cadr e) (path-values (caddr e) node (and skip? stored))))])
         (define-values (table vals) (row-table+values row))
         (list (car e) table vals))))
 
@@ -275,17 +278,28 @@
 ;; ran that check for every branch of every parameter of every resource — a quarter of indexing
 ;; one). A branch that passes is evaluated as `eval-fhirpath` would, by a procedure made ready once
 ;; (`fhirpath-procedure`: the branch compiled, its arguments checked then and not per resource).
-(define (path-values text node)
+;;
+;; And a branch is not run at all in a resource that lacks what it needs. Most parameters of a
+;; type select nothing in a given resource (`Patient.deceased` of a living patient: two
+;; evaluations in three over US Core's examples), and for a path that is which keys the resource's
+;; JSON holds (`fhirpath-needs`: the keys of the element the path starts from; a resource with
+;; none of them is one the branch answers nothing in). `json` is the JSON the node was read from,
+;; or #f when there is none to ask (every branch is run).
+(define (path-values text node [json #f])
   (define type (and (fhir? node) (fhir-type node)))
   (define roots (list node))
-  (remove-duplicates
-   (for*/list ([run (in-list (branch-procedures text type))]
-               [v (in-list (with-handlers ([exn:fail? (lambda (_) '())]) (run roots)))])
-     v)))
+  (define found
+    (for*/list ([b (in-list (branch-procedures text type))]
+                #:when (or (not json) (need-met? (car b) json))
+                [v (in-list (with-handlers ([exn:fail? (lambda (_) '())]) ((cdr b) roots)))])
+      v))
+  (if (or (null? found) (null? (cdr found))) found (remove-duplicates found)))
 
-;; branch-procedures : fhirpath-text type|#f -> (listof (roots -> items))   the branches of the
-;; expression that apply to the type, each ready to run; remembered by the string itself and the
-;; type, for as long as the registry is what it was
+;; A Branch is (cons Need (roots -> items)): what the branch needs of a resource's JSON to select
+;; anything (fhirpath/needs), and the branch ready to run.
+;; branch-procedures : fhirpath-text type|#f -> (listof Branch)   the branches of the expression
+;; that apply to the type; remembered by the string itself and the type, for as long as the
+;; registry is what it was
 (define procedures-of (make-weak-hasheq))              ; the string itself -> (hasheq type -> procedures)
 (define procedures-generation -1)
 (define (branch-procedures text type)
@@ -296,7 +310,7 @@
                       (let ([h (make-hasheq)]) (hash-set! procedures-of text h) h)))
   (or (hash-ref by-type type #f)
       (let ([ps (for/list ([b (in-list (path-branches text))] #:when (branch-applies? b type))
-                  (fhirpath-procedure b #f))])
+                  (cons (fhirpath-needs b type) (fhirpath-procedure b #f)))])
         (hash-set! by-type type ps)
         ps)))
 

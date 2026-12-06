@@ -4440,3 +4440,33 @@ reaches a consumer only when it holds the procedure. In this repository:
 A full disk again made a suite FAIL (27 failures in fhir-server, 7 in fhir-tx; all gone on a rerun
 with space): the bulk-load test needs ~200 MB of temporary stores. Look at `df` before reading a
 failure.
+
+## A second pass: branches a resource cannot answer; a type's fields remembered (2026-12-06)
+The owner: "I want to do another pass" (on FHIRPath and what builds on it). fhirpath's
+`EXPERIMENTS.md` ("Second pass") has the measurements; in this repository:
+- **A search parameter's branch is not run in a resource that lacks what it needs** (fhir-server
+  `store/fhir-engine.rkt` `path-values`, `branch-procedures`: a Branch is its Need and its
+  procedure). Two evaluations in three, over US Core's examples, select nothing (`Patient.deceased`
+  of a living patient), and for a path that is which keys the resource's JSON holds:
+  `fhirpath/needs` answers them once per branch and type (`birthDate`, `_birthDate`; a choice
+  element's members, narrowed by a type test: `value.ofType(Quantity)` needs `valueQuantity`), and
+  `need-met?` is a few key probes of the JSON the node was read from. `index-rows #:skip? #f`
+  evaluates every branch — the definition — and `fhir-server/tests/index-needs-test.rkt` holds the
+  rows to it over US Core's 230 examples (3,789 rows) and 2,805 copies changed where the skip
+  turns (a top-level key taken out; a primitive given by its extensions alone). Index extraction,
+  CPU time outside collection, three alternations of the arms in one build
+  (`FHIRPATH_EXPERIMENT_OFF=NEEDS`): 89-93 -> 74-75 µs a resource.
+- **`full-field-specs` is remembered** (`fhir/model/introspect.rkt`: per type, for as long as
+  `type-registry-generation` is what it was; its test registers a type again and reads the new
+  fields). It rebuilt the list — the framework's inherited fields, each generated ancestor's, the
+  type's own, de-duplicated — at every call, and the mapping language asks at every element it
+  writes: two fifths of a map run (fml: 350-385 -> 190-210 µs a run with its own change beside).
+  Its range contract is `list?` (the answer is shared; checking every spec at every call would
+  put back part of what remembering took out).
+- Gates as they were: the foundation's 483,756 tests, IG validation 330 clean, validator fp 0 /
+  recall 22/26, terminology 601/601, the search oracle 2690/2690, US Core's server 0 unmet, mCODE
+  283/283, measure 60/65.
+- A lesson of measurement, again: this machine's wall clock moved by a third between two runs of
+  one build, and the first pair of runs showed the skip as a loss. Time by the process's CPU time
+  outside collection, take the minimum of many rounds, and alternate the arms.
+
