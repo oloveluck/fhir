@@ -51,6 +51,59 @@ syntax error that lists the valid codes.
 `raco make examples/us-core.sd`. Profiles narrow a base type's cardinality (checked at phase 1) and
 compile to a **delegating** form macro; `#:base` may be another profile (multi-level delegation).
 
+## `#lang fhir/ig <guide>` — a guide's own language
+
+An implementation guide defines a language: its profiles are the forms, its elements and the
+names of its slices are the words, and what it fixes need not be said. `<guide>` is a package's
+name (`hl7.fhir.us.core`, or `hl7.fhir.us.core 6.1.0`), a `.tgz`, or a guide's folder (FSH and
+`sushi-config.yaml`, relative to the file).
+
+```racket
+#lang fhir/ig hl7.fhir.us.core
+
+(us-core-blood-pressure
+  (id "bp1")
+  (status final)
+  (subject (reference "Patient/ann"))
+  (effectiveDateTime "2026-01-05")
+  (systolic (valueQuantity (value 120) (unit "mmHg")))
+  (diastolic (valueQuantity (value 80) (unit "mmHg"))))
+```
+
+`racket bp.rkt` prints the Observation (66 lines of FHIR JSON: the vital-signs category, the
+panel's LOINC code, each component's code and the UCUM unit are the guide's, not the file's).
+`raco make bp.rkt` builds it, and a mistake stops the build at its piece:
+
+```
+wrong.rkt:5:11: fhir/ig build error: `status` is "finl", which is not one of its codes (did you mean `final`?): registered, preliminary, final, amended, corrected, cancelled, entered-in-error, unknown
+ 5 |   (status finl)
+   |           ^^^^
+```
+
+- A form begins with a profile's id (`us-core-patient`), its name (`USCorePatientProfile`) or a
+  resource type (`Organization`). A clause is `(element value …)`: the element by its JSON name
+  (a choice by its member, `valueQuantity`), `_name` for a primitive's own extensions, or a
+  slice's name (`systolic`, `race`; `component:systolic` where the bare name would mean two things).
+- Values: a string, a number, `#t`/`#f`; a code may be a word (`final`); `#hasheq(…)` is JSON as it
+  stands; `,expression` is computed. An extension's slice that holds one value takes it: `(arm left)`.
+- An element that repeats takes an entry from each clause. A resource inside another is a form:
+  `(contained (us-core-medication …))`.
+- A form whose values are all written is built and validated by the BUILD and is a literal of the
+  built module. A form with `,expression` has its words checked by the build and is built and
+  validated when it runs (an invalid one raises, naming the form's place).
+- The body is Racket (`define`, `require`, `for/list`). The module provides `resources`: each
+  top-level expression's value that is a resource or a list of them.
+
+```sh
+raco fhir language hl7.fhir.us.core                          # the guide's words
+raco fhir language hl7.fhir.us.core us-core-blood-pressure   # a word's elements, slices, a form to start from
+raco fhir language hl7.fhir.us.core --form bp.json           # a resource written in the language
+```
+
+From Racket: `fhir/ig/guide` (`open-guide`, `guide-findings`, `guide-resource`, `guide-form-text`).
+A guide written new with a program in its language, and a test that a change to the guide breaks
+the program at its line: `fhir-examples/examples/guide-language`.
+
 ## `#lang fsh` — FHIR Shorthand (bidirectional)
 
 The language repositories sit beside this one (`../fsh`, `../cql`, `../fml`, … from the fhir repo;

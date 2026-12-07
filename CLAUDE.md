@@ -18,7 +18,7 @@ never `../model/node.rkt`. Dependency order (base first):
 | `fhirpath` | `oloveluck/fhirpath` | the FHIRPath engine (with UCUM, `print.rkt`), `raco fhirpath` | fhir |
 | `vcl` | `oloveluck/vcl` | `#lang vcl`, `raco vcl` | fhir |
 | `fhir-tx` | `oloveluck/fhir` → `fhir-tx/` | `terminology/service.rkt` ($expand, $validate-code, $lookup, $translate over packages or resources; the tx-service handle for %terminologies), `terminology/operations.rkt` (the same as fhir/operation values), the tx-ecosystem suite, `tx-cli.rkt` (`raco fhir-tx`) | fhir, fhir-spec, fhirpath, vcl |
-| `fhir-validation` | `oloveluck/fhir` → `fhir-validation/` | `conformance/validate.rkt`, the validation corpora and tests, `validate-cli.rkt` (`raco fhir-validate`) | fhir, fhir-spec, fhirpath, fhir-tx |
+| `fhir-validation` | `oloveluck/fhir` → `fhir-validation/` | `conformance/validate.rkt`, the validation corpora and tests, `validate-cli.rkt` (`raco fhir-validate`); `ig/` — `#lang fhir/ig <guide>`, the language derived from an implementation guide (below) | fhir, fhir-spec, fhirpath, fhir-tx (fsh at run time, for a guide given as a folder) |
 | `cql` | `oloveluck/cql` | `#lang cql` (CQL → ELM + interpreter) over any data model (a ModelInfo + a representation, both data; FHIR 4.0.1, QI-Core and US Core (compiled to ELM over FHIR through their mappings) and QDM (cqm-models JSON; `cql/cqm` computes measure documents' populations) shipped; models from logical StructureDefinitions), `raco cql` | fhir, fhirpath |
 | `fml` | `oloveluck/fml` | `#lang fml` (FHIR Mapping Language), `raco fml` | fhir, fhir-tx (`translate`), fhirpath |
 | `fsh` | `oloveluck/fsh` | `#lang fsh` (bidirectional), projects + packaging, `check.rkt`; `raco fsh`, `raco fsh check` | fhir, fhirpath, fhir-validation |
@@ -4527,3 +4527,90 @@ the documented pain), then the whole specification in one install, then agents �
 the owner's own experiments support (feedback with a place, tokens, end-to-end results) and not
 by "agents are more accurate", which they do not. It is not on PyPI: nothing can be said to a
 Python user before that.
+
+## A language derived from each implementation guide (`#lang fhir/ig <guide>`, 2026-12-07)
+The owner: "the ability to develop an IG and derive the language for the IG should be an entirely
+new capability", and "Derived lang should be a racket lang." A guide's profiles say what a
+resource of each holds; that is a language's definition, and `fhir-validation/ig/` derives it.
+fhir-examples' RESULTS.md, "G", has the laws and their numbers.
+- **The intermediate is `fhir/sd/structure`** (`structure-of`, moved from fhir-api's
+  `api/structure.rkt` to the foundation: it needs only the snapshot and the element index): a
+  profile as shapes, fields, slices with their own shapes and what each `holds`, codes, fixed and
+  pattern values. Python's `FhirContext.model` and this language read the same Structure.
+- **`ig/build.rkt`** (pure over a Structure and a form; `build-form`) is the language's meaning. A
+  Form is `(word item …)`, data or syntax. A clause's word is an element by its JSON name (a choice
+  by its member), `_name` (a primitive's own extensions; for a list an entry a clause, `(_given)` a
+  null), or a SLICE's name (`systolic`; `component:systolic` where the bare name is not one thing:
+  `slice-table`, `slice-word`). Values: a string, number, boolean; a symbol is a code (`final`) or
+  `null`; `#hasheq(…)` is JSON as it stands; `(unquote e)` is asked of `#:escape` (a `hole` when
+  nothing is evaluated). A repeating element takes an entry from each clause; an element that
+  holds any resource takes a form (`#:nested`). An extension's slice whose Extension holds one
+  primitive value takes it (`(arm left)`, `value-field-of`). When an object is finished each
+  REQUIRED element the form did not write starts as what the guide settles (`defaults-of`: the
+  assigned value; an object of a settled shape; an entry of each required slice when those are
+  settled) — the rule of Python's `_Plan`, on purpose, and nothing is added inside what the form
+  wrote (the owner's ruling for the Python classes). A resource of a profile claims it
+  (`stamped`). A Built is the JSON, the problems (each with its piece) and `places`: where each
+  written value is, as the validator writes a location, to its piece.
+- **`ig/print.rkt`** (`resource->form`, `form->text`) is the reverse: a slice by its name where
+  its words hold in the entry (`agrees?`: the values it `holds`, what its shape assigns; a slice
+  that says nothing names none), what the builder would add left out, a code as a word. It
+  answers a form only for what the words can state.
+- **`ig/guide.rkt`**: a Guide (`open-guide`: a package's name, name and version, a `.tgz`, or a
+  folder of FSH — compiled and packed through fsh, loaded by name; the same Guide for the same
+  files). Its words are the package's resource profiles by id and by name (`profile-words`: read
+  from each definition's bytes) and the release's resource types. `guide-build`,
+  `guide-findings` (the form's own problems, else the validator's issues in the guide's package
+  context with the profile its word names, each with the piece that wrote the value:
+  `piece-at`), `guide-resource` (or `exn:fail:guide`), `guide-form/how` — the form that states a
+  resource and how ('words | 'plain | 'type), HELD TO THE LAW: as text, read and built again, it
+  is the resource.
+- **The module language** (`ig/lang/reader.rkt`, `ig/base.rkt`, `ig/private/words.rkt`,
+  `ig/expand.rkt`, `ig/runtime.rkt`). The rest of the `#lang` line is the guide. The body is
+  Racket; every word is a macro. A form with no `,expression` is built and validated while the
+  module is EXPANDED and expands to a quoted resource; one with computed values has its words and
+  written values checked and expands to `(build-open …)`, built and validated when it runs. A
+  top-level expression's value that is a resource (or a list of them) is one of the module's
+  `resources`; `main` prints them in FHIR's element order (it loads the release's types to do
+  so: the build's phase-1 instances are not the program's). A name the module defines itself is
+  not made a word. The rule of fhir/lang/kept holds by a different route than the other
+  languages: base.rkt requires racket/base alone for syntax and `words.rkt` asks for
+  `fhir/ig/expand` by name inside the transformer, so a built module of written forms declares
+  neither the guide's reader nor the validator (`tests/ig-module-test.rkt` checks it); the
+  guide's files are registered as what the module was built from. Errors are the family's
+  diagnostics (`fhir/ig build error`, the line and a caret; every error of a form at once).
+- **`raco fhir language <guide> [word [--all]] | <guide> --form <resource.json>…`** (`fhir/cli.rkt`,
+  `ig/describe.rkt`): a guide's words; one word's elements and slices with what the guide
+  settles and a form to start from; resources written in the language.
+- **Held** (`fhir-validation/tests/ig-language-test.rkt`, `ig-language-harness.rkt`,
+  `ig-module-test.rkt`; fhir-examples' `ig-servers/language-test.rkt`, `examples/guide-language`,
+  `value-experiment/guide-language/verdicts.rkt`): every published resource claiming a profile of
+  its guide is stated in the guide's words and built again is itself — 871 of 871 over eleven
+  guides, 869 compiling (two FR Core examples the validator refuses, named); a program's verdict
+  is HL7's validator's on 2,520 of 2,556 cases, the validator's own agreement exactly, nothing
+  HL7 accepts refused, 763 of the 1,290 wrong cases not writable at all; a guide edited three
+  ways breaks its program at the line each time.
+- **Found on the way, fixed, each with a test**: `sd/snapshot.rkt` `based-on-definition` — an
+  element the differential states INSIDE a datatype (`name.family 1..1`) kept the base
+  `with-base` gave it (its own path, max `*`) when the datatype's definition filled it in, so
+  under every profile without a published snapshot (an FSH guide before it is published)
+  `family` read as an element that repeats: the structure reader made it a list and the
+  validator passed a list. And `validate.rkt` `partial-children?`: a choice of several types
+  whose published snapshot lists under it only the children every type shares had those taken
+  for all its elements (QI-Core's own MedicationDispense examples: "element 'text' is not
+  defined at MedicationDispense.medication[x]"); the value's own type is walked for which
+  elements there are, the listed children for what they add (`walk #:listed-only?`).
+- **Named, not done**: the validator passes a list of ONE where an element holds one value
+  (HL7's: "must be a simple value, not an array"); fsh does not fill the fixed, required parts
+  of a typed choice inside a slice an Instance writes into (the derived language does); a
+  pattern on a whole element is not laid under what a form writes inside it (a guide written for
+  its language fixes the parts); no words for datatype profiles, and an extension is a word only
+  as a slice where a profile uses it; decimals keep no trailing zeros; one FHIR release to a
+  process, as everywhere.
+- **The same guide as a CQL data model** is cql's `model/guide-package.rkt` (its CLAUDE.md, "A
+  data model derived from a guide's profiles"): held to the reference translator's QI-Core and US
+  Core documents (97% of elements the same), with a slice read by its name.
+- Method: a build runs in a namespace of its own, so a test cannot catch its error by struct
+  type (`exn:fail:diagnostic?` of another instance is false): read the message. Modules required
+  for syntax through `dynamic-require` in a transformer are instantiated at phase 1 — the types
+  a build loaded are not loaded in the program.

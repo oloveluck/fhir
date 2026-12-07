@@ -180,7 +180,7 @@
            ;; the profile already constrains this child, but a DIFFERENTIAL element states only
            ;; what it changes — fill in the datatype's definition for every key it omits (notably
            ;; `type`, without which we could not dive further)
-           [at (list-set r at (fill-missing (list-ref r at) kid))]
+           [at (list-set r at (fill-missing (based-on-definition (list-ref r at) k) kid))]
            [else (insert-under r id (with-base kid))]))])))
 
 ;; apply-slice-stub : result slice-id path -> result   a slice named only through its children
@@ -225,6 +225,18 @@
                         (lambda (e) (let ([p (hash-ref e 'path)])
                                       (or (string=? p parent) (string-prefix? p (string-append parent ".")))))
                         d))
+
+;; based-on-definition : Element Element -> Element   an element the differential states inside a
+;; datatype (`Patient.name.family 1..1`) was given a base of its own path and its own cardinality
+;; when it was placed (`with-base`), before its datatype was read: its base is the datatype's
+;; element (HumanName.family 0..1). Read as its own, a profile that requires a family name made
+;; `family` an element that repeats (base.max "*"), and a list of names passed for one.
+(define (based-on-definition e defn)
+  (define b (hash-ref e 'base #f))
+  (if (and (hash? b) (equal? (hash-ref b 'path #f) (hash-ref e 'path #f)))
+      (hash-set e 'base (or (hash-ref defn 'base #f)
+                            (hasheq 'path (hash-ref defn 'path) 'min (hash-ref defn 'min 0) 'max (hash-ref defn 'max "*"))))
+      e))
 
 ;; fill-missing : Element Element -> Element   existing keys win; the datatype definition supplies the rest
 (define (fill-missing e defn)
@@ -434,6 +446,15 @@
                 '("T" "T.a" "T.a.kid" "T.z"))
   ;; ids default to path, slices to path:sliceName
   (check-equal? (hash-ref (with-id (hasheq 'path "T.x" 'sliceName "mrn")) 'id) "T.x:mrn")
+  ;; an element stated inside a datatype is based on the datatype's element, not on itself
+  (check-equal? (hash-ref (based-on-definition (hasheq 'path "Patient.name.family" 'min 1 'base (hasheq 'path "Patient.name.family" 'min 1 'max "*"))
+                                               (hasheq 'path "HumanName.family" 'min 0 'max "1" 'base (hasheq 'path "HumanName.family" 'min 0 'max "1")))
+                          'base)
+                (hasheq 'path "HumanName.family" 'min 0 'max "1"))
+  (check-equal? (hash-ref (based-on-definition (hasheq 'path "Patient.name.use" 'base (hasheq 'path "HumanName.use" 'min 0 'max "1"))
+                                               (hasheq 'path "HumanName.use" 'min 0 'max "1"))
+                          'base)
+                (hasheq 'path "HumanName.use" 'min 0 'max "1"))
   ;; end-to-end on a synthetic pair: re-root + override + slice inheriting the base template
   (define base-sd
     (hasheq 'type "T" 'url "urn:T"

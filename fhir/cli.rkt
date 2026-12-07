@@ -203,6 +203,39 @@
   (define note (parameterize ([dirs (cons dir (dirs))]) (missing-note (caddr (car fetched)))))
   (when note (eprintf "note: ~a\n" note)))
 
+;; cmd-language : (listof string) -> void   the language a guide defines (fhir/ig, in the
+;; fhir-validation package, loaded by name): its words; one word's elements, slices and a form to
+;; start from; or resources written in it
+(define (cmd-language as)
+  (define (flag? name) (and (member name as) #t))
+  (define plain (filter (lambda (a) (not (regexp-match? #rx"^--" a))) as))
+  (unless (pair? plain) (usage-error "fhir" usages "language"))
+  (define (need name)
+    (with-handlers ([exn:fail:filesystem? (lambda (_) (eprintf "raco fhir language: the fhir-validation package is not installed\n") (exit 2))])
+      (dynamic-require (if (memq name '(guide-summary word-description)) 'fhir/ig/describe 'fhir/ig/guide) name)))
+  (define g (with-handlers ([(need 'exn:fail:guide?) (lambda (e) (eprintf "raco fhir language: ~a\n" (exn-message e)) (exit 2))])
+              ((need 'open-guide) (car plain))))
+  (cond
+    [(flag? "--form")
+     (when (null? (cdr plain)) (usage-error "fhir" usages "language" "--form takes the resources' JSON files"))
+     (require-files! "fhir" usages "language" (cdr plain))
+     (define failed
+       (for/sum ([f (in-list (cdr plain))])
+         (define json (with-input-from-file f (lambda () ((dynamic-require 'json 'read-json)))))
+         (define text (and (hash? json) ((need 'guide-form-text) g json)))
+         (cond [text (printf "~a\n\n" text) 0]
+               [else (eprintf "~a: the words of ~a cannot state it (it is no resource of a type or profile the guide knows, or holds what its definition lacks)\n" f (car plain)) 1])))
+     (unless (zero? failed) (exit 1))]
+    [(null? (cdr plain)) (display ((need 'guide-summary) g))]
+    [else
+     (define text ((need 'word-description) g (string->symbol (cadr plain)) #:all? (flag? "--all")))
+     (cond [text (display text)]
+           [else (eprintf "raco fhir language: `~a` is no profile of ~a and no resource type of its FHIR version~a (raco fhir language ~a lists its words)\n"
+                          (cadr plain) (car plain)
+                          ((dynamic-require 'fhir/suggest 'did-you-mean) (cadr plain) (map symbol->string ((need 'guide-words) g)))
+                          (car plain))
+                 (exit 2)])]))
+
 (define usages
   '(("regen"         "raco fhir regen [r6|r4|r5|all]   regenerate the type tower(s) from fhir-spec")
     ("check"         "raco fhir check [r6|r4|r5|all]   committed towers match a fresh regen")
@@ -212,6 +245,7 @@
     ("check-files"   "raco fhir check-files [dir|file …]   compile every #lang .fsh/.map/.cql/.vcl file (default: this directory) and report each one's problem, all in one run")
     ("new"           "raco fhir new pipeline <dir> | tests [dir]   copy the Racket pipeline template (FSH + FML + CQL + main.rkt) to <dir>, or its tests.rkt alone into [dir] (default .)")
     ("fetch"         "raco fhir fetch <package> [version] [--into dir]   a published package (a guide) with everything it depends on, from packages.fhir.org, where the commands find it")
+    ("language"      "raco fhir language <guide> [word [--all]] | <guide> --form <resource.json>…   the language an implementation guide defines (#lang fhir/ig <guide>): its words; a word's elements and slices with a form to start from; or resources written in it. <guide>: a package's name, a .tgz, or a guide's folder")
     ("guide"         "raco fhir guide [topic [--blocks | --block N|name]]   print a guide (workspace, fhir, cql, fsh, fml, fhirpath, vcl, sql-on-fhir, capability, …), its code blocks, or one to save")))
 
 (module+ main
@@ -238,6 +272,7 @@
                             (needs-file as)
                             (cmd-snapshot (arg as 0) release)))
           (cmd "guide" (lambda (as) (cmd-guide (arg as 0) (if (pair? as) (cdr as) '()))))
+          (cmd "language" (lambda (as) (cmd-language as)))
           (cmd "check-files" (lambda (as) (cmd-check-files as)))
           (cmd "fetch" (lambda (as) (cmd-fetch as)))
           (cmd "new" (lambda (as)

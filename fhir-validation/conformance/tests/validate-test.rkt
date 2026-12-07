@@ -8,7 +8,7 @@
          racket/list racket/file json (only-in file/tar tar-gzip)
          (only-in fhir/r5/schemas)
          (only-in fhir/terminology/service make-r5-terminology resources->resolver)
-         (only-in fhir/sd/sd-index current-sd-packages)
+         (only-in fhir/sd/sd-index current-sd-packages resolve-sd-raw)
          (only-in fhir/spec-package spec-package-path)
          (only-in fhir/conformance/validate
                   validate-issues issue-severity issue-code issue-path issue-msg issue-location))
@@ -781,3 +781,25 @@
   (check-regexp-match #rx"que-6" (format "~a" (errors (q (list (display #t))))))
   (check-regexp-match #rx"que-6" (format "~a" (errors (q (list (group "g" (display #t)))))))
   (check-regexp-match #rx"que-6" (format "~a" (errors (q (list (group "g" (group "h" (display #t)))))))))
+
+;; A choice of several types whose definition lists under it only the children every type shares
+;; (`id`, `extension`): what a published snapshot holds for QI-Core's `medication[x]` when the
+;; profile slices its extensions. The value's own type says which elements there are — QI-Core's
+;; own example was refused ("element 'text' is not defined at MedicationDispense.medication[x]")
+;; — and an element that type lacks is still refused.
+(let* ([base (resolve-sd-raw "Observation")]
+       [kid (lambda (name type max)
+              (hasheq 'id (string-append "Observation.value[x]." name) 'path (string-append "Observation.value[x]." name)
+                      'min 0 'max max 'base (hasheq 'path (string-append "Element." name) 'min 0 'max max)
+                      'type (list (hasheq 'code type))))]
+       [listed (append* (for/list ([e (in-list (hash-ref (hash-ref base 'snapshot) 'element))])
+                          (if (equal? (hash-ref e 'path) "Observation.value[x]")
+                              (list e (kid "id" "http://hl7.org/fhirpath/System.String" "1") (kid "extension" "Extension" "*"))
+                              (list e))))]
+       [profile (hash-set* base 'url "http://example.org/StructureDefinition/shared-children" 'id "shared-children"
+                           'derivation "constraint" 'baseDefinition (hash-ref base 'url) 'snapshot (hasheq 'element listed))]
+       [obs (lambda (key value) (hasheq 'resourceType "Observation" 'status "final" 'code (hasheq 'text "x") key value))]
+       [errors (lambda (js) (for/list ([i (in-list (validate-issues js #:profiles (list profile)))] #:when (equal? (issue-severity i) "error")) (issue-msg i)))])
+  (check-equal? (errors (obs 'valueCodeableConcept (hasheq 'text "fine" 'coding (list (hasheq 'system "http://loinc.org" 'code "1-8"))))) '())
+  (check-equal? (errors (obs 'valueQuantity (hasheq 'value 1 'unit "kg"))) '())
+  (check-regexp-match #rx"element 'txet' is not defined" (format "~a" (errors (obs 'valueCodeableConcept (hasheq 'txet "x"))))))

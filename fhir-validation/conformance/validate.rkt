@@ -252,7 +252,7 @@
 ;; ---- structural walk -------------------------------------------------------------------------
 ;; walk the JSON object `obj` sitting at snapshot `path`, against element-index `idx`
 ;; walk : Index path jsexpr tx -> (listof Issue)
-(define (walk idx path obj tx)
+(define (walk idx path obj tx #:listed-only? [listed-only? #f])
   (cond
     [(not (hash? obj)) '()]
     [else
@@ -262,7 +262,8 @@
       (if (string? (hash-ref obj 'resourceType #f))
           (append (resource-id-issues path obj) (contained-id-issues path obj))
           '())
-      (unknown-element-issues path obj children)
+      ;; (`listed-only?`: the children listed say more of their elements and are not all there are)
+      (if listed-only? '() (unknown-element-issues path obj children))
       ;; most children are not in the object and have nothing to say: only what was said is joined
       (let each ([children children])
         (cond [(null? children) '()]
@@ -563,6 +564,15 @@
                         (begin0 (walk ti (hash-ref v 'resourceType) v tx)
                                 (thread-cell-set! current-contained-ids outer))))
            '()))]
+    ;; a datatype whose definition lists only some of its elements under this one: a published
+    ;; snapshot gives a choice of several types (`medication[x]`: CodeableConcept | Reference) the
+    ;; children every type shares, `id` and `extension`, and no more. The value's own type says
+    ;; which elements there are; the listed children say more of theirs. Read as all there are,
+    ;; QI-Core's own example was refused: "element 'text' is not defined at
+    ;; MedicationDispense.medication[x]".
+    [(and (pair? (child-elements idx (hash-ref ce 'path))) (partial-children? idx ce tc))
+     (append (re-rooted tc (lambda () (walk (type-index tc) tc v tx)))
+             (walk idx (hash-ref ce 'path) v tx #:listed-only? #t))]
     [(pair? (child-elements idx (hash-ref ce 'path)))  ; a backbone element (inline children)
      (walk idx (hash-ref ce 'path) v tx)]
     ;; an element defined as another of the same definition (`contentReference`: a
@@ -582,6 +592,22 @@
            [(opaque-type? tc) '()]
            [(type-index tc) => (lambda (ti) (re-rooted tc (lambda () (walk ti tc v tx))))]
            [else '()])]))
+
+;; partial-children? : Index ElementDef type-code|#f -> boolean   does the value's datatype define
+;; an element the definition does not list under this one (so the listed children are not all
+;; the value may hold)? Kept with the element, by type.
+(define partial-answers (make-weak-hasheq))
+(define (partial-children? idx ce tc)
+  (define by-type (hash-ref! partial-answers ce make-hash))
+  (hash-ref! by-type tc
+             (lambda ()
+               (define ti (and tc (not (opaque-type? tc)) (not (equal? tc "Extension")) (type-index tc)))
+               (define path (hash-ref ce 'path))
+               (and ti
+                    (let ([listed (for/hash ([c (in-list (child-elements idx path))])
+                                    (values (regexp-replace #rx"^.*[.]" (hash-ref c 'path "") "") #t))])
+                      (for/or ([c (in-list (child-elements ti tc))])
+                        (not (hash-ref listed (regexp-replace #rx"^.*[.]" (hash-ref c 'path "") "") #f))))))))
 
 ;; referenced-element : Index ElementDef -> (cons Index path) | #f   the element a
 ;; `contentReference` names, with the definition it is an element of, when that has children

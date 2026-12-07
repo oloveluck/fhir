@@ -30,7 +30,7 @@
 
 (require racket/contract racket/list racket/string racket/file racket/runtime-path racket/lazy-require json net/base64
          (for-syntax racket/base)
-         "session.rkt" "structure.rkt"
+         "session.rkt" (only-in fhir/sd/structure structure-of)
          (only-in fhir/sd/operations resolve-structure-definition)
          (only-in fhir/mcp/hub hub? hub-ws hub-root hub-diagnostics hub-warnings hub-defined with-hub inside call-allowing-remote-writes)
          (only-in fhir/data-source rest-url?)

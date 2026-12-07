@@ -1,7 +1,8 @@
 #lang racket/base
 
-;;; structure.rkt — what a resource of a type or profile holds, as data a client builds classes or
-;;; a schema from (clients/python: `FhirContext.model` makes pydantic classes of it).
+;;; structure.rkt — what a resource of a type or profile holds, as data a client builds classes, a
+;;; schema or a language from (clients/python: `FhirContext.model` makes pydantic classes of it;
+;;; fhir-validation's ig/: `#lang fhir/ig <guide>` takes a guide's words from it).
 ;;;
 ;;; A StructureDefinition's snapshot is a flat list of ElementDefinitions by path. A class wants the
 ;;; tree: the resource, the backbone elements inside it, the datatypes its elements are of, each

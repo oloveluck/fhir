@@ -115,6 +115,16 @@ snapshots without depending on the validator. `conformance/validate.rkt` (main `
 and `fsh/compile.rkt` import them as `fhir/sd/snapshot` etc. The full description is in the main
 repo's "Snapshot generation + validation" section.
 
+## A definition as a tree of shapes (`sd/structure.rkt`)
+`structure-of : StructureDefinition -> Structure` reads a type's or a profile's snapshot as what a
+client builds from: shapes (the resource, its backbone elements, the datatypes it uses), each
+field by its JSON key with cardinality, type, codes, fixed or pattern value, and its named
+slices with a shape of their own and what each holds. Pure over the definition and the two
+procedures it is given (a value set's codes, a canonical's definition). Two things are derived
+from it: Python's pydantic classes (fhir-api's `structure` function, `FhirContext.model`) and
+the language of a guide (`#lang fhir/ig <guide>`, fhir-validation's `ig/`; the root CLAUDE.md, "A
+language derived from each implementation guide"). It lived in fhir-api until 2026-12-07.
+
 ## Operation entries (`kernel/operation-entry.rkt`)
 The one struct a generated tower's `operations.rkt` produces. Lives in the foundation so the
 towers depend only on fhir; `capability/runtime` (main package) re-exports it.

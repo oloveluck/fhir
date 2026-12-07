@@ -175,6 +175,7 @@ page starts from an empty folder.
       (list "name a set of codes" "ValueSet Compose Language (VCL)" @hyperlink["https://oloveluck.github.io/vcl/"]{vcl})
       (list "ask a question of one resource" "FHIRPath" @hyperlink["https://oloveluck.github.io/fhirpath/"]{fhirpath})
       (list "turn resources into tables you can query" "SQL on FHIR" @hyperlink["https://oloveluck.github.io/sql-on-fhir/"]{sql-on-fhir})
+      (list "write data in the words of an implementation guide" "the guide's own language" @secref["guide-language"])
       (list "check that a resource is valid" "" @hyperlink["fhir-validation/index.html"]{fhir-validate})
       (list "look up codes and expand value sets" "" @hyperlink["fhir-tx/index.html"]{fhir-tx})
       (list "run a FHIR server" "" @hyperlink["fhir-server/index.html"]{fhir-server})
@@ -245,6 +246,66 @@ guide's profiles: 2.1 s, where HL7's Java validator run as a process takes 49 s.
 expression over 5,000 Patients in one call: 55 ms, where a @tt{fhirpathpy} loop takes 194 ms.
 For one small question of one small resource a pure-Python library is quicker (0.04 ms against
 0.10 ms): nothing crosses between two processes there.}]
+
+@section[#:tag "guide-language"]{A language from each implementation guide}
+
+An implementation guide says what a resource of each of its profiles holds: which elements, the
+names of its slices, the codes and units it fixes. That is the definition of a language, and
+@tt{#lang fhir/ig} derives it. The rest of the first line names the guide: a published package,
+or the folder of a guide you are writing.
+
+@verbatim|{
+#lang fhir/ig hl7.fhir.us.core
+
+(us-core-blood-pressure
+  (id "bp1")
+  (status final)
+  (subject (reference "Patient/ann"))
+  (effectiveDateTime "2026-01-05")
+  (systolic (valueQuantity (value 120) (unit "mmHg")))
+  (diastolic (valueQuantity (value 80) (unit "mmHg"))))
+}|
+
+@tt{us-core-blood-pressure}, @tt{systolic} and @tt{diastolic} are US Core's own names: nothing
+was written for them. Run, the file prints the Observation as 66 lines of FHIR JSON; the
+vital-signs category, the LOINC code of the panel and of each pressure, and the UCUM unit are
+there because the guide fixes them. Built (@tt{raco make}), the resource is checked against the
+profile by the validator, and a mistake stops the build where it was made:
+
+@verbatim|{
+wrong.rkt:5:11: fhir/ig build error: `status` is "finl", which is not one of its codes (did you mean `final`?): registered, preliminary, final, amended, corrected, cancelled, entered-in-error, unknown
+ 5 |   (status finl)
+   |           ^^^^
+}|
+
+The file is a Racket module, so a form can compute its values (@tt{(value ,systolic)}), stand in a
+function or a loop, and be required by a program. @tt{raco fhir language hl7.fhir.us.core} lists
+a guide's words, @tt{raco fhir language hl7.fhir.us.core us-core-blood-pressure} one word's
+elements and slices with a form to start from, and @tt{--form resource.json} writes any resource
+in the language.
+
+Three things were measured, each over published material:
+
+@itemlist[
+@item{@bold{The language says what the guide's authors wrote.} Every published example that
+claims a profile of its guide — 871 resources of eleven guides (US Core 9.0.0 and 6.1.0, IPS,
+mCODE, QI-Core, CH Core, CARIN Blue Button, SDC, Plan-Net, FR Core, BE Core) — is written as a form
+in the guide's words, and that form, as text, read and built again, is the resource. 869 of them
+compile; the other two are examples of FR Core that the validator refuses.}
+@item{@bold{A program compiles when HL7's validator would accept the resource.} On 2,556
+published and changed examples of US Core, QI-Core and CH Core, each judged by HL7's Java
+validator beforehand: the same verdict on 2,520 (98.6%), and no program refused that HL7's
+validator accepts. Of the 1,290 wrong resources, 763 cannot be written in the language at all.}
+@item{@bold{A change to the guide breaks the programs it concerns, at their lines.} A guide's
+files are what a module is built from: rename a slice, require an element or take a code out of
+a value set, and the next build fails at the form that used it
+(@hyperlink["https://github.com/oloveluck/fhir-examples/tree/main/examples/guide-language"]{a guide written new, with a program in its language}).}]
+
+The same guide can be read as well as written: the cql package derives a CQL data model from
+a guide's profiles, so a library retrieves @tt{[HomeReading]} and reads @tt{R.systolic} by the
+guide's names (@hyperlink["https://oloveluck.github.io/cql/"]{cql}). Made from US Core and
+QI-Core, it gives 97% of the elements the reference translator's own models for those guides
+have, with the same types and mappings.
 
 @section{Install}
 
