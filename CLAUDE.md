@@ -2941,9 +2941,42 @@ the tests alone. The parser brag builds from the grammar gives the same tree, to
 or refuses at the same token, over 7,085 corpus texts and every sequence of up to three tokens
 (52,060); ANTLR's parser nests the rules the same way on the 2,147 it reads and refuses the
 other 4,938 at the same token. Tokens to tree for the 166 published statements: 2.7 ms, where
-brag took about 346. This differs from the other languages' descent readers (fhirpath, cql, fsh,
-vcl), which only ACCEPT and hand a text they do not take — every mistake — to brag, whose error
-is the one reported; the mapping language has no descent reader at all.
+brag took about 346.
+**And the same for every language** (the same day; the owner: "I want the same treatment").
+fhirpath's, cql's, fsh's and vcl's descent readers only ACCEPTED and handed a text they did not
+take — every mistake, and the forms their grammars read two ways — to brag, whose error was the
+one reported; the mapping language had no descent reader at all. Now in all six languages the
+parser that runs is written by hand, reads every text and refuses what is not the language at
+the first token no text could hold there; no program loads a brag grammar; and each brag
+grammar is held to its parser by its repository's `tests/descent-test.rkt` (the same tree and
+places, or a refusal at the same token: vcl 294,121 texts, fhirpath 41,684, the mapping language
+about 43,000, cql 89,876, fsh about 116,000 — the corpora, generated texts, texts with one token
+changed, and every short sequence of tokens). `fhir/diagnostic`'s `refusal-diagnostic` makes
+the words `exn->diagnostic` made of brag's error ("unexpected comma `,`", "the expression ends
+after `(`") from a token. Each language's CLAUDE.md has its section; what they share:
+- **A refusal names the right token.** brag names its last token both when that token cannot
+  stand and when more is needed after it; the family's old probe (a copy of the last token
+  appended) guessed, and guessed wrong where the copy made a sentence (`( ( a )`). The parsers
+  know which it is; the tests ask brag exactly (more is needed when a token put after the last
+  moves its error past it).
+- **Where a brag port was wider than the published grammar, it was narrowed, not imitated.**
+  fhirpath, cql and the mapping language let any name, keywords too, be a number's unit (the
+  g4s: a calendar word or a string), so `5 is …` and `5 in …` read two ways, and brag's choice
+  between two readings follows no rule of the grammar (whichever of its parallel attempts ends
+  first: by the parity of a list's length, in one fsh form). cql's alias is a plain name, as
+  cql.g4's. Each such change is listed with the texts read differently; no published text is.
+- **Where the published grammar itself reads a text two ways** (cql: which query takes a clause,
+  which bracket a comma; fsh: `from valueset A and system and where and x`), the parser takes
+  the official grammar's reading (ANTLR's: the first alternative, a loop that goes on), and the
+  test names and counts those texts instead of comparing them.
+- **Measured**: a text with a mistake costs what a right one does (fhirpath: 3,390 short texts
+  1.6-2.0 s -> 0.15 s; cql: 433 expressions 1,190 -> 18 ms; fml: a map 290 -> 19 ms for the 58
+  corpus maps, right or wrong; fsh: a 112 KB file with a rule cut short at its end 102 s -> 20
+  ms; vcl: 2,000 texts 210-360 -> 42-52 ms), and a process's first mistake no longer loads
+  brag's tables (30-100 ms).
+- ANTLR itself is asked only of sql-on-fhir's generated `.g4`. HL7's own `.g4` files for the
+  other five were not run through ANTLR: their brag ports are held to the parsers, and the
+  ports to the `.g4`s by reading.
 A lesson from the same push: `release/family.lock` had fallen behind the languages (its fhirpath
 commit had no `fhirpath-procedure`), which nothing shows until a push touches the release
 machinery (`build-tools.sh` did) and the wheels workflow installs at the lock: all three wheel
