@@ -4831,3 +4831,15 @@ planted by hand in each new tokenizer and caught by its test, then restored.
   the old name restores with "already exists" — the files were all back (compared one by one
   with the stash), but check before dropping a stash.
 
+
+## The grammars as their specifications post them (2026-12-07)
+The owner: "the cql and fhirpath and other grammars are posted. These should be the same." Each
+language's vendored grammar is now the file its specification posts, byte for byte, with commit and
+SHA-256 in its SOURCE.txt: FHIRPath's fhirpath.g4 (hl7.org/fhirpath, 3.0.0), the mapping language's
+mapping.g4 (hl7.org/fhir/R5) with FHIRPath N1's, VCL's vcl.g4 (FHIR/ig-guidance) — those three were
+already — and, changed today, CQL's cql.g4 and fhirpath.g4 from HL7/cql at tag 2.0.0 (the current
+release; 1.5.3's kept beside it and held too: cql/CLAUDE.md) where the translator's copy stood, and
+FSH's FSH.g4 as the FSH specification links it, SUSHI v3.8.0's (fsh/CLAUDE.md) where 3.21's stood.
+Where a parser reads beyond the posted file (CQL 1.3's `timezone`; FSH's multi-line string in an
+Invariant's Expression, as SUSHI 3.21 reads it), the ANTLR test counts the texts in a named class.
+cql.hl7.org and hl7.org/cql are not reachable from a session: the HL7/cql repository's tags are.

@@ -2,7 +2,7 @@
 # Written by release/lock-family.sh; read by release/install-family.sh.
 fhirpath b85549138deaac790123c69e37b0ecd2ccea8ed2
 vcl 8c5cee41b4a7cc26bae66919e73fe49053196049
-cql 3b92b753e40b2fab8f9c00085b2d87c42a577569
+cql 759f12dd5287547c8023403ff48e0b9e269e1df7
 fml 7e4d8157d3a9ed849a8437ea9d0415c77ce5288d
-fsh bfb2e5a71303c6bd11d69ff0e3185cf902680bd9
+fsh 13c1d48f4b461e3f5fa3a2be0232f3ad5bb372cc
 sql-on-fhir c54c3ad2d74ba1356081ae91035d99d87965d559
