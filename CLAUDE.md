@@ -4602,7 +4602,7 @@ fhir-examples' RESULTS.md, "G", has the laws and their numbers.
   `ig-module-test.rkt`; fhir-examples' `ig-servers/language-test.rkt`, `examples/guide-language`,
   `value-experiment/guide-language/verdicts.rkt`): every published resource claiming a profile of
   its guide is stated in the guide's words and built again is itself — 871 of 871 over eleven
-  guides, 869 compiling (two FR Core examples the validator refuses, named); a program's verdict
+  guides, all compiling (869 as first run: FR Core's two, a false positive fixed the same day); a program's verdict
   is HL7's validator's on 2,520 of 2,556 cases, the validator's own agreement exactly, nothing
   HL7 accepts refused, 763 of the 1,290 wrong cases not writable at all; a guide edited three
   ways breaks its program at the line each time.

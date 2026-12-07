@@ -290,8 +290,8 @@ Three things were measured, each over published material:
 @item{@bold{The language says what the guide's authors wrote.} Every published example that
 claims a profile of its guide — 871 resources of eleven guides (US Core 9.0.0 and 6.1.0, IPS,
 mCODE, QI-Core, CH Core, CARIN Blue Button, SDC, Plan-Net, FR Core, BE Core) — is written as a form
-in the guide's words, and that form, as text, read and built again, is the resource. 869 of them
-compile; the other two are examples of FR Core that the validator refuses.}
+in the guide's words, and that form, as text, read and built again, is the resource. Every one
+compiles.}
 @item{@bold{A program compiles when HL7's validator would accept the resource.} On 2,556
 published and changed examples of US Core, QI-Core and CH Core, each judged by HL7's Java
 validator beforehand: the same verdict on 2,520 (98.6%), and no program refused that HL7's
