@@ -158,6 +158,11 @@ element allows;}
 @tt{gender} must be female, male, other or unknown);}
 @item{the type's invariants, and that a contained resource is referred to from the resource that
 holds it (or refers to it);}
+@item{a resource inside the resource — a contained one, an entry of a Bundle — against the profiles
+its own @tt{meta.profile} claims, and against what a reference to it may point at when that
+reference stays inside the resource (@tt{#id} for a contained resource; an entry found by its
+@tt{fullUrl}, as FHIR resolves references in a Bundle): a Composition whose @tt{subject} must be a
+patient of some profile is refused when the Patient entry it names does not meet that profile;}
 @item{a few rules about a whole resource: a value set's @tt{compose} names each code system by an
 absolute URI (a contained one by its url, with the @tt{valueset-system} extension), and a
 Questionnaire derived from another (@tt{derivedFrom}, with the derivation type @tt{extends} or
@@ -496,9 +501,13 @@ must come from are checked: the fewest and the most entries a slice may have, wh
 of its entries at every depth, and that a closed slicing holds nothing but its slices. A slice
 whose value is given beside its discriminator (below it, or above it) cannot be told, and a record
 with an entry there is refused, as HL7's validator refuses it. Slices told apart by whether an
-element exists, by type, by profile or by position are not checked.}
-@item{@bold{Profiles inside a resource.} A contained resource, or an entry of a Bundle, is held to
-FHIR's rules for its type but not to the profiles its own @tt{meta.profile} claims.}
+element exists, by type or by position are not checked. Slices told apart by profile are checked
+where the element holds a resource (a Bundle's entries) or a value of a datatype; where the path
+follows a reference (@tt{resolve()}), they are not.}
+@item{@bold{References that lead elsewhere.} A reference to a resource that is not in the resource
+being checked (another record on a server) is not followed, and nothing is said of what it points
+at: not its type, not its profile. Inside a Bundle, a relative reference (@tt{Patient/123}) is
+found only when the entry that holds it has a RESTful @tt{fullUrl}, which is FHIR's rule.}
 @item{@bold{The narrative.} A resource's human-readable text (@tt{text.div}) must not be empty; that
 it is well-formed XHTML is not checked.}
 @item{@bold{Some invariants.} The rules every element and every resource carries (@tt{ele-1}, the

@@ -19,6 +19,11 @@
 ;;;   the base's is, and only the base's answer options; `compliesWith` adds no item. Decided only
 ;;;   when the base is found.
 ;;;
+;;; - Bundle.entry.fullUrl: "if the fullUrl does look like a RESTful server URL … then the 'id'
+;;;   portion of the fullUrl SHALL end with the Resource.id" (R4's definition of the element). An
+;;;   entry whose fullUrl is `<base>/<its resource's type>/<id>` and whose resource has NO id is
+;;;   refused (HL7's validator: "looks like a RESTful server URL, but the resource has no id").
+;;;
 ;;; A Finding is (list severity code path message); validate.rkt makes Issues of them.
 
 (require racket/contract racket/list racket/string)
@@ -27,6 +32,7 @@
  (contract-out
   [contained-reference-findings (-> hash? (listof list?))]
   [value-set-system-findings (-> hash? (listof list?))]
+  [bundle-full-url-findings (-> hash? (listof list?))]
   [derived-questionnaire-findings (-> hash? (-> string? (or/c hash? #f)) (listof list?))]))
 
 ;; strings : jsexpr -> (listof string)   every string value in a JSON value, at any depth
@@ -213,3 +219,32 @@
   (check-equal? (derived-questionnaire-findings (derived "extends" (list (hasheq 'linkId "new" 'type "string"))) resolve) '())
   (check-equal? (derived-questionnaire-findings (derived "inspiredBy" (list (hasheq 'linkId "a" 'type "integer"))) resolve) '())
   (check-equal? (derived-questionnaire-findings (derived "extends" (list (hasheq 'linkId "a" 'type "integer"))) (lambda (_) #f)) '()))
+
+;; bundle-full-url-findings : resource -> (listof Finding)   a Bundle's entries whose fullUrl is a
+;; RESTful url of the resource's own type while the resource has no id
+(define (bundle-full-url-findings r)
+  (define entries (let ([es (hash-ref r 'entry #f)]) (if (list? es) es '())))
+  (if (equal? (hash-ref r 'resourceType #f) "Bundle")
+      (for*/list ([(e i) (in-indexed entries)]
+                  #:when (hash? e)
+                  [res (in-value (hash-ref e 'resource #f))]
+                  [url (in-value (hash-ref e 'fullUrl #f))]
+                  #:when (and (hash? res) (string? url) (string? (hash-ref res 'resourceType #f))
+                              (not (hash-has-key? res 'id))
+                              (regexp-match? (pregexp (string-append "^https?://.+/" (regexp-quote (hash-ref res 'resourceType))
+                                                                     "/[A-Za-z0-9.-]{1,64}$"))
+                                             url)))
+        (list "error" "invalid" (format "Bundle.entry[~a]" i)
+              (format "the fullUrl `~a` is a RESTful url of a ~a, and the resource has no id: such a fullUrl ends with the resource's id"
+                      url (hash-ref res 'resourceType))))
+      '()))
+
+(module+ test
+  (check-equal? (length (bundle-full-url-findings
+                         (hasheq 'resourceType "Bundle" 'type "collection"
+                                 'entry (list (hasheq 'fullUrl "http://example.org/fhir/Patient/a" 'resource (hasheq 'resourceType "Patient"))
+                                              (hasheq 'fullUrl "http://example.org/fhir/Patient/b" 'resource (hasheq 'resourceType "Patient" 'id "b"))
+                                              (hasheq 'fullUrl "urn:uuid:0c3151bd-1cbf-4d64-b04d-cd9187a4c6e0" 'resource (hasheq 'resourceType "Patient"))
+                                              (hasheq 'fullUrl "http://example.org/fhir/Thing/x" 'resource (hasheq 'resourceType "Patient"))))))
+                1)
+  (check-equal? (bundle-full-url-findings (hasheq 'resourceType "Patient" 'id "a")) '()))

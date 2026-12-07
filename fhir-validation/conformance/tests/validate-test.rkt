@@ -845,3 +845,156 @@
   (check-regexp-match #rx"`maritalStatus` holds one value" (format "~a" (errors (hash-set patient 'maritalStatus (list (hasheq 'text "M"))))))
   (check-regexp-match #rx"`name` may repeat, so its values are written as a list" (format "~a" (errors (hash-set patient 'name (hasheq 'family "Chalmers")))))
   (check-regexp-match #rx"`given` may repeat" (format "~a" (errors (hash-set patient 'name (list (hasheq 'given "Peter")))))))
+
+;; ---- a resource inside a resource (2026-12-07) ------------------------------------------------
+;; A Bundle's entry and a contained resource were walked against their base type and no more.
+;; Found setting this validator beside HL7's on CH Core 6.0.0's documents (fhir-examples'
+;; compare/python): 20 of the 29 cases it passed and HL7's refuses. Each case below is one of
+;; the rules: the profiles a resource inside another claims itself; the profiles a reference to
+;; it takes, when the reference is resolved inside the instance; a slice told by a `profile`
+;; discriminator; a datatype profile named inside a slice; an extension slice typed with a
+;; profile OF another extension; a `_name` entry that holds nothing.
+(let* ([sd (lambda (id type kind base . elements)
+             (hasheq 'resourceType "StructureDefinition" 'id id 'url (string-append "http://ex/" id) 'name id 'status "draft"
+                     'fhirVersion "5.0.0" 'kind kind 'abstract #f 'type type 'baseDefinition base 'derivation "constraint"
+                     'differential (hasheq 'element elements)))]
+       [core (lambda (t) (string-append "http://hl7.org/fhir/StructureDefinition/" t))]
+       [el (lambda (id . more) (apply hasheq 'id id 'path (regexp-replace* #rx":[^.]+" id "") more))]
+       [definitions
+        (list
+         ;; a Patient with a name
+         (sd "named-patient" "Patient" "resource" (core "Patient") (el "Patient.name" 'min 1))
+         ;; an Observation of such a Patient
+         (sd "owned-observation" "Observation" "resource" (core "Observation")
+             (el "Observation.subject" 'min 1 'type (list (hasheq 'code "Reference" 'targetProfile (list "http://ex/named-patient")))))
+         ;; a Bundle that holds one such Patient, told by its profile
+         (sd "doc" "Bundle" "resource" (core "Bundle")
+             (el "Bundle.entry" 'slicing (hasheq 'discriminator (list (hasheq 'type "profile" 'path "resource")) 'rules "open"))
+             (el "Bundle.entry:subject" 'sliceName "subject" 'min 1 'max "1")
+             (el "Bundle.entry:subject.resource" 'min 1 'type (list (hasheq 'code "Resource" 'profile (list "http://ex/named-patient")))))
+         ;; the same, told by the resource's type as well (IPS's document: a `type` and a
+         ;; `profile` discriminator at one path)
+         (sd "typed-doc" "Bundle" "resource" (core "Bundle")
+             (el "Bundle.entry" 'slicing (hasheq 'discriminator (list (hasheq 'type "type" 'path "resource") (hasheq 'type "profile" 'path "resource"))
+                                                 'rules "open"))
+             (el "Bundle.entry:subject" 'sliceName "subject" 'min 1 'max "1")
+             (el "Bundle.entry:subject.resource" 'min 1 'type (list (hasheq 'code "Patient" 'profile (list "http://ex/named-patient"))))
+             (el "Bundle.entry:device" 'sliceName "device" 'min 0 'max "1")
+             (el "Bundle.entry:device.resource" 'min 1 'type (list (hasheq 'code "Device"))))
+         ;; an Address with a city
+         (sd "city-address" "Address" "complex-type" (core "Address") (el "Address.city" 'min 1))
+         ;; an extension that holds an Address, and a profile OF it: the same url, its value an
+         ;; Address with a city
+         (sd "place" "Extension" "complex-type" (core "Extension")
+             (el "Extension.url" 'fixedUri "http://ex/place")
+             (el "Extension.value[x]" 'min 1 'type (list (hasheq 'code "Address"))))
+         (sd "place-in-a-city" "Extension" "complex-type" "http://ex/place"
+             (el "Extension.url" 'fixedUri "http://ex/place")
+             (el "Extension.value[x]" 'min 1 'type (list (hasheq 'code "Address" 'profile (list "http://ex/city-address")))))
+         ;; a Patient born at most once, in a city; whose next of kin has an address with a city
+         (sd "born-patient" "Patient" "resource" (core "Patient")
+             (el "Patient.extension" 'slicing (hasheq 'discriminator (list (hasheq 'type "value" 'path "url")) 'rules "open"))
+             (el "Patient.extension:birth" 'sliceName "birth" 'min 0 'max "1"
+                 'type (list (hasheq 'code "Extension" 'profile (list "http://ex/place-in-a-city"))))
+             (el "Patient.contact" 'slicing (hasheq 'discriminator (list (hasheq 'type "pattern" 'path "relationship")) 'rules "open"))
+             (el "Patient.contact:kin" 'sliceName "kin" 'min 0 'max "*")
+             (el "Patient.contact:kin.relationship" 'min 1 'patternCodeableConcept (hasheq 'text "kin"))
+             (el "Patient.contact:kin.address" 'type (list (hasheq 'code "Address" 'profile (list "http://ex/city-address"))))))]
+       [dir (make-temporary-file "nested-~a" 'directory)]
+       [package (begin
+                  (make-directory (build-path dir "package"))
+                  (call-with-output-file (build-path dir "package" "package.json")
+                    (lambda (o) (write-json (hasheq 'name "ex.nested" 'version "0.1.0" 'fhirVersions (list "5.0.0")) o)))
+                  (for ([d (in-list definitions)])
+                    (call-with-output-file (build-path dir "package" (format "StructureDefinition-~a.json" (hash-ref d 'id)))
+                      (lambda (o) (write-json d o))))
+                  (parameterize ([current-directory dir]) (tar-gzip "nested.tgz" "package"))
+                  (path->string (build-path dir "nested.tgz")))]
+       [errors (lambda (js)
+                 (parameterize ([current-sd-packages (list package (path->string (spec-package-path "hl7.fhir.r5.core.tgz")))])
+                   (for/list ([i (in-list (validate-issues js #:invariants? #t))] #:when (equal? (issue-severity i) "error"))
+                     (list (or (issue-location i) (issue-path i)) (issue-msg i)))))]
+       [claiming (lambda (resource . profiles) (hash-set resource 'meta (hasheq 'profile (map (lambda (p) (string-append "http://ex/" p)) profiles))))]
+       [uuid (lambda (n) (format "urn:uuid:00000000-0000-4000-8000-00000000000~a" n))]
+       [entry (lambda (n resource) (hasheq 'fullUrl (uuid n) 'resource resource))]
+       [bundle (lambda entries (hasheq 'resourceType "Bundle" 'type "collection" 'entry entries))]
+       [named (hasheq 'resourceType "Patient" 'name (list (hasheq 'family "Chalmers")))]
+       [nameless (hasheq 'resourceType "Patient" 'gender "female")]
+       [observation (lambda (subject . more)
+                      (apply hasheq 'resourceType "Observation" 'status "final" 'code (hasheq 'text "x") 'subject (hasheq 'reference subject) more))])
+  ;; (1) the profile an entry claims itself
+  (check-equal? (errors (bundle (entry 1 (claiming named "named-patient")))) '())
+  (check-equal? (errors (bundle (entry 1 nameless))) '())
+  (check-equal? (errors (bundle (entry 1 (claiming nameless "named-patient"))))
+                '(("Bundle.entry[0].resource.name" "minimum required = 1, but found 0")))
+  ;; … and a contained resource claims
+  (check-regexp-match #rx"Observation.contained\\[0\\].name minimum required = 1, but found 0"
+                      (format "~a" (errors (observation "#p" 'contained (list (hash-set (claiming nameless "named-patient") 'id "p"))))))
+  ;; (2) a reference resolved inside the instance is held to what it may point at
+  (check-equal? (errors (bundle (entry 1 (claiming (observation (uuid 2)) "owned-observation")) (entry 2 named))) '())
+  (check-regexp-match #rx"is an entry of this Bundle and meets none of what this reference takes \\(named-patient\\): Patient.name: minimum required = 1, but found 0"
+                      (format "~a" (errors (bundle (entry 1 (claiming (observation (uuid 2)) "owned-observation")) (entry 2 nameless)))))
+  ;; a resource of a type the element does not take, by the base type alone
+  (check-regexp-match #rx"meets none of what this reference takes .*: it is a Encounter"
+                      (format "~a" (errors (bundle (entry 1 (observation (uuid 2))) (entry 2 (hasheq 'resourceType "Encounter" 'status "planned"))))))
+  ;; a relative reference under a RESTful fullUrl is the entry at that base; under a urn it is not resolved
+  (check-regexp-match #rx"`Encounter/m` is an entry of this Bundle"
+                      (format "~a" (errors (bundle (hasheq 'fullUrl "http://ex.org/fhir/Observation/a" 'resource (hash-set (observation "Encounter/m") 'id "a"))
+                                                   (hasheq 'fullUrl "http://ex.org/fhir/Encounter/m" 'resource (hasheq 'resourceType "Encounter" 'id "m" 'status "planned"))))))
+  (check-equal? (errors (bundle (entry 1 (observation "Encounter/m")) (entry 2 (hasheq 'resourceType "Encounter" 'id "m" 'status "planned")))) '())
+  ;; a reference that leads out of the instance decides nothing
+  (check-equal? (errors (bundle (entry 1 (claiming (observation "Patient/elsewhere") "owned-observation")))) '())
+  (check-equal? (errors (claiming (observation "Encounter/elsewhere") "owned-observation")) '())
+  ;; a contained resource, named `#id`
+  (check-equal? (errors (claiming (observation "#p" 'contained (list (hash-set named 'id "p"))) "owned-observation")) '())
+  (check-regexp-match #rx"`#p` is contained here and meets none of what this reference takes \\(named-patient\\)"
+                      (format "~a" (errors (claiming (observation "#p" 'contained (list (hash-set nameless 'id "p"))) "owned-observation"))))
+  ;; (3) a slice told by the profile of what its entry holds
+  (check-equal? (errors (claiming (bundle (entry 1 named)) "doc")) '())
+  (check-equal? (errors (claiming (bundle (entry 1 nameless) (entry 2 named)) "doc")) '())
+  (check-regexp-match #rx"slice 'subject' requires 1, found 0" (format "~a" (errors (claiming (bundle (entry 1 nameless)) "doc"))))
+  (check-regexp-match #rx"slice 'subject' allows 1, found 2" (format "~a" (errors (claiming (bundle (entry 1 named) (entry 2 named)) "doc"))))
+  ;; … and by the type of the resource it holds: a slice that names a type and no profile is
+  ;; told by the type
+  (let ([device (hasheq 'resourceType "Device")])
+    (check-equal? (errors (claiming (bundle (entry 1 named) (entry 2 device)) "typed-doc")) '())
+    (check-regexp-match #rx"slice 'subject' requires 1, found 0" (format "~a" (errors (claiming (bundle (entry 1 nameless) (entry 2 device)) "typed-doc"))))
+    (check-regexp-match #rx"slice 'device' allows 1, found 2" (format "~a" (errors (claiming (bundle (entry 1 named) (entry 2 device) (entry 3 device)) "typed-doc")))))
+  ;; (4) a datatype profile named by an element of a slice
+  (let ([kin (lambda (address) (claiming (hash-set named 'contact (list (hasheq 'relationship (list (hasheq 'text "kin")) 'address address))) "born-patient"))])
+    (check-equal? (errors (kin (hasheq 'city "Bern"))) '())
+    (check-regexp-match #rx"Patient.contact\\[0\\].address.city minimum required = 1, but found 0" (format "~a" (errors (kin (hasheq 'country "CH"))))))
+  ;; (5) an extension slice typed with a profile OF another extension: told by the url the
+  ;; profile fixes, its entries held to the profile
+  (let ([born (lambda addresses
+                (claiming (hash-set named 'extension (for/list ([a (in-list addresses)]) (hasheq 'url "http://ex/place" 'valueAddress a))) "born-patient"))])
+    (check-equal? (errors (born (hasheq 'city "Bern"))) '())
+    (check-regexp-match #rx"Patient.extension\\[0\\].valueAddress.city minimum required = 1, but found 0" (format "~a" (errors (born (hasheq 'country "CH")))))
+    (check-regexp-match #rx"slice 'birth' allows 1, found 2" (format "~a" (errors (born (hasheq 'city "Bern") (hasheq 'city "Biel"))))))
+  ;; (6) an entry of a `_name` list that is null where the values have nothing holds nothing
+  (let ([qualified (hasheq 'extension (list (hasheq 'url "http://hl7.org/fhir/StructureDefinition/iso21090-EN-qualifier" 'valueCode "AC")))])
+    (check-equal? (errors (hash-set nameless 'name (list (hasheq 'family "W" 'prefix (list "Herr" "Dr.") '_prefix (list 'null qualified))))) '())
+    (check-regexp-match #rx"entry 0 of `_prefix` is null and `prefix` has no value at that position"
+                        (format "~a" (errors (hash-set nameless 'name (list (hasheq 'family "W" '_prefix (list 'null qualified))))))))
+  ;; (7) a choice element given only by its `_` sibling (a date known by its data-absent-reason)
+  ;; is walked: what it holds was never checked
+  (let ([absent (lambda (under) (hasheq 'resourceType "Observation" 'status "final" 'code (hasheq 'text "x") '_effectiveDateTime under))]
+        [reason (hasheq 'url "http://hl7.org/fhir/StructureDefinition/data-absent-reason" 'valueCode "unknown")])
+    (check-equal? (errors (absent (hasheq 'extension (list reason)))) '())
+    (check-regexp-match #rx"element 'notAnElement' is not defined" (format "~a" (errors (absent (hasheq 'extension (list reason) 'notAnElement "x")))))
+    (check-regexp-match #rx"ext-1" (format "~a" (errors (absent (hasheq 'extension (list (hasheq 'url "http://hl7.org/fhir/StructureDefinition/data-absent-reason")))))))
+    (check-true (pair? (errors (absent (hasheq))))))
+  (delete-directory/files dir))
+
+;; A slice told by the TYPE of a value that is no resource is not told here, whatever else it
+;; pins: two slices of one url that differ by their value's type are not taken for each other
+;; (read by the url alone, two such extensions were "slice 'a' allows 1, found 2").
+(let* ([slice (lambda (name) (list (hasheq 'id (format "Observation.extension:~a" name) 'path "Observation.extension" 'sliceName name 'min 0 'max "1")
+                                   (hasheq 'id (format "Observation.extension:~a.url" name) 'path "Observation.extension.url" 'fixedUri "http://ex/either")))]
+       [p (apply new-guide
+                 (hasheq 'id "Observation.extension" 'path "Observation.extension"
+                         'slicing (hasheq 'discriminator (list (hasheq 'type "value" 'path "url") (hasheq 'type "type" 'path "value")) 'rules "open"))
+                 (append (slice "a") (slice "b")))])
+  (check-equal? (said (hash-set plain 'extension (list (hasheq 'url "http://ex/either" 'valueString "x") (hasheq 'url "http://ex/either" 'valueCode "y")))
+                      p "error")
+                '()))

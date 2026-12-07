@@ -693,7 +693,7 @@ why), driven by an execution harness, and gated by a floor that only rises:
 | **FHIRPath vs HL7's Java engine** | **172,527 pairs: R4 core and US Core search parameters and invariants over US Core's examples, each search expression continued in 116 ways, changed copies; a fifth of the expressions read, the rest held out** | fhir-examples `value-experiment/reference/fhirpath-reference.rkt` (its test, over the kept reference answers) | **129,564/145,371 held-out pairs the same answer (89.1%); 144,123 (99.1%) apart from the reference's departures from the specification. A fresh set (IPS, mCODE: 142,488 pairs, none read): 127,795 (89.7%); 141,834 (99.5%); 66 under no class** |
 | **FML vs the validator's StructureMap engine** | **the mapping tutorial's 25 maps over its 18 sources, and both changed in one way: 887 pairs; a third of the maps read** | fhir-examples `value-experiment/reference/map-reference.rkt` (its test); fml `tests/reference-test.rkt` | **544/606 held-out pairs the same result (89.8%); 271/281 read (96.4%). Matchbox's own maps over FHIR resources, both engines as R4 (667 pairs, all read by the fourth pass): 561 the same, every difference classed, none this engine's. HL7's structure-mapping tests under the same changes (199 pairs, none read): 183** |
 | **FSH vs SUSHI, text by text** | **SUSHI 3.21.1 as a library and this compiler over 2,802 whole FSH texts: SUSHI's 515 importer test inputs, the golden texts and the guide's blocks, each also changed in one rule line; a third of the published texts read** | fhir-examples `value-experiment/reference/fsh-reference.rkt` (its test, over SUSHI's kept answers); fsh `tests/sushi-reference-test.rkt` | **the same answer on 2,799 texts (99.9%; 98.8% after the second pass, 84.0% after the first, 57.6% as first measured), the same verdict on 2,799; this compiler alone reports an error on none; the 3 left are SUSHI's own failures (2) and one SUSHI quirk** |
-| **validator vs HL7's, on changed examples** | **six US Core 9.0.0 profiles: their 28 published examples and 713 single changes to them (an element removed, a code or its system changed, a list entry doubled, a value that is no value, an element the type lacks), each judged by HL7's Java validator** | fhir-examples `value-experiment/verify/profile-cases.rkt` (`ceiling`; its test) | **740/741 verdicts agree (582/583 held out); 0 refused that HL7's passes. The next six profiles (3,145 cases, all read since): 3,145 agree. A third set (20 profiles, 1,118 cases; 1,095 unread): 1,112, one refused by decision. AU Core 2.0.0: 628 of 628, its third set 738 of 740; SDC 4.0.0: 717 of 736 (held where those guides are fetched)** |
+| **validator vs HL7's, on changed examples** | **six US Core 9.0.0 profiles: their 28 published examples and 713 single changes to them (an element removed, a code or its system changed, a list entry doubled, a value that is no value, an element the type lacks), each judged by HL7's Java validator** | fhir-examples `value-experiment/verify/profile-cases.rkt` (`ceiling`; its test) | **740/741 verdicts agree (582/583 held out); 0 refused that HL7's passes. The next six profiles (3,145 cases, all read since): 3,145 agree. A third set (20 profiles, 1,118 cases; 1,095 unread): 1,112, one refused by decision. AU Core 2.0.0: 628 of 628, its third set 738 of 740; SDC 4.0.0: 717 of 736; CH Core 6.0.0: 862 of 862 (828 unread); IPS 2.0.1: 565 of 599 (554 unread; 32 of the 34 are HL7's validator offline) (held where those guides are fetched)** |
 
 A later pass closed every remaining gap that needs no external terminology — the corpora drove
 these fixes, each one a real defect:
@@ -4712,3 +4712,73 @@ The lesson is the standing one, twice more: the note "not asked of HL7's on this
 false positive waiting to be asked, and the cause written beside a gap before it is reproduced
 ("a mapping whose %parent is itself a mapped value") was not the cause. Ask the reference, and
 reproduce, before writing why.
+
+## A resource inside a resource (2026-12-07)
+The owner, of the list after the hand-written parsers: "Do all of these"; this is the validator's
+item. fhir-examples' comparison from Python had left it at 828 of CH Core 6.0.0's 862 cases
+against HL7's validator, and the note there put 33 of the 34 on one gap. Read by cause (HL7's
+own message for each case), it was several, and five were not the validator at all: the
+harness dropped a case's own `meta.profile` where HL7's validator had been given it. What
+changed, each with a case in `fhir-validation/conformance/tests/validate-test.rkt` ("a resource
+inside a resource"); fhir-examples' protocol and RESULTS.md have the measurements.
+- **A resource inside another is held to more than its base type** (`validate.rkt`, the section
+  of that name). A Bundle's entry and a contained resource were walked against their type and
+  no more. Now: (1) the profiles it claims itself in `meta.profile` (`claimed-indexes`,
+  `held-issues`: walked and its constraints evaluated with the resource as their root, the
+  issues put where the resource is — `relocated`); (2) what a reference to it may point at, when
+  the reference is resolved INSIDE the instance (`resolved-here`, `reference-target-issues`,
+  `conforms`): `#id` is a contained resource of the container; in a Bundle an absolute url or
+  urn is the entry with that fullUrl, and `Type/id` the entry at the containing entry's RESTful
+  base — only then, which is FHIR's rule for references in a Bundle and what HL7's validator
+  does (asked with four small Bundles: a resolved target of the wrong type is "Invalid Resource
+  target type"; a relative reference under a urn fullUrl is not resolved). A reference that
+  leads out of the instance decides nothing, as before: the standing decision (HL7's own suite
+  passes `Practitioner/2` where an Organization belongs) is about those. (3) A slice told by a
+  `profile` discriminator, and by a `type` one where the slice's element is a resource
+  (`by-profile`, `by-type`, `discriminator-paths`, `slice-pins`, `meets-profile`): an entry is
+  the slice's when what stands at the path meets the profile the slice types it with. Such
+  slicings were undecidable, so `Bundle.entry:Composition` 1..1 said nothing.
+  A verdict of a resource against a profile is decided once a validation (`current-verdicts`),
+  holds while it is being decided (a reference that leads back), and is 'unknown — nothing
+  said — when the profile is not at hand. The scope a reference is resolved in is two thread
+  cells (`current-container`, `current-bundle`), set by `in-scope` where the walk enters a
+  resource.
+- **A datatype profile named inside a slice, or by a typed choice's slice**
+  (`slice-member-issues`, `type-slice-issues`: `datatype-profile-issues` there too):
+  `Patient.contact:contact.address` an Address of a profile; an extension's
+  `value[x]:valueAddress`.
+- **An extension slice typed with a profile OF another extension** (`extension-profile-url`,
+  `extension-slice-url`, `datatype-profile-index`): CH Core's place of birth is a profile of
+  FHIR's `patient-birthPlace`, so its entries carry THAT url. The slice was told by the
+  profile's own canonical, which no entry carries (so its maximum was never held), and its
+  entries were read by the definition their url names, not by the profile.
+- **A choice element given only by its `_` sibling is walked** (`primitive-element-issues`): a
+  date known only by its data-absent-reason (`_onsetDateTime` with no `onsetDateTime`) was
+  never looked into — an element the type lacks, an extension with no value, `{}` all passed.
+  **An entry of a `_name` list that is null where the values have nothing** is an error.
+- **A Bundle entry whose fullUrl is a RESTful url of its resource's type while the resource has
+  no id** (`resource-rules.rkt` `bundle-full-url-findings`; R4's definition of the element).
+- **Measured.** CH Core 6.0.0 (every case read, so after the fact): 833 -> 862 of 862 with the
+  harness asking what HL7's was asked. Then a set nobody had read, HL7's verdicts committed
+  before this validator was asked: IPS 2.0.1, every profile two published examples claim, 599
+  cases (155 of its document Bundle). As first measured: 554 (the validator as it was the day
+  before: 551), nothing refused that HL7's passes; the Bundle profile 122 of 155 — the rules
+  read from CH Core moved three of its cases. Read (a second pass, stated first): IPS tells its
+  entries by a `type` AND a `profile` discriminator (the first not read at all until then), ten
+  cases were the `_` sibling never walked, and 32 of the 34 left are HL7's validator OFFLINE:
+  with no terminology server it cannot hold an Observation's LOINC code to the value set a
+  profile requires, takes the Observation for every Observation profile's, and refuses the
+  entry as matching more than one slice — three of IPS's own published Bundles among them.
+  This validator decides those codes from the guide's value sets and finds one slice. After
+  the pass: 565 of 599. Every other floor where it was (US Core 740/741, 3,145, 1,112; AU Core
+  628; SDC 717; QI-Core 952/953; IG validation 330 clean; fp 0 / recall 22/26; 0 over-reported;
+  invariants 2957/2968).
+- **Tried and taken out**: an error for an entry that is certainly of two slices (HL7's
+  "Element matches more than one slice"). On the only material at hand it would have fired
+  nowhere here and everywhere there, for the reason above; a rule no case measures is not kept.
+- Named, not done: a profile discriminator whose path follows a reference (`resolve()`); HL7's
+  "isn't reachable by traversing links from the Composition" for a document; a resource inside
+  another is still not held to its base type's own invariants unless it claims a profile.
+The lesson, of the note this started from: "33 of 34 are one gap" was written from HL7's
+messages without running the cases through this validator's own question — five were the
+harness's, nine were four other causes. Group a miss by reproducing it, not by its message.

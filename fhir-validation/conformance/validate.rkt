@@ -155,7 +155,7 @@
           (define (walked)
             (thread-cell-set! current-root-node (and inv? node))
             (thread-cell-set! current-contained-ids (contained-ids json))
-            (begin0 (walk i rt json tx)
+            (begin0 (in-scope json #f (lambda () (walk i rt json tx)))
                     (thread-cell-set! current-root-node #f)
                     (thread-cell-set! current-contained-ids #f)))
           (define issues (append (at-place rt rt (if (and (zero? n) (pair? (cdr indexes))) (lambda () (codes-left-to-profiles walked)) walked))
@@ -169,6 +169,7 @@
 (define (resource-rule-issues json inv?)
   (for/list ([f (in-list (append (if inv? (contained-reference-findings json) '())
                                  (value-set-system-findings json)
+                                 (bundle-full-url-findings json)
                                  (derived-questionnaire-findings json questionnaire-at)))])
     (apply issue f)))
 
@@ -394,7 +395,10 @@
   (if sl
       (append (fixed-pattern-issues sl loc x) (range-issues sl loc x) (binding-issues sl loc x tx)
               (constraint-issues-at sl loc where)
-              (if (hash? x) (slice-member-issues idx (hash-ref sl 'id) (symbol->string k) loc where x tx) '()))
+              (if (hash? x) (slice-member-issues idx (hash-ref sl 'id) (symbol->string k) loc where x tx) '())
+              ;; the datatype profile the slice types the value with (an extension's
+              ;; `value[x]:valueAddress`, an Address of the guide's own profile)
+              (datatype-profile-issues sl loc where x tx))
       '()))
 
 ;; primitive-element-issues : Index ElementDef path leaf key|#f (listof key) jsexpr tx -> (listof Issue)
@@ -403,10 +407,20 @@
 ;; (US Core's `QuestionnaireResponse.questionnaire.extension:url`, at most one), else an id and
 ;; extensions, each extension walked as any extension is. Nothing in it was checked.
 (define (primitive-element-issues idx ce path leaf under matched obj tx)
+  ;; the `_` keys aimed at this element: a plain element's one; a choice's are found among the
+  ;; object's — also where the value itself is not there (`_onsetDateTime` alone, a date known
+  ;; only by its data-absent-reason: it was never walked, so nothing inside it was checked)
   (define keys
     (remove-duplicates
      (append (if under (list under) '())
-             (for/list ([k (in-list matched)]) (string->symbol (string-append "_" (symbol->string k)))))))
+             (for/list ([k (in-list matched)]) (string->symbol (string-append "_" (symbol->string k))))
+             (if (choice-leaf? leaf)
+                 (for*/list ([k (in-list (hash-keys obj))]
+                             [n (in-value (symbol->string k))]
+                             #:when (and (> (string-length n) 1) (char=? (string-ref n 0) #\_)
+                                         (allowed-key? leaf ce (string->symbol (substring n 1)))))
+                   k)
+                 '()))))
   (define loc (child-loc path leaf))
   (define at (here))
   (append*
@@ -420,8 +434,18 @@
                [(pair? (child-elements idx loc)) (walk idx loc x tx)]
                [else (element-content-issues loc x tx)]))
        (if at (at-place loc (if i (format "~a.~a[~a]" at name i) (format "~a.~a" at name)) go) (go)))
+     ;; a list's entries pair with the values' by position, a null where one of the two has
+     ;; nothing (https://hl7.org/fhir/json.html#primitive): an entry that is null here with no
+     ;; value at its position holds nothing at all
+     (define beside (let ([vs (hash-ref obj (string->symbol name) #f)]) (if (list? vs) vs '())))
+     (define (valueless? i) (or (>= i (length beside)) (eq? (list-ref beside i) 'null)))
      (if (list? v)
-         (append* (for/list ([x (in-list v)] [i (in-naturals)]) (one x i)))
+         (append* (for/list ([x (in-list v)] [i (in-naturals)])
+                    (if (and (eq? x 'null) (valueless? i))
+                        (list (issue "error" "structure" loc
+                                     (format "entry ~a of `~a` is null and `~a` has no value at that position: an entry holds a value or extensions"
+                                             i u-key name)))
+                        (one x i))))
          (one v #f)))))
 
 ;; element-content-issues : path jsexpr tx -> (listof Issue)   what an Element holds with no
@@ -451,6 +475,7 @@
               (ucum-issues tc loc v)
               (unknown-code-issues tc loc v)
               (binding-issues ce loc v tx)
+              (reference-target-issues ce tc loc v tx)
               (recurse-issues idx ce tc loc v tx)))))
 
 ;; current-binding : thread cell of (cons value-set-url tx) | #f   the binding of the coded element
@@ -574,17 +599,26 @@
     [(list? v) (append-map (lambda (x) (recurse-issues idx ce tc loc x tx)) v)]
     [(not (hash? v)) '()]
     [(string? (hash-ref v 'resourceType #f))          ; an inlined independent resource
-     (let ([ti (type-index (hash-ref v 'resourceType))])
+     (let ([ti (type-index (hash-ref v 'resourceType))]
+           [contained? (equal? (hash-ref ce 'path #f) (string-append (root-of (hash-ref ce 'path "")) ".contained"))]
+           [claimed (claimed-indexes v)])
        (if ti
-           (re-rooted (hash-ref v 'resourceType)
-                      (lambda ()
-                        ;; a contained resource's `#id` names a resource contained beside it; any
-                        ;; other inlined resource (a Bundle's entry) has its own
-                        (define outer (thread-cell-ref current-contained-ids))
-                        (unless (equal? (hash-ref ce 'path #f) (string-append (root-of (hash-ref ce 'path "")) ".contained"))
-                          (thread-cell-set! current-contained-ids (contained-ids v)))
-                        (begin0 (walk ti (hash-ref v 'resourceType) v tx)
-                                (thread-cell-set! current-contained-ids outer))))
+           (append
+            (re-rooted (hash-ref v 'resourceType)
+                       (lambda ()
+                         ;; a contained resource's `#id` names a resource contained beside it; any
+                         ;; other inlined resource (a Bundle's entry) has its own
+                         (define outer (thread-cell-ref current-contained-ids))
+                         (unless contained? (thread-cell-set! current-contained-ids (contained-ids v)))
+                         (define (base) (in-scope v contained? (lambda () (walk ti (hash-ref v 'resourceType) v tx))))
+                         ;; with a profile of its own walked too, the codes are the profile's to decide
+                         (begin0 (if (pair? claimed) (codes-left-to-profiles base) (base))
+                                 (thread-cell-set! current-contained-ids outer))))
+            ;; the profiles it claims itself (a Bundle's entry, a contained resource): held to
+            ;; each as a resource on its own is
+            (if (pair? claimed)
+                (relocated (held-issues v claimed tx #:contained? contained?) (hash-ref v 'resourceType) (here))
+                '()))
            '()))]
     ;; a datatype whose definition lists only some of its elements under this one: a published
     ;; snapshot gives a choice of several types (`medication[x]`: CodeableConcept | Reference) the
@@ -1161,7 +1195,7 @@
   (define id (hash-ref sl 'id #f))
   (define (value-at eid) (let ([e (index-by-id idx eid)]) (and (hash? e) (or (choice-value e "fixed") (choice-value e "pattern")))))
   (and (string? id)
-       (for/or ([dp (in-list discs)] #:unless (equal? dp "$this"))
+       (for/or ([dp (in-list discs)] #:unless (or (by-profile? dp) (by-type? dp) (equal? dp "$this")))
          (define at (string-append id "." dp))
          (define on (index-by-id idx at))
          (and (not (value-at at))
@@ -1195,7 +1229,7 @@
         (for/or ([t (in-list (hash-ref ce 'type '()))])
           (and (hash? t) (pair? (hash-ref t 'profile '()))))))
   (and (string? id)
-       (for/and ([dp (in-list discs)])
+       (for/and ([dp (in-list (map disc-path discs))])
          (if (equal? dp "$this")
              (not (constrains? sl))
              (let ([at (string-append id "." dp)])
@@ -1249,6 +1283,9 @@
                     (lambda ()
                       (append (fixed-pattern-issues ce here x) (range-issues ce here x) (binding-issues ce here x tx)
                               (constraint-issues-at ce here where)
+                              ;; the datatype profile the slice types this element with
+                              ;; (`Patient.contact:contact.address`, an Address of a profile)
+                              (datatype-profile-issues ce here where x tx)
                               (if (hash? x)
                                   (append (slice-member-issues idx (hash-ref ce 'id) name here where x tx)
                                           ;; a choice's slice by type (`value[x]:valueQuantity`)
@@ -1308,16 +1345,27 @@
       (append-map (lambda (c) (check-constraint c focus path (thread-cell-ref current-root-node))) cs)
       '()))
 
-;; the base element's discriminator paths — (listof path-string), but ONLY when every declared
-;; discriminator is value/pattern (any other kind makes the whole slicing undecidable for us)
-;; discriminator-paths : ElementDef -> (listof path-string) | #f
+;; A Disc is a path-string (a value or pattern discriminator), (by-profile path-string): a
+;; `profile` discriminator, which tells a slice by the profile its element at the path is typed
+;; with, or (by-type path-string): a `type` discriminator, which tells it by that element's type.
+(struct by-profile (path) #:transparent)
+(struct by-type (path) #:transparent)
+;; disc-path : Disc -> path-string
+(define (disc-path d) (cond [(by-profile? d) (by-profile-path d)] [(by-type? d) (by-type-path d)] [else d]))
+;; the base element's discriminators, but ONLY when every declared discriminator is value, pattern,
+;; profile or type (any other kind makes the whole slicing undecidable for us)
+;; discriminator-paths : ElementDef -> (listof Disc) | #f
 (define (discriminator-paths ce)
   (define slicing (hash-ref ce 'slicing #f))
   (define ds (and (hash? slicing) (hash-ref slicing 'discriminator #f)))
   (and (list? ds) (pair? ds)
        (let ([paths (for/list ([d (in-list ds)])
-                      (and (hash? d) (member (hash-ref d 'type #f) '("value" "pattern"))
-                           (let ([p (hash-ref d 'path #f)]) (and (string? p) p))))])
+                      (define p (and (hash? d) (hash-ref d 'path #f)))
+                      (and (string? p)
+                           (cond [(member (hash-ref d 'type #f) '("value" "pattern")) p]
+                                 [(equal? (hash-ref d 'type #f) "profile") (by-profile p)]
+                                 [(equal? (hash-ref d 'type #f) "type") (by-type p)]
+                                 [else #f])))])
          (and (andmap values paths) paths))))
 
 ;; ---- a datatype profile named by a type ------------------------------------------------------
@@ -1341,12 +1389,29 @@
        (hash-ref! (datatype-profile-indexes) ce
                   (lambda ()
                     (define tc (hash-ref t 'code #f))
-                    (define sd (and (string? tc) (not (equal? tc "Extension")) (not (opaque-type? tc))
+                    (define sd (and (string? tc) (or (equal? tc "Extension") (not (opaque-type? tc)))
                                     (resolve-sd-raw (canonical-url (car ps)))))
                     (and (hash? sd) (equal? (hash-ref sd 'type #f) tc)
                          (equal? (hash-ref sd 'kind #f) "complex-type")
                          (equal? (hash-ref sd 'derivation #f) "constraint")
+                         ;; an Extension's definition is read where the extension is walked, by
+                         ;; its url; a PROFILE of an extension (its url is another definition's:
+                         ;; CH Core's place of birth is a profile of FHIR's patient-birthPlace)
+                         ;; is nobody's but the element's that names it
+                         (or (not (equal? tc "Extension"))
+                             (not (equal? (extension-profile-url sd) (hash-ref sd 'url #f))))
                          (idx-of sd))))))
+
+;; extension-profile-url : StructureDefinition -> string | #f   the url an extension of this
+;; definition carries: what the definition fixes `Extension.url` to, else its own canonical
+(define (extension-profile-url sd)
+  (define (fixed-url elements)
+    (for/or ([e (in-list (if (list? elements) elements '()))])
+      (and (hash? e) (equal? (hash-ref e 'id (hash-ref e 'path #f)) "Extension.url")
+           (let ([u (hash-ref e 'fixedUri #f)]) (and (string? u) u)))))
+  (or (fixed-url (hash-ref (hash-ref sd 'differential (hasheq)) 'element '()))
+      (fixed-url (hash-ref (hash-ref sd 'snapshot (hasheq)) 'element '()))
+      (hash-ref sd 'url #f)))
 
 ;; datatype-profile-issues : ElementDef loc location|#f jsexpr tx -> (listof Issue)
 ;; what the datatype profile the element's type names says of one value: the profile's own
@@ -1377,8 +1442,34 @@
                ;; `category:us-core`: a value discriminator, a required binding)
                [(required-value-set elem) => (lambda (vs) (list 'binding vs))]
                [else #f])))
-  ;; pins-at : path-string -> (listof Pin-value)   what the slice pins at one discriminator
-  (define (pins-at dp)
+  ;; pins-at : Disc -> (listof Pin-value)   what the slice pins at one discriminator
+  (define (pins-at disc)
+    (cond [(by-profile? disc) (profile-pins-at (by-profile-path disc))]
+          [(by-type? disc) (type-pins-at (by-type-path disc))]
+          [else (value-pins-at disc)]))
+  ;; type-pins-at : path-string -> (listof Pin-value)   the RESOURCE types the slice's element at
+  ;; the path may be (`Bundle.entry:patient.resource` is a Patient): an entry is the slice's when
+  ;; the resource it holds there is of one of them. A slice by a datatype's type (a choice's
+  ;; `value[x]:valueQuantity`) is not told here: type-slice-issues holds those, by their key.
+  (define (type-pins-at dp)
+    (define id (hash-ref sl 'id #f))
+    (define elem (if (equal? dp "$this") sl (and (string? id) (index-by-id idx (string-append id "." dp)))))
+    (define codes (if (hash? elem) (filter string? (elem-type-codes elem)) '()))
+    (if (and (pair? codes) (andmap concrete-resource-type? codes)) (list (list 'type codes)) '()))
+  ;; profile-pins-at : path-string -> (listof Pin-value)   the profiles the slice types its element
+  ;; at the path with (`Bundle.entry:Composition.resource` is a Resource, ch-core-composition): an
+  ;; entry is the slice's when what it holds there meets one of them
+  (define (profile-pins-at dp)
+    (define id (hash-ref sl 'id #f))
+    (define elem (if (equal? dp "$this") sl (and (string? id) (index-by-id idx (string-append id "." dp)))))
+    (define urls
+      (if (hash? elem)
+          (for*/list ([t (in-list (let ([ts (hash-ref elem 'type '())]) (if (list? ts) ts '())))] #:when (hash? t)
+                      [p (in-list (let ([ps (hash-ref t 'profile '())]) (if (list? ps) ps '())))] #:when (string? p))
+            (canonical-url p))
+          '()))
+    (if (pair? urls) (list (list 'profile urls)) '()))
+  (define (value-pins-at dp)
     (define id (hash-ref sl 'id #f))
     (define elem (if (equal? dp "$this") sl (and (string? id) (index-by-id idx (string-append id "." dp)))))
     (define direct
@@ -1397,8 +1488,13 @@
   ;; when it says nothing at any (HL7's validator: "None of the discriminators … have fixed value,
   ;; binding or existence assertions"). FR Core slices `Organization.identifier` by `system` and
   ;; `type`; its `finess` slice pins the system and nothing on `type`, and is told by the system.
-  (define pins (for/list ([dp (in-list discs)]) (map (lambda (pin) (cons dp pin)) (pins-at dp))))
-  (and (ormap pair? pins) (append* pins)))
+  (define pins (for/list ([dp (in-list discs)]) (map (lambda (pin) (cons (disc-path dp) pin)) (pins-at dp))))
+  ;; … but a slice told by the TYPE of a value that is no resource (an extension's value, a
+  ;; choice) is not told here at all, whatever else it pins: two slices of one url that differ by
+  ;; their value's type would each be taken for the other
+  (and (ormap pair? pins)
+       (not (for/or ([dp (in-list discs)] [ps (in-list pins)]) (and (by-type? dp) (null? ps))))
+       (append* pins)))
 
 ;; nested-pins : Index element-id path (ElementDef -> Pin-value|#f) -> (listof Pin-value)
 ;; The values pinned at a discriminator's path when the path runs through slices of its own
@@ -1449,7 +1545,12 @@
     (for*/list ([t (in-list types)] #:when (and (hash? t) (equal? (hash-ref t 'code #f) "Extension"))
                 [p (in-list (let ([ps (hash-ref t 'profile '())]) (if (list? ps) ps '())))] #:when (string? p))
       (canonical-url p)))
-  (and (= (length types) 1) (= (length profiles) 1) (list 'fixed (car profiles))))
+  ;; the url such an extension carries: the profile's own, or — a profile of another extension —
+  ;; the url it fixes (the slice was told by the profile's canonical, which no entry carries)
+  (define (carried p)
+    (define sd (resolve-sd-raw p))
+    (or (and (hash? sd) (equal? (hash-ref sd 'type #f) "Extension") (extension-profile-url sd)) p))
+  (and (= (length types) 1) (= (length profiles) 1) (list 'fixed (carried (car profiles)))))
 
 ;; required-value-set : ElementDef -> url | #f   the value set an element's codes are REQUIRED from
 (define (required-value-set ce)
@@ -1469,6 +1570,13 @@
       (define targets (if (equal? dp "$this") (list inst) (json-at inst (string-split dp "."))))
       (case kind
         [(binding) (any-membership (append-map (lambda (t) (map (lambda (c) (member? tx (caddr pin) (cdr c) (car c))) (codes-of t))) targets))]
+        ;; what stands there meets one of the profiles: a resource as a resource on its own
+        ;; would, a value of a datatype as that datatype's profile is walked
+        [(profile) (any-membership (for*/list ([t (in-list targets)] [u (in-list (caddr pin))]) (meets-profile t u tx)))]
+        ;; the resource there is of one of the types
+        [(type) (any-membership (for/list ([t (in-list targets)])
+                                  (define rt (and (hash? t) (hash-ref t 'resourceType #f)))
+                                  (cond [(not (string? rt)) 'unknown] [(member rt (caddr pin)) 'yes] [else 'no])))]
         [else
          (define pinned (prune (caddr pin)))
          (if (for/or ([t (in-list targets)])
@@ -1503,6 +1611,250 @@
         [(hash? v) (let ([nxt (hash-ref v (string->symbol (car segs)) #f)])
                      (if nxt (json-at nxt (cdr segs)) '()))]
         [else '()]))
+
+;; ---- a resource inside a resource ------------------------------------------------------------
+;; A Bundle's entry and a contained resource were walked against their base type and no more.
+;; Three things say more of one, and HL7's validator holds it to each (fhir-examples'
+;; compare/python, CH Core's documents: 20 of the 29 cases this validator passed and HL7's
+;; refuses):
+;;   - the profiles it claims itself in `meta.profile`;
+;;   - the profiles a reference to it takes (`Composition.subject` is a Reference(ch-core-patient)),
+;;     when the reference is resolved INSIDE the instance: a contained resource named `#id`, an
+;;     entry of the same Bundle found by FHIR's rules for references in a Bundle
+;;     (https://hl7.org/fhir/R4/bundle.html#references). A reference that leads out of the
+;;     instance decides nothing, as before;
+;;   - the profile a slice told by a `profile` discriminator types its element with
+;;     (`Bundle.entry:Composition.resource`): the entry is the slice's when its resource meets it.
+;; A Scope is where a reference inside a resource is resolved from: the resource whose contained
+;; resources a `#id` names and whose entry's fullUrl a relative reference starts from
+;; (`current-container`), and the Bundle it is an entry of (`current-bundle`).
+
+;; A BundleContext is (bundle-context by-url url-of): the Bundle's entries' resources by fullUrl
+;; (a fullUrl two entries carry names neither), and each resource's fullUrl by the resource itself
+(struct bundle-context (by-url url-of))
+(define current-container (make-thread-cell #f))
+(define current-bundle (make-thread-cell #f))
+;; current-verdicts : thread cell of (hasheq resource (hash url Verdict)) | #f   what one
+;; validation has decided of a resource against a profile. A Verdict is (cons Membership reason):
+;; the reason a sentence when the answer is 'no.
+(define current-verdicts (make-thread-cell #f))
+
+;; context-of : Bundle -> BundleContext
+(define (context-of bundle)
+  (define entries (let ([es (hash-ref bundle 'entry '())]) (if (list? es) es '())))
+  (define-values (by-url url-of)
+    (for/fold ([by-url (hash)] [url-of (hasheq)])
+              ([e (in-list entries)]
+               #:when (and (hash? e) (hash? (hash-ref e 'resource #f)) (string? (hash-ref e 'fullUrl #f))))
+      (define r (hash-ref e 'resource))
+      (values (hash-update by-url (hash-ref e 'fullUrl) (lambda (rs) (cons r rs)) '())
+              (hash-set url-of r (hash-ref e 'fullUrl)))))
+  (bundle-context by-url url-of))
+
+;; in-scope : jsexpr boolean (-> X) -> X   the thunk with `resource` as the place references are
+;; resolved from: a contained resource keeps its container's scope; a Bundle is the Bundle its
+;; entries' references are looked up in
+(define (in-scope resource contained? thunk)
+  (define saved-container (thread-cell-ref current-container))
+  (define saved-bundle (thread-cell-ref current-bundle))
+  (define saved-verdicts (thread-cell-ref current-verdicts))
+  (unless contained? (thread-cell-set! current-container resource))
+  (when (equal? (hash-ref resource 'resourceType #f) "Bundle") (thread-cell-set! current-bundle (context-of resource)))
+  (unless saved-verdicts (thread-cell-set! current-verdicts (make-hasheq)))
+  (begin0 (thunk)
+          (thread-cell-set! current-container saved-container)
+          (thread-cell-set! current-bundle saved-bundle)
+          (thread-cell-set! current-verdicts saved-verdicts)))
+
+;; resolved-here : string -> jsexpr | #f   the resource a reference names, when it is in the
+;; instance: `#id` a resource contained in the container; an absolute url or urn the entry of the
+;; Bundle with that fullUrl; `Type/id` the entry whose fullUrl is the containing entry's RESTful
+;; base and the reference (only when that entry's fullUrl is RESTful: FHIR's rule, and HL7's
+;; validator's). Anything else is not resolved here.
+(define (resolved-here ref)
+  (define container (thread-cell-ref current-container))
+  (define ctx (thread-cell-ref current-bundle))
+  (cond
+    [(and (> (string-length ref) 1) (char=? (string-ref ref 0) #\#))
+     (define cs (and (hash? container) (hash-ref container 'contained #f)))
+     (define found (for/list ([c (in-list (if (list? cs) cs '()))]
+                              #:when (and (hash? c) (equal? (hash-ref c 'id #f) (substring ref 1))
+                                          (string? (hash-ref c 'resourceType #f))))
+                     c))
+     (and (pair? found) (null? (cdr found)) (car found))]
+    [(not ctx) #f]
+    [else
+     (define absolute
+       (cond [(regexp-match? #rx"^(urn:uuid:|urn:oid:|https?://)" ref) ref]
+             [(regexp-match? #px"^[A-Za-z]+/[A-Za-z0-9.-]{1,64}$" ref)
+              (let* ([own (and container (hash-ref (bundle-context-url-of ctx) container #f))]
+                     [m (and own (regexp-match #px"^(https?://.*/)[A-Za-z]+/[A-Za-z0-9.-]{1,64}$" own))])
+                (and m (string-append (cadr m) ref)))]
+             [else #f]))
+     (define found (if absolute (hash-ref (bundle-context-by-url ctx) absolute '()) '()))
+     (and (pair? found) (null? (cdr found)) (string? (hash-ref (car found) 'resourceType #f)) (car found))]))
+
+;; claimed-indexes : jsexpr -> (listof Index)   the profiles of its own type a resource claims in
+;; meta.profile, those the packages hold and an element set can be made of
+(define (claimed-indexes resource)
+  (define rt (hash-ref resource 'resourceType #f))
+  (filter values
+          (for/list ([p (in-list (claimed-profiles resource))])
+            (define sd (resolve-sd-raw p))
+            (and (hash? sd) (equal? (hash-ref sd 'type #f) rt) (idx-of sd)))))
+
+;; held-issues : jsexpr (listof Index) tx [#:contained? boolean] -> (listof Issue)
+;; a resource inside another held to profiles, as a resource on its own is: each index walked,
+;; and its constraints evaluated with the resource as their root (only when the validation
+;; evaluates constraints at all). The issues are placed in the resource itself
+;; (`Practitioner.identifier[0]`); `relocated` says where that is in the instance.
+(define (held-issues resource indexes tx #:contained? [contained? #f])
+  (define rt (hash-ref resource 'resourceType))
+  (define invariants? (and (thread-cell-ref current-root-node) #t))
+  (define node (and invariants? (let ([r (from-json resource #:lenient? #t)]) (and (ok? r) (ok-value r)))))
+  (define saved-root (thread-cell-ref current-root-node))
+  (define saved-ids (thread-cell-ref current-contained-ids))
+  (define saved-left (thread-cell-ref codes-left?))
+  (define saved-binding (thread-cell-ref current-binding))
+  (thread-cell-set! current-root-node node)
+  (unless contained? (thread-cell-set! current-contained-ids (contained-ids resource)))
+  (thread-cell-set! codes-left? #f)
+  (thread-cell-set! current-binding #f)
+  (begin0
+    (in-scope resource contained?
+              (lambda ()
+                (append-map (lambda (i)
+                              (append (at-place rt rt (lambda () (walk i rt resource tx)))
+                                      (if node (invariant-issues i rt node) '())))
+                            indexes)))
+    (thread-cell-set! current-root-node saved-root)
+    (thread-cell-set! current-contained-ids saved-ids)
+    (thread-cell-set! codes-left? saved-left)
+    (thread-cell-set! current-binding saved-binding)))
+
+;; relocated : (listof Issue) type-code location|#f -> (listof Issue)   issues placed in a resource
+;; (`Practitioner…`), placed where the resource is in the instance (`Bundle.entry[1].resource…`)
+(define (relocated issues rt at)
+  (for/list ([i (in-list issues)])
+    (define loc (issue-location i))
+    (struct-copy issue-info i
+                 [location (and at (cond [(and (string? loc) (string-prefix? loc rt))
+                                          (string-append at (substring loc (string-length rt)))]
+                                         [else at]))])))
+
+;; error? : Issue -> boolean
+(define (error? i) (and (member (issue-severity i) '("error" "fatal")) #t))
+
+;; conforms : jsexpr url tx [#:contained? boolean] -> Verdict
+;; does a resource in the instance meet a profile (or, named by a type's own canonical, is it of
+;; that type)? 'unknown when nothing here defines the profile or no element set can be made of
+;; it. Decided once a validation for a resource and a profile; while it is being decided (a
+;; reference that leads back to the resource) it holds.
+(define (conforms resource url tx #:contained? [contained? #f])
+  (define verdicts (or (thread-cell-ref current-verdicts) (make-hasheq)))
+  (define of-resource (hash-ref! verdicts resource make-hash))
+  (define key (canonical-url url))
+  (or (hash-ref of-resource key #f)
+      (begin
+        (hash-set! of-resource key (cons 'yes #f))
+        (let ([v (decided resource key tx contained?)])
+          (hash-set! of-resource key v)
+          v))))
+
+;; abstract-resource-types : the types every resource (nearly) is of
+(define abstract-resource-types '("Resource" "DomainResource"))
+
+;; decided : jsexpr url tx boolean -> Verdict
+(define (decided resource url tx contained?)
+  (define rt (hash-ref resource 'resourceType #f))
+  (define sd (resolve-sd-raw url))
+  (cond
+    [(not (and (hash? sd) (equal? (hash-ref sd 'kind #f) "resource"))) (cons 'unknown #f)]
+    [(member (hash-ref sd 'type #f) abstract-resource-types) (cons 'yes #f)]
+    [(not (equal? (hash-ref sd 'type #f) rt)) (cons 'no (format "it is a ~a" rt))]
+    ;; the type itself (`Reference(Device)`): what the walk already holds the resource to
+    [(equal? (hash-ref sd 'derivation #f) "specialization") (cons 'yes #f)]
+    [else
+     (define idx (idx-of sd))
+     (cond [(not idx) (cons 'unknown #f)]
+           [else
+            (define errors (filter error? (held-issues resource (list idx) tx #:contained? contained?)))
+            (if (null? errors)
+                (cons 'yes #f)
+                (cons 'no (let ([e (car errors)])
+                            (format "~a~a" (let ([at (or (issue-location e) (issue-path e))]) (if at (string-append at ": ") ""))
+                                    (issue-msg e)))))])]))
+
+;; target-profiles : ElementDef -> (listof url)   the profiles (or types, by their canonicals) a
+;; Reference element's target may be
+(define (target-profiles ce)
+  (for*/list ([t (in-list (let ([ts (hash-ref ce 'type '())]) (if (list? ts) ts '())))]
+              #:when (and (hash? t) (equal? (hash-ref t 'code #f) "Reference"))
+              [p (in-list (let ([ps (hash-ref t 'targetProfile '())]) (if (list? ps) ps '())))] #:when (string? p))
+    (canonical-url p)))
+
+;; reference-target-issues : ElementDef type-code loc jsexpr tx -> (listof Issue)
+;; A reference whose resource is IN the instance (resolved-here) is held to what the element says
+;; its target may be: an error when the resource meets none of the target profiles and every one
+;; of them could be decided. One that leads out of the instance says nothing (HL7's validator,
+;; given a record alone, does not hold it either).
+(define (reference-target-issues ce tc loc v tx)
+  (define ref (and (equal? tc "Reference") (hash? v) (hash-ref v 'reference #f)))
+  (define profiles (if (string? ref) (target-profiles ce) '()))
+  (define target (and (pair? profiles) (resolved-here ref)))
+  (cond
+    [(not target) '()]
+    [else
+     (define contained? (char=? (string-ref ref 0) #\#))
+     (define verdicts (for/list ([p (in-list profiles)]) (conforms target p tx #:contained? contained?)))
+     (cond
+       [(for/or ([v (in-list verdicts)]) (memq (car v) '(yes unknown))) '()]
+       [else
+        ;; why: the first profile of the resource's own type says what it lacks; with none of
+        ;; its type, what it is
+        (define reason
+          (or (for/first ([v (in-list verdicts)] #:when (and (cdr v) (not (regexp-match? #rx"^it is a " (cdr v))))) (cdr v))
+              (for/first ([v (in-list verdicts)] #:when (cdr v)) (cdr v))
+              ""))
+        (list (issue "error" "structure" loc
+                     (format "`~a` is ~a and meets none of what this reference takes (~a): ~a"
+                             ref (if contained? "contained here" "an entry of this Bundle")
+                             (string-join (map url-leaf profiles) ", ") reason)))])]))
+
+;; concrete-resource-type? : type-code -> boolean   a resource type that resources are of
+(define concrete-resource-types (context-memo make-hash))
+(define (concrete-resource-type? code)
+  (hash-ref! (concrete-resource-types) code
+             (lambda ()
+               (define sd (and (regexp-match? #px"^[A-Z][A-Za-z]+$" code) (not (member code abstract-resource-types))
+                               (with-handlers ([exn:fail? (lambda (_) #f)]) (resolve-sd-raw code))))
+               (and (hash? sd) (equal? (hash-ref sd 'kind #f) "resource") (not (eq? (hash-ref sd 'abstract #f) #t))))))
+
+;; url-leaf : url -> string   a canonical's last step
+(define (url-leaf u) (regexp-replace #rx"^.*/" u ""))
+
+;; meets-profile : jsexpr url tx -> Membership   what stands at a `profile` discriminator's path,
+;; against one of the profiles the slice types it with: a resource as `conforms` decides; a value
+;; of a complex datatype by walking that datatype's profile (an Extension by its url, which is
+;; its definition's address); anything else cannot be said
+(define (meets-profile v url tx)
+  (cond
+    [(not (hash? v)) 'unknown]
+    [(string? (hash-ref v 'resourceType #f)) (car (conforms v url tx))]
+    [else
+     (define sd (resolve-sd-raw (canonical-url url)))
+     (cond
+       [(not (and (hash? sd) (equal? (hash-ref sd 'kind #f) "complex-type"))) 'unknown]
+       [(equal? (hash-ref sd 'type #f) "Extension")
+        (if (equal? (hash-ref v 'url #f) (hash-ref sd 'url #f)) 'yes 'no)]
+       [(equal? (hash-ref sd 'derivation #f) "specialization") 'unknown]
+       [else
+        (define pidx (idx-of sd))
+        (define root (and pidx (index-root pidx)))
+        (cond [(not root) 'unknown]
+              [else
+               (define path (hash-ref root 'path ""))
+               (if (ormap error? (re-rooted path (lambda () (walk pidx path v tx)))) 'no 'yes)])])]))
 
 ;; ---- invariants (FHIRPath) -------------------------------------------------------------------
 ;; An InvariantSite is (site path rel constraints): an element of an index that carries constraints

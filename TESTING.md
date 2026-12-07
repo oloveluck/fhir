@@ -32,8 +32,8 @@ that only rises. The languages' own suites are in their repositories: [fsh](http
   break FHIRPath conformance); one needs LOINC's codes and properties (a supplement); one's only
   error is that the reference could not load an R5 extension definition.
 - **Validator against HL7's on changed examples, 1 of 741**: an NPI identifier with no value, where
-  the NPI rule comes out empty (held here, failed there). On the fresh set, 5 QuestionnaireResponses
-  are refused that HL7's validator passes: the next thing to open.
+  the NPI rule comes out empty (held here, failed there). The sets measured since, each first
+  unread, are in fhir-examples' write-ups (`value-experiment/RESULTS.md`, `compare/python/RESULTS-2.md`).
 - **Terminology, 319 skipped**: each with its reason under `raco fhir-tx tck -v` (content not
   shipped: SNOMED CT, LOINC, OMOP, HGVS; candidate operations).
 - **Invariants, 11**: ten logical models in the core package with a baseDefinition and no
