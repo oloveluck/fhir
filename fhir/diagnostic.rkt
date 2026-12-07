@@ -40,6 +40,13 @@
   [attached-diagnostic          (-> any/c (or/c diagnostic? #f))]
   [tokens->last-position        (-> list? (-> any/c (or/c exact-integer? #f)) (or/c exact-integer? #f))]
   [error-position               (-> exn? (or/c exact-integer? #f))]
+  ;; what a hand-written parser says of the token it cannot take, in the words `exn->diagnostic`
+  ;; makes of brag's error for the same token (so the parser in use and the published grammar's
+  ;; can be held to one answer): `unexpected comma `,``, `unexpected `SELECT`` when the token's
+  ;; text is its type's name, and — #:end? — `the <unit> ends after `<last token>``
+  [refusal-diagnostic           (->* (symbol? (or/c symbol? string?) any/c (or/c loc? #f))
+                                     (#:end? any/c #:unit string? #:phase symbol?)
+                                     diagnostic?)]
   ;; the CLIs' reporting: text (with source excerpts) on stderr, or JSON / an OperationOutcome on stdout
   [emit-diagnostics             (->* ((listof diagnostic?)) (#:format (or/c 'text 'json 'outcome)
                                                             #:text-of (-> any/c (or/c string? #f)))
@@ -161,6 +168,18 @@
                       (loc (and source (if (path? source) (path->string source) source))
                            (and line (+ line dline)) (and col (add1 col)) pos span)))]))
 
+;; refusal-diagnostic : lang token-type token-value loc -> diagnostic
+;; The value is said as it is (brag's error prints it as Racket writes a value, so a text with a
+;; quote or a backslash in it reads there with the escapes, and a long one is cut).
+(define (refusal-diagnostic lang type value at #:end? [end? #f] #:unit [unit "input"] #:phase [phase 'parse])
+  (define text (if (string? value) value (format "~a" value)))
+  (define type-name (if (symbol? type) (symbol->string type) type))
+  (diagnostic lang phase 'error
+              (cond [end? (format "the ~a ends after `~a`" unit text)]
+                    [(equal? text type-name) (format "unexpected `~a`" text)]
+                    [else (format "unexpected ~a `~a`" (kind-words type-name) text)])
+              at))
+
 ;; friendly : message -> (values phase sentence)
 (define (friendly msg)
   (match msg
@@ -254,3 +273,21 @@
                 "unexpected `+`")
   (check-exn exn:fail:diagnostic? (lambda () (raise-diagnostic d)))
   (check-exn exn:fail? (lambda () (raise-diagnostic d))))
+
+(module+ test
+  ;; a hand-written parser's refusal, in the words made of brag's error for the same token
+  (check-equal? (diagnostic-message (refusal-diagnostic 'vcl 'COMMA "," #f)) "unexpected comma `,`")
+  (check-equal? (diagnostic-message (refusal-diagnostic 'sof 'SELECT "SELECT" #f)) "unexpected `SELECT`")
+  (check-equal? (diagnostic-message (refusal-diagnostic 'fsh 'CARET_SEQUENCE "^short" #f)) "unexpected caret sequence `^short`")
+  (check-equal? (diagnostic-message (refusal-diagnostic 'cql 'NUMBER 12 #f)) "unexpected number `12`")
+  (check-equal? (diagnostic-message (refusal-diagnostic 'vcl 'IS-A "<<" #f #:end? #t #:unit "expression"))
+                "the expression ends after `<<`")
+  ;; … and they ARE those words: brag's error for a token, read by exn->diagnostic
+  (for ([type+value (in-list '((COMMA ",") (SELECT "SELECT") (CARET_SEQUENCE "^short") (NUMBER 12)))])
+    (define brag-says
+      (exn->diagnostic (exn:fail (format "Encountered parsing error near ~e (token ~e) while parsing 'unknown [line=1, column=0, offset=0]"
+                                         (cadr type+value) (car type+value))
+                                 (current-continuation-marks))
+                       'x))
+    (check-equal? (diagnostic-message (refusal-diagnostic 'x (car type+value) (cadr type+value) #f))
+                  (diagnostic-message brag-says))))
