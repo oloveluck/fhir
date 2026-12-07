@@ -2974,9 +2974,8 @@ after `(`") from a token. Each language's CLAUDE.md has its section; what they s
   corpus maps, right or wrong; fsh: a 112 KB file with a rule cut short at its end 102 s -> 20
   ms; vcl: 2,000 texts 210-360 -> 42-52 ms), and a process's first mistake no longer loads
   brag's tables (30-100 ms).
-- ANTLR itself is asked only of sql-on-fhir's generated `.g4`. HL7's own `.g4` files for the
-  other five were not run through ANTLR: their brag ports are held to the parsers, and the
-  ports to the `.g4`s by reading.
+- ANTLR itself was asked only of sql-on-fhir's generated `.g4` that day. The next ("The
+  official grammars asked of ANTLR; tokenizers by hand", below) asks it of every language's own.
 A lesson from the same push: `release/family.lock` had fallen behind the languages (its fhirpath
 commit had no `fhirpath-procedure`), which nothing shows until a push touches the release
 machinery (`build-tools.sh` did) and the wheels workflow installs at the lock: all three wheel
@@ -4782,3 +4781,53 @@ inside a resource"); fhir-examples' protocol and RESULTS.md have the measurement
 The lesson, of the note this started from: "33 of 34 are one gap" was written from HL7's
 messages without running the cases through this validator's own question — five were the
 harness's, nine were four other causes. Group a miss by reproducing it, not by its message.
+
+## The official grammars asked of ANTLR; tokenizers by hand (2026-12-07)
+The owner, of the list after the hand-written parsers: "Do all of these". Two jobs in each of
+the five languages (each repository's CLAUDE.md has its entry of that date; the method was one
+brief for all five), done by agents and checked here one by one: every floor re-run, a slip
+planted by hand in each new tokenizer and caught by its test, then restored.
+- **The official grammar, given to ANTLR 4.13.2 and held to the parser that runs**
+  (`tests/antlr-test.rkt` in each repository; it runs where `<LANG>_ANTLR` names the jar, and
+  each docs workflow fetches the jar from Maven Central pinned by SHA-256, as sql-on-fhir's
+  did). The grammar files are HL7's or the steward's own, never edited: FHIRPath's
+  `fhirpath.g4` (3.0.0); CQL's `cql.g4` and `fhirpath.g4` from cqframework v3.25.0 (newly
+  vendored); the mapping language's `mapping.g4`, with FHIRPath N1's parser rules put where it
+  stubs FHIRPath at test time (N1 vendored from hl7.org); SUSHI's `FSH.g4` and modal
+  `FSHLexer.g4`; VCL's `vcl.g4`. Held: the same verdict, the same refused token, the same
+  nesting of the rules, over each repository's corpus (FHIRPath 156,190 texts, CQL 92,465,
+  the mapping language 44,781, FSH 109,713 whole documents, VCL 1,985,890). Every difference is
+  in a named, counted class — a form this toolkit reads beyond the grammar on purpose (FHIRPath's
+  `;` programs and calendar words as names; CQL's definitions in any order; the mapping
+  language's eighteen forms of the specification's TEXT that its g4 lacks; FSH's lexer reading
+  `Reference(…)` wider so that lint can say the mistake; VCL's comma that ends a URI) — or the
+  grammar's own; none is under no class.
+- **What that changed** (in no published text: every corpus, suite and guide reads as it did).
+  Read now as the official grammars read them: CQL's two precedence levels (`1 + 2 is null` is
+  `(1 + 2) is null`; `difference in days between A and B + 1` takes `B + 1`); FHIRPath and the
+  mapping language, what follows a type test applies to the test (`a is T * 2`). Refused now as
+  they refuse them: non-ASCII letters in names (FHIRPath read an Arabic digit as `false`);
+  form feeds; CQL keywords its grammar does not allow as names, and a multi-word keyword
+  wherever the text begins with it (`A or onsetDate` is `or on` + `setDate`: asked of ANTLR
+  here, and so cut by the reference translator); FSH's `Reference(A) or Reference(B)` (SUSHI
+  fails on it too); the mapping language's `5 kg` is the number 5 and a rule named kg. Defects
+  found: the mapping language's block comment ran to the LAST `*/` of a text and swallowed the
+  rules between; VCL's printer dropped the brackets of a scope inside a scope; FHIRPath's printer
+  dropped those of a type test after an operator.
+- **The tokenizers are written by hand** (`parser/lexer.rkt` in each), the generated lexers
+  kept as `parser/lexer-rules.rkt`, the published token rules, loaded by tests alone and held
+  equal (`tests/lexer-test.rkt`: the corpora and EVERY string of up to four characters of each
+  kind the rules tell apart; 0 differ in all five). Tokens are a struct of each package's own
+  (`parser/token.rkt`), so no program that reads a language declares brag or br-parser-tools.
+  Measured (old and new alternated): tokenizing FHIRPath's suite 12-16 -> 0.7 ms, a new
+  process's first parse of 55,361 package expressions 1.8-2.1 -> 0.20-0.28 s; CQL's 190 files
+  450 -> 42 ms tokenized, 815 -> 329 ms parsed; the mapping language's 332 inter-version maps
+  358 -> 95 ms parsed; FSH's 291 guide files 485 -> 229 ms parsed (compiling all of mCODE
+  2.68 -> 2.57 s: parsing is now a small part of it); VCL's corpus 196 -> 18 ms tokenized.
+- The agents that began four of the five stopped at a usage limit mid-edit; new ones were told
+  to treat the draft as of unknown state and verify it before building on it. Two lessons: a
+  stopped agent leaves no notes, so a brief should ask for a progress file kept as it works;
+  and `git stash -u` of a repository where a tracked file was renamed and a new one made under
+  the old name restores with "already exists" — the files were all back (compared one by one
+  with the stash), but check before dropping a stash.
+
