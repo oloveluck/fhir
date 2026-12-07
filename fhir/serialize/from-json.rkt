@@ -281,7 +281,11 @@
            (for/list ([e (in-list js)] [i (in-naturals)])
              (parse-value ft e (nth-sib sib i) lenient?)))
           (err (invalid-encoding 'list "https://build.fhir.org/json.html" js)))
-      (parse-value ft js sib lenient?)))
+      ;; a list where the element holds one value is no value of it (it reached a primitive's
+      ;; constructor, whose contract refused it: a crash where a lenient read drops the value)
+      (if (and (list? js) (memq (ftype-tag ft) '(prim type resource)))
+          (err (invalid-encoding 'single "https://build.fhir.org/json.html#repeating" js))
+          (parse-value ft js sib lenient?))))
 
 (define (nth-sib sib i)
   (and (list? sib) (< i (length sib))
@@ -302,6 +306,8 @@
      (define code (ftype-prim-code ft))
      (cond
        [(eq? js 'null) (build-absent code sib lenient?)]
+       ;; an object or a list is no primitive's value
+       [(or (hash? js) (list? js)) (err (invalid-encoding (string->symbol code) "https://build.fhir.org/json.html#primitive" js))]
        [else
         (define ctor (constructor-of (string->symbol code)))
         (cond
@@ -408,4 +414,12 @@
     (define-values (fields drops) (lenient-fields 'DemoRes demo js))
     (define-values (fields/pairs drops/pairs) (lenient-fields/pairs 'DemoRes demo js))
     (check-equal? fields fields/pairs)
-    (check-equal? drops drops/pairs)))
+    (check-equal? drops drops/pairs))
+  ;; a list, or an object, where an element holds one primitive is no value of it: an error of a
+  ;; strict read, left out by a lenient one (a list given for a date reached the date's constructor
+  ;; and raised: found by the validator's test of a list of one)
+  (for ([bad (list (list "2020-01-02") (hasheq 'value "2020-01-02"))])
+    (check-true (err? (parse (hasheq 'status "final" 'when bad))))
+    (define lenient (ok-value (from-json (hasheq 'status "final" 'when bad) #:type 'DemoRes #:lenient? #t)))
+    (check-false (hash-has-key? (fhir-fields lenient) 'when))
+    (check-equal? (hash-ref (node->jsexpr lenient) 'status) "final")))

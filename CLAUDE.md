@@ -4616,13 +4616,11 @@ fhir-examples' RESULTS.md, "G", has the laws and their numbers.
   for all its elements (QI-Core's own MedicationDispense examples: "element 'text' is not
   defined at MedicationDispense.medication[x]"); the value's own type is walked for which
   elements there are, the listed children for what they add (`walk #:listed-only?`).
-- **Named, not done**: the validator passes a list of ONE where an element holds one value
-  (HL7's: "must be a simple value, not an array"); fsh does not fill the fixed, required parts
-  of a typed choice inside a slice an Instance writes into (the derived language does); a
-  pattern on a whole element is not laid under what a form writes inside it (a guide written for
-  its language fixes the parts); no words for datatype profiles, and an extension is a word only
-  as a slice where a profile uses it; decimals keep no trailing zeros; one FHIR release to a
-  process, as everywhere.
+- **Named, not done**: a pattern on a whole element is not laid under what a form writes inside
+  it (a guide written for its language fixes the parts); no words for datatype profiles, and an
+  extension is a word only as a slice where a profile uses it; decimals keep no trailing zeros;
+  one FHIR release to a process, as everywhere. (Four more were named here and are dealt with:
+  "The gaps the guide language left", below.)
 - **The same guide as a CQL data model** is cql's `model/guide-package.rkt` (its CLAUDE.md, "A
   data model derived from a guide's profiles"): held to the reference translator's QI-Core and US
   Core documents (97% of elements the same), with a slice read by its name.
@@ -4630,3 +4628,43 @@ fhir-examples' RESULTS.md, "G", has the laws and their numbers.
   type (`exn:fail:diagnostic?` of another instance is false): read the message. Modules required
   for syntax through `dynamic-require` in a transformer are instantiated at phase 1 — the types
   a build loaded are not loaded in the program.
+
+## The gaps the guide language left (2026-12-07)
+The owner, of the four things the derived-language work had named as not fixed: "These should be
+dealt with." Each was read against a third party before it was changed (HL7's validator 7.0.9,
+fetched again; SUSHI 3.21.1, installed again), and two turned out to be other than named.
+- **FR Core's two examples were this validator's false positive.** Asked, HL7's validator
+  accepts both Organizations. FR Core slices `Organization.identifier` by TWO discriminators
+  (`system` and `type`); its `finess` slice pins the system and gives, below `type`, a coding's
+  system. Five variants of that profile given to HL7's validator settle the rule: it refuses a
+  slicing ("cannot be evaluated") only when a slice says nothing at ANY of its discriminators,
+  and otherwise tells the slice by the ones at which it says something. `validate.rkt`
+  `slice-pins` answers the pins of the discriminators that have one (#f only when none has); it
+  wanted one at every discriminator, so such a slice was undecidable and `pinned-beside` then
+  refused every record with an entry. The rule experiment N introduced (one discriminator, the
+  value below it) stands as it was. fsh's warning of the same was narrowed with it.
+- **A list where one value belongs, and one value where a list belongs**
+  (`array-shape-issues`, in `present-child-issues`): FHIR JSON writes an element that may repeat
+  as a list whatever a profile narrows it to, and one that holds one value as the value. Which
+  an element is, is its BASE definition's maximum (`base.max` in the snapshot; an element with
+  no `base` decides nothing). A list of one where one value belongs passed (HL7's: "must be a
+  simple value, not an Array"); a list of several was already over the maximum, and is still
+  said once. One value where a list belongs passed too (HL7's: "must be a JSON Array, not an
+  Object").
+- **What the new check found at once**: (1) the lenient reader RAISED on a list where a date
+  belongs (`serialize/from-json.rkt` `parse-field`, `parse-value`: the list reached the date's
+  constructor, whose contract refused it — "lenient parsing never crashes" did not hold); a
+  list, or an object, where an element holds one primitive is an error of a strict read and
+  left out by a lenient one. (2) The FSH compiler wrote an element narrowed to `1..1` that may
+  repeat as ONE OBJECT (`* category 1..1` with an assigned value): no FHIR JSON, written by
+  this toolkit and passed by its own validator until that day (fsh's CLAUDE.md).
+- **FSH: what an instance holds beyond what it writes** (fsh's CLAUDE.md, the section of that
+  name): a slice's typed choice, an optional element written into, each entry of a list, a
+  required choice of one type — each as SUSHI writes it, held by SUSHI's own output.
+- **CQL: an element inside an extension** (`Patient.race.text`; cql's CLAUDE.md): the cause was
+  the extension's class taken for a FHIR class of its own name, under the SHIPPED US Core model
+  as under the derived one.
+The lesson is the standing one, twice more: the note "not asked of HL7's on this guide" was a
+false positive waiting to be asked, and the cause written beside a gap before it is reproduced
+("a mapping whose %parent is itself a mapped value") was not the cause. Ask the reference, and
+reproduce, before writing why.

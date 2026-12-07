@@ -803,3 +803,45 @@
   (check-equal? (errors (obs 'valueCodeableConcept (hasheq 'text "fine" 'coding (list (hasheq 'system "http://loinc.org" 'code "1-8"))))) '())
   (check-equal? (errors (obs 'valueQuantity (hasheq 'value 1 'unit "kg"))) '())
   (check-regexp-match #rx"element 'txet' is not defined" (format "~a" (errors (obs 'valueCodeableConcept (hasheq 'txet "x"))))))
+
+;; A slicing with SEVERAL discriminators: a slice is told by the ones at which it says something.
+;; FR Core slices `Organization.identifier` by `system` and `type`; its `finess` slice pins the
+;; system and, below `type`, a coding's system. HL7's validator (asked: 7.0.9) accepts FR Core's
+;; own examples and refuses such a slicing only when the slice says nothing at ANY discriminator;
+;; this validator refused both published Organizations ("the slicing … cannot be evaluated").
+(let* ([two (lambda (discriminators . more)
+              (apply new-guide
+                     (hasheq 'id "Observation.component" 'path "Observation.component"
+                             'slicing (hasheq 'discriminator discriminators 'rules "open"))
+                     (hasheq 'id "Observation.component:weight" 'path "Observation.component" 'sliceName "weight" 'min 0 'max "1")
+                     (hasheq 'id "Observation.component:weight.code.coding.code" 'path "Observation.component.code.coding.code" 'fixedCode "29463-7")
+                     more))]
+       [both (list (hasheq 'type "value" 'path "code") (hasheq 'type "pattern" 'path "interpretation"))]
+       [high (hasheq 'coding (list (hasheq 'system "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation" 'code "H")))]
+       [pinned (two both (hasheq 'id "Observation.component:weight.interpretation" 'path "Observation.component.interpretation"
+                                 'patternCodeableConcept high))]
+       [entry (lambda (interpretation quantity)
+                (hash-set plain 'component (list (hasheq 'code weight-code 'interpretation (list interpretation) 'valueQuantity quantity))))])
+  ;; the slice says nothing on `code` and something on `interpretation`: it is told by that
+  (check-equal? (said (entry high (hasheq 'value 70)) pinned "error") '())
+  ;; … and its entries are held to what the slice says of them (two of them are one too many)
+  (check-regexp-match #rx"slice 'weight' allows 1, found 2"
+                      (format "~a" (said (hash-set plain 'component (for/list ([_ (in-range 2)]) (hasheq 'code weight-code 'interpretation (list high))))
+                                         pinned "error")))
+  ;; nothing at either discriminator: the slicing cannot be evaluated, as before
+  (check-regexp-match #rx"slicing of `component` cannot be evaluated"
+                      (format "~a" (said (entry high (hasheq 'value 70)) (two both) "error"))))
+
+;; FHIR JSON writes an element that may repeat as a list and one that holds one value as the
+;; value: a list of one where one value belongs was passed (HL7's validator: "must be a simple
+;; value, not an array"), and a list where a date belongs raised from the lenient read.
+(let ([errors (lambda (js) (for/list ([i (in-list (validate-issues js))] #:when (equal? (issue-severity i) "error"))
+                             (list (or (issue-location i) (issue-path i)) (issue-msg i))))]
+      [patient (hasheq 'resourceType "Patient")])
+  (check-equal? (errors (hash-set* patient 'gender "female" 'name (list (hasheq 'family "Chalmers" 'given (list "Peter"))))) '())
+  (check-regexp-match #rx"`gender` holds one value, but a list of one was given" (format "~a" (errors (hash-set patient 'gender (list "female")))))
+  (check-regexp-match #rx"`birthDate` holds one value" (format "~a" (errors (hash-set patient 'birthDate (list "1990-01-01")))))
+  (check-regexp-match #rx"`family` holds one value" (format "~a" (errors (hash-set patient 'name (list (hasheq 'family (list "Chalmers")))))))
+  (check-regexp-match #rx"`maritalStatus` holds one value" (format "~a" (errors (hash-set patient 'maritalStatus (list (hasheq 'text "M"))))))
+  (check-regexp-match #rx"`name` may repeat, so its values are written as a list" (format "~a" (errors (hash-set patient 'name (hasheq 'family "Chalmers")))))
+  (check-regexp-match #rx"`given` may repeat" (format "~a" (errors (hash-set patient 'name (list (hasheq 'given "Peter")))))))

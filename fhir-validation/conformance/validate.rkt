@@ -339,6 +339,7 @@
    ;; an empty JSON array is never valid — the property should be absent if it has no values
    (for/list ([k (in-list matched)] #:when (null? (hash-ref obj k)))
      (issue "error" "structure" (child-loc path leaf) "array cannot be empty"))
+   (append-map (lambda (k) (array-shape-issues ce (child-loc path leaf) k (hash-ref obj k))) matched)
    (cardinality-issues ce path leaf present)
    (append-map (lambda (k)
                  (define tc (matched-type leaf ce k))     ; the concrete (narrowed) type of this variant
@@ -359,6 +360,27 @@
                matched)
    (primitive-element-issues idx ce path leaf (vector-ref facts 3) matched obj tx)
    (slice-issues idx path ce obj tx)))
+
+;; array-shape-issues : ElementDef loc key jsexpr -> (listof Issue)
+;; FHIR JSON writes an element that may repeat as an array, whatever a profile narrows it to, and
+;; an element that holds one value as that value (https://hl7.org/fhir/json.html#repeating): a
+;; list of one where one value belongs, or one value where a list belongs, is no FHIR JSON. Which
+;; of the two an element is, is its BASE definition's maximum (`base.max`, which a snapshot
+;; carries): an element whose snapshot says nothing of its base decides nothing.
+(define (array-shape-issues ce loc k v)
+  (define base (hash-ref ce 'base #f))
+  (define base-max (and (hash? base) (hash-ref base 'max #f)))
+  (define repeats? (and (string? base-max) (or (equal? base-max "*") (let ([n (string->number base-max)]) (and n (> n 1))))))
+  (cond
+    [(not (string? base-max)) '()]
+    ;; (a list of several is over the element's maximum, which the cardinality check says)
+    [(and (list? v) (pair? v) (null? (cdr v)) (equal? base-max "1"))
+     (list (issue "error" "structure" loc
+                  (format "`~a` holds one value, but a list of one was given: write the value without the brackets" k)))]
+    [(and (not (list? v)) repeats?)
+     (list (issue "error" "structure" loc
+                  (format "`~a` may repeat, so its values are written as a list: write [ … ] around the value" k)))]
+    [else '()]))
 
 ;; type-slice-issues : Index ElementDef key loc location|#f value tx -> (listof Issue)
 ;; A choice element's slice by type (`Observation.value[x]:valueQuantity`, what FSH's
@@ -1342,7 +1364,8 @@
                            (re-rooted path (lambda () (walk pidx path v tx))))))]))
 
 ;; a slice's pinned value per discriminator: fixed[x]/pattern[x] on the slice element itself
-;; ("$this") or on its child element at <slice-id>.<disc-path>. #f when any pin is unresolvable.
+;; ("$this") or on its child element at <slice-id>.<disc-path>. #f when the slice pins nothing at
+;; any of its discriminators.
 ;; A discriminator whose path runs through slices of its own has a pin for each (below).
 ;; slice-pins : Index ElementDef (listof path-string) -> (listof Pin) | #f
 (define (slice-pins idx sl discs)
@@ -1370,8 +1393,12 @@
     (cond [direct (list direct)]
           [(and (string? id) (not (equal? dp "$this"))) (nested-pins idx id dp pin-of)]
           [else '()]))
+  ;; A slice is told by the discriminators at which it says something, and is undecidable only
+  ;; when it says nothing at any (HL7's validator: "None of the discriminators … have fixed value,
+  ;; binding or existence assertions"). FR Core slices `Organization.identifier` by `system` and
+  ;; `type`; its `finess` slice pins the system and nothing on `type`, and is told by the system.
   (define pins (for/list ([dp (in-list discs)]) (map (lambda (pin) (cons dp pin)) (pins-at dp))))
-  (and (andmap pair? pins) (append* pins)))
+  (and (ormap pair? pins) (append* pins)))
 
 ;; nested-pins : Index element-id path (ElementDef -> Pin-value|#f) -> (listof Pin-value)
 ;; The values pinned at a discriminator's path when the path runs through slices of its own
