@@ -4886,7 +4886,7 @@ for a switch, `map-children` with each child's Role), and two each kinds that st
 fold, scopes, fuse — are fhirpath's (`FHIRPATH_IR_PASSES`, default all for the IR evaluators): with
 them ir-closure is level or faster than without on every workload (suite −31%, a multi-base search
 expression −64%, a where/first or exists over a 920-entry Bundle 2x and 7x) and, against today's
-closure compiler, level on search and constraints and faster on the rest; the default evaluator is unchanged (the owner decides). A pass skips a
+closure compiler, level on search and constraints and faster on the rest. Since the same day it is FHIRPath's default evaluator (fhirpath's CLAUDE.md, "The IR evaluator is the default": every package's suite passes with it; one defect of the fold found and fixed, an instance selector taken for a constant; effects, passes and address gained an `unchecked` submodule, which took a new expression's passes from 59 to 16 ms over 1,584 expressions). A pass skips a
 subexpression only when it is pure AND reads nothing: a navigation reads a lazy node, which records
 what its read left out (sql-on-fhir's unread notes); fuse's early exit is the one place a program
 reads less.

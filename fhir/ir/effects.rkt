@@ -49,7 +49,7 @@
 
 (provide (struct-out fx) (struct-out ctx) (struct-out facts)
          effect-kinds
-         (contract-out
+         (contract-out #:unprotected-submodule unchecked
           [make-effects   (-> facts? (-> any/c ctx? fx?))]
           [program-effects (-> facts? program? (-> any/c (or/c #f fx?)))]
           [pure-fx?       (-> fx? boolean?)]
@@ -288,3 +288,7 @@
   (check-false (table (lit 9)))
   (check-equal? (card-join 'none 'one) 'opt)
   (check-equal? (card-join 'one 'many) 'many))
+
+;; unchecked: the same names without contracts, for the passes of the family's languages (an
+;; effects table is asked at every node of every pass: its contract was most of a pass's time)
+(module+ unchecked (provide (struct-out fx) (struct-out ctx) (struct-out facts) effect-kinds within-cardinality?))

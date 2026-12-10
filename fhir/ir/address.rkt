@@ -12,7 +12,7 @@
 (require racket/contract racket/match racket/list
          "ast.rkt" (only-in "check.rkt" address-of))
 
-(provide (contract-out
+(provide (contract-out #:unprotected-submodule unchecked
           [address-program (-> program? program?)]
           [address-expr    (-> any/c (listof (listof symbol?)) any/c)]))
 
@@ -66,3 +66,5 @@
   (check-equal? (length (verify (address-program (expr-program '() 'Any (var 'x))) #:addressed? #t)) 1)
   ;; nothing else changes
   (check-equal? (address-program (expr-program '() 'Any (ir-lit 1 'Any #f))) (expr-program '() 'Any (ir-lit 1 'Any #f))))
+
+

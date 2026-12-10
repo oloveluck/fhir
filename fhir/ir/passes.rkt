@@ -30,7 +30,7 @@
 (require racket/contract racket/list racket/string racket/match "ast.rkt")
 
 (provide (struct-out pass)
-         (contract-out
+         (contract-out #:unprotected-submodule unchecked
           [run-passes     (->* ((listof pass?) any/c) (#:verify (-> any/c list?)) any/c)]
           [select-passes  (-> (listof pass?) (or/c #f string?) (listof pass?))]
           [pass-names     (-> (listof pass?) (listof symbol?))]
@@ -104,3 +104,7 @@
   (check-equal? (pass-names (select-passes (list double inc) #f)) '(double inc))
   (check-equal? (select-passes (list double inc) "none") '())
   (check-exn #rx"no pass of this name" (lambda () (select-passes (list double inc) "triple"))))
+
+;; unchecked: the same names without contracts, for the passes themselves (map-children's
+;; function argument was wrapped at every node)
+(module+ unchecked (provide (struct-out pass)))

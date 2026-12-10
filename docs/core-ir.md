@@ -17,7 +17,8 @@ analysis (fhirpath's CLAUDE.md, "The lowering made correct and
 safe"). Phase 2 is built (2026-12-10): effect inference per expression (`fhir/ir/effects`), passes as
 data verified after each (`fhir/ir/passes`), the each kinds `any` and `find` (IR version 3), and
 FHIRPath's passes types, fold, scopes and fuse (fhirpath's CLAUDE.md, "Optimization passes over the
-IR"; its EXPERIMENTS.md has the measurements). Phases 3 to 8 are not started.
+IR"; its EXPERIMENTS.md has the measurements). Since the same day ir-closure with those passes is
+FHIRPath's default evaluator. Phases 3 to 8 are not started.
 
 The owner: the languages should compile, not only be interpreted, and "this is the backend. This
 means later I can swap out the compiler backend." This document is the plan for the boundary that

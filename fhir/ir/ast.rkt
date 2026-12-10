@@ -57,7 +57,9 @@
 ;;;   (ir-aggregate Expr Symbol Expr (or/c #f Expr) Loc)  source, accumulator, body, initial value
 ;;;   (ir-query Sources Lets Where Return Sort Loc)       CQL (not built yet)
 ;;;   (ir-retrieve DataType CodePath Codes Profile Loc)   CQL (not built yet)
-;;;   (ir-new Type ((Symbol . Expr) …) Loc)   building a value; each field in a scope of its own
+;;;   (ir-new Type ((Symbol . Expr) …) Loc)   building a value; each field in a scope of its own.
+;;;                                   It reads its INPUT too (FHIRPath's selector: of an empty input
+;;;                                   nothing, of several an error), so no pass may take it as closed
 ;;; An OpId is a Symbol naming a catalogue entry (ir/catalogue): fp.where, cql.Add, rt.member-of.
 ;;;
 ;;; THE TRUTH RULE. A Truth is what a language's truth operation answers (the Dialect a language
