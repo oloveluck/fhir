@@ -46,7 +46,12 @@
 ;;;   (ir-if Expr Expr Expr Loc)      its test is a Truth (THE TRUTH RULE, below)
 ;;;   (ir-each Kind Expr Symbol Expr Loc)   a loop over the source's items in order, the Symbol bound
 ;;;                                   to each item (and the item the body's focus); Kind is one of
-;;;                                   each-kinds, each an ordered fold (each-kind-folds)
+;;;                                   each-kinds, each an ordered fold (each-kind-folds). Two kinds
+;;;                                   stop at their absorbing element, and a lowering never writes
+;;;                                   them: `any` (exists, ending at the first item whose test is
+;;;                                   true) and `find` (the first item whose test is true, or none).
+;;;                                   A pass writes them only where the error rule lets a loop end
+;;;                                   early: the body is pure and cannot raise (ir/effects)
 ;;;   (ir-sort Expr ((Expr . Dir) …) Loc)   Dir 'asc | 'desc; no keys is the items' natural order;
 ;;;                                   each key is evaluated with an item as its focus (it binds no name)
 ;;;   (ir-aggregate Expr Symbol Expr (or/c #f Expr) Loc)  source, accumulator, body, initial value
@@ -121,7 +126,7 @@
 (define ir-levels '(core))
 
 ;; ir-version : Natural   the version of this data definition; a serialised unit carries it
-(define ir-version 2)   ; 2: step-field names the type it was resolved against
+(define ir-version 3)   ; 2: step-field names the type it was resolved against; 3: each kinds any, find
 
 ;; ---- types ------------------------------------------------------------------------------------
 (struct ty-fhir     (release name)  #:prefab)
@@ -189,10 +194,10 @@
 (struct ir-new       (type fields loc)                    #:prefab)
 
 ;; each-kinds : the loops an ir-each may be
-(define each-kinds '(map filter all exists repeat repeat-all))
+(define each-kinds '(map filter all exists repeat repeat-all any find))
 ;; test-kinds : the loops whose body is a TEST: its value is a Truth (what the language's truth
 ;; operation answers, ir/check's Dialect), not a collection
-(define test-kinds '(filter all exists))
+(define test-kinds '(filter all exists any find))
 
 ;; each-kind-folds : (listof (list Kind Fold)) — the reference meaning of each Kind as an ORDERED
 ;; fold over the source's items (a FHIRPath collection is a list, not a bag). A Fold is
@@ -205,10 +210,15 @@
 ;; An absorbing element may end a loop early only where the error rule allows it: when the body is
 ;; pure and cannot raise (phase 2 decides that; phase 1 back ends never stop early unless the
 ;; reference does — FHIRPath's exists(c) tests every item, all(c) stops at the first that fails).
+;; The kinds that DO stop are their own: `any` is exists ending at its absorbing element, `find` the
+;; first-of monoid (the first item whose test is true) ending at the first such item; ir/effects
+;; says when a pass may write them.
+;;   (list 'first)                        find: the first item whose test is true, or none
 (define each-kind-folds
   '((map (list)) (filter (list))
     (exists (monoid or false true)) (all (monoid and true false))
-    (repeat (fixpoint #t)) (repeat-all (fixpoint #f))))
+    (repeat (fixpoint #t)) (repeat-all (fixpoint #f))
+    (any (monoid or false true)) (find (first))))
 
 ;; expr? : Any -> Boolean   an Expr at its top (its parts are checked by ir/check)
 (define (expr? x)

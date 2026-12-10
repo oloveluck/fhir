@@ -14,7 +14,10 @@ literal operands, a back end's implementations and every step against the type i
 `step-field` names its type: IR version 2), the erasure law, the types a lowering claims held to
 what reaches each step, generated expressions on every arm, totality of lowering and a mutation
 analysis (fhirpath's CLAUDE.md, "The lowering made correct and
-safe"). Phases 2 to 8 are not started.
+safe"). Phase 2 is built (2026-12-10): effect inference per expression (`fhir/ir/effects`), passes as
+data verified after each (`fhir/ir/passes`), the each kinds `any` and `find` (IR version 3), and
+FHIRPath's passes types, fold, scopes and fuse (fhirpath's CLAUDE.md, "Optimization passes over the
+IR"; its EXPERIMENTS.md has the measurements). Phases 3 to 8 are not started.
 
 The owner: the languages should compile, not only be interpreted, and "this is the backend. This
 means later I can swap out the compiler backend." This document is the plan for the boundary that
@@ -247,6 +250,18 @@ Each pass is a function IR -> IR with a differential test (the program with and 
 - constant folding of pure operations;
 - dead branches (a type test that cannot hold for the known type).
 **Gate:** every phase-1 gate with each pass on and off.
+
+**Status (2026-12-10): built.** The type annotation is `fhirpath/ir/types` (the lowering's own rules
+read from the IR, every typed node held to its items); choice resolution was already the lowering's;
+constant folding (closed nodes with no effect, computed by the reference back end unless that
+raises) and dead type tests are the passes `fold` and `types`; added: effect inference
+(`fhir/ir/effects`, the foundation), `scopes` (scopes that bind nothing removed) and `fuse` (a filter
+fused with exists/empty/first/[0], stopped at its absorbing element where the body is pure: the each
+kinds `any` and `find`). Not built, with the measurement: hoisting loop invariants (no pure
+invariant in any benchmark program: each reads an external that may raise) and the Need analysis as
+an IR pass. Every gate holds with each pass on and off: the evaluator harness's arms (every pass,
+each pass alone), the rules checked exhaustively, 120,000 generated expressions, the HL7 suites
+under every arm, the dependents' suites under ir-closure with the passes.
 
 ### Phase 3: views
 

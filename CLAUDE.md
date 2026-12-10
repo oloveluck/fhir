@@ -4875,3 +4875,18 @@ traits are tested as properties of its implementations, and every claim found wr
 the types a lowering claims are held to the items that reach each step; generated expressions run
 on every arm; a mutation analysis of the lowering and the back ends kills every mutant.
 fhirpath's CLAUDE.md, "The lowering made correct and safe", has the findings and numbers.
+**Phase 2: passes over the IR** (the same day; fhirpath's CLAUDE.md, "Optimization passes over the
+IR", and its EXPERIMENTS.md have the rules and the measurements). In the foundation:
+`fhir/ir/effects` (effect inference per expression: the union of the catalogue's per-op effects,
+`may-raise` refined where a language's Facts settle a cause — the several-items cause when every
+operand at a 'one/'opt position holds at most one item —, and each node's card; data on the side by
+node identity), `fhir/ir/passes` (a Pass as data, `run-passes` verifying after each, `select-passes`
+for a switch, `map-children` with each child's Role), and two each kinds that stop early, `any` and
+`find` (IR version 3), which only a pass writes, where the body is pure. FHIRPath's passes — types,
+fold, scopes, fuse — are fhirpath's (`FHIRPATH_IR_PASSES`, default all for the IR evaluators): with
+them ir-closure is level or faster than without on every workload (suite −31%, a multi-base search
+expression −64%, a where/first or exists over a 920-entry Bundle 2x and 7x) and, against today's
+closure compiler, level on search and constraints and faster on the rest; the default evaluator is unchanged (the owner decides). A pass skips a
+subexpression only when it is pure AND reads nothing: a navigation reads a lazy node, which records
+what its read left out (sql-on-fhir's unread notes); fuse's early exit is the one place a program
+reads less.
