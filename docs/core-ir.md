@@ -1,6 +1,13 @@
 # A Core IR for the FHIR languages, and back ends behind it
 
-Status: plan, written 2026-12-10. Nothing here is built yet.
+Status: plan, written 2026-12-10. Phases 0 and 1 are built (2026-12-10): `fhir/ir/*` in the
+foundation and FHIRPath through it (fhirpath's `ir.rkt`, `ir/*`; `FHIRPATH_EVALUATOR=ir-tree|ir-closure`);
+every gate of section 6 holds (fhirpath's CLAUDE.md, "FHIRPath through the Core IR", has the numbers).
+Built with the research survey's rules, which change this plan in four places: a node's source
+position is its last field (`loc`), not a `(src …)` wrapper; the IR is a level (`core`) with a
+verifier, and lexical addresses are a pass (`fhir/ir/address`); catalogue entries carry traits
+(propagation, cardinality, causes of raising, order, monoids); a Compiled pushes its results to a
+sink and keeps its run procedure in a box. Phases 2 to 8 are not started.
 
 The owner: the languages should compile, not only be interpreted, and "this is the backend. This
 means later I can swap out the compiler backend." This document is the plan for the boundary that

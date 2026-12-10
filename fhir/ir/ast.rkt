@@ -4,6 +4,11 @@
 ;;;
 ;;; docs/core-ir.md is the plan; this module is sections 3.1 to 3.3 as prefab structs, so an IR
 ;;; program is literal data (kept in a compiled module, written with racket/fasl: ir/serialize).
+;;; The IR is defined as LEVELS, each a grammar and a verifier (ir/check). This is the level
+;;; `core`: the forms below, high level (comprehensions, sorts and folds, no ANF), first order (no
+;;; lambdas: the catalogue is the function space). A pass is a function from one level to another
+;;; (or to itself), and its output is verified (ir/check `verify`). `core` programs may carry
+;;; lexical addresses (ir/address); a later level `low`, for native back ends, is reserved.
 ;;; Every struct is named `ir-…` (or `ty-…`, `step-…`, `lit-…`): the plan's `if`, `let` and `var`
 ;;; would shadow Racket's own.
 ;;;
@@ -28,24 +33,34 @@
 ;;;                                 calendar word
 ;;;   (lit-date Text) (lit-datetime Text) (lit-time Text)   the temporal as written, without its `@`
 ;;;
-;;; An Expr is one of (3.2):
-;;;   (ir-lit Literal Type)
-;;;   (ir-var Symbol)                 a bound name ($this, $index, $total, a query alias, a let)
-;;;   (ir-ext Symbol)                 an external (%resource, a view constant, a CQL parameter)
-;;;   (ir-let ((Symbol Expr) …) Expr) bindings, in a scope of their own (no bindings: just the scope)
-;;;   (ir-nav Expr Step)              one navigation step
-;;;   (ir-call OpId (Expr …))         an operation of the catalogue, its operands evaluated in order
-;;;   (ir-lazy-call OpId (Expr …))    an operation that decides which operands to evaluate, and how
-;;;   (ir-if Expr Expr Expr)
-;;;   (ir-each Kind Expr Symbol Expr) a loop over the source's items, the Symbol bound to each item
-;;;                                   (and the item the body's focus); Kind is one of each-kinds
-;;;   (ir-sort Expr ((Expr . Dir) …)) Dir 'asc | 'desc; no keys is the items' natural order
-;;;   (ir-aggregate Expr Symbol Expr (or/c #f Expr))   source, accumulator, body, initial value
-;;;   (ir-query Sources Lets Where Return Sort)        CQL (not built yet)
-;;;   (ir-retrieve DataType CodePath Codes Profile)    CQL (not built yet)
-;;;   (ir-new Type ((Symbol . Expr) …))                building a value
-;;;   (ir-src Loc Expr)               a source position around a node
+;;; An Expr is one of (3.2); every form's LAST field is its Loc (where it is in the DSL source):
+;;;   (ir-lit Literal Type Loc)
+;;;   (ir-var Symbol Slot Loc)        a bound name ($this, $index, $total, a query alias, a let);
+;;;                                   Slot is #f, or (Depth . Index) once ir/address has run
+;;;   (ir-ext Symbol Loc)             an external (%resource, a view constant, a CQL parameter)
+;;;   (ir-let ((Symbol Expr) …) Expr Loc)   bindings in a scope of their own, each seeing those
+;;;                                   before it; no bindings is just the scope
+;;;   (ir-nav Expr Step Loc)          one navigation step
+;;;   (ir-call OpId (Expr …) Loc)     an operation of the catalogue, its operands evaluated in order
+;;;   (ir-lazy-call OpId (Expr …) Loc) an operation that decides which operands to evaluate, and how
+;;;   (ir-if Expr Expr Expr Loc)      the test's truth value is asked of the catalogue (never a
+;;;                                   host boolean's)
+;;;   (ir-each Kind Expr Symbol Expr Loc)   a loop over the source's items in order, the Symbol bound
+;;;                                   to each item (and the item the body's focus); Kind is one of
+;;;                                   each-kinds, each an ordered fold (each-kind-folds)
+;;;   (ir-sort Expr ((Expr . Dir) …) Loc)   Dir 'asc | 'desc; no keys is the items' natural order;
+;;;                                   each key is evaluated with an item as its focus (it binds no name)
+;;;   (ir-aggregate Expr Symbol Expr (or/c #f Expr) Loc)  source, accumulator, body, initial value
+;;;   (ir-query Sources Lets Where Return Sort Loc)       CQL (not built yet)
+;;;   (ir-retrieve DataType CodePath Codes Profile Loc)   CQL (not built yet)
+;;;   (ir-new Type ((Symbol . Expr) …) Loc)   building a value; each field in a scope of its own
 ;;; An OpId is a Symbol naming a catalogue entry (ir/catalogue): fp.where, cql.Add, rt.member-of.
+;;;
+;;; THE ERROR RULE. The reference order of evaluation is the tree walker's (operands left to right,
+;;; a loop's items in order, a lazy operation's operands as it asks for them). A pass or a back end
+;;; may skip or reorder evaluation only of a subexpression that is pure and cannot raise (by the
+;;; catalogue's effects); everything else raises when, and with the message, the reference does.
+;;; The harness compares error messages, not only values.
 ;;;
 ;;; A Step is one of:
 ;;;   (step-field Key Many?)          an element known to the type, by its JSON key
@@ -54,8 +69,10 @@
 ;;;   (step-dyn Symbol)               a name the type does not settle: resolved when it runs
 ;;;   (step-children) (step-descendants)
 ;;;
-;;; A Loc is (ir-loc Source Line Column Position Span): Source a string, symbol or #f; Line and
-;;; Column 1-based; Position 1-based; Span a natural.
+;;; A Loc is one of: #f (no position known); (ir-loc Source Line Column Position Span) — Source a
+;;; string, symbol or #f, Line, Column and Position 1-based, Span a natural; (ir-fused (Loc …)) —
+;;; the positions of the nodes a pass merged into one. A Loc is a FIELD, not a wrapper form, so no
+;;; match has to see through it and it is serialised with its node.
 ;;;
 ;;; A Program is one of (3.3):
 ;;;   (expr-program Params Type Expr) evaluate one expression; Params are the names bound around it
@@ -66,7 +83,7 @@
 ;;;
 ;;; An IR unit (what ir/serialize writes) is (ir-unit Version Release Program).
 
-(require racket/contract)
+(require racket/contract racket/list)
 
 (provide (struct-out ty-fhir) (struct-out ty-system) (struct-out ty-coll) (struct-out ty-opt)
          (struct-out ty-list) (struct-out ty-interval) (struct-out ty-tuple) (struct-out ty-choice)
@@ -75,21 +92,26 @@
          (struct-out ir-lit) (struct-out ir-var) (struct-out ir-ext) (struct-out ir-let)
          (struct-out ir-nav) (struct-out ir-call) (struct-out ir-lazy-call) (struct-out ir-if)
          (struct-out ir-each) (struct-out ir-sort) (struct-out ir-aggregate) (struct-out ir-query)
-         (struct-out ir-retrieve) (struct-out ir-new) (struct-out ir-src)
+         (struct-out ir-retrieve) (struct-out ir-new)
          (struct-out step-field) (struct-out step-choice) (struct-out step-dyn)
          (struct-out step-children) (struct-out step-descendants)
-         (struct-out ir-loc)
+         (struct-out ir-loc) (struct-out ir-fused)
          (struct-out expr-program) (struct-out row-program) (struct-out check-program)
          (struct-out map-program) (struct-out library-program) (struct-out membership-program)
          (struct-out ir-unit)
-         each-kinds system-type-names ir-version
+         each-kinds each-kind-folds system-type-names ir-version ir-levels
          (contract-out
           [type?    (-> any/c boolean?)]
           [literal? (-> any/c boolean?)]
           [expr?    (-> any/c boolean?)]
           [step?    (-> any/c boolean?)]
           [program? (-> any/c boolean?)]
-          [loc-well-formed? (-> any/c boolean?)]))
+          [loc-well-formed? (-> any/c boolean?)]
+          [fuse-locs (-> list? any/c)]
+          [expr-loc (-> expr? any/c)]))
+
+;; ir-levels : the levels of the IR there are: core (this module); low is reserved
+(define ir-levels '(core))
 
 ;; ir-version : Natural   the version of this data definition; a serialised unit carries it
 (define ir-version 1)
@@ -144,30 +166,50 @@
         [else #f]))
 
 ;; ---- expressions ------------------------------------------------------------------------------
-(struct ir-lit       (value type)                         #:prefab)
-(struct ir-var       (name)                               #:prefab)
-(struct ir-ext       (name)                               #:prefab)
-(struct ir-let       (bindings body)                      #:prefab)
-(struct ir-nav       (source step)                        #:prefab)
-(struct ir-call      (op operands)                        #:prefab)
-(struct ir-lazy-call (op operands)                        #:prefab)
-(struct ir-if        (test then else)                     #:prefab)
-(struct ir-each      (kind source name body)              #:prefab)
-(struct ir-sort      (source keys)                        #:prefab)
-(struct ir-aggregate (source accumulator body init)       #:prefab)
-(struct ir-query     (sources lets where return sort)     #:prefab)
-(struct ir-retrieve  (data-type code-path codes profile)  #:prefab)
-(struct ir-new       (type fields)                        #:prefab)
-(struct ir-src       (loc expr)                           #:prefab)
+(struct ir-lit       (value type loc)                     #:prefab)
+(struct ir-var       (name slot loc)                      #:prefab)
+(struct ir-ext       (name loc)                           #:prefab)
+(struct ir-let       (bindings body loc)                  #:prefab)
+(struct ir-nav       (source step loc)                    #:prefab)
+(struct ir-call      (op operands loc)                    #:prefab)
+(struct ir-lazy-call (op operands loc)                    #:prefab)
+(struct ir-if        (test then else loc)                 #:prefab)
+(struct ir-each      (kind source name body loc)          #:prefab)
+(struct ir-sort      (source keys loc)                    #:prefab)
+(struct ir-aggregate (source accumulator body init loc)   #:prefab)
+(struct ir-query     (sources lets where return sort loc) #:prefab)
+(struct ir-retrieve  (data-type code-path codes profile loc) #:prefab)
+(struct ir-new       (type fields loc)                    #:prefab)
 
 ;; each-kinds : the loops an ir-each may be
 (define each-kinds '(map filter all exists repeat repeat-all))
+
+;; each-kind-folds : (listof (list Kind Fold)) — the reference meaning of each Kind as an ORDERED
+;; fold over the source's items (a FHIRPath collection is a list, not a bag). A Fold is
+;;   (list 'list)                         the items' results appended in order (map), or the items
+;;                                        whose test is true kept in order (filter)
+;;   (list 'monoid Combine Unit Absorbing) a Boolean monoid: exists is or with unit false, absorbing
+;;                                        true; all is and with unit true, absorbing false
+;;   (list 'fixpoint Distinct?)           repeat / repeat-all: the body applied to the new items until
+;;                                        none are found (repeat keeps each item once)
+;; An absorbing element may end a loop early only where the error rule allows it: when the body is
+;; pure and cannot raise (phase 2 decides that; phase 1 back ends never stop early unless the
+;; reference does — FHIRPath's exists(c) tests every item, all(c) stops at the first that fails).
+(define each-kind-folds
+  '((map (list)) (filter (list))
+    (exists (monoid or false true)) (all (monoid and true false))
+    (repeat (fixpoint #t)) (repeat-all (fixpoint #f))))
 
 ;; expr? : Any -> Boolean   an Expr at its top (its parts are checked by ir/check)
 (define (expr? x)
   (or (ir-lit? x) (ir-var? x) (ir-ext? x) (ir-let? x) (ir-nav? x) (ir-call? x) (ir-lazy-call? x)
       (ir-if? x) (ir-each? x) (ir-sort? x) (ir-aggregate? x) (ir-query? x) (ir-retrieve? x)
-      (ir-new? x) (ir-src? x)))
+      (ir-new? x)))
+
+;; expr-loc : Expr -> Loc   every form's last field
+(define (expr-loc x)
+  (define v (struct->vector x))
+  (vector-ref v (sub1 (vector-length v))))
 
 ;; ---- steps ------------------------------------------------------------------------------------
 (struct step-field       (key many?)        #:prefab)
@@ -187,14 +229,28 @@
 ;; ---- source positions -------------------------------------------------------------------------
 (struct ir-loc (source line column position span) #:prefab)
 
+(struct ir-fused (locs) #:prefab)
+
 ;; loc-well-formed? : Any -> Boolean   a Loc whose fields are what its definition says
 (define (loc-well-formed? l)
-  (and (ir-loc? l)
-       (let ([s (ir-loc-source l)]) (or (not s) (string? s) (symbol? s)))
-       (exact-positive-integer? (ir-loc-line l))
-       (exact-positive-integer? (ir-loc-column l))
-       (exact-positive-integer? (ir-loc-position l))
-       (exact-nonnegative-integer? (ir-loc-span l))))
+  (cond [(not l) #t]
+        [(ir-loc? l)
+         (and (let ([s (ir-loc-source l)]) (or (not s) (string? s) (symbol? s)))
+              (exact-positive-integer? (ir-loc-line l))
+              (exact-positive-integer? (ir-loc-column l))
+              (exact-positive-integer? (ir-loc-position l))
+              (exact-nonnegative-integer? (ir-loc-span l)))]
+        [(ir-fused? l) (and (list? (ir-fused-locs l)) (andmap ir-loc? (ir-fused-locs l))
+                            (andmap loc-well-formed? (ir-fused-locs l)))]
+        [else #f]))
+
+;; fuse-locs : (listof Loc) -> Loc   the position of a node a pass made from these: #f when none is
+;; known, the one when there is one, else every position (fused ones flattened)
+(define (fuse-locs locs)
+  (define known (remove-duplicates
+                 (apply append (for/list ([l (in-list locs)])
+                                 (cond [(ir-loc? l) (list l)] [(ir-fused? l) (ir-fused-locs l)] [else '()])))))
+  (cond [(null? known) #f] [(null? (cdr known)) (car known)] [else (ir-fused known)]))
 
 ;; ---- programs ---------------------------------------------------------------------------------
 (struct expr-program       (params type expr)           #:prefab)
@@ -227,14 +283,21 @@
   (check-false (literal? (lit-quantity 1.5 "mg")))
   (check-false (literal? 1.5))
   ;; expressions and steps
-  (check-true (expr? (ir-nav (ir-var '$focus) (step-dyn 'name))))
+  (check-true (expr? (ir-nav (ir-var '$focus #f #f) (step-dyn 'name) #f)))
+  (check-equal? (expr-loc (ir-lit 1 'Any (ir-loc "f" 1 2 2 1))) (ir-loc "f" 1 2 2 1))
   (check-false (expr? '(nav x)))
   (check-true (step? (step-choice 'value 'Observation '(valueQuantity valueString))))
   (check-false (step? (step-field "name" #t)))
   ;; positions
   (check-true (loc-well-formed? (ir-loc "a.fhirpath" 1 1 1 4)))
   (check-false (loc-well-formed? (ir-loc "a.fhirpath" 0 1 1 4)))
+  (check-true (loc-well-formed? #f))
+  (define l1 (ir-loc "a" 1 1 1 1)) (define l2 (ir-loc "a" 1 5 5 1))
+  (check-equal? (fuse-locs (list #f l1)) l1)
+  (check-equal? (fuse-locs (list l1 (ir-fused (list l1 l2)) #f)) (ir-fused (list l1 l2)))
+  (check-false (fuse-locs '()))
+  (check-true (loc-well-formed? (ir-fused (list l1 l2))))
   ;; a program is literal data: prefab, read back as itself
-  (define p (expr-program '($this) 'Any (ir-call 'fp.op.+ (list (ir-lit 1 (ty-system 'Integer)) (ir-lit 2 'Any)))))
+  (define p (expr-program '($this) 'Any (ir-call 'fp.op.+ (list (ir-lit 1 (ty-system 'Integer) #f) (ir-lit 2 'Any (ir-loc "x" 1 5 5 1))) #f)))
   (check-true (program? p))
   (check-equal? (read (open-input-string (format "~s" p))) p))

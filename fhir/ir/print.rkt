@@ -19,30 +19,46 @@
   (parameterize ([pretty-print-columns width])
     (pretty-format (ir->sexp x) #:mode 'write)))
 
-;; ir->sexp : Program|Expr|Step|Type|Literal -> S-expression
+;; ir->sexp : Program|Expr|Step|Type|Literal -> S-expression   a node with a Loc is printed inside
+;; `(at "file:line:col" …)`
 (define (ir->sexp x)
   (match x
     [(expr-program params type expr) `(expr-program ,params ,(type->sexp type) ,(ir->sexp expr))]
     [(? program?) `(program ,(vector-ref (struct->vector x) 0) ...)]
     [(ir-unit v release p) `(ir-unit ,v ,release ,(ir->sexp p))]
-    [(ir-lit v t) (if (eq? t 'Any) `(lit ,(literal->sexp v)) `(lit ,(literal->sexp v) ,(type->sexp t)))]
-    [(ir-var n) `(var ,n)]
-    [(ir-ext n) `(ext ,n)]
-    [(ir-let bs body) `(let ,(for/list ([b (in-list bs)]) (list (car b) (ir->sexp (cadr b)))) ,(ir->sexp body))]
-    [(ir-nav s step) `(nav ,(ir->sexp s) ,(step->sexp step))]
-    [(ir-call op args) `(call ,op ,@(map ir->sexp args))]
-    [(ir-lazy-call op args) `(lazy-call ,op ,@(map ir->sexp args))]
-    [(ir-if c t e) `(if ,(ir->sexp c) ,(ir->sexp t) ,(ir->sexp e))]
-    [(ir-each kind s name body) `(each ,kind ,(ir->sexp s) ,name ,(ir->sexp body))]
-    [(ir-sort s keys) `(sort ,(ir->sexp s) ,@(for/list ([k (in-list keys)]) (list (ir->sexp (car k)) (cdr k))))]
-    [(ir-aggregate s acc body init)
-     `(aggregate ,(ir->sexp s) ,acc ,(ir->sexp body) ,@(if init (list (ir->sexp init)) '()))]
-    [(ir-query srcs lets where ret sort) `(query ,srcs ,lets ,where ,ret ,sort)]
-    [(ir-retrieve dt cp codes profile) `(retrieve ,dt ,cp ,codes ,profile)]
-    [(ir-new t fields) `(new ,(type->sexp t) ,@(for/list ([f (in-list fields)]) (list (car f) (ir->sexp (cdr f)))))]
-    [(ir-src (ir-loc src line col _pos _span) e) `(src ,(format "~a:~a:~a" (or src "") line col) ,(ir->sexp e))]
+    [(? expr?) (with-loc (expr-loc x) (expr->sexp x))]
     [(? step?) (step->sexp x)]
     [_ `(?? ,x)]))
+
+;; with-loc : Loc S-expression -> S-expression
+(define (with-loc l s)
+  (match l
+    [#f s]
+    [(ir-loc src line col _pos _span) `(at ,(format "~a:~a:~a" (or src "") line col) ,s)]
+    [(ir-fused ls) `(at ,(for/list ([l (in-list ls)]) (format "~a:~a:~a" (or (ir-loc-source l) "") (ir-loc-line l) (ir-loc-column l))) ,s)]
+    [_ s]))
+
+;; var->sexp : Symbol Slot -> S-expression
+(define (var->sexp n slot) (if slot `(var ,n ,(car slot) ,(cdr slot)) `(var ,n)))
+
+;; expr->sexp : Expr -> S-expression   the form, without its Loc
+(define (expr->sexp x)
+  (match x
+    [(ir-lit v t _) (if (eq? t 'Any) `(lit ,(literal->sexp v)) `(lit ,(literal->sexp v) ,(type->sexp t)))]
+    [(ir-var n slot _) (var->sexp n slot)]
+    [(ir-ext n _) `(ext ,n)]
+    [(ir-let bs body _) `(let ,(for/list ([b (in-list bs)]) (list (car b) (ir->sexp (cadr b)))) ,(ir->sexp body))]
+    [(ir-nav s step _) `(nav ,(ir->sexp s) ,(step->sexp step))]
+    [(ir-call op args _) `(call ,op ,@(map ir->sexp args))]
+    [(ir-lazy-call op args _) `(lazy-call ,op ,@(map ir->sexp args))]
+    [(ir-if c t e _) `(if ,(ir->sexp c) ,(ir->sexp t) ,(ir->sexp e))]
+    [(ir-each kind s name body _) `(each ,kind ,(ir->sexp s) ,name ,(ir->sexp body))]
+    [(ir-sort s keys _) `(sort ,(ir->sexp s) ,@(for/list ([k (in-list keys)]) (list (ir->sexp (car k)) (cdr k))))]
+    [(ir-aggregate s acc body init _)
+     `(aggregate ,(ir->sexp s) ,acc ,(ir->sexp body) ,@(if init (list (ir->sexp init)) '()))]
+    [(ir-query srcs lets where ret sort _) `(query ,srcs ,lets ,where ,ret ,sort)]
+    [(ir-retrieve dt cp codes profile _) `(retrieve ,dt ,cp ,codes ,profile)]
+    [(ir-new t fields _) `(new ,(type->sexp t) ,@(for/list ([f (in-list fields)]) (list (car f) (ir->sexp (cdr f)))))]))
 
 ;; step->sexp : Step -> S-expression
 (define (step->sexp s)
@@ -82,17 +98,20 @@
 (module+ test
   (require rackunit)
   (define p (expr-program '($focus $this) 'Any
-                          (ir-call 'fp.op.= (list (ir-nav (ir-var '$focus) (step-dyn 'gender))
-                                                  (ir-lit "male" (ty-system 'String))))))
+                          (ir-call 'fp.op.= (list (ir-nav (ir-var '$focus #f #f) (step-dyn 'gender) #f)
+                                                  (ir-lit "male" (ty-system 'String) #f))
+                                   #f)))
   (check-equal? (ir->sexp p)
                 '(expr-program ($focus $this) Any
                                (call fp.op.= (nav (var $focus) (dyn gender)) (lit "male" (system String)))))
-  (check-equal? (ir->sexp (ir-each 'filter (ir-var '$focus) '$this (ir-lit (lit-decimal "1.50") 'Any)))
-                '(each filter (var $focus) $this (lit (decimal "1.50"))))
-  (check-equal? (ir->sexp (ir-sort (ir-var 'a) (list (cons (ir-var 'b) 'desc))))
+  (check-equal? (ir->sexp (ir-each 'filter (ir-var '$focus '(0 . 0) #f) '$this (ir-lit (lit-decimal "1.50") 'Any #f) #f))
+                '(each filter (var $focus 0 0) $this (lit (decimal "1.50"))))
+  (check-equal? (ir->sexp (ir-sort (ir-var 'a #f #f) (list (cons (ir-var 'b #f #f) 'desc)) #f))
                 '(sort (var a) ((var b) desc)))
-  (check-equal? (ir->sexp (ir-src (ir-loc "x.fhirpath" 1 3 3 2) (ir-lit 'Quantity 'Any))) '(src "x.fhirpath:1:3" (lit 'Quantity)))
-  (check-equal? (ir->sexp (ir-nav (ir-var 'a) (step-choice 'value 'Observation '(valueQuantity))))
+  (check-equal? (ir->sexp (ir-lit 'Quantity 'Any (ir-loc "x.fhirpath" 1 3 3 2))) '(at "x.fhirpath:1:3" (lit 'Quantity)))
+  (check-equal? (ir->sexp (ir-lit 1 'Any (ir-fused (list (ir-loc "x" 1 3 3 2) (ir-loc "x" 2 1 9 1)))))
+                '(at ("x:1:3" "x:2:1") (lit 1)))
+  (check-equal? (ir->sexp (ir-nav (ir-var 'a #f #f) (step-choice 'value 'Observation '(valueQuantity)) #f))
                 '(nav (var a) (choice value Observation (valueQuantity))))
   (check-equal? (ir->sexp 'nonsense) '(?? nonsense))
   (check-true (regexp-match? #rx"^[(]expr-program" (ir->string p))))

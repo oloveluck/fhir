@@ -33,10 +33,14 @@
 (module+ test
   (require rackunit)
   (define p (expr-program '($focus $this $index $total) (ty-coll 'Any)
-                          (ir-each 'filter (ir-nav (ir-var '$focus) (step-field 'name #t)) '$this
-                                   (ir-call 'fp.op.= (list (ir-nav (ir-var '$this) (step-dyn 'use))
-                                                           (ir-lit (lit-quantity (lit-decimal "1.50") "mg") 'Any))))))
-  ;; the round trip: the same program, its version and release beside it
+                          (ir-each 'filter (ir-nav (ir-var '$focus '(0 . 0) #f) (step-field 'name #t) #f) '$this
+                                   (ir-call 'fp.op.= (list (ir-nav (ir-var '$this '(0 . 0) #f) (step-dyn 'use) #f)
+                                                           (ir-lit (lit-quantity (lit-decimal "1.50") "mg") 'Any
+                                                                   (ir-fused (list (ir-loc "a" 1 1 1 2) (ir-loc "a" 1 9 9 3)))))
+                                            (ir-loc "a.fhirpath" 1 5 5 10))
+                                   #f)))
+  ;; the round trip: the same program (every field, positions and slots included), its version and
+  ;; release beside it
   (define u (bytes->ir (ir->bytes p #:release 'R4)))
   (check-equal? (ir-unit-program u) p)
   (check-equal? (ir-unit-release u) 'R4)

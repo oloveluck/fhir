@@ -5,9 +5,10 @@
 ;;; The catalogue is DATA: an entry per operation, registered by the language that owns it when its
 ;;; IR module loads. Implementations are NOT in the entry: each back end registers its own against
 ;;; the entry's id (`register-implementation!`), as operations register against fhir/operation, so
-;;; one catalogue serves an interpreter, closures and generated code alike.
+;;; one catalogue serves an interpreter, closures and generated code alike. An implementation is a
+;;; procedure of values, independent of how a back end represents code.
 ;;;
-;;; An OpEntry is (op-entry id min max lazy? signature effects spec owner):
+;;; An OpEntry is (op-entry id min max lazy? signature effects spec owner traits):
 ;;;   id        : Symbol                   fp.where, fp.op.+, cql.Add, rt.member-of
 ;;;   min, max  : Natural, Natural | +inf.0   how many operands an ir-call of it takes
 ;;;   lazy?     : Boolean                  #t: called by ir-lazy-call (it decides what to evaluate)
@@ -15,19 +16,40 @@
 ;;;   effects   : (listof Effect)          Effect: 'pure 'clock 'data 'terminology 'trace 'may-raise
 ;;;   spec      : String                   where the specification defines it
 ;;;   owner     : Symbol                   the package whose implementation is the reference
-;;; What a pass may do with a call is read from its effects: nothing marked clock, data or
-;;; terminology is computed ahead.
+;;;   traits    : Traits                   what passes may rely on (below)
+;;; What a pass may do with a call is read from its effects and traits: nothing marked clock, data,
+;;; terminology or trace is computed ahead, and only what is pure and cannot raise may be skipped
+;;; or reordered (the error rule: ir/ast).
+;;;
+;;; A Traits is (traits propagates cardinality raises order-sensitive? monoid):
+;;;   propagates  : 'none | (propagation Kind (Index …))   Kind 'empty | 'null: an empty (null)
+;;;                 operand at one of these positions gives an empty (null) result, and the
+;;;                 operation raises nothing for it (the other operands are evaluated as usual)
+;;;   cardinality : 'unstated | (cardinality (Card …) Card)  per operand, then the result
+;;;                 Card is (card Count OnViolation): Count 'one | 'opt | 'many; OnViolation
+;;;                 'raise | 'empty | 'none (what happens when an operand holds more than it may)
+;;;   raises      : (listof String)        the causes of may-raise (none when it cannot)
+;;;   order-sensitive? : Boolean           the result depends on the order of an operand's items
+;;;   monoid      : #f | (monoid Combine Unit Absorbing Commutative?)   for a fold: Combine an
+;;;                 OpId, Unit and Absorbing values (#f when it has none)
 
 (require racket/contract racket/list)
 
-(provide (struct-out op-entry)
-         effects
+(provide (struct-out op-entry) (struct-out traits) (struct-out propagation) (struct-out cardinality)
+         (struct-out card) (struct-out monoid)
+         effects no-traits
          (contract-out
+          [make-op-entry      (->* (symbol?)
+                                   (#:min exact-nonnegative-integer? #:max (or/c exact-nonnegative-integer? +inf.0)
+                                    #:lazy? boolean? #:signature any/c #:effects (listof symbol?)
+                                    #:spec string? #:owner symbol? #:traits traits?)
+                                   op-entry?)]
           [register-op-entry! (-> op-entry? void?)]
           [op-entry-named     (-> symbol? (or/c #f op-entry?))]
           [op-entries         (-> (listof op-entry?))]
           [op-arity-ok?       (-> op-entry? exact-nonnegative-integer? boolean?)]
           [computable-ahead?  (-> op-entry? boolean?)]
+          [propagates-empty?  (-> op-entry? exact-nonnegative-integer? boolean?)]
           [register-implementation! (-> symbol? symbol? procedure? void?)]
           [implementation     (-> symbol? symbol? (or/c #f procedure?))]
           [implemented-ops    (-> symbol? (listof symbol?))]))
@@ -35,12 +57,29 @@
 ;; effects : the effect names an entry may state
 (define effects '(pure clock data terminology trace may-raise))
 
-(struct op-entry (id min max lazy? signature effects spec owner) #:transparent
-  #:guard (lambda (id mn mx lazy? sig fx spec owner name)
+(struct propagation (kind positions) #:prefab)
+(struct card (count on-violation) #:prefab)
+(struct cardinality (operands result) #:prefab)
+(struct monoid (combine unit absorbing commutative?) #:prefab)
+(struct traits (propagates cardinality raises order-sensitive? monoid) #:prefab)
+;; no-traits : the traits of an entry that states none
+(define no-traits (traits 'none 'unstated '() #f #f))
+
+(struct op-entry (id min max lazy? signature effects spec owner traits) #:transparent
+  #:guard (lambda (id mn mx lazy? sig fx spec owner tr name)
             (unless (and (list? fx) (andmap (lambda (f) (memq f effects)) fx))
               (raise-arguments-error 'op-entry "an effect is one of pure clock data terminology trace may-raise"
                                      "effects" fx))
-            (values id mn mx lazy? sig fx spec owner)))
+            ;; the causes of may-raise are said exactly when it may raise
+            (unless (eq? (and (memq 'may-raise fx) #t) (pair? (traits-raises tr)))
+              (raise-arguments-error 'op-entry "an entry that may raise says why, and only such an entry"
+                                     "id" id "effects" fx "raises" (traits-raises tr)))
+            (values id mn mx lazy? sig fx spec owner tr)))
+
+;; make-op-entry : Symbol #:… -> OpEntry   an entry with the defaults of an eager, pure operation
+(define (make-op-entry id #:min [mn 0] #:max [mx mn] #:lazy? [lazy? #f] #:signature [sig 'Any]
+                       #:effects [fx '(pure)] #:spec [spec ""] #:owner [owner 'unknown] #:traits [tr no-traits])
+  (op-entry id mn mx lazy? sig fx spec owner tr))
 
 ;; ENTRIES : (hasheq Symbol -> OpEntry)
 (define ENTRIES (make-hasheq))
@@ -67,7 +106,14 @@
 
 ;; computable-ahead? : OpEntry -> Boolean   may a pass compute a call of it before it runs?
 (define (computable-ahead? e)
-  (not (for/or ([f (in-list '(clock data terminology trace))]) (memq f (op-entry-effects e)))))
+  (and (not (for/or ([f (in-list '(clock data terminology trace may-raise))]) (memq f (op-entry-effects e))))
+       #t))
+
+;; propagates-empty? : OpEntry Nat -> Boolean   does an empty operand at position i give an empty
+;; result, raising nothing?
+(define (propagates-empty? e i)
+  (define p (traits-propagates (op-entry-traits e)))
+  (and (propagation? p) (eq? (propagation-kind p) 'empty) (memv i (propagation-positions p)) #t))
 
 ;; ---- implementations, per back end ------------------------------------------------------------
 ;; IMPLEMENTATIONS : (hasheq Symbol -> (hasheq Symbol -> Procedure))   back end -> op id -> procedure
@@ -88,22 +134,29 @@
 
 (module+ test
   (require rackunit)
-  (define e (op-entry 'test.add 2 2 #f 'Any '(pure) "arithmetic" 'tests))
+  (define first-traits (traits (propagation 'empty '(0)) (cardinality (list (card 'many 'none)) (card 'opt 'none))
+                               '() #t #f))
+  (define e (make-op-entry 'test.first #:min 1 #:max 1 #:spec "first()" #:owner 'tests #:traits first-traits))
   (register-op-entry! e)
   (register-op-entry! e)                                     ; the same entry again: no change
-  (check-equal? (op-entry-named 'test.add) e)
+  (check-equal? (op-entry-named 'test.first) e)
   (check-false (op-entry-named 'test.nothing))
   (check-exn #rx"registered already"
-             (lambda () (register-op-entry! (op-entry 'test.add 1 3 #f 'Any '(pure) "x" 'other))))
-  (check-exn #rx"an effect is one of" (lambda () (op-entry 'test.bad 0 0 #f 'Any '(io) "x" 'tests)))
-  (check-true (op-arity-ok? e 2))
-  (check-false (op-arity-ok? e 3))
-  (check-true (op-arity-ok? (op-entry 'test.v 1 +inf.0 #f 'Any '(pure) "x" 'tests) 40))
+             (lambda () (register-op-entry! (make-op-entry 'test.first #:min 1 #:max 3 #:owner 'other))))
+  (check-exn #rx"an effect is one of" (lambda () (make-op-entry 'test.bad #:effects '(io))))
+  (check-exn #rx"says why" (lambda () (make-op-entry 'test.bad #:effects '(may-raise))))
+  (check-exn #rx"says why" (lambda () (make-op-entry 'test.bad #:traits (traits 'none 'unstated '("x") #f #f))))
+  (check-true (op-arity-ok? e 1))
+  (check-false (op-arity-ok? e 2))
+  (check-true (op-arity-ok? (make-op-entry 'test.v #:min 1 #:max +inf.0) 40))
   (check-true (computable-ahead? e))
-  (check-false (computable-ahead? (op-entry 'test.now 0 0 #f 'Any '(clock) "x" 'tests)))
+  (check-false (computable-ahead? (make-op-entry 'test.now #:effects '(clock))))
+  (check-true (propagates-empty? e 0))
+  (check-false (propagates-empty? e 1))
+  (check-false (propagates-empty? (make-op-entry 'test.count #:min 1 #:max 1) 0))
   (check-not-false (memq e (op-entries)))
-  (register-implementation! 'test-backend 'test.add +)
-  (check-equal? ((implementation 'test-backend 'test.add) 1 2) 3)
+  (register-implementation! 'test-backend 'test.first car)
+  (check-equal? ((implementation 'test-backend 'test.first) '(1 2)) 1)
   (check-false (implementation 'test-backend 'test.sub))
-  (check-false (implementation 'no-backend 'test.add))
-  (check-equal? (implemented-ops 'test-backend) '(test.add)))
+  (check-false (implementation 'no-backend 'test.first))
+  (check-equal? (implemented-ops 'test-backend) '(test.first)))

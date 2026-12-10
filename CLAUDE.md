@@ -4843,3 +4843,22 @@ FSH's FSH.g4 as the FSH specification links it, SUSHI v3.8.0's (fsh/CLAUDE.md) w
 Where a parser reads beyond the posted file (CQL 1.3's `timezone`; FSH's multi-line string in an
 Invariant's Expression, as SUSHI 3.21 reads it), the ANTLR test counts the texts in a named class.
 cql.hl7.org and hl7.org/cql are not reachable from a session: the HL7/cql repository's tags are.
+
+## A Core IR in the foundation; FHIRPath through it (2026-12-10; `docs/core-ir.md`, phases 0 and 1)
+The owner: the languages should compile, and "later I can swap out the compiler backend". The
+foundation holds the IR every language will lower into, and depends on no language:
+`fhir/ir/ast` (the level `core` as prefab structs, a data definition first: Types, Literals that
+keep their lexemes, Exprs whose last field is a source position, Steps, the six Program forms of
+which `expr-program` is built, the error rule and each loop kind as an ordered fold),
+`fhir/ir/check` (`verify`: errors as values — bound names and their lexical addresses, catalogue
+ids and arity, literals, types, positions), `fhir/ir/address` (a core -> core pass giving every
+variable its slot), `fhir/ir/catalogue` (entries with effects and traits; implementations
+registered per back end against an id), `fhir/ir/backend` (a back end's `supports?` and `compile`,
+a Compiled whose run pushes to a sink from a swappable box, the reference fallback whole-program
+and per operation, `current-backend` from `FHIR_BACKEND`), `fhir/ir/input` (the Input protocol: what
+a back end reads data through), `fhir/ir/print`, `fhir/ir/serialize` (fasl with `ir-version`) and
+`fhir/ir/harness` (every case on every arm, whole outcomes compared, programs verified first;
+`tlp-partition`). 1,236 lines, 115 tests. FHIRPath lowers into it and runs on two back ends,
+`ir-tree` and `ir-closure` (`FHIRPATH_EVALUATOR=ir-tree|ir-closure`; the default is unchanged):
+17,727 evaluator outcomes the same as the walker's, every HL7 suite where it was, ir-closure within
+5% of the closure compiler. fhirpath's CLAUDE.md, "FHIRPath through the Core IR", has the detail.
