@@ -18,7 +18,10 @@ safe"). Phase 2 is built (2026-12-10): effect inference per expression (`fhir/ir
 data verified after each (`fhir/ir/passes`), the each kinds `any` and `find` (IR version 3), and
 FHIRPath's passes types, fold, scopes and fuse (fhirpath's CLAUDE.md, "Optimization passes over the
 IR"; its EXPERIMENTS.md has the measurements). Since the same day ir-closure with those passes is
-FHIRPath's default evaluator. Phases 3 to 8 are not started.
+FHIRPath's default evaluator. Phase 3 is built (2026-12-10, behind `SQL_ON_FHIR_ENGINE=ir`; the
+engine stays the default): a view's plan lowered to a `row-program` (IR version 4), two back ends,
+one row pass (sql-on-fhir's CLAUDE.md, "Views through the Core IR"; its EXPERIMENTS.md). Phases 4 to
+8 are not started.
 
 The owner: the languages should compile, not only be interpreted, and "this is the backend. This
 means later I can swap out the compiler backend." This document is the plan for the boundary that
@@ -270,6 +273,25 @@ under every arm, the dependents' suites under ir-closure with the passes.
 **Gate:** the shared suite 144/144; sql-on-fhir's own tests; the dump of every view over the
 eCQM and MIMIC sample data byte-identical; the read log's unread notes unchanged; fhir-mcp's
 views and kept-view tests.
+
+**Status (2026-12-10): built, opt-in.** The Rows of 3.3 are fhir/ir/ast's (`rows-columns`,
+`rows-for` with `iter-each`/`iter-repeat`, `rows-product`, `rows-union`, and `rows-null` — the one
+row a forEachOrNull gives over no item, which 3.3 did not name), a `row-program` carries its Params,
+the verifier checks it (every path in the program's frame, column names unique in a row, a union's
+branches and a null row of one shape). sql-on-fhir lowers its plan (every path FHIRPath's own lowering
+for the focus's type where it is known, the static pass asked at lowering or, where the type is only
+known at run time, by the catalogue operation `sof.checked`) and runs it on `sof-tree` (the
+reference) and `sof-closure` (staged), rows pushed to a sink. Every row-set of a product is computed
+before it is combined, as the engine does: the error rule forbids streaming a product whose parts
+may raise. The one row pass that paid is `refkey` (getReferenceKey's regular expressions as string
+operations). Held: the shared suite 144/144, the IG's examples, LANGUAGE.md's, 29,999 views grown
+at random, the eCQM views as R4 and R6 through $sql-run in every format — rows, errors, reads and
+unread notes the engine's, with the passes off and on; sql-on-fhir's suite and fhir-mcp's view tests
+under both routes; mutation 38 of 40 killed, 2 shown equivalent. Speed (CPU outside collection, arms
+alternated, a shared machine): with the view kept, ~10% faster than the engine without the row
+pass and ~20% with it on views that call getReferenceKey; a view compiled anew costs ~25-35 µs
+more (lowering, verifying, staging), which a view over a handful of resources does not earn back.
+FHIRPath's passes change nothing measurable on views. The MIMIC sample is not on this machine: not measured.
 
 ### Phase 4: FML
 

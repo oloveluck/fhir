@@ -80,9 +80,73 @@
      (append (if names? '() (list (problem '(params) "the params are a list of names")))
              (if (type? type) '() (list (problem '(type) (format "~s is no Type" type))))
              (check expr (list (if names? params '())) '(expr) c 'value))]
-    [(or (? row-program?) (? check-program?) (? map-program?) (? library-program?) (? membership-program?))
-     (list (problem '() "only expr-program is built (phases 0 and 1); this form is declared, not checked"))]
+    [(row-program params type wheres rows)
+     (define names? (and (list? params) (andmap symbol? params)))
+     (define frames (list (if names? params '())))
+     (append (if names? '() (list (problem '(params) "the params are a list of names")))
+             (if (type? type) '() (list (problem '(type) (format "~s is no Type" type))))
+             (if (list? wheres)
+                 (append* (for/list ([w (in-list wheres)] [i (in-naturals)]) (check w frames (list i 'wheres) c 'value)))
+                 (list (problem '(wheres) "the wheres are a list of Exprs")))
+             (check-rows rows frames '(rows) c)
+             (let ([names (rows-names rows)])
+               (cond [(and names (check-duplicates names))
+                      => (lambda (n) (list (problem '(rows) (format "the column ~a is named twice in a row" n))))]
+                     [else '()])))]
+    [(or (? check-program?) (? map-program?) (? library-program?) (? membership-program?))
+     (list (problem '() "only expr-program and row-program are built (phases 0 to 3); this form is declared, not checked"))]
     [_ (list (problem '() (format "~s is no Program" p)))]))
+
+;; check-rows : Any (listof Frame) Where Cx -> (listof Problem)   a Rows (ir/ast), its Exprs checked
+;; as values in the program's frame, its columns well formed, a union's branches of one shape and an
+;; iteration's null rows of its body's
+(define (check-rows r frames at c)
+  (define (here msg) (list (problem (reverse at) msg)))
+  (define (expr x name) (check x frames (cons name at) c 'value))
+  (define (columns cs name)
+    (if (list? cs)
+        (append*
+         (for/list ([col (in-list cs)] [i (in-naturals)])
+           (define here* (list* i name at))
+           (match col
+             [(row-column n x coll?)
+              (append (if (symbol? n) '() (list (problem (reverse (cons 'name here*)) (format "~s is no column name" n))))
+                      (if (boolean? coll?) '() (list (problem (reverse here*) "a column's collection? is a boolean")))
+                      (check x frames (cons 'expr here*) c 'value))]
+             [_ (list (problem (reverse here*) (format "~s is no Column" col)))])))
+        (here "the columns are a list")))
+  (define (parts rs name)
+    (if (list? rs)
+        (append* (for/list ([x (in-list rs)] [i (in-naturals)]) (check-rows x frames (list* i name at) c)))
+        (here (format "the ~a are a list of Rows" name))))
+  (match r
+    [(rows-columns cs) (columns cs 'columns)]
+    [(rows-null cs) (columns cs 'columns)]
+    [(rows-for it body)
+     (append
+      (match it
+        [(iter-each x or-null)
+         (append (expr x 'iteration)
+                 (cond [(not or-null) '()]
+                       [(not (rows? or-null)) (here (format "~s is no Rows for an empty path" or-null))]
+                       [else (append (check-rows or-null frames (list* 'or-null 'iteration at) c)
+                                     (if (equal? (rows-names or-null) (rows-names body)) '()
+                                         (here "the rows of an empty path have other columns than the body's")))]))]
+        [(iter-repeat xs)
+         (if (and (list? xs) (pair? xs))
+             (append* (for/list ([x (in-list xs)] [i (in-naturals)]) (check x frames (list* i 'iteration at) c 'value)))
+             (here "a repeat follows a non-empty list of paths"))]
+        [_ (here (format "~s is no Iteration" it))])
+      (check-rows body frames (cons 'rows at) c))]
+    [(rows-product rs) (parts rs 'parts)]
+    [(rows-union bs)
+     (append (if (and (list? bs) (pair? bs)) '() (here "a union has at least one branch"))
+             (parts bs 'branches)
+             (if (and (list? bs) (pair? bs) (andmap rows? bs)
+                      (let ([shapes (map rows-names bs)]) (not (andmap (lambda (s) (equal? s (car shapes))) shapes))))
+                 (here "the branches of a union have other columns")
+                 '()))]
+    [_ (here (format "~s is no Rows" r))]))
 
 ;; check-expr : Any [(listof Symbol)] -> (listof Problem)   an Expr with these names bound
 (define (check-expr x [bound '()]) (check x (list bound) '() (cx #f #f #f #f) 'value))
@@ -302,4 +366,29 @@
                                              #:step-check steps))
                 '("Patient has no element nope"))
   (check-equal? (verify (expr-program '() 'Any (ir-nav (ir-ext 'r #f) (step-field 'name #t 'Patient) #f)) #:step-check steps) '())
-  (check-equal? (length (verify (row-program 'Any '() '()))) 1))
+  (check-equal? (length (verify (map-program '()))) 1)
+  ;; a row-program (a view's): its Exprs in the program's frame, its Rows of one shape
+  (define (col n [x (var '$focus)] [coll? #f]) (row-column n x coll?))
+  (define good (row-program '($focus) 'Patient (list (var '$focus))
+                            (rows-product (list (rows-columns (list (col 'a)))
+                                                (rows-for (iter-each (var '$focus) (rows-null (list (col 'b))))
+                                                          (rows-columns (list (col 'b))))
+                                                (rows-for (iter-repeat (list (var '$focus))) (rows-columns (list (col 'c))))
+                                                (rows-union (list (rows-columns (list (col 'd))) (rows-null (list (col 'd)))))))))
+  (check-equal? (verify good) '())
+  (define (rwhats rows [wheres '()]) (map problem-message (verify (row-program '($focus) 'Patient wheres rows))))
+  (check-equal? (rwhats (rows-columns (list (col 'a (var 'x))))) '("x is not bound here"))
+  (check-equal? (map problem-where (verify (row-program '($focus) 'Patient '() (rows-product (list (rows-columns (list (col 'a (var 'x)))))))))
+                '((rows parts 0 columns 0 expr)))
+  (check-equal? (rwhats (rows-columns '()) (list (var 'y))) '("y is not bound here"))
+  (check-equal? (rwhats (rows-columns (list (col "a")))) '("\"a\" is no column name"))
+  (check-equal? (rwhats (rows-product (list (rows-columns (list (col 'a))) (rows-columns (list (col 'a))))))
+                '("the column a is named twice in a row"))
+  (check-equal? (rwhats (rows-union (list (rows-columns (list (col 'a))) (rows-columns (list (col 'b))))))
+                '("the branches of a union have other columns"))
+  (check-equal? (rwhats (rows-union '())) '("a union has at least one branch"))
+  (check-equal? (rwhats (rows-for (iter-each (var '$focus) (rows-null (list (col 'z)))) (rows-columns (list (col 'b)))))
+                '("the rows of an empty path have other columns than the body's"))
+  (check-equal? (rwhats (rows-for (iter-repeat '()) (rows-columns '()))) '("a repeat follows a non-empty list of paths"))
+  (check-equal? (rwhats (rows-for 'each (rows-columns '()))) '("each is no Iteration"))
+  (check-equal? (rwhats 'rows) '("rows is no Rows")))

@@ -14,13 +14,30 @@
 
 (provide (contract-out #:unprotected-submodule unchecked
           [address-program (-> program? program?)]
-          [address-expr    (-> any/c (listof (listof symbol?)) any/c)]))
+          [address-expr    (-> any/c (listof (listof symbol?)) any/c)]
+          [map-rows-exprs  (-> (-> any/c any/c) any/c any/c)]))
 
 ;; address-program : Program -> Program
 (define (address-program p)
   (match p
     [(expr-program params type expr) (expr-program params type (address-expr expr (list params)))]
+    [(row-program params type wheres rows)
+     (define (a x) (address-expr x (list params)))
+     (row-program params type (map a wheres) (map-rows-exprs a rows))]
     [_ p]))
+
+;; map-rows-exprs : (Expr -> Expr) Rows -> Rows   every Expr of a Rows (ir/ast) replaced by f's answer
+;; for it, the Rows' shape kept: the one traversal of a view's rows a pass needs
+(define (map-rows-exprs f r)
+  (define (columns cs) (for/list ([c (in-list cs)]) (row-column (row-column-name c) (f (row-column-expr c)) (row-column-collection? c))))
+  (match r
+    [(rows-columns cs) (rows-columns (columns cs))]
+    [(rows-null cs) (rows-null (columns cs))]
+    [(rows-for (iter-each x or-null) body) (rows-for (iter-each (f x) (and or-null (map-rows-exprs f or-null))) (map-rows-exprs f body))]
+    [(rows-for (iter-repeat xs) body) (rows-for (iter-repeat (map f xs)) (map-rows-exprs f body))]
+    [(rows-product rs) (rows-product (for/list ([x (in-list rs)]) (map-rows-exprs f x)))]
+    [(rows-union bs) (rows-union (for/list ([x (in-list bs)]) (map-rows-exprs f x)))]
+    [_ r]))
 
 ;; address-expr : Expr (listof Frame) -> Expr   the structural recursion
 (define (address-expr x frames)
@@ -64,6 +81,14 @@
      (check-equal? (list s0 s1 s2 s3 s4) '((0 . 0) (1 . 0) (0 . 0) (0 . 1) (2 . 0)))])
   ;; an unbound name stays without a slot, and the verifier says so
   (check-equal? (length (verify (address-program (expr-program '() 'Any (var 'x))) #:addressed? #t)) 1)
+  ;; a row-program's Exprs are addressed in its frame, its Rows' shape kept
+  (define rp (row-program '($focus $this) 'Patient (list (var '$this))
+                          (rows-for (iter-each (var '$focus) (rows-null (list (row-column 'a (var '$this) #f))))
+                                    (rows-columns (list (row-column 'a (var '$focus) #t))))))
+  (define rq (address-program rp))
+  (check-equal? (verify rq #:addressed? #t) '())
+  (check-equal? (row-program-wheres rq) (list (ir-var '$this '(0 . 1) #f)))
+  (check-equal? (rows-names (row-program-rows rq)) '(a))
   ;; nothing else changes
   (check-equal? (address-program (expr-program '() 'Any (ir-lit 1 'Any #f))) (expr-program '() 'Any (ir-lit 1 'Any #f))))
 

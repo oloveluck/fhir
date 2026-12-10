@@ -24,11 +24,27 @@
 (define (ir->sexp x)
   (match x
     [(expr-program params type expr) `(expr-program ,params ,(type->sexp type) ,(ir->sexp expr))]
+    [(row-program params type wheres rows)
+     `(row-program ,params ,(type->sexp type) (where ,@(map ir->sexp wheres)) ,(rows->sexp rows))]
     [(? program?) `(program ,(vector-ref (struct->vector x) 0) ...)]
     [(ir-unit v release p) `(ir-unit ,v ,release ,(ir->sexp p))]
     [(? expr?) (with-loc (expr-loc x) (expr->sexp x))]
     [(? step?) (step->sexp x)]
     [_ `(?? ,x)]))
+
+;; rows->sexp : Rows -> S-expression   a view's rows (ir/ast)
+(define (rows->sexp r)
+  (define (columns cs) (for/list ([c (in-list cs)])
+                         `(,(row-column-name c) ,(ir->sexp (row-column-expr c)) ,@(if (row-column-collection? c) '(collection) '()))))
+  (match r
+    [(rows-columns cs) `(columns ,@(columns cs))]
+    [(rows-null cs) `(null-row ,@(columns cs))]
+    [(rows-for (iter-each x or-null) body)
+     `(for (each ,(ir->sexp x) ,@(if or-null (list `(or ,(rows->sexp or-null))) '())) ,(rows->sexp body))]
+    [(rows-for (iter-repeat xs) body) `(for (repeat ,@(map ir->sexp xs)) ,(rows->sexp body))]
+    [(rows-product rs) `(product ,@(map rows->sexp rs))]
+    [(rows-union bs) `(union ,@(map rows->sexp bs))]
+    [_ `(?? ,r)]))
 
 ;; with-loc : Loc S-expression -> S-expression
 (define (with-loc l s)
@@ -114,4 +130,14 @@
   (check-equal? (ir->sexp (ir-nav (ir-var 'a #f #f) (step-choice 'value 'Observation '(valueQuantity)) #f))
                 '(nav (var a) (choice value Observation (valueQuantity))))
   (check-equal? (ir->sexp 'nonsense) '(?? nonsense))
-  (check-true (regexp-match? #rx"^[(]expr-program" (ir->string p))))
+  (check-true (regexp-match? #rx"^[(]expr-program" (ir->string p)))
+  ;; a view's program
+  (define v (ir-var '$focus #f #f))
+  (check-equal? (ir->sexp (row-program '($focus) 'Patient (list v)
+                                       (rows-product (list (rows-columns (list (row-column 'a v #f)))
+                                                           (rows-for (iter-each v (rows-null (list (row-column 'b v #t))))
+                                                                     (rows-columns (list (row-column 'b v #t))))))))
+                '(row-program ($focus) Patient (where (var $focus))
+                              (product (columns (a (var $focus)))
+                                       (for (each (var $focus) (or (null-row (b (var $focus) collection))))
+                                            (columns (b (var $focus) collection)))))))

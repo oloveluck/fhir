@@ -4890,3 +4890,14 @@ closure compiler, level on search and constraints and faster on the rest. Since 
 subexpression only when it is pure AND reads nothing: a navigation reads a lazy node, which records
 what its read left out (sql-on-fhir's unread notes); fuse's early exit is the one place a program
 reads less.
+**Phase 3: views through the IR** (2026-12-10; sql-on-fhir's CLAUDE.md, "Views through the Core IR",
+and its EXPERIMENTS.md). `fhir/ir/ast` builds `row-program` (Params Type Wheres Rows; IR version 4)
+and the Rows of 3.3 plus `rows-null` (a forEachOrNull's one row over no item); `fhir/ir/check` verifies
+it (paths in the program's frame, unique column names, a union's branches and a null row of one
+shape), `fhir/ir/address` addresses it (`map-rows-exprs`), `fhir/ir/print` prints it. sql-on-fhir lowers
+its plan to it and runs it on two back ends of its own (`sof-tree`, `sof-closure`), opt-in by
+`SQL_ON_FHIR_ENGINE=ir`: rows, errors, reads and unread notes held to the engine over the suite, the
+IG's examples, 29,999 generated views and the eCQM views as R4 and R6. Measured first: the engine's own
+share of a view is ~15% (reading the nodes and FHIRPath are the rest), so with a view kept the route
+is ~10% faster than the engine, ~20% where its one row pass, `refkey` (getReferenceKey's regular
+expressions as string operations), applies, and a view compiled anew costs ~25-35 µs more.

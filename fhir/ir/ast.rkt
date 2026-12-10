@@ -90,10 +90,33 @@
 ;;;
 ;;; A Program is one of (3.3):
 ;;;   (expr-program Params Type Expr) evaluate one expression; Params are the names bound around it
-;;;   (row-program Type Wheres Rows)  (check-program Type Checks)  (map-program Groups)
+;;;   (row-program Params Type Wheres Rows)   turn each resource of Type into rows (a view): Params
+;;;                                   are the names bound around each of its Exprs, as an
+;;;                                   expr-program's; Wheres a (listof Expr), each a test of the
+;;;                                   resource; Rows its rows (below). Built in phase 3 (IR version 4)
+;;;   (check-program Type Checks)  (map-program Groups)
 ;;;   (library-program Defs Functions Params)  (membership-program Table)
-;;; Only expr-program is built in phases 0 and 1; the other forms are declared so their place is
-;;; kept.
+;;; The forms after row-program are declared so their place is kept.
+;;;
+;;; A Rows (3.3: the rows of a view at ONE focus item, with a row index) is one of:
+;;;   (rows-columns (Column …))       one row of the columns, each its Expr over the focus
+;;;   (rows-for Iteration Rows)       the Rows at each item the iteration reaches, in order, the
+;;;                                   row index its ordinal
+;;;   (rows-product (Rows …))         the cartesian product: each row one row of each part, joined in
+;;;                                   order, the first part varying slowest; of no parts, one empty row
+;;;   (rows-union (Rows …))           every branch's rows, branch after branch; the branches have the
+;;;                                   same columns in the same order
+;;;   (rows-null (Column …))          ONE row over no focus (row index 0): what a view's
+;;;                                   forEachOrNull gives when its path has no item
+;;; A Column is (row-column Name Expr Collection?): Name a Symbol, Collection? a Boolean (the cell
+;;; holds a list of every item, not at most one).
+;;; An Iteration is one of:
+;;;   (iter-each Expr OrNull)         over each item of the path's value; OrNull is #f (no item: no
+;;;                                   row) or the Rows given when it has none
+;;;   (iter-repeat (Expr …))          over every item the paths reach at any depth, depth first,
+;;;                                   each item before what is reached from it
+;;; What a cell holds, which errors an iteration's path reads as no items and the order rows are
+;;; computed in are the language's (sql-on-fhir's back ends say them); the IR says the shape.
 ;;;
 ;;; An IR unit (what ir/serialize writes) is (ir-unit Version Release Program).
 
@@ -112,6 +135,8 @@
          (struct-out ir-loc) (struct-out ir-fused)
          (struct-out expr-program) (struct-out row-program) (struct-out check-program)
          (struct-out map-program) (struct-out library-program) (struct-out membership-program)
+         (struct-out rows-columns) (struct-out rows-for) (struct-out rows-product) (struct-out rows-union)
+         (struct-out rows-null) (struct-out row-column) (struct-out iter-each) (struct-out iter-repeat)
          (struct-out ir-unit)
          each-kinds test-kinds each-kind-folds system-type-names ir-version ir-levels
          (contract-out
@@ -120,6 +145,8 @@
           [expr?    (-> any/c boolean?)]
           [step?    (-> any/c boolean?)]
           [program? (-> any/c boolean?)]
+          [rows?    (-> any/c boolean?)]
+          [rows-names (-> any/c (or/c #f (listof symbol?)))]
           [loc-well-formed? (-> any/c boolean?)]
           [fuse-locs (-> list? any/c)]
           [expr-loc (-> expr? any/c)]))
@@ -128,7 +155,8 @@
 (define ir-levels '(core))
 
 ;; ir-version : Natural   the version of this data definition; a serialised unit carries it
-(define ir-version 3)   ; 2: step-field names the type it was resolved against; 3: each kinds any, find
+(define ir-version 4)   ; 2: step-field names the type it was resolved against; 3: each kinds any, find;
+                        ; 4: row-program built (Params, Rows)
 
 ;; ---- types ------------------------------------------------------------------------------------
 (struct ty-fhir     (release name)  #:prefab)
@@ -276,7 +304,7 @@
 
 ;; ---- programs ---------------------------------------------------------------------------------
 (struct expr-program       (params type expr)           #:prefab)
-(struct row-program        (type wheres rows)           #:prefab)
+(struct row-program        (params type wheres rows)    #:prefab)
 (struct check-program      (type checks)                #:prefab)
 (struct map-program        (groups)                     #:prefab)
 (struct library-program    (defs functions params)      #:prefab)
@@ -286,6 +314,35 @@
 (define (program? p)
   (or (expr-program? p) (row-program? p) (check-program? p) (map-program? p)
       (library-program? p) (membership-program? p)))
+
+;; ---- rows (a view's) ---------------------------------------------------------------------------
+(struct rows-columns (columns)          #:prefab)
+(struct rows-for     (iteration rows)   #:prefab)
+(struct rows-product (parts)            #:prefab)
+(struct rows-union   (branches)         #:prefab)
+(struct rows-null    (columns)          #:prefab)
+(struct row-column   (name expr collection?) #:prefab)
+(struct iter-each    (expr or-null)     #:prefab)
+(struct iter-repeat  (exprs)            #:prefab)
+
+;; rows? : Any -> Boolean   a Rows at its top (its parts are checked by ir/check)
+(define (rows? x)
+  (or (rows-columns? x) (rows-for? x) (rows-product? x) (rows-union? x) (rows-null? x)))
+
+;; rows-names : Any -> (listof Symbol) | #f   the columns a Rows' rows hold, in order (a union's: its
+;; first branch's); #f when it is no Rows of well-formed columns
+(define (rows-names r)
+  (define (column-names cs)
+    (and (list? cs) (andmap (lambda (c) (and (row-column? c) (symbol? (row-column-name c)))) cs)
+         (map row-column-name cs)))
+  (define (all rs) (let ([ns (map rows-names rs)]) (and (andmap values ns) (apply append ns))))
+  (cond [(rows-columns? r) (column-names (rows-columns-columns r))]
+        [(rows-null? r) (column-names (rows-null-columns r))]
+        [(rows-for? r) (rows-names (rows-for-rows r))]
+        [(rows-product? r) (and (list? (rows-product-parts r)) (all (rows-product-parts r)))]
+        [(rows-union? r) (let ([bs (rows-union-branches r)])
+                           (and (pair? bs) (list? bs) (rows-names (car bs))))]
+        [else #f]))
 
 ;; ---- units ------------------------------------------------------------------------------------
 (struct ir-unit (version release program) #:prefab)
@@ -324,4 +381,15 @@
   ;; a program is literal data: prefab, read back as itself
   (define p (expr-program '($this) 'Any (ir-call 'fp.op.+ (list (ir-lit 1 (ty-system 'Integer) #f) (ir-lit 2 'Any (ir-loc "x" 1 5 5 1))) #f)))
   (check-true (program? p))
-  (check-equal? (read (open-input-string (format "~s" p))) p))
+  (check-equal? (read (open-input-string (format "~s" p))) p)
+  ;; a view's rows: their columns in order
+  (define (col n) (row-column n (ir-lit 1 'Any #f) #f))
+  (define r (rows-product (list (rows-columns (list (col 'a) (col 'b)))
+                                (rows-for (iter-each (ir-lit 1 'Any #f) (rows-null (list (col 'c))))
+                                          (rows-columns (list (col 'c))))
+                                (rows-union (list (rows-columns (list (col 'd))) (rows-columns (list (col 'd))))))))
+  (check-true (rows? r))
+  (check-equal? (rows-names r) '(a b c d))
+  (check-equal? (rows-names (rows-product '())) '())
+  (check-false (rows-names (rows-columns (list 'a))))
+  (check-true (program? (row-program '($focus) 'Patient '() r))))
