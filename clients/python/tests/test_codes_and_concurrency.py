@@ -169,30 +169,41 @@ class AtTheSameTime(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             asyncio.run(main())
 
-    def test_two_processes_answer_twice_as_fast(self):
-        """Calls made together with workers=2 take about the time of one each (on two cores)."""
-        if (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1) < 2:
-            self.skipTest("one core")
-        work = self.PATIENTS * 2
+    def test_two_processes_answer_at_the_same_time(self):
+        """Calls made together with workers=2 are answered by two processes at once.
 
-        def timed(fhir):
-            fhir.validate_each(work[:50])
-            for server in fhir._servers:
-                server.call("validate", {"resources": work[:50]})
-            start = time.perf_counter()
-            threads = [threading.Thread(target=lambda: fhir.validate(PATIENT) and fhir.raw._call(
-                "validate", {"resources": work})) for _ in range(2)]
+        What is held is that the two calls go to different processes and are in flight together,
+        not how much faster that is: a shared CI machine (the Intel Mac runner) gave two processes
+        no speed-up some days, and a test of the wall clock failed there for that alone."""
+        work = self.PATIENTS * 2
+        with FhirContext(workers=2) as fhir:
+            fhir.validate_each(work[:50])              # both processes started and warm
+            spans = []
+            lock = threading.Lock()
+
+            def recorded(raw):
+                inner = raw._call
+
+                def call(name, arguments):
+                    begun = time.perf_counter()
+                    try:
+                        return inner(name, arguments)
+                    finally:
+                        with lock:
+                            spans.append((id(raw), begun, time.perf_counter()))
+                return call
+            for raw in fhir._raws:
+                raw._call = recorded(raw)
+            threads = [threading.Thread(target=lambda: fhir.raw._call("validate", {"resources": work}))
+                       for _ in range(2)]
             for t in threads:
                 t.start()
             for t in threads:
                 t.join()
-            return time.perf_counter() - start
-        with FhirContext() as one:
-            alone = timed(one)
-        with FhirContext(workers=2) as two:
-            together = timed(two)
-        self.assertLess(together, alone * 0.9, "two processes %.2f s, one %.2f s" % (together, alone))
-
+        self.assertEqual(len(spans), 2)
+        (a, a0, a1), (b, b0, b1) = spans
+        self.assertNotEqual(a, b, "both calls went to one process")
+        self.assertLess(max(a0, b0), min(a1, b1), "the two calls did not overlap")
 
 if __name__ == "__main__":
     unittest.main()
