@@ -33,7 +33,7 @@
 (module+ test
   (require rackunit)
   (define p (expr-program '($focus $this $index $total) (ty-coll 'Any)
-                          (ir-each 'filter (ir-nav (ir-var '$focus '(0 . 0) #f) (step-field 'name #t) #f) '$this
+                          (ir-each 'filter (ir-nav (ir-var '$focus '(0 . 0) #f) (step-field 'name #t 'Patient) #f) '$this
                                    (ir-call 'fp.op.= (list (ir-nav (ir-var '$this '(0 . 0) #f) (step-dyn 'use) #f)
                                                            (ir-lit (lit-quantity (lit-decimal "1.50") "mg") 'Any
                                                                    (ir-fused (list (ir-loc "a" 1 1 1 2) (ir-loc "a" 1 9 9 3)))))

@@ -14,7 +14,24 @@
 ;;;     with a number of operands its arity allows;
 ;;;   - every literal is a Literal, every type a Type.
 ;;; `#:addressed? #t` asks, besides, that every ir-var carries its Slot (what a back end that
-;;; indexes frames requires).
+;;; indexes frames requires). Three more checks are asked for by what a caller gives:
+;;;   #:dialect d     THE TRUTH RULE (ir/ast) for the language d declares: every ir-if test and every
+;;;                   body of an ir-each of a test kind is a call of d's truth operation with one
+;;;                   operand, and that operation is called nowhere else; and the operands d
+;;;                   says are literals are literals of their kind (FHIRPath: a type test's type
+;;;                   specifier; the kind and message of the call that raises the language's error
+;;;                   — the error rule: the message a program raises is in the program)
+;;;   #:backend b     every OpId called has an implementation for the back end b (its own, or the
+;;;                   reference back end's: ir/backend `operation-for`), so a back end's
+;;;                   `supports?` can answer from here
+;;;   #:step-check f  type-directed verification of steps (as MLIR's op verifiers): f : Step ->
+;;;                   String | #f says what is wrong with a step that names a type (a step-field
+;;;                   key the type lacks, a step-choice whose members are not the type's); the data
+;;;                   model is the caller's to give (fhir/ir/schema-check for FHIR's)
+;;; A Dialect is (dialect Name Truth Literals): Name a Symbol, Truth an OpId, Literals a list of
+;;; (OpId (Index . LitKind) …): the operands of an operation that must be literals, an Index from
+;;; the left (0 …) or the right (-1 the last), a LitKind 'symbol | 'string | 'type (a Symbol or #f:
+;;; a type specifier, or none).
 ;;; A Problem is (problem Where Message): Where is the path to the node, from the program down
 ;;; (field names and indices), Message a string.
 ;;;
@@ -24,17 +41,23 @@
 ;;; innermost, Index into that frame.
 
 (require racket/contract racket/match racket/list
-         "ast.rkt" "catalogue.rkt")
+         "ast.rkt" "catalogue.rkt" (only-in "backend.rkt" operation-for))
 
-(provide (struct-out problem)
+(provide (struct-out problem) (struct-out dialect)
          (contract-out
-          [verify        (->* (any/c) (#:addressed? boolean?) (listof problem?))]
+          [verify        (->* (any/c) (#:addressed? boolean? #:dialect (or/c #f dialect?) #:backend (or/c #f symbol?)
+                                       #:step-check (or/c #f (-> any/c (or/c #f string?))))
+                              (listof problem?))]
           [check-program (-> any/c (listof problem?))]
           [check-expr    (->* (any/c) ((listof symbol?)) (listof problem?))]
           [well-formed?  (-> any/c boolean?)]
           [address-of    (-> symbol? (listof (listof symbol?)) (or/c #f pair?))]))
 
 (struct problem (where message) #:prefab)
+(struct dialect (name truth literals) #:prefab)
+
+;; A Cx is (cx addressed? dialect backend step-check): what a verification asks, beside the program
+(struct cx (addressed? dialect backend step-check))
 
 ;; well-formed? : Any -> Boolean
 (define (well-formed? p) (null? (verify p)))
@@ -47,29 +70,56 @@
     (define i (index-of f name))
     (and i (cons depth i))))
 
-;; verify : Any [#:addressed? Boolean] -> (listof Problem)
-(define (verify p #:addressed? [addressed? #f])
+;; verify : Any [#:addressed? Boolean] [#:dialect Dialect|#f] [#:backend Symbol|#f]
+;;          [#:step-check (Step -> String|#f) | #f] -> (listof Problem)
+(define (verify p #:addressed? [addressed? #f] #:dialect [d #f] #:backend [b #f] #:step-check [step-check #f])
+  (define c (cx addressed? d b step-check))
   (match p
     [(expr-program params type expr)
      (define names? (and (list? params) (andmap symbol? params)))
      (append (if names? '() (list (problem '(params) "the params are a list of names")))
              (if (type? type) '() (list (problem '(type) (format "~s is no Type" type))))
-             (check expr (list (if names? params '())) '(expr) addressed?))]
+             (check expr (list (if names? params '())) '(expr) c 'value))]
     [(or (? row-program?) (? check-program?) (? map-program?) (? library-program?) (? membership-program?))
      (list (problem '() "only expr-program is built (phases 0 and 1); this form is declared, not checked"))]
     [_ (list (problem '() (format "~s is no Program" p)))]))
 
 ;; check-expr : Any [(listof Symbol)] -> (listof Problem)   an Expr with these names bound
-(define (check-expr x [bound '()]) (check x (list bound) '() #f))
+(define (check-expr x [bound '()]) (check x (list bound) '() (cx #f #f #f #f) 'value))
 
-;; check : Any (listof Frame) Where Boolean -> (listof Problem)   the structural recursion
-(define (check x frames at addressed?)
+;; A Want is 'value | 'truth: what the place an expression stands in takes (THE TRUTH RULE)
+
+;; check : Any (listof Frame) Where Cx Want -> (listof Problem)   the structural recursion
+(define (check x frames at c want)
   (define (here msg) (list (problem (reverse at) msg)))
-  (define (sub y name [fs frames]) (check y fs (cons name at) addressed?))
+  (define (sub y name [fs frames] [w 'value]) (check y fs (cons name at) c w))
   (define (loc-problems l) (if (loc-well-formed? l) '() (here (format "~s is no Loc" l))))
-  (append
-   (if (expr? x) (loc-problems (expr-loc x)) '())
-   (match x
+  (define truth (and (cx-dialect c) (dialect-truth (cx-dialect c))))
+  (cond
+    ;; a test: a call of the truth operation with one operand, which is a value
+    [(and truth (eq? want 'truth))
+     (match x
+       [(ir-call (== truth) (and os (list _)) l) (append (loc-problems l) (check-call truth os #f frames at c))]
+       [(ir-call (== truth) os _) (here (format "~a takes one operand, not ~a" truth (if (list? os) (length os) os)))]
+       [_ (here (format "a test is a call of ~a (the truth rule), not ~a" truth (form-name x)))])]
+    [(and truth (ir-call? x) (eq? (ir-call-op x) truth))
+     (here (format "~a answers a Truth: it is a test (an if's or a ~a loop's), not a value" truth
+                   (string-join* (map symbol->string test-kinds))))]
+    [else (append (if (expr? x) (loc-problems (expr-loc x)) '()) (check-form x frames at c here sub))]))
+
+;; form-name : Any -> String   what an expression is, for a message
+(define (form-name x)
+  (match x
+    [(ir-call op _ _) (format "a call of ~a" op)]
+    [(ir-lazy-call op _ _) (format "a lazy call of ~a" op)]
+    [(? expr?) (format "an ~a" (prefab-struct-key x))]
+    [_ (format "~s" x)]))
+(define (string-join* ss) (apply string-append (add-between ss "/")))
+
+;; check-form : Any (listof Frame) Where Cx (String -> Problems) (… -> Problems) -> (listof Problem)
+(define (check-form x frames at c here sub)
+  (define addressed? (cx-addressed? c))
+  (match x
      [(ir-lit v t _)
       (append (if (literal? v) '() (here (format "~s is no Literal" v)))
               (if (type? t) '() (here (format "~s is no Type" t))))]
@@ -91,24 +141,29 @@
          (define problems
            (append* (for/list ([b (in-list bindings)] [i (in-naturals)])
                       ;; binding i sees the frame's first i names
-                      (check (cadr b) (cons (map car (take bindings i)) frames) (list* i 'bindings at) addressed?))))
+                      (check (cadr b) (cons (map car (take bindings i)) frames) (list* i 'bindings at) c 'value))))
          (append problems (sub body 'body (cons (map car bindings) frames)))])]
      [(ir-nav source step _)
-      (append (sub source 'source) (if (step? step) '() (here (format "~s is no Step" step))))]
-     [(ir-call op operands _) (check-call op operands #f frames at addressed?)]
-     [(ir-lazy-call op operands _) (check-call op operands #t frames at addressed?)]
-     [(ir-if c t e _) (append (sub c 'test) (sub t 'then) (sub e 'else))]
+      (append (sub source 'source)
+              (cond [(not (step? step)) (here (format "~s is no Step" step))]
+                    [(and (cx-step-check c) ((cx-step-check c) step)) => (lambda (why) (here why))]
+                    [else '()]))]
+     [(ir-call op operands _) (check-call op operands #f frames at c)]
+     [(ir-lazy-call op operands _) (check-call op operands #t frames at c)]
+     [(ir-if t th e _) (append (sub t 'test frames 'truth) (sub th 'then) (sub e 'else))]
      [(ir-each kind source name body _)
       (append (if (memq kind each-kinds) '() (here (format "~s is no each kind ~a" kind each-kinds)))
               (sub source 'source)
-              (if (symbol? name) (sub body 'body (cons (list name) frames)) (here "an each binds a symbol")))]
+              (if (symbol? name)
+                  (sub body 'body (cons (list name) frames) (if (memq kind test-kinds) 'truth 'value))
+                  (here "an each binds a symbol")))]
      [(ir-sort source keys _)
       (append (sub source 'source)
               (if (list? keys)
                   (append*
                    (for/list ([k (in-list keys)] [i (in-naturals)])
                      (if (and (pair? k) (memq (cdr k) '(asc desc)))
-                         (check (car k) frames (list* i 'keys at) addressed?)
+                         (check (car k) frames (list* i 'keys at) c 'value)
                          (here (format "a sort key is (Expr . asc|desc), not ~s" k)))))
                   (here "a sort's keys are a list")))]
      [(ir-aggregate source acc body init _)
@@ -120,14 +175,15 @@
       (append (if (type? type) '() (here (format "~s is no Type" type)))
               (if (and (list? fields) (andmap (lambda (f) (and (pair? f) (symbol? (car f)))) fields))
                   (append* (for/list ([f (in-list fields)] [i (in-naturals)])
-                             (check (cdr f) frames (list* i 'fields at) addressed?)))
+                             (check (cdr f) frames (list* i 'fields at) c 'value)))
                   (here "a new's fields are ((Symbol . Expr) …)")))]
-     [_ (here (format "~s is no Expr" x))])))
+     [_ (here (format "~s is no Expr" x))]))
 
-;; check-call : Any Any Boolean (listof Frame) Where Boolean -> (listof Problem)
-(define (check-call op operands lazy? frames at addressed?)
+;; check-call : Any Any Boolean (listof Frame) Where Cx -> (listof Problem)
+(define (check-call op operands lazy? frames at c)
   (define (here msg) (list (problem (reverse at) msg)))
   (define entry (and (symbol? op) (op-entry-named op)))
+  (define d (cx-dialect c))
   (append
    (cond [(not (symbol? op)) (here (format "~s is no OpId" op))]
          [(not entry) (here (format "~a is not in the catalogue" op))]
@@ -136,10 +192,29 @@
          [(not (and (list? operands) (op-arity-ok? entry (length operands))))
           (here (format "~a takes ~a to ~a operands, not ~a" op (op-entry-min entry) (op-entry-max entry)
                         (if (list? operands) (length operands) operands)))]
+         [(and (cx-backend c) (not (operation-for (cx-backend c) op)))
+          (here (format "~a has no implementation for the back end ~a" op (cx-backend c)))]
+         [(and d (list? operands) (assq op (dialect-literals d)))
+          => (lambda (spec)
+               (append*
+                (for/list ([ik (in-list (cdr spec))])
+                  (define i (if (negative? (car ik)) (+ (length operands) (car ik)) (car ik)))
+                  (define o (and (< -1 i (length operands)) (list-ref operands i)))
+                  (if (and o (ir-lit? o) (literal-of? (cdr ik) (ir-lit-value o)))
+                      '()
+                      (here (format "~a takes a literal ~a as operand ~a" op (cdr ik) (car ik)))))))]
          [else '()])
    (if (list? operands)
-       (append* (for/list ([o (in-list operands)] [i (in-naturals)]) (check o frames (list* i 'operands at) addressed?)))
+       (append* (for/list ([o (in-list operands)] [i (in-naturals)]) (check o frames (list* i 'operands at) c 'value)))
        '())))
+
+;; literal-of? : LitKind Literal -> Boolean
+(define (literal-of? kind v)
+  (case kind
+    [(symbol) (symbol? v)]
+    [(string) (string? v)]
+    [(type) (or (symbol? v) (eq? v #f))]
+    [else #f]))
 
 (module+ test
   (require rackunit)
@@ -186,4 +261,45 @@
   (check-equal? (address-of 'b '((x) (a b))) '(1 . 1))
   (check-false (address-of 'c '((x) (a b))))
   (check-equal? (whats 42) '("42 is no Program"))
+  ;; the truth rule, for the dialect a language declares: tests are calls of its truth op, which
+  ;; stands nowhere else; its fail op names its error by literals
+  (register-op-entry! (make-op-entry 'check-test.truth #:min 1 #:max 1 #:owner 'tests))
+  (register-op-entry! (make-op-entry 'check-test.fail #:min 2 #:max +inf.0 #:owner 'tests))
+  (define d (dialect 'tests 'check-test.truth '((check-test.fail (-2 . symbol) (-1 . string)) (check-test.add (1 . type)))))
+  (define (truth x) (ir-call 'check-test.truth (list x) #f))
+  (define (dwhats x) (map problem-message (verify (expr-program '($this) 'Any x) #:dialect d)))
+  (check-equal? (dwhats (ir-each 'filter (var '$this) 'x (truth (var 'x)) #f)) '())
+  (check-equal? (dwhats (ir-each 'map (var '$this) 'x (var 'x) #f)) '())
+  (check-equal? (dwhats (ir-each 'all (var '$this) 'x (var 'x) #f))
+                '("a test is a call of check-test.truth (the truth rule), not an ir-var"))
+  (check-equal? (dwhats (ir-if (lit 1) (lit 2) (lit 3) #f))
+                '("a test is a call of check-test.truth (the truth rule), not an ir-lit"))
+  (check-equal? (dwhats (ir-if (truth (lit 1)) (lit 2) (lit 3) #f)) '())
+  (check-equal? (dwhats (ir-each 'exists (var '$this) 'x (truth (truth (var 'x))) #f))
+                '("check-test.truth answers a Truth: it is a test (an if's or a filter/all/exists loop's), not a value"))
+  (check-equal? (dwhats (ir-each 'map (var '$this) 'x (truth (var 'x)) #f))
+                '("check-test.truth answers a Truth: it is a test (an if's or a filter/all/exists loop's), not a value"))
+  (check-equal? (dwhats (ir-if (ir-call 'check-test.truth (list (lit 1) (lit 2)) #f) (lit 2) (lit 3) #f))
+                '("check-test.truth takes one operand, not 2"))
+  (check-equal? (map problem-where (verify (expr-program '($this) 'Any (ir-each 'filter (var '$this) 'x (lit 1) #f)) #:dialect d))
+                '((expr body)))
+  (check-equal? (dwhats (ir-call 'check-test.fail (list (lit 'semantic) (lit "no")) #f)) '())
+  (check-equal? (dwhats (ir-call 'check-test.fail (list (lit "semantic") (var '$this)) #f))
+                '("check-test.fail takes a literal symbol as operand -2" "check-test.fail takes a literal string as operand -1"))
+  (check-equal? (dwhats (ir-call 'check-test.add (list (var '$this) (lit 'Quantity)) #f)) '())
+  (check-equal? (dwhats (ir-call 'check-test.add (list (var '$this) (lit #f)) #f)) '())
+  (check-equal? (dwhats (ir-call 'check-test.add (list (var '$this) (var '$this)) #f)) '("check-test.add takes a literal type as operand 1"))
+  ;; without a dialect nothing of the kind is asked
+  (check-equal? (whats (expr-program '($this) 'Any (ir-each 'all (var '$this) 'x (var 'x) #f))) '())
+  ;; a back end that lacks an operation
+  (register-implementation! 'check-test-backend 'check-test.add (lambda (e a b) a))
+  (define two (expr-program '() 'Any (ir-call 'check-test.add (list (lit 1) (ir-lazy-call 'check-test.or (list (lit 1) (lit 2)) #f)) #f)))
+  (check-equal? (map problem-message (verify two #:backend 'check-test-backend))
+                '("check-test.or has no implementation for the back end check-test-backend"))
+  ;; a step the data model refuses (the model is the caller's to give)
+  (define (steps s) (and (step-field? s) (eq? (step-field-key s) 'nope) "Patient has no element nope"))
+  (check-equal? (map problem-message (verify (expr-program '() 'Any (ir-nav (ir-ext 'r #f) (step-field 'nope #f 'Patient) #f))
+                                             #:step-check steps))
+                '("Patient has no element nope"))
+  (check-equal? (verify (expr-program '() 'Any (ir-nav (ir-ext 'r #f) (step-field 'name #t 'Patient) #f)) #:step-check steps) '())
   (check-equal? (length (verify (row-program 'Any '() '()))) 1))

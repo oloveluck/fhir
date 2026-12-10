@@ -19,6 +19,10 @@
 ;;; first (ir/check's `verify`, or a pass's checker): a program with problems is a Difference of
 ;;; the arm 'verify, whose Got is the problems.
 ;;;
+;;; `shrink` is delta debugging's greedy half (Zeller & Hildebrandt 2002, as QuickCheck shrinks): a
+;;; failing value is replaced by the first of its candidates (smaller values, the caller's to say)
+;;; that still fails, until none does — what a generated difference is reported as.
+;;;
 ;;; `tlp-partition` is ternary logic partitioning (no expected answers needed): for a collection C
 ;;; and a test p, C.where(p), C.where(p.not()) and C.where(p.empty()) hold C's items between them,
 ;;; each exactly once and each part in C's order.
@@ -35,6 +39,7 @@
                                 #:verify (or/c #f (-> any/c list?)))
                                report?)]
           [tlp-partition  (-> list? (list/c list? list? list?) (or/c #f string?))]
+          [shrink         (->* (any/c (-> any/c list?) (-> any/c any/c)) (#:limit exact-nonnegative-integer?) any/c)]
           [report-ok?     (-> report? boolean?)]
           [report-text    (->* (report?) (#:show exact-nonnegative-integer?) string?)]))
 
@@ -93,6 +98,19 @@
      => (lambda (x) (format "~s is not held exactly as often as in the collection" x))]
     [else #f]))
 
+;; shrink : X (X -> (listof X)) (X -> Boolean) [#:limit Natural] -> X
+;; a value that fails, made smaller while it still fails: each step takes the first candidate that
+;; fails (`fails?` is asked of candidates only; a candidate that raises does not fail), at most
+;; `limit` steps (each candidate should be smaller, so the steps end anyway)
+(define (shrink x candidates fails? #:limit [limit 1000])
+  (let loop ([x x] [n 0])
+    (define smaller
+      (and (< n limit)
+           (for/first ([c (in-list (candidates x))]
+                       #:when (with-handlers ([exn:fail? (lambda (_) #f)]) (fails? c)))
+             c)))
+    (if smaller (loop smaller (add1 n)) x)))
+
 ;; report-ok? : Report -> Boolean   no difference
 (define (report-ok? r) (null? (report-differences r)))
 
@@ -135,6 +153,12 @@
   (define rv (differential gen '(harness-ref harness-good) #:verify (lambda (p) (if (= p 4) '(too-big) '()))))
   (check-equal? (map difference-arm (report-differences rv)) '(verify harness-good))
   (check-equal? (difference-got (car (report-differences rv))) '(too-big))
+  ;; shrinking: the smallest list (by dropping one element) that still sums past 10
+  (define (drops xs) (for/list ([i (in-range (length xs))]) (append (take xs i) (drop xs (add1 i)))))
+  (check-equal? (shrink '(1 9 3 8 2) drops (lambda (xs) (> (apply + xs) 10))) '(3 8))
+  (check-equal? (shrink '(1 2) drops (lambda (xs) (> (apply + xs) 10))) '(1 2) "nothing smaller fails: itself")
+  (check-equal? (shrink 5 (lambda (n) (list (sub1 n))) (lambda (n) (> n 0)) #:limit 2) 3)
+  (check-equal? (shrink '(1 9 3) drops (lambda (xs) (if (null? xs) (error "no") (> (apply + xs) 8)))) '(9))
   ;; ternary logic partitioning
   (define a (string #\a)) (define b (string #\b)) (define c (string #\c))
   (check-false (tlp-partition (list a b c) (list (list a c) (list b) '())))

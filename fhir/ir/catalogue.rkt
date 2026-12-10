@@ -13,7 +13,9 @@
 ;;;   min, max  : Natural, Natural | +inf.0   how many operands an ir-call of it takes
 ;;;   lazy?     : Boolean                  #t: called by ir-lazy-call (it decides what to evaluate)
 ;;;   signature : Type | (listof Type)     argument and result types ('Any while not stated)
-;;;   effects   : (listof Effect)          Effect: 'pure 'clock 'data 'terminology 'trace 'may-raise
+;;;   effects   : (listof Effect)          Effect: 'pure 'clock 'data 'terminology 'trace 'binds
+;;;                                        'may-raise ('binds: it defines a name in the environment's
+;;;                                        scope, so a second call in that scope may answer otherwise)
 ;;;   spec      : String                   where the specification defines it
 ;;;   owner     : Symbol                   the package whose implementation is the reference
 ;;;   traits    : Traits                   what passes may rely on (below)
@@ -23,11 +25,17 @@
 ;;;
 ;;; A Traits is (traits propagates cardinality raises order-sensitive? monoid):
 ;;;   propagates  : 'none | (propagation Kind (Index …))   Kind 'empty | 'null: an empty (null)
-;;;                 operand at one of these positions gives an empty (null) result, and the
-;;;                 operation raises nothing for it (the other operands are evaluated as usual)
+;;;                 operand at one of these positions gives an empty (null) result and raises
+;;;                 nothing, whatever the other operands are, PROVIDED each holds no more items
+;;;                 than its cardinality allows (an operand said 'one or 'opt holds at most one:
+;;;                 `{} + (1 | 2)` may still raise). The operands are evaluated as usual: only
+;;;                 the call is what may be replaced by empty
 ;;;   cardinality : 'unstated | (cardinality (Card …) Card)  per operand, then the result
 ;;;                 Card is (card Count OnViolation): Count 'one | 'opt | 'many; OnViolation
-;;;                 'raise | 'empty | 'none (what happens when an operand holds more than it may)
+;;;                 'raise | 'empty | 'none (what happens when an operand holds more than it may:
+;;;                 'raise — it raises, when the other operands hold one item each; 'none — no
+;;;                 claim). (card 'many 'none) says nothing; a result 'one or 'opt holds at most
+;;;                 one item
 ;;;   raises      : (listof String)        the causes of may-raise (none when it cannot)
 ;;;   order-sensitive? : Boolean           the result depends on the order of an operand's items
 ;;;   monoid      : #f | (monoid Combine Unit Absorbing Commutative?)   for a fold: Combine an
@@ -55,7 +63,7 @@
           [implemented-ops    (-> symbol? (listof symbol?))]))
 
 ;; effects : the effect names an entry may state
-(define effects '(pure clock data terminology trace may-raise))
+(define effects '(pure clock data terminology trace binds may-raise))
 
 (struct propagation (kind positions) #:prefab)
 (struct card (count on-violation) #:prefab)
@@ -68,7 +76,7 @@
 (struct op-entry (id min max lazy? signature effects spec owner traits) #:transparent
   #:guard (lambda (id mn mx lazy? sig fx spec owner tr name)
             (unless (and (list? fx) (andmap (lambda (f) (memq f effects)) fx))
-              (raise-arguments-error 'op-entry "an effect is one of pure clock data terminology trace may-raise"
+              (raise-arguments-error 'op-entry "an effect is one of pure clock data terminology trace binds may-raise"
                                      "effects" fx))
             ;; the causes of may-raise are said exactly when it may raise
             (unless (eq? (and (memq 'may-raise fx) #t) (pair? (traits-raises tr)))
@@ -106,7 +114,7 @@
 
 ;; computable-ahead? : OpEntry -> Boolean   may a pass compute a call of it before it runs?
 (define (computable-ahead? e)
-  (and (not (for/or ([f (in-list '(clock data terminology trace may-raise))]) (memq f (op-entry-effects e))))
+  (and (not (for/or ([f (in-list '(clock data terminology trace binds may-raise))]) (memq f (op-entry-effects e))))
        #t))
 
 ;; propagates-empty? : OpEntry Nat -> Boolean   does an empty operand at position i give an empty
@@ -151,6 +159,7 @@
   (check-true (op-arity-ok? (make-op-entry 'test.v #:min 1 #:max +inf.0) 40))
   (check-true (computable-ahead? e))
   (check-false (computable-ahead? (make-op-entry 'test.now #:effects '(clock))))
+  (check-false (computable-ahead? (make-op-entry 'test.define #:effects '(binds))))
   (check-true (propagates-empty? e 0))
   (check-false (propagates-empty? e 1))
   (check-false (propagates-empty? (make-op-entry 'test.count #:min 1 #:max 1) 0))

@@ -63,7 +63,7 @@
 ;; step->sexp : Step -> S-expression
 (define (step->sexp s)
   (match s
-    [(step-field key many?) (if many? `(field ,key many) `(field ,key))]
+    [(step-field key many? type) (if many? `(field ,key many ,type) `(field ,key ,type))]
     [(step-choice name type keys) `(choice ,name ,type ,keys)]
     [(step-dyn name) `(dyn ,name)]
     [(step-children) '(children)]

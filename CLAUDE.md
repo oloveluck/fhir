@@ -4862,3 +4862,16 @@ a back end reads data through), `fhir/ir/print`, `fhir/ir/serialize` (fasl with 
 `ir-tree` and `ir-closure` (`FHIRPATH_EVALUATOR=ir-tree|ir-closure`; the default is unchanged):
 17,727 evaluator outcomes the same as the walker's, every HL7 suite where it was, ir-closure within
 5% of the closure compiler. fhirpath's CLAUDE.md, "FHIRPath through the Core IR", has the detail.
+**Phase 1b: the facts an optimizer will trust, checked** (the same day). `fhir/ir/check`'s `verify`
+takes what a language declares and a caller asks: `#:dialect` (THE TRUTH RULE, now in ir/ast: an
+ir-if's test and a filter/all/exists body are calls of the language's truth op, which stands nowhere
+else; and the operands that must be literals), `#:backend` (every op implemented for it, so
+`supports?` answers from the verifier) and `#:step-check` (type-directed: `fhir/ir/schema-check`
+holds a `step-field`, which now names its type — `ir-version` 2 — and a `step-choice` to the
+registered schemas). The catalogue's propagation trait is stated precisely (it holds when the other
+operands are within their cardinality) and a new effect, `binds`, marks an operation that defines a
+name in the environment. `fhir/ir/harness` has `shrink` (delta debugging's greedy half). FHIRPath's
+traits are tested as properties of its implementations, and every claim found wrong was narrowed;
+the types a lowering claims are held to the items that reach each step; generated expressions run
+on every arm; a mutation analysis of the lowering and the back ends kills every mutant.
+fhirpath's CLAUDE.md, "The lowering made correct and safe", has the findings and numbers.

@@ -7,7 +7,14 @@ Built with the research survey's rules, which change this plan in four places: a
 position is its last field (`loc`), not a `(src …)` wrapper; the IR is a level (`core`) with a
 verifier, and lexical addresses are a pass (`fhir/ir/address`); catalogue entries carry traits
 (propagation, cardinality, causes of raising, order, monoids); a Compiled pushes its results to a
-sink and keeps its run procedure in a box. Phases 2 to 8 are not started.
+sink and keeps its run procedure in a box. Phase 1b (2026-12-10) made the lowering correct and safe
+before any optimizer trusts it: the traits tested as properties of the implementations (every claim
+found wrong narrowed), the truth rule explicit in the IR and verified, a verifier that checks
+literal operands, a back end's implementations and every step against the type it names (a
+`step-field` names its type: IR version 2), the erasure law, the types a lowering claims held to
+what reaches each step, generated expressions on every arm, totality of lowering and a mutation
+analysis (fhirpath's CLAUDE.md, "The lowering made correct and
+safe"). Phases 2 to 8 are not started.
 
 The owner: the languages should compile, not only be interpreted, and "this is the backend. This
 means later I can swap out the compiler backend." This document is the plan for the boundary that

@@ -43,8 +43,7 @@
 ;;;   (ir-nav Expr Step Loc)          one navigation step
 ;;;   (ir-call OpId (Expr …) Loc)     an operation of the catalogue, its operands evaluated in order
 ;;;   (ir-lazy-call OpId (Expr …) Loc) an operation that decides which operands to evaluate, and how
-;;;   (ir-if Expr Expr Expr Loc)      the test's truth value is asked of the catalogue (never a
-;;;                                   host boolean's)
+;;;   (ir-if Expr Expr Expr Loc)      its test is a Truth (THE TRUTH RULE, below)
 ;;;   (ir-each Kind Expr Symbol Expr Loc)   a loop over the source's items in order, the Symbol bound
 ;;;                                   to each item (and the item the body's focus); Kind is one of
 ;;;                                   each-kinds, each an ordered fold (each-kind-folds)
@@ -56,6 +55,12 @@
 ;;;   (ir-new Type ((Symbol . Expr) …) Loc)   building a value; each field in a scope of its own
 ;;; An OpId is a Symbol naming a catalogue entry (ir/catalogue): fp.where, cql.Add, rt.member-of.
 ;;;
+;;; THE TRUTH RULE. A Truth is what a language's truth operation answers (the Dialect a language
+;;; gives ir/check names it: FHIRPath's is fp.is-true, "is the collection [true]?"). The test of an
+;;; ir-if, and the body of an ir-each of a test kind (test-kinds: filter all exists), is a call of
+;;; that operation, and it is called nowhere else; so a Truth is never where a value is expected,
+;;; and a back end reads its host's true or false only from a Truth (never from a value).
+;;;
 ;;; THE ERROR RULE. The reference order of evaluation is the tree walker's (operands left to right,
 ;;; a loop's items in order, a lazy operation's operands as it asks for them). A pass or a back end
 ;;; may skip or reorder evaluation only of a subexpression that is pure and cannot raise (by the
@@ -63,7 +68,9 @@
 ;;; The harness compares error messages, not only values.
 ;;;
 ;;; A Step is one of:
-;;;   (step-field Key Many?)          an element known to the type, by its JSON key
+;;;   (step-field Key Many? Type)     an element of the FHIR type named (a Symbol), by its name; Many?
+;;;                                   says whether it repeats. The type is the one the step was
+;;;                                   resolved against, so a verifier can hold the step to it
 ;;;   (step-choice Name Type (Key …)) a choice element of a type, read through its member keys; a
 ;;;                                   node of another type is navigated by Name, as (step-dyn Name)
 ;;;   (step-dyn Symbol)               a name the type does not settle: resolved when it runs
@@ -99,7 +106,7 @@
          (struct-out expr-program) (struct-out row-program) (struct-out check-program)
          (struct-out map-program) (struct-out library-program) (struct-out membership-program)
          (struct-out ir-unit)
-         each-kinds each-kind-folds system-type-names ir-version ir-levels
+         each-kinds test-kinds each-kind-folds system-type-names ir-version ir-levels
          (contract-out
           [type?    (-> any/c boolean?)]
           [literal? (-> any/c boolean?)]
@@ -114,7 +121,7 @@
 (define ir-levels '(core))
 
 ;; ir-version : Natural   the version of this data definition; a serialised unit carries it
-(define ir-version 1)
+(define ir-version 2)   ; 2: step-field names the type it was resolved against
 
 ;; ---- types ------------------------------------------------------------------------------------
 (struct ty-fhir     (release name)  #:prefab)
@@ -183,6 +190,9 @@
 
 ;; each-kinds : the loops an ir-each may be
 (define each-kinds '(map filter all exists repeat repeat-all))
+;; test-kinds : the loops whose body is a TEST: its value is a Truth (what the language's truth
+;; operation answers, ir/check's Dialect), not a collection
+(define test-kinds '(filter all exists))
 
 ;; each-kind-folds : (listof (list Kind Fold)) — the reference meaning of each Kind as an ORDERED
 ;; fold over the source's items (a FHIRPath collection is a list, not a bag). A Fold is
@@ -212,7 +222,7 @@
   (vector-ref v (sub1 (vector-length v))))
 
 ;; ---- steps ------------------------------------------------------------------------------------
-(struct step-field       (key many?)        #:prefab)
+(struct step-field       (key many? type)   #:prefab)
 (struct step-choice      (name type keys)   #:prefab)
 (struct step-dyn         (name)             #:prefab)
 (struct step-children    ()                 #:prefab)
@@ -220,7 +230,7 @@
 
 ;; step? : Any -> Boolean
 (define (step? s)
-  (cond [(step-field? s) (and (symbol? (step-field-key s)) (boolean? (step-field-many? s)))]
+  (cond [(step-field? s) (and (symbol? (step-field-key s)) (boolean? (step-field-many? s)) (symbol? (step-field-type s)))]
         [(step-choice? s) (and (symbol? (step-choice-name s)) (symbol? (step-choice-type s))
                                (list? (step-choice-keys s)) (andmap symbol? (step-choice-keys s)))]
         [(step-dyn? s) (symbol? (step-dyn-name s))]
@@ -287,7 +297,9 @@
   (check-equal? (expr-loc (ir-lit 1 'Any (ir-loc "f" 1 2 2 1))) (ir-loc "f" 1 2 2 1))
   (check-false (expr? '(nav x)))
   (check-true (step? (step-choice 'value 'Observation '(valueQuantity valueString))))
-  (check-false (step? (step-field "name" #t)))
+  (check-false (step? (step-field "name" #t 'Patient)))
+  (check-true (step? (step-field 'name #t 'Patient)))
+  (check-false (step? (step-field 'name #t #f)) "a resolved step names its type")
   ;; positions
   (check-true (loc-well-formed? (ir-loc "a.fhirpath" 1 1 1 4)))
   (check-false (loc-well-formed? (ir-loc "a.fhirpath" 0 1 1 4)))
