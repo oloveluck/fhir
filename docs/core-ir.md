@@ -1,0 +1,338 @@
+# A Core IR for the FHIR languages, and back ends behind it
+
+Status: plan, written 2026-12-10. Nothing here is built yet.
+
+The owner: the languages should compile, not only be interpreted, and "this is the backend. This
+means later I can swap out the compiler backend." This document is the plan for the boundary that
+makes that true: one intermediate representation (IR) that every FHIR language lowers into, and a
+back-end interface behind it, so a Chez code generator, a Rust bytecode VM, C, LLVM or Cranelift
+can each be added or swapped without touching a language.
+
+## 1. Where things stand
+
+Each language already has an executable form of its own, and two of them already have two
+evaluators held equal by test:
+
+| Language | Executable form today | Evaluators |
+|---|---|---|
+| FHIRPath | `fhirpath/parser/ast.rkt`: 11 prefab nodes and literal tags; 124 functions in a registry (`def!`, `struct fn (proc lazy? min max)`) | `walk` (tree, the reference) and `compile-fp` (closures); `tests/evaluator-test.rkt` holds them equal over 17,727 outcomes |
+| CQL | ELM (`cql/elm/ast.rkt`, prefab nodes; n-ary/unary ops by name); ~100 operators in a registry (`def-op!`) | `eval-elm` (tree) and `compile-elm` (closures); `tests/evaluator-test.rkt` over 6,206 results |
+| SQL on FHIR views | `view.rkt`'s compiled plan: View, Sel, Iteration (each / repeat), Col, Expr (FHIRPath) | one interpreter over the plan |
+| FML | the StructureMap AST, run by `transform.rkt` (target slots, rule scopes, FHIRPath readings) | one interpreter |
+| Profiles | snapshot ElementDefinitions as JSON, walked by `validate.rkt` (cardinality, fixed/pattern, bindings, slices, invariants as FHIRPath) | one walker |
+| VCL | a ValueSet compose; membership through the terminology service | — |
+| FSH | compiles to StructureDefinitions, ValueSets, instances: DATA, not programs | — |
+
+Three facts shape the plan:
+- **FHIRPath is under everything that runs.** Views' columns and filters, invariants, FML's
+  conditions and values, search parameters: all FHIRPath. CQL is a superset of its expressions.
+- **The catalogues are already data.** FHIRPath's functions and CQL's operators are registries
+  keyed by name. That is what lets a back end be swapped: each maps the same operation names to
+  its own implementation.
+- **Two evaluators held equal is already the method.** The plan generalises it to N back ends.
+
+## 2. What the IR is for, and what it is not
+
+The IR is the form of a FHIR program **to be run**: an expression, a view, a validator, a map, a
+CQL library. It is what a back end compiles.
+
+Not in the IR (they stay front-end work, in Racket):
+- parsing, checking, diagnostics, the language server;
+- FSH compiling to profiles, CQL translating to ELM, snapshot generation, terminology expansion:
+  their outputs are data, and the IR program is made FROM that data (a validator from a
+  snapshot, a membership test from an expansion);
+- the store, search and SQL over SQLite.
+
+## 3. The IR, as data
+
+One IR for all languages, in the codebase's style (prefab structs, a data definition first).
+
+### 3.1 Values and types
+
+The IR is typed where the front end knows the type, and says `Any` where it does not.
+
+A Type is one of:
+- `(fhir-type Release Symbol)`: a FHIR type of one release (`R4 Observation`, `R5 Quantity`);
+- `(system-type Symbol)`: `Boolean`, `Integer`, `Long`, `Decimal`, `String`, `Date`, `DateTime`,
+  `Time`, `Quantity`, `Code`, `Concept`, `Ratio`;
+- `(coll Type)`: FHIRPath's collection (empty is a value, never null);
+- `(opt Type)`: CQL's single value that may be null;
+- `(list Type)`, `(interval Type)`, `(tuple ((Symbol . Type) …))`: CQL's structured values;
+- `(choice (Type …))`;
+- `Any`.
+
+FHIRPath's "everything is a collection" and CQL's "one value or null" are both stated, not
+blended: `coll` and `opt` are different types, and moving between them is an explicit operation
+(`singleton`, `as-coll`, CQL's `SingletonFrom`/`ToList`), each in the catalogue with its rule
+(an error on several items, or empty for null).
+
+### 3.2 Expressions
+
+An Expr is one of:
+
+| Form | Meaning | From |
+|---|---|---|
+| `(lit Literal Type)` | a literal; a decimal keeps its lexeme, a quantity its unit, a temporal its precision | every language |
+| `(var Symbol)` | a bound name: `$this`, `$index`, `$total`, a query alias, a `let`, an FML variable, a CQL operand | every language |
+| `(ext Symbol)` | an external: `%resource`, `%context`, `%rowIndex`, a view constant, a CQL parameter | every language |
+| `(let ((Symbol Expr) …) Expr)` | bindings | CQL `let`, FHIRPath `defineVariable`, FML |
+| `(nav Expr Step)` | one navigation step | FHIRPath paths, ELM `Property` |
+| `(call OpId (Expr …))` | an operation of the catalogue, eager | functions, operators |
+| `(lazy-call OpId (Expr …))` | an operation that decides which arguments to evaluate | `and`, `or`, `implies`, `iif`, `coalesce` |
+| `(if Expr Expr Expr)` | a conditional | FHIRPath `iif`, CQL `if`/`case` |
+| `(each Kind Expr Symbol Expr)` | a loop with a bound item: Kind is `map`, `filter`, `all`, `exists`, `repeat`, `repeat-all` | `select`, `where`, `all`, `exists`, `repeat` |
+| `(sort Expr ((Expr . Dir) …))` | sorting by keys | FHIRPath `sort`, CQL `sort by` |
+| `(aggregate Expr Symbol Expr Expr)` | a fold with an accumulator | FHIRPath `aggregate`, CQL aggregate clause |
+| `(query Sources Lets Where Return Sort)` | CQL's query, several sources as nested `each` | CQL queries |
+| `(retrieve DataType CodePath Codes Profile)` | a patient's records of a type, filtered by code | CQL `[Observation: "VS"]` |
+| `(new Type ((Symbol . Expr) …))` | building a value | FHIRPath selectors, CQL `Tuple`/instances |
+| `(src Srcloc Expr)` | a source position around a node | every language |
+
+A Step is one of: `(field Key Many?)` (an element known to the type, its JSON key);
+`(choice (Key …))` (a choice element's member keys, narrowed when a type test follows);
+`(dyn Symbol)` (a name the type does not settle: resolved at run time, as today's navigator does);
+`(children)`, `(descendants)`.
+
+There are no first-class functions. Every loop body is a form with a bound name, known when
+compiling. FHIRPath, CQL and FML need nothing more, and it is what lets a native back end
+allocate only into an arena reset after each resource, with no garbage collector.
+
+### 3.3 Programs: the structural forms
+
+A Program is one of:
+
+| Form | What it does | From |
+|---|---|---|
+| `(expr-program Params Type Expr)` | evaluate one expression | a FHIRPath expression, a search parameter, an invariant |
+| `(row-program Type Wheres Rows)` | turn each resource into rows | a ViewDefinition |
+| `(check-program Type Checks)` | report issues about one resource | a profile's validator |
+| `(map-program Groups)` | build target resources from a source | a StructureMap |
+| `(library-program Defs Functions Params)` | named definitions, evaluated per subject | a CQL library |
+| `(membership-program Table)` | is a code in this value set | an expanded value set (VCL or any) |
+
+Rows (views) is one of: `(columns ((Symbol Expr Collection?) …))`, `(for Iteration Rows)`,
+`(product (Rows …))`, `(union (Rows …))`, with Iteration `(each Expr OrNull?)` or
+`(repeat (Expr …))`.
+
+Checks (profiles) is one of: `(at Path Checks)`, `(card Min Max)`, `(fixed Value)`,
+`(pattern Value)`, `(binding Strength ValueSet)`, `(slices Discriminators (Slice …) Rules)`,
+`(invariant Key Severity Expr Human)`, `(type-is (Type …))`, `(call OpId …)` for what is
+better left to the runtime (a slice's three-valued membership, a code against its code system).
+Every check reports an Issue with the definition path and the instance location, as today.
+
+Groups (maps) is one of: a rule with its sources (each an `each` with `where`/`check`), its
+targets (`(set TargetPath Expr)`, `(create Type)`, `(append …)`), dependent group calls.
+
+### 3.4 The catalogue
+
+`fhir/ir/catalogue` is DATA: one entry per operation.
+
+| Field | Example |
+|---|---|
+| id | `fp.where`, `fp.substring`, `cql.Add`, `cql.IncludedIn`, `rt.member-of` |
+| arity, laziness | `(2 . 3)`, lazy or eager |
+| signature | argument and result Types; several rows when overloaded |
+| effects | `pure`, `clock` (now, today), `data` (resolve, retrieve), `terminology`, `trace`, `may-raise` |
+| semantics | a link to the specification's section, and the test suite that pins it |
+| owner | the package whose implementation is the reference (`fhirpath`, `cql`) |
+
+Implementations are registered by back ends against ids, as operations register against
+`fhir/operation` today: the reference back end registers fhirpath's and cql's own functions.
+A back end that lacks an id says so (`supports?`), and a program that uses one runs on the
+reference back end instead.
+
+Effects decide what passes may do: nothing marked `clock`, `data` or `terminology` is computed
+ahead (the rule the closure compilers already keep: compiling never reads the clock, the data or
+the parameters, and never raises).
+
+### 3.5 Errors and positions
+
+- An operation that fails raises a FHIRPath or CQL execution error with its own wording, as
+  today; when it raises is part of its meaning (an untaken branch raises nothing).
+- `(src …)` nodes carry the DSL source position (file, line, column, span), so every back end can
+  say where an error is in the `.cql`, `.sof`, `.fsh` or FHIRPath text, and a native back end can
+  emit it as debug information.
+
+### 3.6 Serialised form
+
+Prefab structs, so an IR program is literal data: it can be kept in a compiled module (as
+`#lang cql` keeps ELM today), written with `racket/fasl`, or written as JSON for back ends
+outside Racket. Versioned (`ir-version`), and tagged with the FHIR release. A printer
+(`raco fhir ir <file|expression>`) shows it.
+
+## 4. The back-end interface
+
+```racket
+;; A Backend is (backend name supports? compile)
+;;   name      : Symbol                     'tree | 'closure | 'chez | 'rust-vm | …
+;;   supports? : Program -> Boolean          every OpId it uses is implemented here
+;;   compile   : Program -> Compiled
+;; A Compiled is (compiled run bytes)
+;;   run   : Input -> Output                 resource(s) or data in; values, rows, issues out
+;;   bytes : (or/c #f Bytes)                 a portable form, for back ends that have one
+```
+
+- `current-backend` is a parameter, and `FHIR_BACKEND=tree|closure|chez|…` sets it for a process,
+  as `CQL_ELM_EVALUATOR` and `FHIRPATH_EVALUATOR` do today.
+- Every route calls through it: `#lang` modules, the workspace and MCP, `fhir-api` and Python's
+  `FhirContext`, the server's search indexing and validation.
+- A `check` mode runs a program on two back ends and compares, for tests and for users who
+  suspect an answer.
+
+## 5. Where the code lives
+
+- **`fhir/ir/*` in the foundation** (`fhir` package): the IR's data definition, its checker
+  (well-formed, typed where typed), printer, serialiser, the catalogue's entries, and the
+  back-end interface and registry. It depends on nothing of the languages.
+- **The languages lower into it, in their own repositories**: `fhirpath/ir` (AST to Expr),
+  `sql-on-fhir/ir` (view plan to row-program), `fml/ir`, `cql/ir` (ELM to library-program), the
+  validator's `conformance/ir` (snapshot to check-program), `vcl` (expansion to
+  membership-program).
+- **The reference back ends** (tree and closures over the IR) start in `fhirpath`, which owns the
+  runtime algebra (decimals, dates, UCUM, equality); CQL's operators register from `cql`.
+- **New back ends are packages of their own**: `fhir-chez` (code generation through Chez),
+  later `fhir-native` (the Rust VM, its bindings).
+
+The package map's dependency order is kept: the foundation knows the IR, the languages know the
+foundation, back ends know the catalogue.
+
+## 6. Phases
+
+Each phase ends at a gate; a phase is done when its gate holds, not before. Every gate includes
+the phase's existing suites unchanged (floors only rise) and the differential harness with zero
+differences between the new path and the old one.
+
+### Phase 0: the IR in the foundation (small)
+
+The data definition, checker, printer, serialiser, the catalogue format, the back-end interface
+and registry, the differential harness (generalised from fhirpath's and cql's evaluator tests:
+a program, inputs, every registered back end, every answer compared).
+**Gate:** the module tests; the harness runs the existing FHIRPath tree walker and closure
+compiler as two "back ends" through an adapter and reproduces the 17,727 outcomes, 0 differ.
+
+### Phase 1: FHIRPath through the IR (the keystone)
+
+- Lower the AST to Expr (`fhirpath/ir`): paths to `nav` steps with choice members resolved where
+  the static pass (`analyze.rkt`) knows the type, functions to `call`/`each`, `|` operands
+  rewritten as today (`union-branch`), literals read once.
+- All 124 functions and the operators in the catalogue, each with its signature and effects.
+- Two IR back ends: an IR tree walker (the new reference) and an IR closure compiler.
+- `FHIRPATH_EVALUATOR` gains `ir-tree` and `ir-closure`; the old evaluators stay until the gate.
+**Gate:** HL7's suites (R5 1044/1044, R4 932/934, UCUM 573/573); the evaluator harness's
+17,727 outcomes with the IR back ends as two more arms, 0 differ; the search-parameter static
+check (26 refused of 1,980) unchanged; the FHIRPath-vs-HL7 comparisons' floors; the bench
+(`tests/bench.rkt`) no slower than the closure compiler by more than 5%.
+
+### Phase 2: passes over the IR
+
+Each pass is a function IR -> IR with a differential test (the program with and without it):
+- type annotation from the static pass;
+- choice resolution;
+- the Need analysis (`fhirpath/needs`) as a pass: the keys a program reads, so a back end can
+  skip the rest of a resource;
+- constant folding of pure operations;
+- dead branches (a type test that cannot hold for the known type).
+**Gate:** every phase-1 gate with each pass on and off.
+
+### Phase 3: views
+
+`view.rkt`'s plan lowers to a row-program; the engine runs it through the back end.
+**Gate:** the shared suite 144/144; sql-on-fhir's own tests; the dump of every view over the
+eCQM and MIMIC sample data byte-identical; the read log's unread notes unchanged; fhir-mcp's
+views and kept-view tests.
+
+### Phase 4: FML
+
+The StructureMap lowers to a map-program: rules as loops with `where`/`check`, targets as `set`
+and `create`, group calls, the transforms (`c`, `cc`, `qty`, `translate`, `append`, …) in the
+catalogue.
+**Gate:** `raco fml --tck` with every floor of fml's CLAUDE.md; the reference comparisons
+(tutorial, matchbox as R4, HL7's structure-mapping tests); the rule-positioned errors
+(`validate-result`'s messages) unchanged.
+
+### Phase 5: validation (the hardest)
+
+A profile's snapshot lowers to a check-program, in steps, each keeping the walker for what is
+not yet lowered (a check-program may hand a subtree back to the runtime by a catalogue call):
+1. invariants (FHIRPath, already lowered by phase 1);
+2. cardinality, fixed and pattern values, types, primitive formats;
+3. bindings and codes (catalogue calls into the terminology service);
+4. slicing: discriminators, three-valued membership, closed slicings, nested slices;
+5. resources inside resources (bundles, contained, references resolved inside the instance).
+**Gate, at every step:** `validate-test.rkt`; IG validation 330 clean; the validator
+differential (fp 0, recall 22/26); 0 over-reported on the R5 corpus; invariants 2957/2968; the
+HL7 verdict sets as floors (US Core 740/741, 3,145, 1,112; AU Core 628, its third set 738; SDC
+717; QI-Core 952/953; CH Core 862; IPS 565); fhir-server's gates (mCODE 283/283, US Core 0
+unmet, measure 60/65); every issue's path and location unchanged.
+
+### Phase 6: CQL
+
+ELM lowers to a library-program: definitions, functions (by overload, as today's dispatch caches
+pick them), queries as nested `each`, retrieves, terminology; CQL's ~100 operators in the
+catalogue with their null rules, the interval and temporal algebra (`cql/interp/*`) registered
+as their implementations.
+**Gate:** TCK 1820/1823; the evaluator test's 6,206 results; kept translations 0 of 2,051;
+eCQM 71/76; QI-Core 188/190; QDM 31/31 and 16/26; the population route's MeasureReports.
+
+### Phase 7: value sets
+
+An expansion lowers to a membership-program (a table by system and code, with the version
+rules); VCL and bindings use it.
+**Gate:** VCL's tests, the terminology suite 601/601, the validator's binding cases.
+
+### Phase 8: the first new back end, to prove the boundary
+
+Chez code generation (`fhir-chez`): a program becomes one Racket function per expression, row
+emitter or checker, compiled by Chez; generated syntax carries the `(src …)` positions so errors
+and the profiler point at DSL lines. Large programs are split into small functions (Racket CS
+interprets linklets above `PLT_CS_COMPILE_LIMIT`).
+**Gate:** the same harness with `chez` as one more arm, 0 differ, over phases 1–7; measured
+against the closure back end on the FHIRPath bench, a view over the MIMIC Observations, and US
+Core validation, as an EXPERIMENTS.md entry stated before it runs.
+
+Only after phase 8 holds are the old per-language evaluators retired, one language at a time.
+
+## 7. How it is held correct
+
+- **One harness, every back end, every suite.** The corpora are language-neutral (an input and
+  an expected answer), and the evaluator tests already compare whole answers, not pass counts.
+- **The reference is the IR tree walker**, itself held to today's evaluators until they are
+  retired.
+- **A planted slip per phase** (as every grammar and evaluator change has had): a pass or a back
+  end made wrong on purpose must fail the harness, then be restored.
+- **Speed is part of the gate**: the IR closure back end within 5% of today's closure compilers
+  on their benches; a regression is a failed phase, not a footnote.
+
+## 8. Risks, and what to do about each
+
+| Risk | Answer |
+|---|---|
+| An extra layer makes today's engines slower | the IR closure back end is today's closure compiler moved, and the 5% gate holds it there |
+| FHIRPath's and CQL's value models do not fit one IR | `coll` and `opt` are separate types with explicit conversions; nothing is blended |
+| The validator is not a neat program (three-valued slices, issues with two locations) | check-programs may call the runtime for any subtree; lowering is in steps, each gated |
+| CQL's operators (temporal uncertainty, intervals) are many and subtle | their existing implementations become the catalogue's reference entries; nothing is rewritten |
+| Two evaluators per language during the transition | the old ones are retired only after phase 8, language by language |
+| Scope grows | the phases are ordered by value: phase 1 alone gives every FHIRPath consumer the new back ends |
+
+## 9. Sizes (estimates)
+
+| Phase | New code, roughly |
+|---|---|
+| 0 | 1–2k lines (the foundation's IR, catalogue format, interface, harness) |
+| 1 | 2–3k (lowering, catalogue entries, two IR back ends) |
+| 2 | 1–2k |
+| 3 | 0.5–1k |
+| 4 | 1–2k |
+| 5 | 2–4k |
+| 6 | 2–3k |
+| 7 | 0.3k |
+| 8 | 1.5–3k |
+
+The rest is moved, not written: the runtime algebra (decimals, dates, UCUM, the CQL operators,
+the terminology service) stays where it is and registers against the catalogue.
+
+## 10. First step
+
+Phase 0 and phase 1 together: the IR in the foundation and FHIRPath through it, with today's two
+FHIRPath evaluators and the two new IR back ends compared over the same 17,727 outcomes. That
+proves the boundary on the language everything else uses, before any other language moves.
