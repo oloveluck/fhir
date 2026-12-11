@@ -22,13 +22,7 @@ FHIRPath's default evaluator. Phase 3 is built (2026-12-10, behind `SQL_ON_FHIR_
 engine stays the default): a view's plan lowered to a `row-program` (IR version 4), two back ends,
 one row pass (sql-on-fhir's CLAUDE.md, "Views through the Core IR"; its EXPERIMENTS.md). Phase 4 is
 built (2026-12-11, behind `FML_ENGINE=ir`): maps lowered to a map-program (fhir/ir/map), targets built
-by mutation (fml's CLAUDE.md, "The mapping language through the Core IR"). Phase 7 is built (2026-12-11,
-behind `FHIR_TX_MEMBERSHIP=ir`): an expansion lowered to a membership-program (fhir/ir/membership),
-looked up by code; below. Phase 6 is built (2026-12-11, behind `CQL_ELM_EVALUATOR=ir`): a library
-lowered to a library-program (fhir/ir/library), two query passes (cql's CLAUDE.md, "CQL through the
-Core IR"). Phase 8 was brought forward for FHIRPath alone
-(2026-12-10/11): a Chez back end, opt-in, which does not pay; the ceiling it measured was built as
-passes for the closure back end instead (below). Phase 5 is not on `main` yet.
+by mutation (fml's CLAUDE.md, "The mapping language through the Core IR"). Phases 5 to 8 are not started.
 
 The owner: the languages should compile, not only be interpreted, and "this is the backend. This
 means later I can swap out the compiler backend." This document is the plan for the boundary that
@@ -188,6 +182,22 @@ Prefab structs, so an IR program is literal data: it can be kept in a compiled m
 outside Racket. Versioned (`ir-version`), and tagged with the FHIR release. A printer
 (`raco fhir ir <file|expression>`) shows it.
 
+**As built (2026-12-11): the IR is a language of its own, `#lang fhir/ir <dialect>`**
+(`fhir/ir/guide.md`). `fhir/ir/print`'s `ir->text` writes a program's COMPLETE text (every field: a
+step's type, a literal's lexeme and type, positions, the version and the release; `(#:datum V)` for
+what has no form), and `fhir/ir/read` reads it back — the law `read(print p) = p` and
+`print(read t) = t`, held over FHIRPath's corpus (58,296 programs: 9,716 ASTs, five types, through
+the passes), SQL on FHIR's views (1,088 row-programs: the suite, the IG, LANGUAGE.md, generated),
+the mapping language's maps (357 map-programs: the corpus and generated) and, measured once, CQL's
+libraries (189 library-programs, 5,640 definitions and functions; 2,143 suite expressions): none
+broke it, none needed the escape. The reader keeps a place for every node by the verifier's own
+paths, so a `#lang fhir/ir` file is read and verified when it is BUILT and its first problem is a
+build error at its line and column; the built module holds the unit as a literal and loads no
+reader, verifier or lowering; `racket file.ir input.json [--backend b]` runs it. Dialects
+(`fhir/ir/lang/dialect`, found by name): `fhirpath`, `sof`, `fml` (verified only). FHIRPath's pass
+tests are written as IR text (`fhirpath/tests/ir-passes/*.ir-test`). The brief printer (`ir->string`)
+is unchanged. The `raco fhir ir` command named above was not built.
+
 ## 4. The back-end interface
 
 ```racket
@@ -343,6 +353,51 @@ differential (fp 0, recall 22/26); 0 over-reported on the R5 corpus; invariants 
 HL7 verdict sets as floors (US Core 740/741, 3,145, 1,112; AU Core 628, its third set 738; SDC
 717; QI-Core 952/953; CH Core 862; IPS 565); fhir-server's gates (mCODE 283/283, US Core 0
 unmet, measure 60/65); every issue's path and location unchanged.
+
+**Status (2026-12-11): steps 1 and 2 built, opt-in (`FHIR_VALIDATE_ENGINE=ir`).** Measured first
+(warm, CPU outside collection): of a validation, the walk (step 2's rules and the recursion) is
+45–60% and the invariants 5–14% — US Core's 216 examples 736 µs each (walk 56%, invariants 14%,
+terminology 10%, the resource rules 9%, slicing 7%), IPS's 44 Bundles 5.2 ms (walk 45%, slicing 27%,
+terminology 9%, resources inside resources 8%, invariants 5%), V-profile's 741 cases 1.4 ms (walk
+60%). The rest of a walk's time was the same answers worked out again for every value: a location
+written with `format`, a choice key's type, an element's base max, its fixed and pattern values,
+its children found by path. So: `fhir/ir/checks` (new) is a check-program's body as data — an
+object's children (`check-child`: JSON key, `_key`, min, max, the base max, the binding, the choice
+variants each with its type, fixed and pattern values and which value rules apply; `slices?`) and
+an element's invariant sites (`check-site`, `check-invariant`: key, expression, severity, guide or
+core, its FHIRPath program lowered by phase 1) — with `verify-checks` (a program verified by the
+caller's verifier). fhir-validation lowers an element index to it (`conformance/ir/lower.rkt`,
+once per package context, index and path, verified when made) and runs it on two back ends
+(`conformance/ir/run.rkt`): `tree` (the reference, `FHIR_VALIDATE_IR=tree`) and `closure` (staged:
+a child's key, location text, type and rules fixed when compiled). Both are the walker's rules,
+called in the walker's order, with the walker's state kept as it keeps it (the place an issue is
+made at, the binding in force, the root node, the contained ids, bindings decided, codes left to a
+profile); constraints run through one planned form (`constraint-plan`, `check-planned`) that the
+walker uses too, so the guide-or-core rule, best-practice severity, evidence and
+`rests-on-unresolved?` are one code. Bindings, slicing, datatype profiles, a choice's slice by type
+and resources inside resources stay the walker's, called from the program (steps 3–5). Held, every
+issue compared whole (code, severity, message, path, location, expression) and in order, on three
+arms (walker, closure, tree): US Core, IPS, mCODE and CRMI examples and every single change of
+them (26,494 cases; 2,805 in the suite, `tests/ir-validate-test.rkt`), 0 differ but one named
+class — a date, dateTime or instant given as a JSON number, on which the foundation's lenient read
+RAISES (`fhir/primitives`' parse contract) when the walker reads the whole node for a datatype's
+invariants, so the walker's validation raises while the IR route, which reads only complex fields
+there, answers the issue (330 cases). Every gate above under both engines, the same: validate-test
+204, IG validation 330 clean, fp 0 / recall 22/26, 0 over-reported, invariants 2957/2968, US Core
+740/741, 3,145, 1,112, SDC 717, QI-Core 952/953, CH Core 862, IPS 565, fhir-server's mCODE 283/283,
+US Core 0 unmet, measure 60/65, app guide and versions, `raco fsh check` on mCODE byte-identical
+(AU Core's package is not on this machine: its sets were not run). Speed (`tests/ir-bench.rkt`,
+alternated in one process, the least of ten rounds, a shared machine at load ~2.7): US Core
+1,130 -> 676 µs a validation (tree 792), IPS 7,932 -> 5,386 (tree 6,023) — 40% and 32% less;
+`raco fsh check` on mCODE level (4.6–4.9 s either way: validation is a small part of it). Kept
+opt-in: what is left is steps 3–5's (under the IR route terminology is 9%, slicing 9% on US Core
+and 37% on IPS, resources inside resources 4–13%). Step 3 would take: a binding node per bound
+element (strength, value set, the coded value's shape), the program's context made explicit
+(`bindings-decided?`, codes left to a profile — a property of the call, not the index), membership
+through phase 7's membership-program (`membership-verdict`, written and not wired) with its
+"cannot say" marks for an import nothing defines, and the walker's own fallbacks carried over
+whole (`context-codes`, `undecided-binding?`, `stale-copy?`, `names-system?`, a coding with no
+system), in `value-check-order`. Mutation analysis not done (stopped by the owner).
 
 ### Phase 6: CQL
 

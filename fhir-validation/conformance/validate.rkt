@@ -250,10 +250,34 @@
   (define root (index-root idx))
   (and root (pair? (child-elements idx (hash-ref root 'path "")))))
 
+;; ---- the Core IR route ---------------------------------------------------------------------
+;; FHIR_VALIDATE_ENGINE=ir validates through the Core IR (docs/core-ir.md, phase 5; conformance/ir/):
+;; an object's children and its values, and a definition's invariants, as check-programs lowered
+;; from the element index once and run by a back end that calls the rule functions below. The
+;; issues are the walker's, in the walker's order. The default is the walker.
+;; current-validate-engine : parameter of 'walker | 'ir
+(define current-validate-engine
+  (make-parameter (if (equal? (getenv "FHIR_VALIDATE_ENGINE") "ir") 'ir 'walker)))
+;; ir? : -> boolean
+(define (ir?) (eq? (current-validate-engine) 'ir))
+;; ir-hooks : box of (vector walk sites) | #f   set by fhir/conformance/ir/run when it is loaded
+;; (it requires this module's rules: a static require of it here would be a cycle)
+(define ir-hooks (box #f))
+;; ir-hook : index -> procedure   0: (idx path obj tx listed-only? -> Issues); 1: (idx focus root
+;; loc|#f -> Issues), the invariants of an index's sites on one focus; 2: (type-code node ->
+;; Issues), the invariants of the datatypes a resource's values are of
+(define (ir-hook i)
+  (vector-ref (or (unbox ir-hooks)
+                  (begin (dynamic-require 'fhir/conformance/ir/run #f) (unbox ir-hooks)))
+              i))
+
 ;; ---- structural walk -------------------------------------------------------------------------
 ;; walk the JSON object `obj` sitting at snapshot `path`, against element-index `idx`
 ;; walk : Index path jsexpr tx -> (listof Issue)
 (define (walk idx path obj tx #:listed-only? [listed-only? #f])
+  (if (ir?) ((ir-hook 0) idx path obj tx listed-only?) (walk/walker idx path obj tx listed-only?)))
+;; walk/walker : Index path jsexpr tx boolean -> (listof Issue)   the walker's own walk
+(define (walk/walker idx path obj tx listed-only?)
   (cond
     [(not (hash? obj)) '()]
     [else
@@ -738,14 +762,16 @@
 (define (extension-constraint-issues idx)
   (define extension (node-at (here)))
   (define root (thread-cell-ref current-root-node))
-  (if (and extension root)
-      (append-map
-       (lambda (st)
-         (append-map (lambda (c) (append-map (lambda (f) (check-constraint c f (site-path st) root))
-                                             (focus-items (site-rel st) extension)))
-                     (site-constraints st)))
-       (invariant-sites idx))
-      '()))
+  (cond
+    [(not (and extension root)) '()]
+    [(ir?) ((ir-hook 1) idx extension root #f)]
+    [else
+     (append-map
+      (lambda (st)
+        (append-map (lambda (c) (append-map (lambda (f) (check-constraint c f (site-path st) root))
+                                            (focus-items (site-rel st) extension)))
+                    (site-constraints st)))
+      (invariant-sites idx))]))
 
 ;; extension-definition : jsexpr -> StructureDefinition | #f   the definition an extension's url names
 (define (extension-definition v)
@@ -1917,6 +1943,7 @@
 (define (invariant-issues idx type node)
   (cond
     [(not node) '()]
+    [(ir?) ((ir-hook 1) idx node node #f)]
     [else
      (append-map
       (lambda (st)
@@ -1933,6 +1960,11 @@
 ;; types — is held to its type's constraints, at its own place.
 ;; datatype-invariant-issues : type-code node|#f -> (listof Issue)
 (define (datatype-invariant-issues rt node)
+  (cond [(not node) '()]
+        [(ir?) ((ir-hook 2) rt node)]
+        [else (datatype-invariant-issues/walker rt node)]))
+;; datatype-invariant-issues/walker : type-code node -> (listof Issue)
+(define (datatype-invariant-issues/walker rt node)
   (if node (append-map (lambda (c) (below (cdr c) (string-append rt "." (car c)) node)) (node-children node)) '()))
 
 ;; below : node loc root -> (listof Issue)   the node's own type's constraints, then its children's
@@ -1962,14 +1994,18 @@
 ;; datatype-sites : symbol -> (listof InvariantSite)   the constraint sites of a complex
 ;; datatype's own definition; none for a resource, a backbone element, an abstract type or a
 ;; name nothing defines. Once per package context and type.
-(define sites-of-datatypes (context-memo make-hasheq))   ; per package context: type symbol -> sites
 (define (datatype-sites type-name)
-  (hash-ref! (sites-of-datatypes) type-name
+  (define idx (datatype-site-index type-name))
+  (if idx (invariant-sites idx) '()))
+;; datatype-site-index : symbol -> Index | #f   the index of a complex datatype's own definition,
+;; whose sites a value of the type is held to; once per package context and type
+(define indexes-of-datatypes (context-memo make-hasheq))   ; per package context: type symbol -> Index | #f
+(define (datatype-site-index type-name)
+  (hash-ref! (indexes-of-datatypes) type-name
              (lambda ()
                (define type (symbol->string type-name))
                (define sd (and (not (opaque-type? type)) (resolve-sd-raw type)))
-               (define idx (and (hash? sd) (equal? (hash-ref sd 'kind #f) "complex-type") (type-index type)))
-               (if idx (invariant-sites idx) '()))))
+               (and (hash? sd) (equal? (hash-ref sd 'kind #f) "complex-type") (type-index type)))))
 
 ;; the universal base invariants (Element/DomainResource/Extension) — structural, ubiquitous, and
 ;; sensitive to exact children()/hasValue() semantics. Our structural checks approximate them; skip
@@ -1981,22 +2017,35 @@
 ;; variable fell to the focus and 593 of the core package's own StructureDefinitions "failed")
 ;; check-constraint : constraint focus path root -> (listof Issue)
 (define (check-constraint c focus path root)
-  (define expr (hash-ref c 'expression #f))
-  (cond
-    [(not expr) '()]
-    [else
+  (if (hash-ref c 'expression #f) (check-planned (constraint-plan c) focus path root) '()))
+
+;; A ConstraintPlan is (cplan expr run key human guide? severity best-practice?): what a constraint
+;; says, read once — its expression; `run`, a thunk answering the procedure that evaluates it (it
+;; raises when the expression is no FHIRPath, inside the evaluation, as the parse did); the words
+;; of its message; whose it is; the severity said. The Core IR route keeps one per constraint.
+(struct cplan (expr run key human guide? severity best-practice?))
+;; constraint-plan : constraint -> ConstraintPlan   (the constraint has an expression)
+(define (constraint-plan c)
+  (define expr (hash-ref c 'expression))
+  (cplan expr (lambda () (ready (parse-fhirpath expr) 'lenient))
+         (hash-ref c 'key "?") (hash-ref c 'human "")
+         (not (core-constraint? c)) (constraint-severity c) (best-practice? c)))
+;; check-planned : ConstraintPlan focus path root -> (listof Issue)
+(define (check-planned p focus path root)
+  (define expr (cplan-expr p))
+  (let ()
      (define (evaluated)
        (with-handlers ([exn:fail? (lambda (e) (unevaluated (exn-message e) (and (exn:fp? e) (eq? (exn:fp-kind e) 'execution))))])
          ;; read leniently, as HL7's validator reads a constraint: a choice element may be named
          ;; as the JSON names it (`doseNumberPositiveInt <= seriesDosesPositiveInt`)
-         (map item->system ((ready (parse-fhirpath expr) 'lenient)
+         (map item->system (((cplan-run p))
                             (list focus)
                             (hash "resource" (list root) "rootResource" (list root) "context" (list focus))))))
      (define result (evaluated))
      (define (said severity why evidence)
        (list (issue severity "invariant" path
-                    (format "~a: ~a~a~a~a" (hash-ref c 'key "?") (hash-ref c 'human "") evidence why
-                            (if (best-practice? c) " (a best practice rule: reported as a warning)" "")))))
+                    (format "~a: ~a~a~a~a" (cplan-key p) (cplan-human p) evidence why
+                            (if (cplan-best-practice? p) " (a best practice rule: reported as a warning)" "")))))
      ;; A constraint is met when its expression answers true (or any one value that is no
      ;; Boolean), and not met when it answers false. Two things are read by whose constraint it is.
      ;;
@@ -2021,18 +2070,18 @@
      ;; resource of a server, of a package), so `provider.all(resolve() is Practitioner)` is false
      ;; of a reference to a Practitioner. Asked again only for an expression that resolves, with
      ;; the misses recorded.
-     (define guide? (not (core-constraint? c)))
+     (define guide? (cplan-guide? p))
      (cond [(unevaluated? result)
             (cond [(not guide?) '()]
                   [(unevaluated-while-running? result)
-                   (said (constraint-severity c) (format " (the expression failed when evaluated, which counts as not met: ~a)" (unevaluated-why result)) "")]
+                   (said (cplan-severity p) (format " (the expression failed when evaluated, which counts as not met: ~a)" (unevaluated-why result)) "")]
                   [else (said "warning" (format " (not checked: the expression could not be evaluated: ~a)" (unevaluated-why result)) "")])]
            [(and (or (equal? result (list #f)) (and guide? (null? result)))
                  (not (rests-on-unresolved? expr evaluated)))
             (if (null? result)
-                (said (constraint-severity c) " (the expression gave no answer, which counts as not met)" "")
-                (said (constraint-severity c) "" (found-text expr focus root)))]
-           [else '()])]))
+                (said (cplan-severity p) " (the expression gave no answer, which counts as not met)" "")
+                (said (cplan-severity p) "" (found-text expr focus root)))]
+           [else '()])))
 
 ;; core-constraint? : constraint -> boolean   is the constraint the core specification's own, not
 ;; a guide's? Its `source` says: a definition of FHIR itself, or none (the core package states no
@@ -2620,3 +2669,22 @@
   (check-regexp-match #rx"`msec` is not a UCUM unit [(]did you mean `ms`[?][)]" (warn "msec"))
   (check-regexp-match #rx"`bpm` is not a UCUM unit [(]did you mean `/min`[?][)]" (warn "bpm"))
   (check-regexp-match #rx"mercury is written mm\\[Hg\\]" (warn "mmHg")))
+
+;; ---- what the Core IR route calls (conformance/ir/) -------------------------------------------
+;; The rule functions and the walk's own state, for the back ends that run check-programs
+;; (fhir/conformance/ir/run): they call these, so an issue is said in the same words, at the same
+;; place, by both routes. Not part of the validator's interface.
+(module+ rules
+  (provide current-validate-engine ir-hooks walk walk/walker
+           issue at-place here current-place current-binding
+           resource-id-issues contained-id-issues unknown-element-issues
+           cardinality-issues array-shape-issues
+           empty-object-issues fixed-pattern-issues* range-issues primitive-issues ucum-issues
+           unknown-code-issues binding-issues reference-target-issues recurse-issues
+           type-slice-issues datatype-profile-issues primitive-element-issues slice-issues
+           instances-of leaf-facts fixed+pattern bounds-of elem-type-codes single-type-code
+           primitive-code? capitalize quantity-types target-profiles datatype-profile-index
+           element-slices discriminator-paths choice-leaf? key-targets-leaf?
+           invariant-sites site? site-path site-rel site-constraints focus-items focus-path ready
+           (struct-out cplan) check-planned constraint-plan core-constraint? constraint-severity best-practice?
+           checked-constraint? datatype-site-index node-children json-shape-issue lexical-issues local-canonical-issues))

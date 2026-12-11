@@ -4914,6 +4914,28 @@ corpora, generated maps and fhir-examples' reference pairs: 0 differ. Small maps
 filter maps ~27%, a list of 600 entries 3 to 3.6x (linear); FHIRPath's passes inside a map level; no map-level pass
 paid.
 
+**Phase 5: validation through the IR, steps 1 and 2** (2026-12-11; `docs/core-ir.md` phase 5's
+status). Opt-in: `FHIR_VALIDATE_ENGINE=ir` (fhir-validation's `current-validate-engine`; the walker
+stays the default), `FHIR_VALIDATE_IR=tree` for the reference back end. Measured first: the walk
+and the invariants are 50–70% of a validation, and most of the walk was per-value work that depends
+only on the element. `fhir/ir/checks` (new: `check-program`'s body — an object's children with
+their keys, cardinalities, base max, binding and choice variants; an element's invariant sites —
+and `verify-checks`); `fhir-validation/conformance/ir/lower.rkt` (an element index to it, once per
+context, index and path) and `ir/run.rkt` (tree and closure back ends; validate.rkt's `walk`,
+`invariant-issues`, `extension-constraint-issues` and `datatype-invariant-issues` dispatch to them
+through a hook box the module fills, so validate.rkt does not require it). validate.rkt's
+`check-constraint` is now `constraint-plan` + `check-planned` (one code for both routes), and its
+`rules` submodule gives the back ends the walker's rules uncontracted. Bindings, slicing, datatype
+profiles and resources inside resources are the walker's, called. Held: every issue whole and in
+order over 26,494 examples and single changes (US Core, IPS, mCODE, CRMI) on three arms, 0 differ
+beyond one named class (a date given as a JSON number: the foundation's lenient read raises inside
+the walker's datatype-invariant read; `tests/ir-differential.rkt` `difference-class`); every
+validator gate, HL7 verdict set present here, fhir-server gate and `raco fsh check` on mCODE the
+same under both engines. US Core's examples 40% and IPS's 32% faster a validation; whole commands
+level. `tests/ir-validate-test.rkt` (2,805 cases), `tests/ir-bench.rkt`. A standalone
+`fhir-validate` that should take the route needs `++lib fhir/conformance/ir/run` in build-tools.sh
+(it is loaded by name).
+
 **Phase 6: CQL through the IR** (2026-12-11; cql's CLAUDE.md, "CQL through the Core IR", and its
 EXPERIMENTS.md). Measured first: on the population route (the QI-Core measures' MADiE cases) no query
 shape a pass could change occurs; on a whole patient a sort's key re-evaluated at every comparison and
@@ -4945,3 +4967,23 @@ three-valued entry, not wired. Answers held whole to the default route: the TCK 
 back ends against each other, `membership-verdict` against decide-member's resolver path (219,680),
 the validator's gates. Large value sets 3-20x faster (c80-doc-typecodes 137 -> 7 µs a code), small
 ones level, IG validation level; a value set's first use pays ~23 µs of lowering. Opt-in.
+
+**The IR as a language: `#lang fhir/ir <dialect>`** (2026-12-11; `fhir/ir/guide.md`, `docs/core-ir.md`
+3.6). The owner: "The ir can be a lang?" — then to build it. `fhir/ir/print`'s `ir->text` (the
+COMPLETE text: every field, `(#:datum V)` for what has no form; `ir->string` stays the brief one) and
+`fhir/ir/read` (`text->ir`, `read-ir`: the program and a place for every node, keyed by the paths
+`verify`, `verify-map` and `verify-library` name a problem by; `place-of`). The law `read(print p) =
+p`, `print(read t) = t` is held by fhirpath's `tests/ir-text-test.rkt` (58,296 programs),
+sql-on-fhir's (1,088) and fml's (357); CQL's 189 libraries and 2,143 suite expressions were measured
+once, outside the cql repository: none broke it, none escaped. `fhir/ir/lang/` (reader, module, run,
+dialect): the reader reads, holds the version and the program's form to the dialect, and VERIFIES —
+the first problem a build error at its line (`bad.ir:11:34: ir compile error: step uze: HumanName
+has no element uze`); the module holds the unit as a literal, provides `program unit release
+dialect`, loads nothing of the reader, verifier or lowering, and has the dialect's module as a
+build dependency; `main` runs it over a JSON resource or Bundle (`--backend`), or prints the
+canonical text. Dialects by name (the foundation depends on no language): `fhirpath/ir/dialect`,
+`sql-on-fhir/ir/dialect`, `fml/ir/dialect` (verified only). fhirpath's `tests/ir-lang-test.rkt`
+builds and runs one and plants six mistakes; `tests/ir-pass-test.rkt` holds each pass to an input
+and expected program written as IR text (`tests/ir-passes/*.ir-test`). Left: running a map-program
+from its file (it needs the map's structures), constants for a view, one release to a process, a
+CQL dialect (cql/** was another agent's), the `raco fhir ir` command.
