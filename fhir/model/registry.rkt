@@ -53,6 +53,10 @@
           [pin-registered-types! (-> void?)]
           [unpin-registered-types! (-> void?)]
           [all-types           (-> (listof symbol?))]))
+;; (submod fhir/model/registry unchecked): the generation without its contract, for a cache that
+;; asks it at every use (a FHIRPath evaluation asks several times: the wrapper was 15 ns of a 200 ns
+;; evaluation; fhirpath's EXPERIMENTS.md)
+(module+ unchecked (provide type-registry-generation))
 
 ;; constraint is the validation evidence: a regexp, a (cons lo hi) range, 'parsed, or 'abstract/'type.
 (struct fhir-spec (name url constraint) #:transparent)

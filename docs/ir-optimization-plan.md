@@ -1,7 +1,8 @@
 # Optimizing through the Core IR: a plan from programming-language ideas
 
-Status: plan, written 2026-12-11. Nothing in it is built. It follows `docs/core-ir.md` (the IR, its
-passes, its back ends, all built) and the measurements in fhirpath's and cql's EXPERIMENTS.md.
+Status: plan, written 2026-12-11; section 6 says what has been done of it since. It follows
+`docs/core-ir.md` (the IR, its passes, its back ends, all built) and the measurements in fhirpath's
+and cql's EXPERIMENTS.md.
 
 The owner: "Create a plan for applying the optimizations looking at PL theory ideas." The question
 behind it: native code did not pay (fhirpath EXPERIMENTS.md, "A native back end"), so what must
@@ -221,3 +222,25 @@ A: ~400 lines in fhirpath and the foundation's effects; nullness ~300 in cql. B:
 ~500 lines and their trait tests. C: ~400 in each closure back end. D: ~150 in fhirpath's
 closure back end, ~200 in cql's default evaluator. E: ~200. F: ~400. G: ~300. H: ~500 in cql's
 lowering. I: ~600 with its tests. J (first half): ~200. K: ~800. M0 is a day; M1 the largest.
+
+## 6. Status
+
+**M0 to M2, FHIRPath (2026-12-11; fhirpath's EXPERIMENTS.md, "Unboxed singletons, no environment
+for an item, and three library routines").**
+- M0: the ceiling's gaps were where section 1 has them (7.6x, 2.6x, 2.2x on the loops; 1.5–1.9x
+  on small constraints). The environment for an item is about 13% of a loop; the rest is lists and
+  operations that take any value. And a profile by expression found what no item of this plan
+  named: a third of the constraints workload was one Questionnaire constraint spending its time in
+  three library routines (a node's children, a step's one-entry cache, a quadratic distinct).
+- M1, built: C, D and B together as an *unboxed mode* of the closure back end, with no analysis
+  (A): a value's form is tested where it is used, a loop body's need of an environment is read off
+  its form, and each specialized operation falls back to the catalogue's implementation for any
+  shape it does not name. The three routines fixed. Search −11%, constraints −21%, multi-base
+  search −13%, loops 7.4x (most of it the distinct), the ceiling's bdl-3 at the hand-written
+  speed, its `exists` loop from 7.6x to 3.3x off. Targets: the loop under a third of its time, not
+  met (47%); constraints −26%, not met (−21%).
+- M2, measured and not built: F changes 2 of 734 published programs; E's lists are already gone
+  with the unboxed mode, and one closure call a step is under its threshold.
+- What it says for K: in a loop over hundreds of items the gap that is left IS closure calls
+  (seven an item, about 13 of 19 ns). That is the condition K waits for, for that kind of
+  program only.
