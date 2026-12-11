@@ -25,13 +25,15 @@
 ;;;   'init            an aggregate's initial value: its focus the source
 ;;;   (list 'lazy I)   operand I of a lazy call: evaluated as the operation decides
 ;;;   (list 'bind N)   the binding of the name N in a let (it sees the names bound before it)
-;;; The node keeps its Loc; a node with no subexpressions is itself.
+;;; The node keeps its Loc; a node with no subexpressions is itself, and so is a node none of whose
+;;; subexpressions the procedure changed (eq?): a pass that rewrites nothing hands its input back,
+;;; node for node, and `run-passes` does not verify again a program it has verified.
 
 (require racket/contract racket/list racket/string racket/match "ast.rkt")
 
 (provide (struct-out pass)
          (contract-out #:unprotected-submodule unchecked
-          [run-passes     (->* ((listof pass?) any/c) (#:verify (-> any/c list?)) any/c)]
+          [run-passes     (->* ((listof pass?) any/c) (#:verify (-> any/c list?) #:verified? boolean?) any/c)]
           [select-passes  (-> (listof pass?) (or/c #f string?) (listof pass?))]
           [pass-names     (-> (listof pass?) (listof symbol?))]
           [map-children   (-> any/c (-> any/c any/c any/c) any/c)]))
@@ -41,14 +43,23 @@
 ;; pass-names : (listof Pass) -> (listof Symbol)
 (define (pass-names ps) (map pass-name ps))
 
-;; run-passes : (listof Pass) Program [#:verify (Program -> (listof Problem))] -> Program
-(define (run-passes ps p #:verify [verify (lambda (_) '())])
-  (for/fold ([p p]) ([ps (in-list ps)])
-    (define q ((pass-run ps) p))
-    (define problems (verify q))
-    (unless (null? problems)
-      (error 'run-passes "the pass ~a made a program that does not verify: ~s" (pass-name ps) problems))
-    q))
+;; run-passes : (listof Pass) Program [#:verify (Program -> (listof Problem))] [#:verified? Boolean]
+;; -> Program   the program through the passes, each output verified unless it is equal to the last
+;; program verified (#:verified? #t: the input was, by the caller). Two equal programs answer the
+;; same, and a pass that changed nothing gives back its input node for node, so `equal?` stops at
+;; the first shared node: what is verified is every program the passes make, once
+(define (run-passes ps p #:verify [verify (lambda (_) '())] #:verified? [verified? #f])
+  (define-values (q _last)
+    (for/fold ([p p] [last (and verified? p)]) ([ps (in-list ps)])
+      (define q ((pass-run ps) p))
+      (cond
+        [(and last (equal? q last)) (values q last)]
+        [else
+         (define problems (verify q))
+         (unless (null? problems)
+           (error 'run-passes "the pass ~a made a program that does not verify: ~s" (pass-name ps) problems))
+         (values q q)])))
+  q)
 
 ;; select-passes : (listof Pass) String|#f -> (listof Pass)   the passes a Selection names (#f or
 ;; "all": every one; "none" or "": none); a name the pipeline has not is an error listing those it has
@@ -66,16 +77,36 @@
 (define (map-children x f)
   (match x
     [(ir-let bindings body loc)
-     (ir-let (for/list ([b (in-list bindings)]) (list (car b) (f (cadr b) (list 'bind (car b))))) (f body 'same) loc)]
-    [(ir-nav s st loc) (ir-nav (f s 'same) st loc)]
-    [(ir-call op os loc) (ir-call op (for/list ([o (in-list os)]) (f o 'same)) loc)]
-    [(ir-lazy-call op os loc) (ir-lazy-call op (for/list ([o (in-list os)] [i (in-naturals)]) (f o (list 'lazy i))) loc)]
-    [(ir-if c a b loc) (ir-if (f c 'same) (f a 'same) (f b 'same) loc)]
-    [(ir-each k s n b loc) (ir-each k (f s 'same) n (f b 'body) loc)]
-    [(ir-sort s ks loc) (ir-sort (f s 'same) (for/list ([k (in-list ks)]) (cons (f (car k) 'key) (cdr k))) loc)]
-    [(ir-aggregate s acc b i loc) (ir-aggregate (f s 'same) acc (f b 'body) (and i (f i 'init)) loc)]
-    [(ir-new t fs loc) (ir-new t (for/list ([fl (in-list fs)]) (cons (car fl) (f (cdr fl) 'same))) loc)]
+     (define bs (for/list ([b (in-list bindings)])
+                  (define v (f (cadr b) (list 'bind (car b))))
+                  (if (eq? v (cadr b)) b (list (car b) v))))
+     (define body* (f body 'same))
+     (if (and (eq? body* body) (andmap eq? bs bindings)) x (ir-let bs body* loc))]
+    [(ir-nav s st loc) (let ([s* (f s 'same)]) (if (eq? s* s) x (ir-nav s* st loc)))]
+    [(ir-call op os loc) (let ([os* (kept os (for/list ([o (in-list os)]) (f o 'same)))]) (if (eq? os* os) x (ir-call op os* loc)))]
+    [(ir-lazy-call op os loc)
+     (let ([os* (kept os (for/list ([o (in-list os)] [i (in-naturals)]) (f o (list 'lazy i))))])
+       (if (eq? os* os) x (ir-lazy-call op os* loc)))]
+    [(ir-if c a b loc)
+     (let* ([c* (f c 'same)] [a* (f a 'same)] [b* (f b 'same)])
+       (if (and (eq? c* c) (eq? a* a) (eq? b* b)) x (ir-if c* a* b* loc)))]
+    [(ir-each k s n b loc)
+     (let* ([s* (f s 'same)] [b* (f b 'body)]) (if (and (eq? s* s) (eq? b* b)) x (ir-each k s* n b* loc)))]
+    [(ir-sort s ks loc)
+     (let* ([s* (f s 'same)]
+            [ks* (kept ks (for/list ([k (in-list ks)]) (let ([e (f (car k) 'key)]) (if (eq? e (car k)) k (cons e (cdr k))))))])
+       (if (and (eq? s* s) (eq? ks* ks)) x (ir-sort s* ks* loc)))]
+    [(ir-aggregate s acc b i loc)
+     (let* ([s* (f s 'same)] [b* (f b 'body)] [i* (and i (f i 'init))])
+       (if (and (eq? s* s) (eq? b* b) (eq? i* i)) x (ir-aggregate s* acc b* i* loc)))]
+    [(ir-new t fs loc)
+     (let ([fs* (kept fs (for/list ([fl (in-list fs)]) (let ([e (f (cdr fl) 'same)]) (if (eq? e (cdr fl)) fl (cons (car fl) e)))))])
+       (if (eq? fs* fs) x (ir-new t fs* loc)))]
     [_ x]))
+
+;; kept : (listof Any) (listof Any) -> (listof Any)   the old list itself when the new one holds the
+;; same objects (eq?), so a node none of whose parts changed is rebuilt by no one
+(define (kept old new) (if (andmap eq? old new) old new))
 
 (module+ test
   (require rackunit)
@@ -96,6 +127,21 @@
   (check-equal? (run-passes (list double inc) 5) 11)
   (check-equal? (run-passes (list inc double) 5) 12)
   (check-equal? (run-passes '() 5) 5)
+  ;; a program is verified once: a pass that hands back an equal program is not verified again, nor
+  ;; is a program the caller says it verified
+  (define asked 0)
+  (define (counting n) (set! asked (add1 asked)) '())
+  (define same (pass 'same (lambda (n) n)))
+  (run-passes (list same double same same) 5 #:verify counting)
+  (check-equal? asked 2)
+  (set! asked 0)
+  (run-passes (list same same) 5 #:verify counting #:verified? #t)
+  (check-equal? asked 0)
+  ;; map-children hands back the node itself when no child changed
+  (define call (ir-call 'f (list (lit 1) (ir-nav (lit 2) 's #f)) #f))
+  (check-eq? (map-children call (lambda (c r) c)) call)
+  (check-eq? (map-children x (lambda (c r) c)) x)
+  (check-not-eq? (map-children call (lambda (c r) (lit 0))) call)
   ;; a program the verifier refuses: the pass is named
   (check-exn #rx"the pass bad made a program" (lambda () (run-passes (list double bad) 5 #:verify (lambda (n) (if (negative? n) '(neg) '())))))
   ;; selections keep the pipeline's order

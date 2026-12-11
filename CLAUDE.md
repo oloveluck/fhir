@@ -4928,8 +4928,7 @@ through a hook box the module fills, so validate.rkt does not require it). valid
 `rules` submodule gives the back ends the walker's rules uncontracted. Bindings, slicing, datatype
 profiles and resources inside resources are the walker's, called. Held: every issue whole and in
 order over 26,494 examples and single changes (US Core, IPS, mCODE, CRMI) on three arms, 0 differ
-beyond one named class (a date given as a JSON number: the foundation's lenient read raises inside
-the walker's datatype-invariant read; `tests/ir-differential.rkt` `difference-class`); every
+(one named class until the foundation's read was fixed: "A date given as a JSON number", below); every
 validator gate, HL7 verdict set present here, fhir-server gate and `raco fsh check` on mCODE the
 same under both engines. US Core's examples 40% and IPS's 32% faster a validation; whole commands
 level. `tests/ir-validate-test.rkt` (2,805 cases), `tests/ir-bench.rkt`. A standalone
@@ -4987,3 +4986,20 @@ builds and runs one and plants six mistakes; `tests/ir-pass-test.rkt` holds each
 and expected program written as IR text (`tests/ir-passes/*.ir-test`). Left: running a map-program
 from its file (it needs the map's structures), constants for a view, one release to a process, a
 CQL dialect (cql/** was another agent's), the `raco fhir ir` command.
+
+## A date given as a JSON number; compiling into the IR made cheaper (2026-12-11)
+The owner: "Fix the bug and think about how the compilation from to the IR can be optimized".
+- **A date, dateTime, instant or time given as anything but a string is an invalid encoding**
+  (`fhir/primitives/define-primitive.rkt`, the `#:parse` branch, as the `#:pattern` branch already
+  was). The parser was called with the JSON number and its contract raised, so a LENIENT read of
+  `"birthDate": 1990` raised (it must never), and so did validation wherever the walk read the whole
+  node. Now a lenient read leaves the value out (recorded as dropped), a strict read refuses it,
+  and the validator says `date must be a JSON string, not a number`. Found by the validation route's
+  differential (330 cases), whose class for it (`difference-class`) is gone: 0 differ.
+  `primitives.rkt`'s test asks the four constructors with a number, a boolean and an object.
+- **Compiling into the IR** (docs/core-ir.md, "What compiling into the IR costs"): measured first,
+  most of the cost was the verifier, run after every pass on programs most passes had not changed,
+  and its own contract. `map-children` and the addressing hand back an unchanged node as itself;
+  `run-passes` verifies each program once (`#:verified?` for an input the caller verified); the
+  `#:step-check` contract is flat. A new FHIRPath expression ~86 -> 50–53 µs, a view 51 -> 36.5 µs;
+  every language's passes go through the same helpers. Answers unchanged: every gate below.

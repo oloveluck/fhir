@@ -105,6 +105,12 @@
   (check-true   (err? (make-positiveInt 0)))
   (check-equal? (make-positiveInt 3) (ok (fhir-positiveInt #f '() 3)))
   (check-true   (err? (make-date "1974-13-40")))
+  ;; a temporal value given as something other than a string is an invalid encoding, never a
+  ;; contract violation (a lenient read of `"birthDate": 1990` raised until 2026-12-11)
+  (for ([make (list make-date make-dateTime make-instant make-time)])
+    (check-true (err? (make 1990)))
+    (check-true (err? (make #t)))
+    (check-true (err? (make (hasheq)))))
   ;; primitive->jsexpr dispatches on the value
   (check-equal? (primitive->jsexpr (ok-or-raise (make-id "abc"))) "abc")
   (check-equal? (primitive->jsexpr (ok-or-raise (make-boolean #t))) #t)

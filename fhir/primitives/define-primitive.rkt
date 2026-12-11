@@ -78,9 +78,14 @@
                 [(not (exact-integer? raw)) (err (invalid-encoding 'name url raw))]
                 [(and (>= raw lo) (<= raw hi)) (ok (sname id extension raw))]
                 [else (err (out-of-range 'name url raw lo hi))]))]
+         ;; a parsed primitive (the temporal ones) is written as a JSON string; anything else is
+         ;; an invalid encoding, as for a pattern — the parser's contract takes strings only, and
+         ;; a date given as a JSON number made a lenient read raise
          [(attribute parser)
           #'(lambda (raw #:id [id #f] #:extension [extension '()])
-              (result-map (lambda (v) (sname id extension v)) (parser raw url)))]
+              (if (string? raw)
+                  (result-map (lambda (v) (sname id extension v)) (parser raw url))
+                  (err (invalid-encoding 'name url raw))))]
          [else
           #`(lambda (raw #:id [id #f] #:extension [extension '()])
               (if (#,(attribute base) raw)

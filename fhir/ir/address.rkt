@@ -17,10 +17,11 @@
           [address-expr    (-> any/c (listof (listof symbol?)) any/c)]
           [map-rows-exprs  (-> (-> any/c any/c) any/c any/c)]))
 
-;; address-program : Program -> Program
+;; address-program : Program -> Program   (a node already addressed is handed back as it is)
 (define (address-program p)
   (match p
-    [(expr-program params type expr) (expr-program params type (address-expr expr (list params)))]
+    [(expr-program params type expr)
+     (let ([e (address-expr expr (list params))]) (if (eq? e expr) p (expr-program params type e)))]
     [(row-program params type wheres rows)
      (define (a x) (address-expr x (list params)))
      (row-program params type (map a wheres) (map-rows-exprs a rows))]
@@ -42,24 +43,36 @@
 ;; address-expr : Expr (listof Frame) -> Expr   the structural recursion
 (define (address-expr x frames)
   (define (a y) (address-expr y frames))
+  (define (all ys) (let ([zs (map a ys)]) (if (andmap eq? ys zs) ys zs)))
   (match x
-    [(ir-var name _ loc) (ir-var name (address-of name frames) loc)]
+    [(ir-var name slot loc) (let ([s (address-of name frames)]) (if (equal? s slot) x (ir-var name s loc)))]
     [(ir-let bindings body loc)
      (define names (map car bindings))
-     (ir-let (for/list ([b (in-list bindings)] [i (in-naturals)])
-               (list (car b) (address-expr (cadr b) (cons (take names i) frames))))
-             (address-expr body (cons names frames))
-             loc)]
-    [(ir-nav source step loc) (ir-nav (a source) step loc)]
-    [(ir-call op operands loc) (ir-call op (map a operands) loc)]
-    [(ir-lazy-call op operands loc) (ir-lazy-call op (map a operands) loc)]
-    [(ir-if c t e loc) (ir-if (a c) (a t) (a e) loc)]
+     (define bs (for/list ([b (in-list bindings)] [i (in-naturals)])
+                  (define v (address-expr (cadr b) (cons (take names i) frames)))
+                  (if (eq? v (cadr b)) b (list (car b) v))))
+     (define body* (address-expr body (cons names frames)))
+     (if (and (eq? body* body) (andmap eq? bs bindings)) x (ir-let bs body* loc))]
+    [(ir-nav source step loc) (let ([s (a source)]) (if (eq? s source) x (ir-nav s step loc)))]
+    [(ir-call op operands loc) (let ([os (all operands)]) (if (eq? os operands) x (ir-call op os loc)))]
+    [(ir-lazy-call op operands loc) (let ([os (all operands)]) (if (eq? os operands) x (ir-lazy-call op os loc)))]
+    [(ir-if c t e loc)
+     (let ([c* (a c)] [t* (a t)] [e* (a e)]) (if (and (eq? c* c) (eq? t* t) (eq? e* e)) x (ir-if c* t* e* loc)))]
     [(ir-each kind source name body loc)
-     (ir-each kind (a source) name (address-expr body (cons (list name) frames)) loc)]
-    [(ir-sort source keys loc) (ir-sort (a source) (for/list ([k (in-list keys)]) (cons (a (car k)) (cdr k))) loc)]
+     (let ([s (a source)] [b (address-expr body (cons (list name) frames))])
+       (if (and (eq? s source) (eq? b body)) x (ir-each kind s name b loc)))]
+    [(ir-sort source keys loc)
+     (let* ([s (a source)]
+            [ks (for/list ([k (in-list keys)]) (let ([e (a (car k))]) (if (eq? e (car k)) k (cons e (cdr k)))))]
+            [ks (if (andmap eq? ks keys) keys ks)])
+       (if (and (eq? s source) (eq? ks keys)) x (ir-sort s ks loc)))]
     [(ir-aggregate source acc body init loc)
-     (ir-aggregate (a source) acc (address-expr body (cons (list acc) frames)) (and init (a init)) loc)]
-    [(ir-new type fields loc) (ir-new type (for/list ([f (in-list fields)]) (cons (car f) (a (cdr f)))) loc)]
+     (let ([s (a source)] [b (address-expr body (cons (list acc) frames))] [i (and init (a init))])
+       (if (and (eq? s source) (eq? b body) (eq? i init)) x (ir-aggregate s acc b i loc)))]
+    [(ir-new type fields loc)
+     (let* ([fs (for/list ([f (in-list fields)]) (let ([e (a (cdr f))]) (if (eq? e (cdr f)) f (cons (car f) e))))]
+            [fs (if (andmap eq? fs fields) fields fs)])
+       (if (eq? fs fields) x (ir-new type fs loc)))]
     [_ x]))
 
 (module+ test

@@ -11,13 +11,9 @@
 ;;; Arms: 'walker, 'ir (the staged back end), 'ir-tree (the reference back end). A Case is
 ;;; (case name packages json): a resource validated as `validate-issues` validates it, with these
 ;;; packages in context.
-;;; One kind of difference is named, and is the walker's (the foundation's) and not the route's:
-;;; 'lenient-read-raises — the walker reads the whole typed resource to find the datatypes'
-;;; values (`node-children`), and the foundation's lenient read RAISES on a date, dateTime or
-;;; instant given as a JSON number (`parse-t-datetime: contract violation`: a lenient read should
-;;; never raise); the IR route reads only the elements that may hold a complex value, so it never
-;;; reads that primitive and answers the issue the walk says of it ("dateTime must be a JSON
-;;; string, not a number"). `difference-class` names it; any other difference is a fault.
+;;; Any difference is a fault. (One kind was named until 2026-12-11: the walker raised where the
+;;; foundation's lenient read raised on a date, dateTime or instant given as a JSON number —
+;;; 330 cases. The read was fixed in fhir/primitives/define-primitive.rkt; none is left.)
 ;;; `single-changes` makes copies of a resource that each differ from it in ONE way (an element
 ;;; removed, a code or its system changed, a list entry doubled, a value that is no value, an
 ;;; element the type lacks), as fhir-examples' V-profile makes its cases.
@@ -33,8 +29,7 @@
          (contract-out
           [outcome-of     (-> symbol? case? any/c)]
           [differences    (->* ((listof case?)) ((listof symbol?)) (listof (list/c case? symbol? any/c any/c)))]
-          [single-changes (->* (hash?) (#:limit exact-nonnegative-integer?) (listof hash?))]
-          [difference-class (-> (list/c case? symbol? any/c any/c) (or/c #f symbol?))]))
+          [single-changes (->* (hash?) (#:limit exact-nonnegative-integer?) (listof hash?))]))
 
 (struct case (name packages json) #:transparent)
 
@@ -58,15 +53,6 @@
               [o (in-value (outcome-of arm c))]
               #:unless (equal? ref o))
     (list c arm ref o)))
-
-;; difference-class : Difference -> Symbol | #f   the named kind of a difference, #f for none
-(define (difference-class d)
-  (define ref (caddr d))
-  (define o (cadddr d))
-  (and (pair? ref) (eq? (car ref) 'raised)
-       (regexp-match? #rx"^parse-[a-z-]+: contract violation" (cadr ref))
-       (list? o) (andmap (lambda (i) (not (and (pair? i) (eq? (car i) 'raised)))) o)
-       'lenient-read-raises))
 
 ;; ---- single changes ---------------------------------------------------------------------------
 ;; single-changes : jsexpr [#:limit n] -> (listof jsexpr)   copies of a resource, each with one

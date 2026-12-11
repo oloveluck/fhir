@@ -284,6 +284,31 @@ an IR pass. Every gate holds with each pass on and off: the evaluator harness's 
 each pass alone), the rules checked exhaustively, 120,000 generated expressions, the HL7 suites
 under every arm, the dependents' suites under ir-closure with the passes.
 
+**What compiling into the IR costs (2026-12-11).** Measured before changing anything, over the
+1,702 distinct (expression, root type) pairs of FHIRPath's bench (search parameters, constraints,
+HL7's suite, the multi-base search expressions), CPU time outside collection: a new expression cost
+about 86 µs to lower, pass and verify, and 55 µs of that was the verifier — it ran eight times (after
+the lowering and after each of the seven passes), though most passes change nothing (the types pass
+leaves 941 of the 1,702 programs as they were, hoist 1,670), and every pass rebuilt the whole tree and
+re-addressed it even then. A view's compile (sql-on-fhir, the shared suite's 137 views on fresh
+nodes) told the same: 36 of its ~58 µs were verification. Three changes in the foundation, one rule:
+- **A node none of whose parts changed is handed back as itself** (`fhir/ir/passes` `map-children`,
+  `fhir/ir/address` `address-expr` and `address-program`): a pass that rewrites nothing returns its
+  input node for node (FHIRPath's `with-body`, ir/rewrite.rkt, skips the re-addressing then).
+- **`run-passes` verifies each program a pass makes once**: an output `equal?` to the last program
+  verified is not verified again (`equal?` stops at the first shared node, so the test is cheap), and
+  `#:verified? #t` says the caller verified the input. A pass that breaks the program is still
+  refused and named.
+- **The verifier's `#:step-check` contract is flat** (`procedure-arity-includes/c`): contracted as
+  a function, every step check went through a wrapper, 40% of a verification (10.0 -> 7.6 µs).
+After: a new FHIRPath expression 50–53 µs (lowering 5, verification ~16, the passes ~25 — the fold
+pass most, on the suite's constant expressions, which it computes: 2.5 µs on search and constraint
+expressions), a view 36.5 µs (51.1), a closure compiled from the program 2 µs. Tried and taken out:
+remembering `closed?` per node in the fold pass (no measured gain). Not built, each measured: verifying
+once at the end only (37 µs, but a broken pass would no longer be named); keeping lowered programs
+between processes (a process compiles a few hundred expressions: tens of milliseconds, against a
+process start of 300 ms or more).
+
 ### Phase 3: views
 
 `view.rkt`'s plan lowers to a row-program; the engine runs it through the back end.
@@ -378,11 +403,12 @@ walker uses too, so the guide-or-core rule, best-practice severity, evidence and
 and resources inside resources stay the walker's, called from the program (steps 3–5). Held, every
 issue compared whole (code, severity, message, path, location, expression) and in order, on three
 arms (walker, closure, tree): US Core, IPS, mCODE and CRMI examples and every single change of
-them (26,494 cases; 2,805 in the suite, `tests/ir-validate-test.rkt`), 0 differ but one named
-class — a date, dateTime or instant given as a JSON number, on which the foundation's lenient read
-RAISES (`fhir/primitives`' parse contract) when the walker reads the whole node for a datatype's
-invariants, so the walker's validation raises while the IR route, which reads only complex fields
-there, answers the issue (330 cases). Every gate above under both engines, the same: validate-test
+them (26,494 cases; 2,805 in the suite, `tests/ir-validate-test.rkt`), 0 differ. (As first built,
+0 differed but one named class: a date, dateTime or instant given as a JSON number, on which the
+foundation's lenient read RAISED — `fhir/primitives`' parse contract — when the walker read the
+whole node for a datatype's invariants, 330 cases. The read was fixed on 2026-12-11: such a value is
+an invalid encoding, left out by a lenient read and refused by a strict one; the class is gone.)
+Every gate above under both engines, the same: validate-test
 204, IG validation 330 clean, fp 0 / recall 22/26, 0 over-reported, invariants 2957/2968, US Core
 740/741, 3,145, 1,112, SDC 717, QI-Core 952/953, CH Core 862, IPS 565, fhir-server's mCODE 283/283,
 US Core 0 unmet, measure 60/65, app guide and versions, `raco fsh check` on mCODE byte-identical

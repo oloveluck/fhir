@@ -29,9 +29,7 @@
 
 (define (no-differences name k)
   (define cases (cases-of name k))
-  ;; differences of the named kind (the walker raising on a lenient read: ir-differential.rkt) are
-  ;; counted apart
-  (define ds (filter (lambda (d) (not (difference-class d))) (differences cases)))
+  (define ds (differences cases))
   (check-true (> (length cases) 100) name)
   (check-equal? (for/list ([d (in-list (take ds (min 3 (length ds))))]) (list (case-name (car d)) (cadr d)))
                 '()

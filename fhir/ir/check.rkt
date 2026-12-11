@@ -46,7 +46,8 @@
 (provide (struct-out problem) (struct-out dialect)
          (contract-out
           [verify        (->* (any/c) (#:addressed? boolean? #:dialect (or/c #f dialect?) #:backend (or/c #f symbol?)
-                                       #:step-check (or/c #f (-> any/c (or/c #f string?))))
+                                       ;; flat: a wrapped procedure cost 40% of a verification
+                                       #:step-check (or/c #f (procedure-arity-includes/c 1)))
                               (listof problem?))]
           [check-program (-> any/c (listof problem?))]
           [check-expr    (->* (any/c) ((listof symbol?)) (listof problem?))]
