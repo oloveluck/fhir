@@ -18,17 +18,20 @@
 ;;; An invariant's expression is lowered by FHIRPath (fhirpath/ir `lowered`, verified there) and
 ;;; kept with the facts the walker reads from the constraint for its message.
 
-(require racket/contract racket/list racket/string
+(require racket/contract racket/list racket/string racket/lazy-require
          fhir/ir/ast fhir/ir/checks
          (only-in fhir/canonical canonical-url)
          (only-in (submod fhir/sd/element-index unchecked) child-elements index-by-id index-root)
          (only-in fhirpath/parser/parse parse-fhirpath)
-         (only-in fhirpath/ir lowered)
          (submod fhir/conformance/validate rules))
+
+;; FHIRPath's own lowering is loaded when a program is asked to hold its expressions lowered: the
+;; back ends run an invariant through FHIRPath's entry, which prepares it when it has earned it
+(lazy-require [fhirpath/ir (lowered)])
 
 (provide (contract-out
           [lower-object (-> any/c string? check-program?)]
-          [lower-sites  (-> any/c check-program?)]))
+          [lower-sites  (->* (any/c) (#:programs? boolean?) check-program?)]))
 
 ;; lower-object : Index path -> Program   the checks of an object at `path` of the index
 (define (lower-object idx path)
@@ -87,19 +90,22 @@
                  (and choice? key (string? id) (index-by-id idx (format "~a:~a" id key)) #t)
                  (and (datatype-profile-index ce) #t)))
 
-;; lower-sites : Index -> Program   the invariants the index's elements state, by site
-(define (lower-sites idx)
+;; lower-sites : Index [#:programs? Boolean] -> Program   the invariants the index's elements state,
+;; by site; with #:programs? #f an invariant's Program is #f (the program a validation runs: nothing
+;; there reads it), else its expression as FHIRPath lowers it (the program as a text shows it)
+(define (lower-sites idx #:programs? [programs? #t])
   (define root (index-root idx))
   (check-program (if (hash? root) (hash-ref root 'path "") "")
                  (check-sites
                   (for/list ([st (in-list (invariant-sites idx))])
                     (check-site (site-path st) (site-rel st)
-                                (for/list ([c (in-list (site-constraints st))]) (lower-invariant c)))))))
+                                (for/list ([c (in-list (site-constraints st))]) (lower-invariant c programs?)))))))
 
-;; lower-invariant : constraint -> CheckInvariant
-(define (lower-invariant c)
+;; lower-invariant : constraint Boolean -> CheckInvariant
+(define (lower-invariant c programs?)
   (define p (constraint-plan c))
-  (define program (with-handlers ([exn:fail? (lambda (_) #f)]) (lowered (parse-fhirpath (cplan-expr p)) #f)))
+  (define program
+    (and programs? (with-handlers ([exn:fail? (lambda (_) #f)]) (lowered (parse-fhirpath (cplan-expr p)) #f))))
   (check-invariant (cplan-key p) (cplan-expr p) (cplan-severity p) (cplan-guide? p) program c))
 
 (module+ test

@@ -29,21 +29,48 @@
                   member-entry-system member-entry-code member-entry-display member-entry-version
                   membership-query-code membership-query-system membership-query-version membership-query-folded)
          (only-in fhir/serialize/jsexpr-util jref)
-         "index.rkt")
+         "index.rkt" "membership-route.rkt")
 
 (provide
+ current-membership
+ membership-program?
  (contract-out
-  [current-membership      (parameter/c (or/c #f 'ir 'ir-scan))]
+  ;; what the service asks of this module (it loads it the first time a route is named)
+  [compiled-lookup         (-> procedure? list? (or/c 'ir 'ir-scan) (cons/c procedure? membership-program?))]
+  [with-marks              (-> membership-program? (listof string?) (listof string?) membership-program?)]
+  [undecided-in            (-> membership-program? (or/c string? #f) (values any/c any/c))]
   [membership-route->backend (-> (or/c 'ir 'ir-scan) symbol?)]
   [lower-membership        (-> procedure? list? (listof string?) (listof string?) membership-program?)]
   [compile-membership      (-> membership-program? (or/c 'membership-scan 'membership-index) compiled?)]
   [entry->member           (-> member-entry? member?)]
   [case-insensitive-system? (-> procedure? (or/c string? #f) boolean?)]))
 
-;; current-membership : (parameter #f | 'ir | 'ir-scan)   FHIR_TX_MEMBERSHIP, else #f
-(define current-membership
-  (make-parameter (case (getenv "FHIR_TX_MEMBERSHIP")
-                    [("ir") 'ir] [("ir-scan") 'ir-scan] [else #f])))
+;; compiled-lookup : Resolver (listof Member) Route -> (cons Lookup MembershipProgram)
+;; the Members lowered without marks (a lookup reads the table alone) and compiled on the route's
+;; back end. Lookup : (code system version folded? -> (listof Member)); an Entry answers as the
+;; Member it was lowered from (the same object).
+(define (compiled-lookup resource members route)
+  (define p (lower-membership resource members '() '()))
+  (define direct (compiled-direct (compile-membership p (membership-route->backend route))))
+  (define member-of (for/hasheq ([e (in-list (membership-table-entries (membership-program-table p)))]
+                                 [m (in-list members)])
+                      (values e m)))
+  (cons (lambda (code system version folded?)
+          (for/list ([e (in-list (direct code system version folded?))])
+            (hash-ref member-of e (lambda () (entry->member e)))))
+        p))
+
+;; with-marks : MembershipProgram (listof Url) (listof Url) -> MembershipProgram   the program with
+;; those imports and systems marked as what it cannot decide (its Entries and Folding the same)
+(define (with-marks p missing absent)
+  (define t (membership-program-table p))
+  (membership-program (membership-table (membership-table-entries t) (membership-table-folding t)
+                                        (append (for/list ([u (in-list missing)]) (membership-mark 'import u))
+                                                (for/list ([u (in-list absent)]) (membership-mark 'system u))))))
+
+;; undecided-in : MembershipProgram System|#f -> (values Url|#f Kind|#f)   what the program's marks
+;; leave undecided for a code of that system (fhir/ir/membership's `undecided-for`)
+(define (undecided-in p system) (undecided-for (membership-program-table p) system))
 
 ;; membership-route->backend : Route -> Symbol   the back end a route compiles on
 (define (membership-route->backend route)

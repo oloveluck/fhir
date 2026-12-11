@@ -16,8 +16,10 @@
 ;;; bindings are decided or codes left to a profile). Bindings, slicing, a datatype's profile, a
 ;;; choice's slice by type and everything inside a complex value are the walker's rules, called.
 ;;;
-;;; Loading this module sets validate.rkt's hooks. It is the default route (FHIR_VALIDATE_ENGINE=walker, or the parameter
-;;; `current-validate-engine`, runs the walker instead). FHIR_VALIDATE_IR=tree picks the reference back end.
+;;; Loading this module sets validate.rkt's hooks. It is the route a process takes once it has walked
+;;; its first thousand objects (validate.rkt's tier; FHIR_VALIDATE_ENGINE=ir takes it from the first,
+;;; =walker never — or the parameter `current-validate-engine`). FHIR_VALIDATE_IR=tree picks the
+;;; reference back end.
 ;;; A Program is made once per package context, index and path, verified (fhir/ir/checks) when it
 ;;; is made — a program that does not verify is a fault of the lowering — and made again when
 ;;; the type registry changes.
@@ -76,7 +78,7 @@
 (define (kept-sites idx)
   (fresh!)
   (or (hash-ref (site-programs) idx #f)
-      (let ([k (vector (verified (lower-sites idx)) #f)])
+      (let ([k (vector (verified (lower-sites idx #:programs? #f)) #f)])
         (hash-set! (site-programs) idx k)
         k)))
 

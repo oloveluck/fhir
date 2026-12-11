@@ -5125,3 +5125,41 @@ validate), measured on a benchmark that reads every resource afresh.
 The lesson joins the last section's: on a path that runs once per VALUE, a contract on a
 higher-order argument, a regular expression for a yes/no question a length answers, and `equal?`
 where `eq?` would do each cost more than the work they guard. A warm benchmark shows none of them.
+
+## Preparing only what earns it: tiers before the IR; lazy routes (2026-12-11)
+The owner, asked what to improve next for a fast compiler, of the first item ("make preparing an
+expression cheap or avoidable"): "Do this". `docs/ir-optimization-plan.md` section 7 has the
+tables; fhirpath's and cql's CLAUDE.md and EXPERIMENTS.md their own halves.
+- **Measured first**: with the IR taken at once, commands that run each expression once were 3 to
+  27% slower than before the IR (`raco cql --tck` 745 ms against 553) and the mapping tutorial 15%
+  slower. Preparing a FHIRPath expression costs 18 to 104 µs and saves 0.2 to 0.4 µs an
+  evaluation; a CQL node about 28 µs; the validator's route about 25 ms a process.
+- **Three tiers, one rule**: the reference walker first; the prepared form once a count of WORK
+  (walker nodes, objects walked — the same from run to run) passes a budget. FHIRPath per AST
+  (1,000 nodes), CQL per node (1,000 nodes; a node that holds a query over data at once),
+  validation per process (`conformance/validate.rkt`: `current-validate-engine` is `'tiered`,
+  the walker for the first `compile-after` = 1,000 objects, `FHIR_VALIDATE_COMPILE_AFTER`;
+  `FHIR_VALIDATE_ENGINE=ir|walker` name one route for a process). The walkers are the references
+  the other routes are held to, so no answer depends on where the switch falls, and each
+  differential test has an arm that crosses it.
+- **What a validation no longer does**: `conformance/ir/lower.rkt`'s `lower-sites` lowered every
+  invariant's FHIRPath into the check-program (`#:programs?`, now #f for the program a
+  validation runs: nothing there read it). That was most of the route's fixed cost and loaded
+  FHIRPath's IR modules in every validating process.
+- **The IR route is loaded in the validator's own namespace** (`ir-hook`): asked while another
+  namespace was current, `dynamic-require` made a second instance of the route, which filled the
+  hook box of a second instance of validate.rkt, and the first found its box empty.
+- **fhir-tx**: the opt-in membership route (`terminology/membership.rkt`, with fhir/ir's modules)
+  is `lazy-require`d by service.rkt; `terminology/membership-route.rkt` holds `current-membership`
+  alone. What touched the IR's structs moved into membership.rkt (`compiled-lookup`, `with-marks`,
+  `undecided-in`). 12 ms of every process that loads the terminology service.
+- **Measured** (the baseline of 2026-12-09 / the IR at once / now): `raco fhirpath --tck r5` 643 /
+  739 / 630 ms, `raco cql --tck` 553 / 745 / 551, `raco fhir-validate` of one resource 518 / 550 /
+  516, `raco sql-on-fhir tck` 534 / 581 / 530; the mapping tutorial 63.1 / 74.0 / 61.7 µs a case.
+  Repeated work is where it was (validation 516 µs a US Core resource, CQL 216 µs a patient, index
+  extraction 42.8 µs).
+- Held: every package's suite (fhirpath 8,741; cql 1,526; fhir-validation 485, also under
+  `FHIR_VALIDATE_ENGINE=walker` and `=ir`; fhir-tx 184; sql-on-fhir 1,895; fml 615; vcl 411; fsh
+  985; fhir-server 121,561; fhir-mcp 1,545; fhir-api 488; fhir-lsp 82; the foundation 484,116;
+  fhir-examples 5,209) and every conformance command's floor.
+- Not built: prepared programs kept between processes (nothing left for it to save).

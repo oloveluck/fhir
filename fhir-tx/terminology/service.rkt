@@ -31,12 +31,12 @@
          (only-in fhir/result/result ok? ok-value err? err-error validation-error-message)
          (only-in fhir/diagnostic attached-diagnostic diagnostic-message diagnostic-loc loc-line loc-column)
          (only-in fhir/canonical canonical-url canonical-version)
-         (only-in fhir/ir/ast membership-program membership-program? membership-program-table)
-         (only-in fhir/ir/membership undecided-for membership-table membership-table-entries
-                  membership-table-folding membership-mark)
          (only-in racket/promise delay/sync force)
-         (only-in fhir/ir/backend compiled-direct)
-         "index.rkt" "membership.rkt")
+         racket/lazy-require
+         "index.rkt" "membership-route.rkt")
+;; the Core IR's route to a value set's members (membership.rkt, with fhir/ir's modules behind it)
+;; is loaded the first time something asks for it: no route is named by default
+(lazy-require ["membership.rkt" (compiled-lookup with-marks undecided-in lower-membership membership-program?)])
 (provide
  resolver/c
  (contract-out
@@ -264,16 +264,10 @@
                      (with-handlers ([exn:fail? (lambda (_) #f)])
                        ;; the table without its marks is what a lookup reads; the marks come with
                        ;; the full program (the same Entries)
-                       (define p (lower-membership resource members '() '()))
-                       (define t (membership-program-table p))
-                       (define direct (compiled-direct (compile-membership p (membership-route->backend route))))
-                       ;; an Entry answers as the Member it was lowered from (the same object)
-                       (define member-of (for/hasheq ([e (in-list (membership-table-entries t))] [m (in-list members)])
-                                           (values e m)))
+                       (define made (compiled-lookup resource members route))
+                       (define p (cdr made))
                        (compiled-vs
-                        (lambda (code system version folded?)
-                          (for/list ([e (in-list (direct code system version folded?))])
-                            (hash-ref member-of e (lambda () (entry->member e)))))
+                        (car made)
                         (delay/sync
                          (with-marks p (missing-imports resource url vs-version)
                                      (remove ucum-system (rule-systems-without-content resource url vs-version))))))))))
@@ -285,14 +279,6 @@
   (lower-membership resource members
                     (missing-imports resource url vs-version)
                     (remove ucum-system (rule-systems-without-content resource url vs-version))))
-
-;; with-marks : MembershipProgram (listof Url) (listof Url) -> MembershipProgram   the program with
-;; those imports and systems marked as what it cannot decide (its Entries and Folding the same)
-(define (with-marks p missing absent)
-  (define t (membership-program-table p))
-  (membership-program (membership-table (membership-table-entries t) (membership-table-folding t)
-                                        (append (for/list ([u (in-list missing)]) (membership-mark 'import u))
-                                                (for/list ([u (in-list absent)]) (membership-mark 'system u))))))
 
 ;; membership-program-of : resolver url [version] [VersionPolicy] -> MembershipProgram | #f
 ;; a value set's expansion (with the version policy given) as the Core IR's membership-program; #f
@@ -808,7 +794,7 @@
          (not soft)
          (if program
              ;; the program's marks: the same facts, found once when it was lowered
-             (let-values ([(u kind) (undecided-for (membership-program-table (force (compiled-vs-full program))) (hash-ref outcome 'system #f))]) u)
+             (let-values ([(u kind) (undecided-in (force (compiled-vs-full program)) (hash-ref outcome 'system #f))]) u)
              (let ([absent (remove ucum-system (rule-systems-without-content resource url vs-version))]
                    [missing (missing-imports resource url vs-version)]
                    [system (hash-ref outcome 'system #f)])
@@ -820,7 +806,7 @@
   (define missing-import?
     (and undecided
          (if program
-             (let-values ([(u kind) (undecided-for (membership-program-table (force (compiled-vs-full program))) (hash-ref outcome 'system #f))]) (eq? kind 'import))
+             (let-values ([(u kind) (undecided-in (force (compiled-vs-full program)) (hash-ref outcome 'system #f))]) (eq? kind 'import))
              (member undecided (missing-imports resource url vs-version)))
          #t))
   (define verdict
@@ -1479,7 +1465,7 @@
 
 ;; the rules the tx-ecosystem suite holds a server to (tests/tx-harness.rkt runs the suite itself)
 (module+ test
-  (require rackunit)
+  (require rackunit (only-in fhir/ir/ast membership-program) (only-in fhir/ir/membership membership-table))
   (let ()
   (define (cs* url version content . concepts)
     (drop-false (hasheq 'resourceType "CodeSystem" 'url url 'version version 'content content 'concept concepts)))

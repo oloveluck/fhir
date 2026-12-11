@@ -255,14 +255,25 @@
 ;; A validation runs through the Core IR (docs/core-ir.md, phase 5; conformance/ir/): an object's
 ;; children and its values, and a definition's invariants, as check-programs lowered from the
 ;; element index once and run by a back end that calls the rule functions below. The issues are
-;; the walker's, in the walker's order (tests/ir-validate-test.rkt holds the two to it). This is
-;; the DEFAULT since 2026-12-11; FHIR_VALIDATE_ENGINE=walker (or the parameter) runs the walker
-;; below, the definition, for a process.
-;; current-validate-engine : parameter of 'ir | 'walker
+;; the walker's, in the walker's order (tests/ir-validate-test.rkt holds the two to it).
+;; The DEFAULT is the TIER: the walker below, the definition, for the first `compile-after` objects
+;; a process walks, and the Core IR's route from then on. Loading the route and lowering a
+;; resource's check-programs costs about 25 ms, which a process that validates one resource never
+;; earns back (the route saves about 0.4 ms a resource); the two give the same issues, so a
+;; validation may begin by one and end by the other. FHIR_VALIDATE_ENGINE=walker (or the
+;; parameter) runs the walker for a whole process, =ir the route from the first object.
+;; current-validate-engine : parameter of 'tiered | 'ir | 'walker
 (define current-validate-engine
-  (make-parameter (if (equal? (getenv "FHIR_VALIDATE_ENGINE") "walker") 'walker 'ir)))
+  (make-parameter (case (getenv "FHIR_VALIDATE_ENGINE") [("walker") 'walker] [("ir") 'ir] [else 'tiered])))
+;; walked : the objects this process has walked, by either route
+(define walked 0)
+;; compile-after : Natural   FHIR_VALIDATE_COMPILE_AFTER, else 1000 objects (some twenty resources)
+(define compile-after
+  (let ([n (string->number (or (getenv "FHIR_VALIDATE_COMPILE_AFTER") ""))])
+    (if (exact-nonnegative-integer? n) n 1000)))
 ;; ir? : -> boolean
-(define (ir?) (eq? (current-validate-engine) 'ir))
+(define (ir?)
+  (case (current-validate-engine) [(ir) #t] [(walker) #f] [else (> walked compile-after)]))
 ;; ir-hooks : box of (vector walk sites datatypes) | #f   set by conformance/ir/run.rkt when it is
 ;; loaded, which is the first time a hook is asked for (it requires this module's rules: a static
 ;; require of it here would be a cycle). Named as a runtime module path, so a standalone build
@@ -274,13 +285,19 @@
 ;; Issues), the invariants of the datatypes a resource's values are of
 (define (ir-hook i)
   (vector-ref (or (unbox ir-hooks)
-                  (begin (dynamic-require ir-run-module #f) (unbox ir-hooks)))
+                  ;; in this module's own namespace: loaded in whatever namespace is current, it
+                  ;; would fill the box of another instance of this module
+                  (begin (parameterize ([current-namespace (variable-reference->empty-namespace
+                                                            (#%variable-reference))])
+                           (dynamic-require ir-run-module #f))
+                         (unbox ir-hooks)))
               i))
 
 ;; ---- structural walk -------------------------------------------------------------------------
 ;; walk the JSON object `obj` sitting at snapshot `path`, against element-index `idx`
 ;; walk : Index path jsexpr tx -> (listof Issue)
 (define (walk idx path obj tx #:listed-only? [listed-only? #f])
+  (set! walked (add1 walked))
   (if (ir?) ((ir-hook 0) idx path obj tx listed-only?) (walk/walker idx path obj tx listed-only?)))
 ;; walk/walker : Index path jsexpr tx boolean -> (listof Issue)   the walker's own walk
 (define (walk/walker idx path obj tx listed-only?)

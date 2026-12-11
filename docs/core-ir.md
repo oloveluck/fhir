@@ -29,7 +29,9 @@ evaluator since 2026-12-11; `CQL_ELM_EVALUATOR=compiled|tree` names the others),
 (opt-in, `FHIR_TX_MEMBERSHIP=ir`) and a native back end for FHIRPath alone (`ir-chez`: since
 2026-12-11 the closures' unboxed forms written as code, 1.1 to 1.4x on loops over hundreds of items
 and nothing elsewhere; an opt-in tier, `FHIRPATH_TIER=n`); each phase's status is under its heading
-in section 6.
+in section 6. Since later on 2026-12-11 FHIRPath, CQL and validation each run their reference
+walker first and take the IR's route once the work done says its preparation will be earned back
+(`docs/ir-optimization-plan.md` section 7, "Preparing only what earns it").
 The IR is also a language of its own (`#lang fhir/ir <dialect>`, section 3.6), and compiling into it
 was made cheaper (2026-12-11, "What compiling into the IR costs"). What to optimize next, and in what order: `docs/ir-optimization-plan.md`.
 

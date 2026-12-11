@@ -324,51 +324,73 @@ at every key of a resource. Validation gained from the same changes (US Core 657
 `docs/before-after/` holds the scripts: the family as it was on 2026-12-09, before any of this
 (`baseline.sh` checks those commits out and compiles them), and as it is now, each script run on
 one and then the other, twice; CPU time outside collection, the least round. Every number below is
-with each side's DEFAULTS; the last column switches on the two routes that are still opt-in.
+with each side's DEFAULTS; the last column switches on the two routes that are still opt-in. The
+tables are of the family WITH THE TIERS of the paragraph after them (the first measurement, of
+the IR taken at once, is kept beside the commands).
 
 | work | before | now | | opt-in route |
 |---|---|---|---|---|
-| FHIRPath, a search expression of a resource (warm) | 0.211 µs | 0.186 µs | 1.1x | |
-| FHIRPath, a profile constraint (warm) | 0.982 µs | 0.749 µs | 1.3x | |
-| FHIRPath over a Bundle of 920 entries: `…ofType(Observation).where(status = 'final').first()` | 235 µs | 36.4 µs | 6.5x | |
-| … `entry.exists(resource.ofType(Encounter).status = 'finished')` | 258 µs | 7.1 µs | 36x | |
-| … `entry.where(resource.ofType(Patient).exists()).count()` | 226 µs | 38.9 µs | 5.8x | |
-| … `entry.select(resource.id).count()` | 161 µs | 88.1 µs | 1.8x | |
-| a resource read and its search index rows extracted | 70.2 µs | 43.5 µs | 1.6x | |
-| validation, a US Core example against its profiles | 1,074 µs | 539 µs | 2.0x | |
-| validation, an IPS example (documents) | 7.50 ms | 4.64 ms | 1.6x | |
-| CQL, Controlling High Blood Pressure, a patient | 414 µs | 221 µs | 1.9x | |
-| CQL, Breast Cancer Screening, a patient | 260 µs | 149 µs | 1.8x | |
-| CQL, eight rules over a patient of 3,398 records | 64.0 ms | 20.1 ms | 3.2x | |
-| … of 6,180 records | 130 ms | 36.5 ms | 3.5x | |
-| … of 54,427 records | 1,556 ms | 385 ms | 4.0x | |
-| views, five over the eCQM patients | 2.41 ms | 1.98 ms | 1.2x | 1.12 ms (2.2x) |
-| views, two wide ones over 2,860 resources | 36.2 ms | 31.3 ms | 1.2x | 20.4 ms (1.8x) |
-| maps, matchbox's (a case) | 62.8 µs | 59.6 µs | 1.05x | 44.6 µs (1.4x) |
-| maps, a response of 600 items to a Patient | 2.32 ms | 1.78 ms | 1.3x | 1.21 ms (1.9x) |
-| maps, the same to an Observation of 600 components | 22.0 ms | 21.3 ms | level | 5.78 ms (3.8x) |
-| maps, a Patient of 200 names and telecoms | 19.1 ms | 18.7 ms | level | 6.03 ms (3.2x) |
-| maps, the tutorial (a case; its logical models registered again each time) | 62.8 µs | 74.0 µs | **0.85x** | 108 µs (0.58x) |
+| FHIRPath, a search expression of a resource (warm) | 0.218 µs | 0.187 µs | 1.2x | |
+| FHIRPath, a profile constraint (warm) | 0.978 µs | 0.762 µs | 1.3x | |
+| FHIRPath over a Bundle of 920 entries: `…ofType(Observation).where(status = 'final').first()` | 231 µs | 37.0 µs | 6.2x | |
+| … `entry.exists(resource.ofType(Encounter).status = 'finished')` | 248 µs | 7.4 µs | 34x | |
+| … `entry.where(resource.ofType(Patient).exists()).count()` | 214 µs | 40.9 µs | 5.2x | |
+| … `entry.select(resource.id).count()` | 155 µs | 86.3 µs | 1.8x | |
+| a resource read and its search index rows extracted | 69.3 µs | 42.8 µs | 1.6x | |
+| validation, a US Core example against its profiles | 1,037 µs | 516 µs | 2.0x | |
+| validation, an IPS example (documents) | 7.32 ms | 4.66 ms | 1.6x | |
+| CQL, Controlling High Blood Pressure, a patient | 404 µs | 216 µs | 1.9x | |
+| CQL, Breast Cancer Screening, a patient | 259 µs | 149 µs | 1.7x | |
+| CQL, eight rules over a patient of 3,398 records | 61.5 ms | 20.0 ms | 3.1x | |
+| … of 6,180 records | 129 ms | 35.9 ms | 3.6x | |
+| … of 54,427 records | 1,468 ms | 372 ms | 3.9x | |
+| views, five over the eCQM patients | 2.38 ms | 1.98 ms | 1.2x | 1.08 ms (2.2x) |
+| views, two wide ones over 2,860 resources | 33.7 ms | 28.4 ms | 1.2x | 18.0 ms (1.9x) |
+| maps, matchbox's (a case) | 61.9 µs | 58.5 µs | 1.06x | 43.4 µs (1.4x) |
+| maps, a response of 600 items to a Patient | 2.33 ms | 1.76 ms | 1.3x | 1.20 ms (1.9x) |
+| maps, the same to an Observation of 600 components | 21.7 ms | 21.2 ms | level | 5.77 ms (3.8x) |
+| maps, a Patient of 200 names and telecoms | 19.0 ms | 18.7 ms | level | 6.13 ms (3.1x) |
+| maps, the tutorial (a case; its logical models registered again each time) | 63.1 µs | 61.7 µs | level | 92.9 µs (0.68x) |
 
-Whole commands, wall time, the least of five (`commands.sh`): work done ONCE pays for being
-prepared.
+Whole commands, wall time, the least of seven (`commands.sh`):
 
-| command | before | now | |
+| command | before | the IR at once | now (tiered) |
 |---|---|---|---|
-| `raco fhirpath --tck r5` (1,047 expressions, each run once) | 637 ms | 739 ms | 16% slower |
-| `raco fhirpath --tck r4` | 489 ms | 559 ms | 14% slower |
-| `raco cql --tck` (3,600 expressions, each run once) | 585 ms | 745 ms | 27% slower |
-| `raco sql-on-fhir tck` | 562 ms | 581 ms | 3% slower |
-| `raco fhir-validate` of one resource against US Core | 524 ms | 550 ms | 5% slower |
-| `raco fml --tck` | 1,375 ms | 864 ms | 37% faster (cause not traced: neither the evaluator nor the validator route) |
+| `raco fhirpath --tck r5` (1,047 expressions, each run once) | 643 ms | 739 ms | 630 ms |
+| `raco fhirpath --tck r4` | 471 ms | 559 ms | 467 ms |
+| `raco cql --tck` (3,600 expressions, each run once) | 553 ms | 745 ms | 551 ms |
+| `raco sql-on-fhir tck` | 534 ms | 581 ms | 530 ms |
+| `raco fhir-validate` of one resource against US Core | 518 ms | 550 ms | 516 ms |
+| `raco fml --tck` | 1,342 ms | 864 ms | 822 ms (cause of the gain not traced: neither the evaluator nor the validator route) |
+
+**Preparing only what earns it.** As first measured, with the IR taken at once, work done ONCE
+paid for being prepared: the commands were 3 to 27% slower than before the IR, and the mapping
+tutorial — whose cases each register their logical models anew, which empties every cache keyed
+by the type registry — 15% slower in repeated work. Preparing a FHIRPath expression costs 18 to
+104 µs (lower, verify, seven passes, closures) and saves 0.2 to 0.4 µs an evaluation; a CQL node
+about 28 µs; the validator's route about 25 ms a process. So each of the three is now TIERED: the
+reference walker first, the prepared form when the work done says it will be earned back.
+- FHIRPath (`fhirpath/eval.rkt`, `tiered`): an expression is walked until its walks have visited
+  1,000 nodes, counted per AST; then ir-closure. The IR's modules are loaded at the first
+  preparation.
+- CQL (`cql/interp.rkt`, `tiered`): a node that holds a query over data is the IR's at once (that
+  is where the route's 3 to 4 times are); any other is walked for 1,000 nodes first.
+- Validation (`fhir-validation/conformance/validate.rkt`): the walker for the first 1,000 objects
+  a process walks (some twenty resources), then the route through the IR. Its check-programs no
+  longer hold each invariant's FHIRPath lowered (nothing a validation runs read it: lowering them
+  was most of the route's fixed cost and loaded FHIRPath's IR in every validating process).
+- And fhir-tx's opt-in membership route is loaded when a route is named (12 ms of every process
+  that loads the terminology service).
+A count of WORK, not of time or of calls: the same from run to run, and the three walkers are the
+references every other route is held to, so a result cannot depend on when the switch falls
+(each differential test has an arm that crosses it). `FHIRPATH_EVALUATOR=ir-closure`,
+`CQL_ELM_EVALUATOR=ir` and `FHIR_VALIDATE_ENGINE=ir` prepare at once, as before;
+`FHIRPATH_COMPILE_AFTER`, `CQL_COMPILE_AFTER` and `FHIR_VALIDATE_COMPILE_AFTER` move the budgets.
 
 What the two tables say together: work that is repeated — a store indexing, a server validating,
 a measure over a population, a view over a table's worth of resources — is 1.2 to 4 times faster by
-default, loops over long lists more; a command that compiles an expression to run it once is 3 to
-27% slower, because an expression costs more to prepare through the IR (about 50 µs) than it did.
-The one regression in repeated work is the same cost met again and again: the mapping tutorial's
-cases each register their logical models anew, which empties every cache keyed by the type
-registry, so each case prepares its FHIRPath afresh (with `FHIRPATH_EVALUATOR=compiled` it is the
-64 µs it was). A program that registers types once does not meet it. Where the opt-in routes win
-most (maps that build long lists, views) they are not yet defaults, and the tutorial shape is why
-the mapping route is not: it would be slower still there.
+default, loops over long lists more, and a command that runs an expression once costs what it did
+before the IR. Not built: keeping prepared programs between processes (with the tiers, a short
+process prepares nothing and a long one pays microseconds once an expression). Where the opt-in
+routes win most (maps that build long lists, views) they are not yet defaults; the mapping
+route's own preparation (per map, not per expression) is why it still loses on the tutorial.
