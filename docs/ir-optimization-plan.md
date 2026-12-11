@@ -243,7 +243,7 @@ for an item, and three library routines").**
   with the unboxed mode, and one closure call a step is under its threshold.
 - What it says for K: in a loop over hundreds of items the gap that is left IS closure calls
   (seven an item, about 13 of 19 ns). That is the condition K waits for, for that kind of
-  program only.
+  program only. (Refuted the same day, when K was measured: "After M4", at the end.)
 
 **M3, CQL (2026-12-11; cql's EXPERIMENTS.md, "Names and keys resolved once, not hashed for every
 patient").** Measured first, the population route's time was none of this plan's four CQL ideas.
@@ -276,3 +276,36 @@ what is left. (3) So the next step, if one
 is wanted, is K for loops alone — ir-chez with the unboxed forms inlined and the loop variable in
 a register, compiled only when a program has run a few hundred times — measured first on the
 ceiling's two loop cases, whose hand-written floor is 2.1x and 3.3x below today.
+
+**After M4: the two decisions left to the owner, both taken ("Yes do these next", 2026-12-11).**
+
+*CQL's default evaluator is the route through the Core IR* (cql's CLAUDE.md, "The IR route is the
+default evaluator"). Measured before the switch: a process loads 40 ms more; the TCK, every
+expression compiled to be run once, 645 -> 781 ms; a measure over one patient from the command
+line level; populations of small patients 0 to 6% slower; a whole patient of 54,427 records 3.5x
+faster. Every gate under it (cql, the TCK, fhir-server, fhir-mcp, fhir-api, fhir-examples).
+
+*K, native code for loops* (fhirpath's EXPERIMENTS.md, "Native code for loops: measured first,
+then built"). Measured first, as this plan asks: the code a generator would write was written by
+hand for the ceiling's two loop cases and timed — 1.06x and 1.47x over the closures. So the
+statement above, that seven closure calls an item were most of what was left, was WRONG: it
+divided a loop's time by all 920 items when the loop had its answer at the 165th. What the loop
+was paying for was two look-ups in mutable hash tables, about 21 ns each here whatever the table's
+size: the lazy node's record of the fields it has read (a table made for every node), and the type
+test's table of answers by node type. And two things beside: a stopping loop that went on handing
+items to a test after it had its answer, and nothing = a text sent to the general `=`.
+- Fixed in the libraries, for every program: the foundation's lazy node keeps a short list (a
+  field read 28.8 -> 16.3 ns), the type tests an immutable table with the last answer in front and
+  a plain comparison for a type nothing is built on. The two loop cases 54.5 -> 27–29 µs and 17.9
+  -> 6.2–6.4 µs on the closures; the bench's loops workload −24%; short expressions level to −5%.
+- Then K, built: `ir-chez` rewritten to write the closures' unboxed forms as code and to call
+  ir-closure's closure for every node it does not write. Real output: 1.12x and 1.41x on the two
+  loop cases; level to 11% slower when every program is compiled; 3.5–6.6 ms to compile one.
+- So the tier exists and is OFF by default (`FHIRPATH_TIER=n`): 5 ms earns back after two to three
+  thousand evaluations over a 920-entry Bundle, and never for the lists of one or two items that
+  published `where(…)` expressions mostly walk.
+
+What this adds to "what the milestones say": the fourth time the largest win was a library routine
+found by measuring a part at a time, and the first time a measurement refuted an attribution
+written into this very document. An attribution is a hypothesis until a part is taken out and the
+time goes with it.

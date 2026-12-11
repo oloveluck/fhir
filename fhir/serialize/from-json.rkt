@@ -116,7 +116,7 @@
 ;; was asked of has read nothing and left nothing out.
 (define unasked (string->uninterned-symbol "unasked"))
 (define (lenient-reader type sch js)
-  (define seen (make-hasheq))
+  (define seen '())                                ; a Seen: the fields `one` has answered
   (define failed '())
   (define (sibling-of k) (let ([u (underscore-of k)]) (if (hash-has-key? js u) (list (cons u (hash-ref js u))) '())))
   ;; read : name -> value | no-field   the field read from the object, as lenient-fields reads it
@@ -138,9 +138,9 @@
              [else (set! failed (append failed (list (cons (underscore-of name) (hash-ref js (underscore-of name)))))) no-field])]
       [else no-field]))
   (define (one name)
-    (define kept (hash-ref seen name unasked))
+    (define kept (seen-ref seen name))
     (cond [(not (eq? kept unasked)) kept]
-          [else (define v (read name)) (hash-set! seen name v) v]))
+          [else (define v (read name)) (set! seen (seen-set seen name v)) v]))
   ;; the keys the type does not have, each with its `_key` sibling
   (define (unknown-keys)
     (define ftindex (field-index type sch))
@@ -156,12 +156,34 @@
       (not (or (hash-ref ftindex k #f) (eq? k 'resourceType) (underscore-key? k)))))
   (make-reader (lambda () (lenient-fields type sch js seen))
                one
-               (lambda () (for/hasheq ([(k v) (in-hash seen)] #:unless (eq? v no-field)) (values k v)))
+               (lambda () (for/hasheq ([p (in-list (seen-pairs seen))] #:unless (eq? (cdr p) no-field)) (values (car p) (cdr p))))
                ;; (nearly every object has only keys its type has and no value that failed: said
                ;; without a list made — this is asked of every node a view read, after it ran)
-               (lambda () (if (or (zero? (hash-count seen)) (and (null? failed) (not (any-unknown-key?))))
+               (lambda () (if (or (null? seen) (and (null? failed) (not (any-unknown-key?))))
                               '()
                               (filter (lambda (d) (not (eq? (cdr d) 'null))) (append (unknown-keys) failed))))))
+
+;; A Seen is what a Reader has answered field by field, name -> value | no-field: a list of pairs
+;; while it is short — a path asks a node for one field or a few, and `assq` over them is a few
+;; nanoseconds where a mutable table's look-up is about twenty, and no table is made for a node —
+;; and a mutable hasheq past `seen-list-limit` fields (a resource asked every search parameter's
+;; element: dozens, most of them absent; an immutable table there cost more to add to than it saved).
+(define seen-list-limit 8)
+;; seen-ref : Seen symbol -> value | no-field | unasked
+(define (seen-ref seen name)
+  (cond [(null? seen) unasked]
+        [(pair? seen) (let ([p (assq name seen)]) (if p (cdr p) unasked))]
+        [else (hash-ref seen name unasked)]))
+;; seen-set : Seen symbol value -> Seen   the Seen with the field (a table is added to in place)
+(define (seen-set seen name v)
+  (cond [(hash? seen) (hash-set! seen name v) seen]
+        [(< (length seen) seen-list-limit) (cons (cons name v) seen)]
+        [else (define h (make-hasheq))
+              (for ([p (in-list seen)]) (hash-set! h (car p) (cdr p)))
+              (hash-set! h name v)
+              h]))
+;; seen-pairs : Seen -> (listof (cons symbol value))
+(define (seen-pairs seen) (if (hash? seen) (hash->list seen) seen))
 
 ;; lenient-fields : type schema object -> (values fields Drops)   the fields that read, and the keys
 ;; of the object left out with their JSON (a key the type does not have, a value that does not
@@ -174,7 +196,7 @@
 (define (lenient-fields type sch js [seen #f])
   ;; read-as : name (-> Result) -> Result | 'failed   the field as it was read alone, else read now
   (define (read-as name read)
-    (define kept (if seen (hash-ref seen name unasked) unasked))
+    (define kept (if seen (seen-ref seen name) unasked))
     (cond [(eq? kept unasked) (read)]
           [(eq? kept no-field) 'failed]
           [else (ok kept)]))

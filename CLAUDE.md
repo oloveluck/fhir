@@ -5025,3 +5025,35 @@ carry it out. Each milestone measured first; what was built is in fhirpath's and
   cache and a per-patient table keyed by text; none needed an analysis. And after a change to a
   module other packages' compiled files import, `raco setup --no-docs --pkgs` them before reading a
   failure (`instantiate-linklet: mismatch` from `raco test -p cql` was the stale command-line module).
+
+## After the plan: CQL's default, a node's field read, native loops as an opt-in tier (2026-12-11)
+The two decisions the optimization plan left; the owner: "Yes do these next".
+- **CQL's default evaluator is the route through the Core IR** (cql's CLAUDE.md, "The IR route is
+  the default evaluator"): `CQL_ELM_EVALUATOR=compiled|tree` names the others. cql/interp names
+  cql/ir/run by `lazy-require`, so standalone builds carry it with no `++lib`. Every gate under
+  it. 40 ms more to load a process; 0 to 6% slower on populations of small patients; 3.5x faster
+  on a whole patient.
+- **A lazy node keeps the fields it has read in a short list** (`fhir/serialize/from-json`
+  `lenient-reader`: a Seen — an association list up to eight fields, a mutable table past that;
+  `seen-ref`, `seen-set`, `seen-pairs`). It was a mutable table made for EVERY node, and a look-up
+  in one takes its lock: about 21 ns in this Racket CS whatever its size, where `assq` over a few
+  pairs is 3 to 8. A field read 28.8 -> 16.3 ns. Found measuring what machine code for FHIRPath
+  loops would buy (fhirpath's EXPERIMENTS.md, "Native code for loops"): the loop was paying for
+  this and for a type test's table, not for closure calls. Tried first and taken back: an
+  immutable table past eight fields — 8% slower on fresh resources asked every search parameter's
+  element (45 names each: adding to an immutable table costs more than its look-up saves).
+- **FHIRPath** (its CLAUDE.md, "Loops: two library look-ups, then machine code as an opt-in tier"):
+  the type tests answer from an immutable table with the last answer in front, and by the node's
+  type alone for a type nothing is built on; a stopping loop over one step stops. Two loops over a
+  920-entry Bundle 54.5 -> 27–29 µs and 17.9 -> 6.2–6.4 µs; its bench's loops workload −24%.
+  `ir-chez` is rewritten to write the closures' unboxed forms as code (and to call the closures
+  for everything else): 1.12x and 1.41x more on those two loops, nothing elsewhere, 3.5–6.6 ms to
+  compile a program — so the tier that would use it (`FHIRPATH_TIER=n`) is off by default. A
+  standalone build runs generated code (checked: the `fhirpath` executable with no Racket on the
+  PATH under `FHIRPATH_EVALUATOR=ir-chez`).
+- Held: every package's suite (fourteen), HL7's FHIRPath suites, UCUM, CQL's, SQL on FHIR's and
+  the mapping language's floors where they were. The consumers measured before and after are
+  LEVEL (views, a CQL patient, validation): what gained is a FHIRPath loop over many nodes.
+- The lesson, for this file's list: a mutable hash table on a path that runs per item is a lock
+  taken per item. `assq` for a handful, an immutable table replaced whole with the last answer in
+  front otherwise — and measure the insert side before choosing (the 8% above).

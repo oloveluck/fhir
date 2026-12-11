@@ -23,9 +23,12 @@ engine stays the default): a view's plan lowered to a `row-program` (IR version 
 one row pass (sql-on-fhir's CLAUDE.md, "Views through the Core IR"; its EXPERIMENTS.md). Phase 4 is
 built (2026-12-11, behind `FML_ENGINE=ir`): maps lowered to a map-program (fhir/ir/map), targets built
 by mutation (fml's CLAUDE.md, "The mapping language through the Core IR"). Phases 5 to 8 are built
-too, each opt-in (2026-12-10/11): validation steps 1 and 2 (`FHIR_VALIDATE_ENGINE=ir`), CQL
-(`CQL_ELM_EVALUATOR=ir`), value-set membership (`FHIR_TX_MEMBERSHIP=ir`) and a native back end for
-FHIRPath alone (`ir-chez`, which does not pay); each phase's status is under its heading in section 6.
+too (2026-12-10/11): validation steps 1 and 2 (opt-in, `FHIR_VALIDATE_ENGINE=ir`), CQL (the DEFAULT
+evaluator since 2026-12-11; `CQL_ELM_EVALUATOR=compiled|tree` names the others), value-set membership
+(opt-in, `FHIR_TX_MEMBERSHIP=ir`) and a native back end for FHIRPath alone (`ir-chez`: since
+2026-12-11 the closures' unboxed forms written as code, 1.1 to 1.4x on loops over hundreds of items
+and nothing elsewhere; an opt-in tier, `FHIRPATH_TIER=n`); each phase's status is under its heading
+in section 6.
 The IR is also a language of its own (`#lang fhir/ir <dialect>`, section 3.6), and compiling into it
 was made cheaper (2026-12-11, "What compiling into the IR costs"). What to optimize next, and in what order: `docs/ir-optimization-plan.md`.
 
@@ -461,6 +464,12 @@ above under the IR route; fhir-server's measure server 60/65; fhir-mcp's CQL wor
 the population route 3 to 8% slower, the passes changing nothing — hence opt-in. Mutation analysis not
 done (stopped by the owner).
 
+**The default since 2026-12-11** (the owner's decision, once "names and keys resolved once a
+library" had brought the route within 0 to 6% of the closure compiler on populations): cql's
+`current-elm-evaluator` is `'ir`; `CQL_ELM_EVALUATOR=compiled|tree` for a process. Every gate under
+it: cql 1,526, the TCK 1820/1823, fhir-server 121,561, fhir-mcp 1,545, fhir-api 488, fhir-examples
+5,209. A process loads 40 ms more; the TCK (every expression compiled to be run once) 645 -> 781 ms.
+
 ### Phase 7: value sets
 
 An expansion lowers to a membership-program (a table by system and code, with the version
@@ -509,6 +518,12 @@ harness holds it (26 arms, 0 differ; 102,000 generated expressions; the HL7 suit
 sql-on-fhir's and fml's suites under it). Level with ir-closure on search, constraints, union-search and
 loops, 14% slower on the HL7 suite (every program its own code, where closures share a few dozen
 bodies), 0.4–5 ms to compile a program: tiering is not built, as nothing would earn it back.
+**Rewritten 2026-12-11** (docs/ir-optimization-plan.md, section 6, "K"): the generator now writes
+the closure back end's UNBOXED forms in place — a loop, a step, a test, a comparison, a type test —
+and calls ir-closure's own closure for every other node, so there is one definition of each
+operation. Measured first by hand, then for real: 1.12x and 1.41x on two loops over a 920-entry
+Bundle, level to 11% slower with every program compiled, 3.5–6.6 ms to compile one. So a TIER
+exists and is off by default (`FHIRPATH_TIER=n`: a loop program compiled at its n-th evaluation).
 Positions in generated code are not written (every Loc is still #f). The default stays
 ir-closure; what native code could win lies in the operations (inlined implementations, registers
 for `$this`/`$index`, specialised steps), not in dispatch. The ceiling, measured after
