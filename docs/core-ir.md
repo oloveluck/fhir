@@ -26,7 +26,9 @@ by mutation (fml's CLAUDE.md, "The mapping language through the Core IR"). Phase
 behind `FHIR_TX_MEMBERSHIP=ir`): an expansion lowered to a membership-program (fhir/ir/membership),
 looked up by code; below. Phase 6 is built (2026-12-11, behind `CQL_ELM_EVALUATOR=ir`): a library
 lowered to a library-program (fhir/ir/library), two query passes (cql's CLAUDE.md, "CQL through the
-Core IR"). Phases 5 and 8 are not on `main` yet.
+Core IR"). Phase 8 was brought forward for FHIRPath alone
+(2026-12-10/11): a Chez back end, opt-in, which does not pay; the ceiling it measured was built as
+passes for the closure back end instead (below). Phase 5 is not on `main` yet.
 
 The owner: the languages should compile, not only be interpreted, and "this is the backend. This
 means later I can swap out the compiler backend." This document is the plan for the boundary that
@@ -410,6 +412,32 @@ interprets linklets above `PLT_CS_COMPILE_LIMIT`).
 **Gate:** the same harness with `chez` as one more arm, 0 differ, over phases 1–7; measured
 against the closure back end on the FHIRPath bench, a view over the MIMIC Observations, and US
 Core validation, as an EXPERIMENTS.md entry stated before it runs.
+
+**Status (2026-12-10): built for FHIRPath alone, opt-in; it does not pay.** Measured first
+(fhirpath's EXPERIMENTS.md, "A native back end"): what a generator removes is ir-closure's calls
+between closures, 1.3 to 32 an evaluation at 1.1 ns each — 0.3–1.5% of the bench. Built anyway, to
+prove the boundary and to measure rather than estimate: `fhirpath/ir/chez.rkt` (`ir-chez`,
+`FHIRPATH_EVALUATOR=ir-chez`), ir-closure's recursion writing Racket code, `eval`ed once a
+program in the generator's own namespace, a subexpression over 150 nodes compiled apart. The
+harness holds it (26 arms, 0 differ; 102,000 generated expressions; the HL7 suites; fhirpath's,
+sql-on-fhir's and fml's suites under it). Level with ir-closure on search, constraints, union-search and
+loops, 14% slower on the HL7 suite (every program its own code, where closures share a few dozen
+bodies), 0.4–5 ms to compile a program: tiering is not built, as nothing would earn it back.
+Positions in generated code are not written (every Loc is still #f). The default stays
+ir-closure; what native code could win lies in the operations (inlined implementations, registers
+for `$this`/`$index`, specialised steps), not in dispatch. The ceiling, measured after
+(fhirpath's EXPERIMENTS.md, "The ceiling of generated code": twelve expressions and two groups
+written by hand as an ideal generator would, held to the walker's answers and the default's
+reads): 1.2–15x on what the bench runs, every factor a transformation of the program — a
+first-use binding for loop invariants, folding loops over nothing, type-specialized operations,
+fusion into stopping consumers, a group entry — that the closure back end can run as well.
+Built the next day (2026-12-11; fhirpath's EXPERIMENTS.md, "The ceiling's recommendations,
+built"): three passes in the default pipeline — `hoist` (a loop invariant kept at its first use,
+`fp.cells`/`fp.once`), `empties` (loops over nothing, unions with `{}`), `variants` (type tests as
+catalogue variants, held equal to their bases by the traits test) —, `any`/`find` pulling their
+source in ir-closure, a group entry (`fhirpath-procedures`, not wired: under 3% for a store), and a
+lean procedure entry. bdl-3 6.2x, the multi-base union 3.6x, `where(…).first()` over 920 entries
+1.8x, constraints and the suite −10%; 0 differ over the harness and 100,000 generated expressions.
 
 Only after phase 8 holds are the old per-language evaluators retired, one language at a time.
 
