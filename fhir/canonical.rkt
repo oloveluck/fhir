@@ -24,7 +24,8 @@
 
 ;; bar-index : string -> index | #f   the first `|`
 (define (bar-index c)
-  (for/first ([ch (in-string c)] [i (in-naturals)] #:when (char=? ch #\|)) i))
+  (define n (string-length c))
+  (let loop ([i 0]) (cond [(= i n) #f] [(char=? (string-ref c i) #\|) i] [else (loop (add1 i))])))
 
 (module+ test
   (require rackunit)

@@ -44,12 +44,18 @@
 ;;;   quantity  : `[prefix]number|system|code`, `number||code`, `number` (system/code optional)
 
 (require racket/contract racket/list racket/string racket/match racket/math
-         (only-in fhir/model/node fhir? fhir-ref fhir-type)
+         (only-in fhir/model/node fhir? fhir-type)
+         ;; a field is read where the item was just tested to be a node (`type-is?`, `fhir?`): the
+         ;; contract's wrapper was a twentieth of extracting a resource's rows
+         (only-in (submod fhir/model/node unchecked) fhir-ref)
          (only-in fhir/model/base primitive-type? primitive-type-value)
          (only-in fhir/primitives/primitives primitive->jsexpr)
          (only-in fhir/model/leaf pv listify)
          (only-in fhir/capability/search-value raise-search-value))
 
+;; the same two without their contracts, for the engine's extraction of a resource's rows (it calls
+;; them for every indexed parameter of every resource)
+(module+ unchecked (provide rows-for row-table+values))
 (provide
  (struct-out token-row) (struct-out text-row) (struct-out reference-row) (struct-out string-row)
  (struct-out date-row) (struct-out number-row) (struct-out quantity-row)
@@ -143,9 +149,12 @@
                                              (listify (fhir-ref n k '())))))
 (define (type-is? it t) (and (fhir? it) (eq? (fhir-type it) t)))
 
+;; distinct-rows : (listof Row) -> (listof Row)   each row once (most parameters select none or one)
+(define (distinct-rows rows) (if (or (null? rows) (null? (cdr rows))) rows (remove-duplicates rows)))
+
 ;; rows-for : Kind (listof item) -> (listof Row)
 (define (rows-for kind items)
-  (remove-duplicates
+  (distinct-rows
    (append-map
     (lambda (it)
       (case kind

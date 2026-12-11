@@ -23,7 +23,8 @@ engine stays the default): a view's plan lowered to a `row-program` (IR version 
 one row pass (sql-on-fhir's CLAUDE.md, "Views through the Core IR"; its EXPERIMENTS.md). Phase 4 is
 built (2026-12-11, behind `FML_ENGINE=ir`): maps lowered to a map-program (fhir/ir/map), targets built
 by mutation (fml's CLAUDE.md, "The mapping language through the Core IR"). Phases 5 to 8 are built
-too (2026-12-10/11): validation steps 1 and 2 (opt-in, `FHIR_VALIDATE_ENGINE=ir`), CQL (the DEFAULT
+too (2026-12-10/11): validation steps 1 and 2 (the DEFAULT route since 2026-12-11;
+`FHIR_VALIDATE_ENGINE=walker` names the walker), CQL (the DEFAULT
 evaluator since 2026-12-11; `CQL_ELM_EVALUATOR=compiled|tree` names the others), value-set membership
 (opt-in, `FHIR_TX_MEMBERSHIP=ir`) and a native back end for FHIRPath alone (`ir-chez`: since
 2026-12-11 the closures' unboxed forms written as code, 1.1 to 1.4x on loops over hundreds of items
@@ -387,7 +388,9 @@ HL7 verdict sets as floors (US Core 740/741, 3,145, 1,112; AU Core 628, its thir
 717; QI-Core 952/953; CH Core 862; IPS 565); fhir-server's gates (mCODE 283/283, US Core 0
 unmet, measure 60/65); every issue's path and location unchanged.
 
-**Status (2026-12-11): steps 1 and 2 built, opt-in (`FHIR_VALIDATE_ENGINE=ir`).** Measured first
+**Status (2026-12-11): steps 1 and 2 built; the default route since the same day
+(`FHIR_VALIDATE_ENGINE=walker` names the walker; every package's suite passes under it, and
+fhir-validation's under the walker too).** Measured first
 (warm, CPU outside collection): of a validation, the walk (step 2's rules and the recursion) is
 45–60% and the invariants 5–14% — US Core's 216 examples 736 µs each (walk 56%, invariants 14%,
 terminology 10%, the resource rules 9%, slicing 7%), IPS's 44 Bundles 5.2 ms (walk 45%, slicing 27%,

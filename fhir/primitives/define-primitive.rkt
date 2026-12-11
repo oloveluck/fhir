@@ -84,7 +84,9 @@
          [(attribute parser)
           #'(lambda (raw #:id [id #f] #:extension [extension '()])
               (if (string? raw)
-                  (result-map (lambda (v) (sname id extension v)) (parser raw url))
+                  ;; (not result-map: its contract wraps the procedure it is handed, at every
+                  ;; call — 0.7 µs of the 1.3 a dateTime took to read)
+                  (let ([r (parser raw url)]) (if (ok? r) (ok (sname id extension (ok-value r))) r))
                   (err (invalid-encoding 'name url raw))))]
          [else
           #`(lambda (raw #:id [id #f] #:extension [extension '()])

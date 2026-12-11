@@ -28,7 +28,8 @@
          db json file/sha1
          "fhir-sqlite.rkt"
          (only-in fhir/serialize/fast-json fast-string->jsexpr fast-bytes->jsexpr fast-read-json)
-         "search-index.rkt"
+         (except-in "search-index.rkt" rows-for row-table+values)
+         (submod "search-index.rkt" unchecked)
          (only-in fhir/serialize/from-json from-json)
          (only-in fhir/result/result ok? ok-value)
          (only-in fhirpath/parser/parse parse-fhirpath)
@@ -36,7 +37,7 @@
          (only-in fhirpath/eval fhirpath-procedure)
          (only-in fhirpath/needs fhirpath-needs need-met?)
          (only-in fhirpath/analyze analyze)
-         (only-in fhir/model/registry type-registry-generation)
+         (only-in (submod fhir/model/registry unchecked) type-registry-generation)
          (only-in fhir/model/node fhir? fhir-ref fhir-type)
          (only-in fhir/model/base primitive-type? primitive-type-value)
          (only-in fhir/model/leaf pv listify))
@@ -87,6 +88,10 @@
   [now-iso (-> string?)]
   [index-rows/text (-> (list/c string? list?) (listof (list/c string? string? list?)))]
   [delete-in!    (-> connection? string? string? boolean?)]))
+
+;; index-rows without its contract, for the loader's workers (store/bulk.rkt), which call it for
+;; every resource: the contract walked every row of every answer
+(module+ unchecked (provide index-rows))
 
 (struct search-param (name kind path) #:transparent)
 
@@ -262,7 +267,7 @@
   (if (not node)
       '()
       (for*/list ([e (in-list entries)]
-                  [row (in-list (rows-for (cadr e) (path-values (caddr e) node (and skip? stored))))])
+                  [row (in-list (rows-for (cadr e) (path-values (caddr e) node (and skip? stored) #:distinct? #f)))])
         (define-values (table vals) (row-table+values row))
         (list (car e) table vals))))
 
@@ -285,7 +290,10 @@
 ;; JSON holds (`fhirpath-needs`: the keys of the element the path starts from; a resource with
 ;; none of them is one the branch answers nothing in). `json` is the JSON the node was read from,
 ;; or #f when there is none to ask (every branch is run).
-(define (path-values text node [json #f])
+;; `distinct?` #f leaves an item two branches select in twice: for a caller that makes each row
+;; distinct afterwards (index-rows: equal items make equal rows, and comparing two nodes reads
+;; every field of both — a tenth of extracting a resource's rows).
+(define (path-values text node [json #f] #:distinct? [distinct? #t])
   (define type (and (fhir? node) (fhir-type node)))
   (define roots (list node))
   (define found
@@ -293,26 +301,37 @@
                 #:when (or (not json) (need-met? (car b) json))
                 [v (in-list (with-handlers ([exn:fail? (lambda (_) '())]) ((cdr b) roots)))])
       v))
-  (if (or (null? found) (null? (cdr found))) found (remove-duplicates found)))
+  (if (or (not distinct?) (null? found) (null? (cdr found))) found (remove-duplicates found)))
 
 ;; A Branch is (cons Need (roots -> items)): what the branch needs of a resource's JSON to select
 ;; anything (fhirpath/needs), and the branch ready to run.
 ;; branch-procedures : fhirpath-text type|#f -> (listof Branch)   the branches of the expression
 ;; that apply to the type; remembered by the string itself and the type, for as long as the
 ;; registry is what it was
-(define procedures-of (make-weak-hasheq))              ; the string itself -> (hasheq type -> procedures)
+(define procedures-of (make-weak-hasheq))              ; the string itself -> ByType
 (define procedures-generation -1)
+;; A ByType is (mcons (cons type procedures) (hasheq type -> procedures)): the last type asked with
+;; its answer, in front of every type's (a load meets one type for a run of resources; the table
+;; is immutable and replaced whole)
 (define (branch-procedures text type)
-  (unless (eqv? procedures-generation (type-registry-generation))
+  (define now (type-registry-generation))
+  (unless (eqv? procedures-generation now)
     (hash-clear! procedures-of)
-    (set! procedures-generation (type-registry-generation)))
+    (set! procedures-generation now))
   (define by-type (or (hash-ref procedures-of text #f)
-                      (let ([h (make-hasheq)]) (hash-set! procedures-of text h) h)))
-  (or (hash-ref by-type type #f)
-      (let ([ps (for/list ([b (in-list (path-branches text))] #:when (branch-applies? b type))
-                  (cons (fhirpath-needs b type) (fhirpath-procedure b #f)))])
-        (hash-set! by-type type ps)
-        ps)))
+                      (let ([b (mcons (cons none '()) (hasheq))]) (hash-set! procedures-of text b) b)))
+  (define last (mcar by-type))
+  (cond
+    [(eq? (car last) type) (cdr last)]
+    [else
+     (define ps (or (hash-ref (mcdr by-type) type #f)
+                    (let ([ps (for/list ([b (in-list (path-branches text))] #:when (branch-applies? b type))
+                                (cons (fhirpath-needs b type) (fhirpath-procedure b #f)))])
+                      (set-mcdr! by-type (hash-set (mcdr by-type) type ps))
+                      ps)))
+     (set-mcar! by-type (cons type ps))
+     ps]))
+(define none (string->uninterned-symbol "none"))
 
 ;; path-branches : fhirpath-text -> (listof AST)   the operands of the expression's top-level
 ;; unions; none when the text is not FHIRPath

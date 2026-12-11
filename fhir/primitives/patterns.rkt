@@ -34,13 +34,17 @@
 ;; The patterns that say "no white space" (uri, url, canonical) or "words with single spaces
 ;; between" (code) are decided by one pass over the characters: the regexp matcher took 1.5 µs for
 ;; a 60-character system url where the pass takes 0.2, and a resource holds a dozen (11% of
-;; reading one). base64Binary is decided by a pass too: its regexp (groups of four, white space
+;; reading one). A string, markdown or xhtml value matches when it has a first character (its
+;; pattern is `^[\s\S]`: the matcher still took 170 ns to say so, for every string of every
+;; resource read), and an id is decided by a pass (97 ns). base64Binary is decided by a pass too: its regexp (groups of four, white space
 ;; around any) took 40 to 70 MILLISECONDS for an attachment of a few hundred kilobytes — every
 ;; time such a resource was read or validated (US Core's 230 examples: 7 ms a resource to
 ;; validate, nearly all of it 16 attachments). Every other pattern is the regexp's.
 (define (pattern-matches? pat s)
-  (cond [(or (eq? pat px:uri) (eq? pat px:url) (eq? pat px:canonical)) (no-space? s)]
+  (cond [(or (eq? pat px:string) (eq? pat px:markdown) (eq? pat px:xhtml)) (positive? (string-length s))]
+        [(or (eq? pat px:uri) (eq? pat px:url) (eq? pat px:canonical)) (no-space? s)]
         [(eq? pat px:code) (code-lexeme? s)]
+        [(eq? pat px:id) (id-lexeme? s)]
         [(eq? pat px:base64Binary) (base64-lexeme? s)]
         [else (regexp-match? pat s)]))
 
@@ -71,8 +75,22 @@
     kinds))
 ;; space? : char -> boolean   what `\s` matches: ASCII white space
 (define (space? c) (or (eqv? c #\space) (eqv? c #\tab) (eqv? c #\newline) (eqv? c #\page) (eqv? c #\return)))
-;; no-space? : string -> boolean   ^\S*$
-(define (no-space? s) (for/and ([c (in-string s)]) (not (space? c))))
+;; no-space? : string -> boolean   ^\S*$   (every white-space character is at or below a space)
+(define (no-space? s)
+  (define n (string-length s))
+  (let loop ([i 0])
+    (or (= i n)
+        (let ([c (string-ref s i)])
+          (and (or (char>? c #\space) (not (space? c))) (loop (add1 i)))))))
+;; id-lexeme? : string -> boolean   ^[A-Za-z0-9\-\.]{1,64}$
+(define (id-lexeme? s)
+  (define n (string-length s))
+  (and (<= 1 n 64)
+       (let loop ([i 0])
+         (or (= i n)
+             (let ([c (string-ref s i)])
+               (and (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (char=? c #\-) (char=? c #\.))
+                    (loop (add1 i))))))))
 ;; code-lexeme? : string -> boolean   ^[^\s]+( [^\s]+)*$ — not empty, no white space but single
 ;; spaces, none at either end
 (define (code-lexeme? s)
@@ -121,9 +139,18 @@
   ;; vertical tab and a no-break space, which `\s` does not match)
   (define alphabet (list #\a #\. #\space #\tab #\newline #\page #\return #\vtab #\u00A0))
   (define (strings n) (if (zero? n) '("") (for*/list ([s (in-list (strings (sub1 n)))] [c (in-list alphabet)]) (string-append s (string c)))))
-  (for* ([n (in-range 0 6)] [s (in-list (strings n))] [px (in-list (list px:uri px:url px:canonical px:code))])
+  (for* ([n (in-range 0 6)] [s (in-list (strings n))]
+         [px (in-list (list px:uri px:url px:canonical px:code px:string px:markdown px:xhtml px:id))])
     (unless (eq? (pattern-matches? px s) (regexp-match? px s))
       (fail (format "~s: the pass says ~a, ~a says ~a" s (pattern-matches? px s) px (regexp-match? px s)))))
+  ;; an id: every string of up to four characters over what an id may hold and what it may not,
+  ;; and the lengths about its limit
+  (let ([alphabet (list #\a #\Z #\0 #\9 #\- #\. #\_ #\space #\newline #\/ #\é #\{ #\@ #\[ #\`)])
+    (define (strings n) (if (zero? n) '("") (for*/list ([s (in-list (strings (sub1 n)))] [c (in-list alphabet)]) (string-append s (string c)))))
+    (for* ([n (in-range 0 5)] [s (in-list (strings n))])
+      (unless (eq? (pattern-matches? px:id s) (regexp-match? px:id s)) (fail (format "id ~s" s))))
+    (for ([n (in-list '(63 64 65 200))])
+      (check-equal? (pattern-matches? px:id (make-string n #\a)) (regexp-match? px:id (make-string n #\a)))))
   ;; base64: every string of up to nine characters (two groups and what may stand around them)
   ;; over base64 characters, white space and what is neither
   (let ([alphabet (list #\A #\= #\space #\newline #\!)])

@@ -1,0 +1,17 @@
+#lang racket/base
+;; validation: every example of US Core and of IPS that claims one of the guide's profiles, in the guide's context
+(require racket/list racket/string (only-in fhir/r4/schemas) (only-in fhir/package read-package)
+         (only-in fhir/spec-package spec-package-path) (only-in fhir/sd/sd-index current-sd-packages)
+         (only-in fhir/model/registry type-registered?) (only-in fhir/conformance/validate validate-issues) "common.rkt")
+(define core (spec-package-path "hl7.fhir.r4.core.tgz"))
+(for ([name (list "hl7.fhir.us.core.tgz" "hl7.fhir.uv.ips.tgz")] [label (list "US Core" "IPS")])
+  (define tgz (spec-package-path name))
+  (define-values (_m resources examples) (read-package tgz))
+  (define all (for*/list ([e (in-list (append resources examples))] [j (in-value (if (pair? e) (cdr e) e))] #:when (hash? j)) j))
+  (define own (for/hash ([r (in-list all)] #:when (equal? (hash-ref r 'derivation #f) "constraint")) (values (hash-ref r 'url) #t)))
+  (define (claims? js) (define m (hash-ref js 'meta #f)) (define ps (and (hash? m) (hash-ref m 'profile '())))
+    (and (list? ps) (for/or ([p ps]) (and (string? p) (hash-ref own (car (string-split p "|")) #f)))))
+  (define work (remove-duplicates (for/list ([r (in-list all)] #:when (let ([rt (hash-ref r 'resourceType #f)]) (and (string? rt) (type-registered? (string->symbol rt)) (claims? r)))) r) eq?))
+  (define (pass) (parameterize ([current-sd-packages (list tgz core)]) (for ([w (in-list work)]) (validate-issues w))))
+  (pass)
+  (report (format "validation, ~a examples against their profiles (per resource; ~a resources)" label (length work)) (/ (* 1000 (least 8 1 pass)) (length work)) "µs"))

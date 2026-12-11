@@ -11,7 +11,8 @@
 ;;; OperationOutcome node. Validate the RAW jsexpr (lenient parsing would hide unknown elements); the
 ;;; typed node is used only for invariants.
 
-(require (only-in fhir/canonical canonical-url)
+(require racket/runtime-path (for-syntax racket/base)
+         (only-in fhir/canonical canonical-url)
          (only-in fhir/suggest did-you-mean)
          racket/contract (only-in json jsexpr->string string->jsexpr)
          racket/string
@@ -251,24 +252,29 @@
   (and root (pair? (child-elements idx (hash-ref root 'path "")))))
 
 ;; ---- the Core IR route ---------------------------------------------------------------------
-;; FHIR_VALIDATE_ENGINE=ir validates through the Core IR (docs/core-ir.md, phase 5; conformance/ir/):
-;; an object's children and its values, and a definition's invariants, as check-programs lowered
-;; from the element index once and run by a back end that calls the rule functions below. The
-;; issues are the walker's, in the walker's order. The default is the walker.
-;; current-validate-engine : parameter of 'walker | 'ir
+;; A validation runs through the Core IR (docs/core-ir.md, phase 5; conformance/ir/): an object's
+;; children and its values, and a definition's invariants, as check-programs lowered from the
+;; element index once and run by a back end that calls the rule functions below. The issues are
+;; the walker's, in the walker's order (tests/ir-validate-test.rkt holds the two to it). This is
+;; the DEFAULT since 2026-12-11; FHIR_VALIDATE_ENGINE=walker (or the parameter) runs the walker
+;; below, the definition, for a process.
+;; current-validate-engine : parameter of 'ir | 'walker
 (define current-validate-engine
-  (make-parameter (if (equal? (getenv "FHIR_VALIDATE_ENGINE") "ir") 'ir 'walker)))
+  (make-parameter (if (equal? (getenv "FHIR_VALIDATE_ENGINE") "walker") 'walker 'ir)))
 ;; ir? : -> boolean
 (define (ir?) (eq? (current-validate-engine) 'ir))
-;; ir-hooks : box of (vector walk sites) | #f   set by fhir/conformance/ir/run when it is loaded
-;; (it requires this module's rules: a static require of it here would be a cycle)
+;; ir-hooks : box of (vector walk sites datatypes) | #f   set by conformance/ir/run.rkt when it is
+;; loaded, which is the first time a hook is asked for (it requires this module's rules: a static
+;; require of it here would be a cycle). Named as a runtime module path, so a standalone build
+;; carries it.
 (define ir-hooks (box #f))
+(define-runtime-module-path-index ir-run-module "ir/run.rkt")
 ;; ir-hook : index -> procedure   0: (idx path obj tx listed-only? -> Issues); 1: (idx focus root
 ;; loc|#f -> Issues), the invariants of an index's sites on one focus; 2: (type-code node ->
 ;; Issues), the invariants of the datatypes a resource's values are of
 (define (ir-hook i)
   (vector-ref (or (unbox ir-hooks)
-                  (begin (dynamic-require 'fhir/conformance/ir/run #f) (unbox ir-hooks)))
+                  (begin (dynamic-require ir-run-module #f) (unbox ir-hooks)))
               i))
 
 ;; ---- structural walk -------------------------------------------------------------------------

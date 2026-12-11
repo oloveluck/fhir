@@ -46,7 +46,7 @@
          (only-in fhir/serialize/fast-json fast-string->jsexpr fast-bytes->jsexpr fast-read-json fast-jsexpr->string)
          (only-in file/sha1 sha1 bytes->hex-string)
          (only-in fhir/parallel make-worker-pool pool-map close-worker-pool pool?)
-         "fhir-sqlite.rkt" "fhir-engine.rkt"
+         "fhir-sqlite.rkt" (except-in "fhir-engine.rkt" index-rows) (submod "fhir-engine.rkt" unchecked)
          (only-in "search-index.rkt" index-tables shared-tables shared-table?))
 
 (provide

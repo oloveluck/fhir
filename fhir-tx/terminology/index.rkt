@@ -101,8 +101,13 @@
 
 ;; "http://x|2.0.0" -> (values "http://x" "2.0.0")
 (define (split-canonical url)
-  (define m (regexp-match #px"^([^|]*)\\|(.*)$" url))
-  (if m (values (cadr m) (caddr m)) (values url #f)))
+  ;; at the first `|` (a scan: the regular expression that said so ran for every package a
+  ;; canonical was looked for in, for every coding of every resource validated)
+  (define n (string-length url))
+  (let loop ([i 0])
+    (cond [(= i n) (values url #f)]
+          [(char=? (string-ref url i) #\|) (values (substring url 0 i) (substring url (add1 i)))]
+          [else (loop (add1 i))])))
 
 ;; the value a filter's `property` names on a concept: the concept's own code/display, else the
 ;; matching CodeSystem property value

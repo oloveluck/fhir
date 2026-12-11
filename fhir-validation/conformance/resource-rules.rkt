@@ -43,18 +43,29 @@
         [else '()]))
 
 ;; resources-with-contained : jsexpr path -> (listof (cons path resource))
-;; every resource at any depth that has `contained` (a Bundle's entries, a Parameters' resources)
+;; every resource at any depth that has `contained` (a Bundle's entries, a Parameters' resources).
+;; The walk visits every value of the resource, so a place is kept as the steps to it (a key, an
+;; index) and written as a path only for a resource found: a path formatted at every key of every
+;; object was a sixth of validating a resource, nearly always to find nothing.
 (define (resources-with-contained v path)
-  (cond
-    [(hash? v)
-     (define here (if (and (string? (hash-ref v 'resourceType #f)) (pair? (hash-ref v 'contained '())))
-                      (list (cons path v)) '()))
-     (append here
-             (append* (for/list ([(k x) (in-hash v)] #:unless (eq? k 'contained))
-                        (resources-with-contained x (format "~a.~a" path k)))))]
-    [(list? v) (append* (for/list ([x (in-list v)] [i (in-naturals)])
-                          (resources-with-contained x (format "~a[~a]" path i))))]
-    [else '()]))
+  ;; path-to : (listof (symbol | natural)) -> string   the steps, innermost first, as a path
+  (define (path-to steps)
+    (for/fold ([p path]) ([s (in-list (reverse steps))])
+      (if (symbol? s) (format "~a.~a" p s) (format "~a[~a]" p s))))
+  (let walk ([v v] [steps '()])
+    (cond
+      [(hash? v)
+       (define here (if (and (string? (hash-ref v 'resourceType #f)) (pair? (hash-ref v 'contained '())))
+                        (list (cons (path-to steps) v)) '()))
+       (define below
+         (for/list ([(k x) (in-hash v)] #:unless (eq? k 'contained)
+                    #:when (or (hash? x) (pair? x)))
+           (walk x (cons k steps))))
+       (if (and (null? here) (andmap null? below)) '() (append here (append* below)))]
+      [(pair? v) (define below (for/list ([x (in-list v)] [i (in-naturals)] #:when (or (hash? x) (pair? x)))
+                                 (walk x (cons i steps))))
+                 (if (andmap null? below) '() (append* below))]
+      [else '()])))
 
 ;; contained-reference-findings : resource -> (listof Finding)
 (define (contained-reference-findings r)
@@ -162,6 +173,27 @@
 
 (module+ test
   (require rackunit)
+  ;; resources-with-contained is held to its definition: the path written at every step
+  (define (resources-with-contained/definition v path)
+    (cond
+      [(hash? v)
+       (define here (if (and (string? (hash-ref v 'resourceType #f)) (pair? (hash-ref v 'contained '())))
+                        (list (cons path v)) '()))
+       (append here
+               (append* (for/list ([(k x) (in-hash v)] #:unless (eq? k 'contained))
+                          (resources-with-contained/definition x (format "~a.~a" path k)))))]
+      [(list? v) (append* (for/list ([x (in-list v)] [i (in-naturals)])
+                            (resources-with-contained/definition x (format "~a[~a]" path i))))]
+      [else '()]))
+  (let* ([inner (hasheq 'resourceType "Patient" 'id "p" 'contained (list (hasheq 'resourceType "Organization" 'id "o")))]
+         [plain (hasheq 'resourceType "Patient" 'id "q" 'name (list (hasheq 'family "Ng" 'given (list "A" "B"))))]
+         [bundle (hasheq 'resourceType "Bundle" 'entry (list (hasheq 'resource plain) (hasheq 'resource inner)
+                                                              (hasheq 'resource (hasheq 'resourceType "Parameters"
+                                                                                        'parameter (list (hasheq 'name "x" 'resource inner))))))])
+    (for ([v (list inner plain bundle (hasheq) '() "text" (list inner plain) (hasheq 'resourceType "Patient" 'contained '()))])
+      (check-equal? (resources-with-contained v "R") (resources-with-contained/definition v "R")))
+    (check-equal? (map car (resources-with-contained bundle "Bundle"))
+                  '("Bundle.entry[1].resource" "Bundle.entry[2].resource.parameter[0].resource")))
   ;; dom-3
   (define cs (hasheq 'resourceType "CodeSystem" 'id "cs"))
   (define (vs system [extra (hasheq)])

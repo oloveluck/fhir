@@ -13,7 +13,7 @@
 ;;; path and in-memory model are exact). A `_field` with no matching value (value-less primitive) is
 ;;; not yet reconstructed and is ignored on read.
 
-(require racket/contract
+(require racket/contract (only-in racket/symbol symbol->immutable-string)
          racket/string
          (except-in fhir/model/node lazy-fhir make-reader)
          (only-in (submod fhir/model/node unchecked) lazy-fhir make-reader)   ; made for every node read: see node.rkt
@@ -24,7 +24,8 @@
                   schema-field-name schema-field-min schema-field-max schema-field-ftype
                   card->kind ftype-tag ftype-prim-code ftype-type-name
                   inherited-field-names inherited-field-ftype inherited-field-min inherited-field-max)
-         (only-in fhir/model/registry
+         ;; (the registry asked without its contracts: a read asks it for every value and every node)
+         (only-in (submod fhir/model/registry unchecked)
                   type-schema-of type-registered? constructor-of absent-constructor-of)
          (only-in fhir/primitives/primitives))   ; register primitive constructors
 
@@ -117,30 +118,58 @@
 (define unasked (string->uninterned-symbol "unasked"))
 (define (lenient-reader type sch js)
   (define seen '())                                ; a Seen: the fields `one` has answered
+  (define asked? #f)                               ; has any field been asked of the node?
   (define failed '())
-  (define (sibling-of k) (let ([u (underscore-of k)]) (if (hash-has-key? js u) (list (cons u (hash-ref js u))) '())))
-  ;; read : name -> value | no-field   the field read from the object, as lenient-fields reads it
+  (define ftindex #f)                              ; the type's field index, found when first needed
+  (define (index) (or ftindex (let ([i (field-index type sch)]) (set! ftindex i) i)))
+  ;; unders? : does the object hold any `_name` key? Found the first time it matters, then known:
+  ;; nearly no object has one, and then a name's `_name` need not be made or looked for
+  (define unders 'unknown)
+  (define (unders?)
+    (when (eq? unders 'unknown)
+      (set! unders (for/or ([k (in-hash-keys js)])
+                     (let ([s (symbol->immutable-string k)])
+                       (and (positive? (string-length s)) (char=? (string-ref s 0) #\_))))))
+    unders)
+  ;; under : name -> json | unasked   the object's `_name` value
+  (define (under name) (if (unders?) (hash-ref js (underscore-of name) unasked) unasked))
+  (define (sibling-of k) (let ([u (under k)]) (if (eq? u unasked) '() (list (cons (underscore-of k) u)))))
+  ;; read : name -> value | no-field   a field the object holds (a value, or a `_name` alone), read
+  ;; as lenient-fields reads it
   (define (read name)
     (define v (hash-ref js name unasked))
     (cond
       [(eq? name 'resourceType) no-field]
       [(not (eq? v unasked))
-       (define spec (hash-ref (field-index type sch) name #f))
-       (define r (and spec (parse-field (car spec) (cdr spec) v (hash-ref js (underscore-of name) #f) #t)))
+       (define spec (hash-ref (index) name #f))
+       (define r (and spec (parse-field (car spec) (cdr spec) v (let ([u (under name)]) (if (eq? u unasked) #f u)) #t)))
        (cond [(not spec) no-field]                 ; a key the type lacks: among `left-out`
              [(ok? r) (ok-value r)]
              [else (set! failed (append failed (cons (cons name v) (sibling-of name)))) no-field])]
       ;; a value-less primitive: a `_name` sibling with no `name`
-      [(hash-has-key? js (underscore-of name))
-       (define spec (hash-ref (field-index type sch) name #f))
-       (define r (and spec (parse-absent (car spec) (cdr spec) (hash-ref js (underscore-of name)) #t)))
+      [else
+       (define sib (under name))
+       (define spec (hash-ref (index) name #f))
+       (define r (and spec (parse-absent (car spec) (cdr spec) sib #t)))
        (cond [(and r (ok? r)) (ok-value r)]
-             [else (set! failed (append failed (list (cons (underscore-of name) (hash-ref js (underscore-of name)))))) no-field])]
-      [else no-field]))
+             [else (set! failed (append failed (list (cons (underscore-of name) sib)))) no-field])]))
+  ;; A name the object holds neither a value nor a `_name` for is answered from the object alone
+  ;; and not remembered: a resource is asked hundreds of such names (every member of every choice
+  ;; element a search parameter names), and each was a look-up among the fields read, two in the
+  ;; object, one for the `_name` and an entry made — a fifth of extracting a resource's index rows.
   (define (one name)
-    (define kept (seen-ref seen name))
-    (cond [(not (eq? kept unasked)) kept]
-          [else (define v (read name)) (set! seen (seen-set seen name v)) v]))
+    (cond
+      [(and (eq? (hash-ref js name unasked) unasked) (eq? (under name) unasked))
+       (set! asked? #t)
+       no-field]
+      [else
+       (define kept (seen-ref seen name))
+       (cond [(not (eq? kept unasked)) kept]
+             [else
+              (set! asked? #t)
+              (define v (read name))
+              (set! seen (seen-set seen name v))
+              v])]))
   ;; the keys the type does not have, each with its `_key` sibling
   (define (unknown-keys)
     (define ftindex (field-index type sch))
@@ -159,7 +188,7 @@
                (lambda () (for/hasheq ([p (in-list (seen-pairs seen))] #:unless (eq? (cdr p) no-field)) (values (car p) (cdr p))))
                ;; (nearly every object has only keys its type has and no value that failed: said
                ;; without a list made — this is asked of every node a view read, after it ran)
-               (lambda () (if (or (null? seen) (and (null? failed) (not (any-unknown-key?))))
+               (lambda () (if (or (not asked?) (and (null? failed) (not (any-unknown-key?))))
                               '()
                               (filter (lambda (d) (not (eq? (cdr d) 'null))) (append (unknown-keys) failed))))))
 
@@ -254,9 +283,14 @@
   (values fields (filter (lambda (d) (not (eq? (cdr d) 'null))) (append unknown failed))))
 
 ;; underscore-of : symbol -> symbol   'birthDate -> '_birthDate (memoised)
-(define underscored (make-weak-hasheq))
+;; (an immutable table replaced whole: a look-up in a mutable one takes its lock, about twenty
+;; nanoseconds, and a read asks this of every name it is asked; emptied at 20,000 names)
+(define underscored (hasheq))
 (define (underscore-of k)
-  (hash-ref! underscored k (lambda () (string->symbol (string-append "_" (symbol->string k))))))
+  (or (hash-ref underscored k #f)
+      (let ([u (string->symbol (string-append "_" (symbol->string k)))])
+        (set! underscored (hash-set (if (< (hash-count underscored) 20000) underscored (hasheq)) k u))
+        u)))
 
 ;; a per-field index: name -> (cons ftype kind). Climbs the whole parent chain (own fields win),
 ;; picking up fields from any GENERATED ancestor (e.g. Age -> Quantity, a constraint type with no
@@ -288,11 +322,14 @@
 
 ;; underscore-base : symbol -> symbol|#f   `_birthDate` -> 'birthDate; #f for a key without the `_`.
 ;; Memoised per key: every object of every resource asks it of every key.
-(define underscore-bases (make-weak-hasheq))
+(define underscore-bases (hasheq))                  ; as `underscored`: immutable, replaced whole
 (define (underscore-base k)
-  (hash-ref! underscore-bases k
-             (lambda () (let ([s (symbol->string k)])
-                          (and (string-prefix? s "_") (string->symbol (substring s 1)))))))
+  (define known (hash-ref underscore-bases k unasked))
+  (cond [(not (eq? known unasked)) known]
+        [else
+         (define base (let ([s (symbol->string k)]) (and (string-prefix? s "_") (string->symbol (substring s 1)))))
+         (set! underscore-bases (hash-set (if (< (hash-count underscore-bases) 20000) underscore-bases (hasheq)) k base))
+         base]))
 (define (underscore-key? k) (and (underscore-base k) #t))
 
 ;; parse a field's value(s), merging in any `_field` sibling(s).
@@ -365,6 +402,7 @@
 (define (sib-extension sib lenient?)
   (define raw (if (hash? sib) (hash-ref sib 'extension '()) '()))
   (cond
+    [(null? raw) '()]                                  ; nearly every value: no `_field` beside it
     [(not (and (list? raw) (type-registered? 'Extension))) (strip-jnum raw)]
     [else (for/list ([e (in-list raw)])
             (define r (parse-node 'Extension e lenient?))

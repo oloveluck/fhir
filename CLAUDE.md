@@ -4915,8 +4915,9 @@ filter maps ~27%, a list of 600 entries 3 to 3.6x (linear); FHIRPath's passes in
 paid.
 
 **Phase 5: validation through the IR, steps 1 and 2** (2026-12-11; `docs/core-ir.md` phase 5's
-status). Opt-in: `FHIR_VALIDATE_ENGINE=ir` (fhir-validation's `current-validate-engine`; the walker
-stays the default), `FHIR_VALIDATE_IR=tree` for the reference back end. Measured first: the walk
+status). Opt-in then: `FHIR_VALIDATE_ENGINE=ir` (fhir-validation's `current-validate-engine`; the
+default since later the same day, `FHIR_VALIDATE_ENGINE=walker` naming the walker: the last
+section), `FHIR_VALIDATE_IR=tree` for the reference back end. Measured first: the walk
 and the invariants are 50–70% of a validation, and most of the walk was per-value work that depends
 only on the element. `fhir/ir/checks` (new: `check-program`'s body — an object's children with
 their keys, cardinalities, base max, binding and choice variants; an element's invariant sites —
@@ -4931,9 +4932,8 @@ order over 26,494 examples and single changes (US Core, IPS, mCODE, CRMI) on thr
 (one named class until the foundation's read was fixed: "A date given as a JSON number", below); every
 validator gate, HL7 verdict set present here, fhir-server gate and `raco fsh check` on mCODE the
 same under both engines. US Core's examples 40% and IPS's 32% faster a validation; whole commands
-level. `tests/ir-validate-test.rkt` (2,805 cases), `tests/ir-bench.rkt`. A standalone
-`fhir-validate` that should take the route needs `++lib fhir/conformance/ir/run` in build-tools.sh
-(it is loaded by name).
+level. `tests/ir-validate-test.rkt` (2,805 cases), `tests/ir-bench.rkt`. (A standalone build
+carries the route since it became the default: validate.rkt names it by a runtime module path.)
 
 **Phase 6: CQL through the IR** (2026-12-11; cql's CLAUDE.md, "CQL through the Core IR", and its
 EXPERIMENTS.md). Measured first: on the population route (the QI-Core measures' MADiE cases) no query
@@ -5057,3 +5057,71 @@ The two decisions the optimization plan left; the owner: "Yes do these next".
 - The lesson, for this file's list: a mutable hash table on a path that runs per item is a lock
   taken per item. `assq` for a handful, an immutable table replaced whole with the last answer in
   front otherwise — and measure the insert side before choosing (the 8% above).
+
+## The validator's default is the route through the Core IR; cold paths swept (2026-12-11)
+The owner, of the next steps named after the optimization plan: "Do 1 and 3 first" — the
+validator's IR route as its default, and a sweep of the paths a resource takes ONCE (read, index,
+validate), measured on a benchmark that reads every resource afresh.
+- **`FHIR_VALIDATE_ENGINE=walker` names the walker; the route through the Core IR is the default**
+  (fhir-validation `conformance/validate.rkt` `current-validate-engine`; phase 5's entry above has
+  what the route is). validate.rkt names `conformance/ir/run.rkt` by
+  `define-runtime-module-path-index` and loads it at the first validation (`ir-hook`): the two
+  modules need each other, and a runtime path is what a standalone build carries with no `++lib`.
+  Held under the new default: every package's suite, and fhir-validation's again under
+  `FHIR_VALIDATE_ENGINE=walker`; `tests/ir-validate-test.rkt` still holds the two routes to the
+  same issues. US Core's examples validate in 537 µs each by the default and 968 by the walker,
+  IPS's in 4.8 and 7.5 ms (both after the sweep below).
+- **A cold benchmark** (`fhir-server/bench/index-bench.rkt`: `racket bench/index-bench.rkt
+  [rounds]`, `--profile`): US Core's 230 examples, each read from its JSON and its index rows
+  extracted, as a load's worker does. Warm benchmarks ask one node many questions and hide what a
+  node costs to make. 69–70 µs a resource before, 43–46 after; the rows are the same 3,789 (and the
+  same over 2,900 changed copies, compared as text at every step).
+- **What it was**, by profile, none of it FHIRPath's evaluation:
+  - *Contracts between the store's own modules.* `index-rows`, `rows-for` and `row-table+values`
+    were called through their contracts once a resource and once a value; the engine, the bulk
+    loader and the bench take them from `unchecked` submodules (as fhirpath's modules do), and the
+    foundation's registry offers `constructor-of`, `absent-constructor-of`, `type-registered?` and
+    `type-schema-of` the same way to the JSON reader, which asks them at every value.
+  - *A contract on a function argument.* `result-map` wraps the procedure it is given: 0.7 µs for
+    every date, dateTime, instant and time made. `define-primitive`'s parser branch tests `ok?`
+    itself (a dateTime 1,346 -> 434 ns).
+  - *Regular expressions for questions that need none.* A string, markdown or xhtml value is valid
+    when it is not empty (`^[\s\S]+$` was still run to say so: 168 -> 5 ns), an `id` by a scan
+    (`id-lexeme?`), a canonical's `|` and a search value's shape by scans (`fhir/canonical`
+    `bar-index`, fhir-tx `split-canonical`: a regexp per package per coding). Each is held to its
+    pattern over generated strings in its module's test.
+  - *Structural equality where identity was enough.* A search parameter's values were
+    de-duplicated with `equal?` on nodes, which reads every field of each; index extraction asks
+    for them as they come (`path-values #:distinct? #f`) and de-duplicates rows, and only when
+    there are two or more.
+  - *Tables that take a lock.* A search parameter's branches by type are kept behind the last
+    type asked (`branch-procedures`); `_name` and its base name are remembered in immutable
+    tables replaced whole.
+  - *The lazy node's reader* (`serialize/from-json` `lenient-reader`): a name the object holds
+    neither as `name` nor as `_name` is answered from the JSON alone, with nothing remembered
+    (two search parameters in three ask for an element the resource lacks); the type's field
+    index and whether the object holds any `_` key are worked out when first needed.
+  - *The validator*: `resources-with-contained` formatted a path at every key of the resource to
+    name the few resources inside it (17% of a small validation); it keeps the steps and writes
+    a path only for a resource found (held to the old form in `resource-rules.rkt`'s test).
+- **Measured after** (one machine, CPU outside collection): validation by the default route, US
+  Core 657 -> 537 µs a resource and IPS 5.3 -> 4.8 ms; the walker 1,093 -> 968 µs and 8.2 -> 7.5
+  ms. Left, each a few percent and named in the profile: the validator's lexical check (a
+  `with-handlers` and an `equal?`-keyed constructor table per primitive), base64 (inherent), a
+  `with-handlers` per search branch.
+- cql's interp.rkt names its IR runner the same way (a runtime module path kept in a variable):
+  a `lazy-require`d procedure costs about 140 ns at every call, and an evaluator is asked for per
+  definition.
+- **Before and after the whole programme, on one machine** (`docs/before-after/`: `baseline.sh`
+  checks out and compiles the family as of 2026-12-09 beside the installed one — collection paths
+  come before package links, so `PLTCOLLECTS` is enough —, `run.sh` runs six scripts on each
+  alternately, `commands.sh` times whole commands; `docs/ir-optimization-plan.md` section 7 has
+  the tables). By default now: index extraction 1.6x, validation 1.6–2.0x, CQL 1.8–4.0x, FHIRPath
+  loops over a Bundle 1.8–36x, short FHIRPath expressions 1.1–1.3x, views 1.2x (2x by their
+  opt-in route), maps level (up to 3.8x by theirs). Slower: commands that prepare an expression
+  to run it once (3–27%), and maps whose logical models are registered again at every run (15%:
+  each registration empties the caches keyed by the type registry, and preparing an expression
+  through the IR costs about 50 µs).
+The lesson joins the last section's: on a path that runs once per VALUE, a contract on a
+higher-order argument, a regular expression for a yes/no question a length answers, and `equal?`
+where `eq?` would do each cost more than the work they guard. A warm benchmark shows none of them.
