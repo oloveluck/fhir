@@ -5208,4 +5208,6 @@ one a Python wheel carries) started in 1.0 s where the installed command takes 0
   (about 5 MB; it would repeat `raco exe`'s own analysis).
 - Method: a build is tested with the sources HIDDEN, not merely off the PATH (the first cut of
   this layout, on 2026-11-26, answered in 0.4 s and failed at its first guide); and macOS is
-  seen only by the wheels workflow.
+  seen only by the wheels workflow. On the commit that made the change it built and tested all
+  three wheels clean (112 tests each): Linux 88.9 MB, macOS on Apple silicon 89.5, on Intel
+  91.2; on macOS the step carries Racket's OpenSSL libraries beside the SQLite.
