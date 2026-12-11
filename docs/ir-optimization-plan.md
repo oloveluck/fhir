@@ -244,3 +244,35 @@ for an item, and three library routines").**
 - What it says for K: in a loop over hundreds of items the gap that is left IS closure calls
   (seven an item, about 13 of 19 ns). That is the condition K waits for, for that kind of
   program only.
+
+**M3, CQL (2026-12-11; cql's EXPERIMENTS.md, "Names and keys resolved once, not hashed for every
+patient").** Measured first, the population route's time was none of this plan's four CQL ideas.
+A patient of the MADiE cases has four records and runs 26 retrieves and 54 references, and nearly
+every one looked something up by hashing text (a definition's name, a cache key built of the model
+and two strings: 200 to 280 ns each), again for every patient. Built: the plan's "a slot per name"
+(section 3, D) applied to a library's own names — definitions, parameters, terms and included
+libraries by slot, a call site's choice kept for the library, a retrieve's plan with keys hashed by
+identity. Controlling High Blood Pressure 305–322 -> 215–218 µs a patient, Breast Cancer Screening
+216–243 -> 148–155 (target: −15%; met, −30%). The IR route reads the same slots and is now 0 to 5%
+behind the default on populations (it was 3 to 8%) and 3.5x ahead on a whole patient. Of the
+plan's four: function inlining is 4% of a patient (under its 10%), typed operators are not in the
+profile, and a date filter from an index has no workload here to be measured on. None built.
+
+**M4, the consumers re-measured** (the committed FHIRPath shadowing the new one, one machine):
+validating US Core's examples 1,218 -> 1,171 µs a validation and IPS's 8,545 -> 8,023 (the
+walker); the eCQM views 61 -> 56 ms, the wide and suite views level; a filter-heavy map of 600
+items 1.69 -> 1.50 ms, the others level. A few percent each, as the plan expected: FHIRPath is a
+small part of what they cost.
+
+**What the three milestones say about the plan.** (1) The largest wins were not on the list: a
+quadratic `distinct`, a one-entry cache met by many types, a table keyed by text rebuilt for every
+patient. A profile by expression and a count of look-ups found each in an afternoon; no analysis
+(A) was needed for any of them, nor for the unboxed mode, which tests a value's form where it is
+used. (2) Of eleven ideas, four were built (B, C, D, and G as a table of plans by type), three were
+measured under their thresholds and not built (E, F, H), CQL's typed operators showed in no
+profile, one has no workload (I), A and J were not needed, and K's condition now holds for one
+kind of program: a loop over hundreds of items, where seven closure calls an item are most of
+what is left. (3) So the next step, if one
+is wanted, is K for loops alone — ir-chez with the unboxed forms inlined and the loop variable in
+a register, compiled only when a program has run a few hundred times — measured first on the
+ceiling's two loop cases, whose hand-written floor is 2.1x and 3.3x below today.

@@ -4985,7 +4985,7 @@ canonical text. Dialects by name (the foundation depends on no language): `fhirp
 builds and runs one and plants six mistakes; `tests/ir-pass-test.rkt` holds each pass to an input
 and expected program written as IR text (`tests/ir-passes/*.ir-test`). Left: running a map-program
 from its file (it needs the map's structures), constants for a view, one release to a process, a
-CQL dialect (cql/** was another agent's), the `raco fhir ir` command.
+CQL dialect (cql/** was another agent's), a command-line entry for IR files (none exists: a file runs as `racket file.ir`).
 
 ## A date given as a JSON number; compiling into the IR made cheaper (2026-12-11)
 The owner: "Fix the bug and think about how the compilation from to the IR can be optimized".
@@ -5003,3 +5003,25 @@ The owner: "Fix the bug and think about how the compilation from to the IR can b
   `run-passes` verifies each program once (`#:verified?` for an input the caller verified); the
   `#:step-check` contract is flat. A new FHIRPath expression ~86 -> 50–53 µs, a view 51 -> 36.5 µs;
   every language's passes go through the same helpers. Answers unchanged: every gate below.
+
+## The optimization plan, M0 to M4 (2026-12-11; `docs/ir-optimization-plan.md`, section 6)
+The owner asked for a plan "for applying the optimizations looking at PL theory ideas", then to
+carry it out. Each milestone measured first; what was built is in fhirpath's and cql's notes.
+- **FHIRPath** (fhirpath's CLAUDE.md, "Unboxed singletons in the closure back end"): a value of one
+  item stands as the item, a loop body that needs no environment gets none, the operations
+  published expressions call most answer for the shapes that occur; and three library routines a
+  profile by expression found (a node's children by position, a step's plans by type, `distinct`
+  of texts through a table). Search −11%, constraints −21%, loops over a Bundle 7.4x.
+- **CQL** (cql's CLAUDE.md, "Names and keys resolved once a library"): definitions, parameters,
+  terms and includes by slot, call sites keyed by the library, a plan per retrieve with keys
+  hashed by identity. A patient of a population run −30%.
+- **The foundation**: `(submod fhir/model/registry unchecked)` gives `type-registry-generation`
+  without its contract (asked several times an evaluation).
+- **The consumers** gain a few percent (validation 4–6%, the eCQM views 8%, a filter-heavy map 11%).
+- Not built, each by its own threshold: wider fusion, a path as one operation, CQL function
+  inlining and typed operators; a retrieve's date filter from an index has no workload here.
+- The lesson, again: the largest wins were on no list. A profile by EXPRESSION (which expression
+  is the time) and a COUNT of look-ups a patient found a quadratic distinct, a thrashing one-entry
+  cache and a per-patient table keyed by text; none needed an analysis. And after a change to a
+  module other packages' compiled files import, `raco setup --no-docs --pkgs` them before reading a
+  failure (`instantiate-linklet: mismatch` from `raco test -p cql` was the stale command-line module).
