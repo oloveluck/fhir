@@ -4901,3 +4901,15 @@ IG's examples, 29,999 generated views and the eCQM views as R4 and R6. Measured 
 share of a view is ~15% (reading the nodes and FHIRPath are the rest), so with a view kept the route
 is ~10% faster than the engine, ~20% where its one row pass, `refkey` (getReferenceKey's regular
 expressions as string operations), applies, and a view compiled anew costs ~25-35 µs more.
+**Phase 4: the mapping language through the IR** (2026-12-11; fml's CLAUDE.md, "The mapping language
+through the Core IR", and its EXPERIMENTS.md). `fhir/ir/map` (new) is a map-program's body as data —
+groups, rules, sources, targets, calls by group index, constants, FHIRPath sites (FHIRPath's lowered
+program and the names bound where the site stands), origins and Locs — with `verify-map` (the shape,
+lexical scopes, Locs, each site through a verifier the caller gives). fml lowers a map to it once per
+map, keeps it while what it read is what it was, and runs it on a tree back end and a staged one, the
+target built by mutation; opt-in by `FML_ENGINE=ir`. Measured first: small maps were the per-run
+prologue, filter maps FHIRPath, list-building maps the quadratic immutable target. Results held to the
+engine whole (JSON, error message, kind and place, the empty-target records, log, reads) over fml's
+corpora, generated maps and fhir-examples' reference pairs: 0 differ. Small maps a fifth to a quarter faster,
+filter maps ~27%, a list of 600 entries 3 to 3.6x (linear); FHIRPath's passes inside a map level; no map-level pass
+paid.

@@ -20,8 +20,9 @@ FHIRPath's passes types, fold, scopes and fuse (fhirpath's CLAUDE.md, "Optimizat
 IR"; its EXPERIMENTS.md has the measurements). Since the same day ir-closure with those passes is
 FHIRPath's default evaluator. Phase 3 is built (2026-12-10, behind `SQL_ON_FHIR_ENGINE=ir`; the
 engine stays the default): a view's plan lowered to a `row-program` (IR version 4), two back ends,
-one row pass (sql-on-fhir's CLAUDE.md, "Views through the Core IR"; its EXPERIMENTS.md). Phases 4 to
-8 are not started.
+one row pass (sql-on-fhir's CLAUDE.md, "Views through the Core IR"; its EXPERIMENTS.md). Phase 4 is
+built (2026-12-11, behind `FML_ENGINE=ir`): maps lowered to a map-program (fhir/ir/map), targets built
+by mutation (fml's CLAUDE.md, "The mapping language through the Core IR"). Phases 5 to 8 are not started.
 
 The owner: the languages should compile, not only be interpreted, and "this is the backend. This
 means later I can swap out the compiler backend." This document is the plan for the boundary that
@@ -301,6 +302,26 @@ catalogue.
 **Gate:** `raco fml --tck` with every floor of fml's CLAUDE.md; the reference comparisons
 (tutorial, matchbox as R4, HL7's structure-mapping tests); the rule-positioned errors
 (`validate-result`'s messages) unchanged.
+
+**Status (2026-12-11): built, opt-in (`FML_ENGINE=ir`).** The map-program's body is fhir/ir/map
+(groups, rules with their sources and targets, calls by group index, constants; each FHIRPath
+expression a site holding FHIRPath's lowered program and the names bound where it stands; origins
+and Locs — the first language whose errors are placed by IR Locs), verified by `verify-map` with each
+site by FHIRPath's verifier. fml lowers a map to it (ir/lower.rkt) once per map and keeps it while
+the type registry, the registered maps and resources and each unregistered `uses`' definition are
+what they were; it runs on a tree back end (the reference) and a staged one. Targets are built BY
+MUTATION (the research survey's rule), read back as the engine's immutable value at every step. The
+transforms are NOT catalogue operations: a map-program names one and the back ends call the engine's
+table (each reads and writes slots; none is more than a few percent of a workload). Measured first:
+small maps were their per-run prologue (`uses-types`), filter maps FHIRPath, list-building maps the
+quadratic immutable target. Held: 3,800 corpus, changed and generated cases in fml's suite and about
+22,000 generated maps one-off, fhir-examples' 1,753 reference pairs, on four arms with the whole
+outcome compared (result or error with message, kind and place; empty-target records; log; reads):
+0 differ; `raco fml --tck`, fml's and fsh's suites and fhir-examples' map tests the same under both
+engines. Speed: small maps a fifth to a quarter faster, filter maps ~27%, a list of 600 entries 3 to 3.6x
+(linear now).
+FHIRPath's passes inside a map: level. No map-level pass was found to pay. Mutation analysis not
+done (stopped by the owner). fml/EXPERIMENTS.md has the profile and the table.
 
 ### Phase 5: validation (the hardest)
 
