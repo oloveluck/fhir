@@ -22,7 +22,12 @@ FHIRPath's default evaluator. Phase 3 is built (2026-12-10, behind `SQL_ON_FHIR_
 engine stays the default): a view's plan lowered to a `row-program` (IR version 4), two back ends,
 one row pass (sql-on-fhir's CLAUDE.md, "Views through the Core IR"; its EXPERIMENTS.md). Phase 4 is
 built (2026-12-11, behind `FML_ENGINE=ir`): maps lowered to a map-program (fhir/ir/map), targets built
-by mutation (fml's CLAUDE.md, "The mapping language through the Core IR"). Phases 5 to 8 are not started.
+by mutation (fml's CLAUDE.md, "The mapping language through the Core IR"). Phases 5 to 8 are built
+too, each opt-in (2026-12-10/11): validation steps 1 and 2 (`FHIR_VALIDATE_ENGINE=ir`), CQL
+(`CQL_ELM_EVALUATOR=ir`), value-set membership (`FHIR_TX_MEMBERSHIP=ir`) and a native back end for
+FHIRPath alone (`ir-chez`, which does not pay); each phase's status is under its heading in section 6.
+The IR is also a language of its own (`#lang fhir/ir <dialect>`, section 3.6), and compiling into it
+was made cheaper (2026-12-11, "What compiling into the IR costs").
 
 The owner: the languages should compile, not only be interpreted, and "this is the backend. This
 means later I can swap out the compiler backend." This document is the plan for the boundary that
