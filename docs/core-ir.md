@@ -22,7 +22,9 @@ FHIRPath's default evaluator. Phase 3 is built (2026-12-10, behind `SQL_ON_FHIR_
 engine stays the default): a view's plan lowered to a `row-program` (IR version 4), two back ends,
 one row pass (sql-on-fhir's CLAUDE.md, "Views through the Core IR"; its EXPERIMENTS.md). Phase 4 is
 built (2026-12-11, behind `FML_ENGINE=ir`): maps lowered to a map-program (fhir/ir/map), targets built
-by mutation (fml's CLAUDE.md, "The mapping language through the Core IR"). Phases 5 to 8 are not started.
+by mutation (fml's CLAUDE.md, "The mapping language through the Core IR"). Phase 7 is built (2026-12-11,
+behind `FHIR_TX_MEMBERSHIP=ir`): an expansion lowered to a membership-program (fhir/ir/membership),
+looked up by code; below. Phases 5, 6 and 8 are not on `main` yet.
 
 The owner: the languages should compile, not only be interpreted, and "this is the backend. This
 means later I can swap out the compiler backend." This document is the plan for the boundary that
@@ -352,6 +354,28 @@ eCQM 71/76; QI-Core 188/190; QDM 31/31 and 16/26; the population route's Measure
 An expansion lowers to a membership-program (a table by system and code, with the version
 rules); VCL and bindings use it.
 **Gate:** VCL's tests, the terminology suite 601/601, the validator's binding cases.
+
+**Status (2026-12-11): built, opt-in (`FHIR_TX_MEMBERSHIP=ir`).** Measured first: membership is a
+small share of every real workload (1–2% of validating US Core's and IPS's examples; the terminology
+suite ~1 s in all), but `$validate-code` against a large value set was a scan of its expansion, 18
+ns a member a code (124 µs in c80-doc-typecodes, 6,401 members). The table is `fhir/ir/membership`
+(entries of system, code, display and version in the expansion's order; the code systems whose codes
+fold; marks for an import nothing defines and a system selected without its content, which is where
+"cannot say" comes from: `undecided-for`), with its lookup rules stated and `verify-membership`. The
+expansion lives in fhir-tx, which depends on vcl, so the lowering is fhir-tx's
+(`terminology/membership.rkt`: `lower-membership`, back ends `membership-scan`, the reference, and
+`membership-index`, buckets by code with a folded index made when first asked) and vcl's
+`vcl->membership` asks it by name. `$validate-code` reads the compiled program in place of the scan
+when the switch is on, so FHIRPath's `memberOf()` and the validator's binding checks (both ask it)
+take the route without a change of their own; `membership-verdict` is the validator's three-valued
+question as one call, written and not wired. Held whole to the default route: the terminology suite
+601/601 under both back ends and its 10,636 validate-code requests with code, case, version and
+strictness variants; 329,520 generated queries over the R4 core, US Core, IPS and R5 value sets (and
+the two back ends on each lowered program); `membership-verdict` against the validator's
+decide-member on 219,680; the validator's gates; VCL's tests. Large value sets 3–20x faster
+(c80-doc-typecodes, 6,401 members, 137 → 7 µs a code; v3-ActCode, 1,116, 29 → 10 µs), small ones
+level; a value set's first use pays ~23 µs of lowering; validating US Core's and IPS's examples is
+level (least of five processes 2,143 and 2,083 ms).
 
 ### Phase 8: the first new back end, to prove the boundary
 

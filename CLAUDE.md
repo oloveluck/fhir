@@ -4913,3 +4913,20 @@ engine whole (JSON, error message, kind and place, the empty-target records, log
 corpora, generated maps and fhir-examples' reference pairs: 0 differ. Small maps a fifth to a quarter faster,
 filter maps ~27%, a list of 600 entries 3 to 3.6x (linear); FHIRPath's passes inside a map level; no map-level pass
 paid.
+
+**Phase 7: value sets through the IR** (2026-12-11; fhir-tx's `terminology/membership.rkt`, vcl's
+CLAUDE.md). Measured first: membership is 1-2% of validating US Core's and IPS's examples, the TCK
+~1 s in all; but `$validate-code` against a large value set was a linear scan of the expansion (18
+ns a member: 124 µs a code in c80-doc-typecodes, 6,401 members). `fhir/ir/membership` (new) is the
+table a `membership-program` holds — entries (system code display version), the code systems whose
+codes fold, marks (an import nothing defines, a system selected without its content) — with its
+lookup rules, `verify-membership` and `undecided-for` (where "cannot say" comes from). fhir-tx
+lowers a cached expansion to it and compiles it on two back ends, `membership-scan` (the reference; `FHIR_TX_MEMBERSHIP=ir-scan`)
+and `membership-index` (buckets by code, a folded index made when first asked);
+`FHIR_TX_MEMBERSHIP=ir` routes `$validate-code` (and so FHIRPath's memberOf and the validator's
+binding checks, which ask it) through the index; `membership-verdict` is the validator's
+three-valued entry, not wired. Answers held whole to the default route: the TCK 601/601 and its
+10,636 validate-code variants, 329,520 generated queries over R4+US Core+IPS and R5 value sets, the
+back ends against each other, `membership-verdict` against decide-member's resolver path (219,680),
+the validator's gates. Large value sets 3-20x faster (c80-doc-typecodes 137 -> 7 µs a code), small
+ones level, IG validation level; a value set's first use pays ~23 µs of lowering. Opt-in.

@@ -31,7 +31,12 @@
          (only-in fhir/result/result ok? ok-value err? err-error validation-error-message)
          (only-in fhir/diagnostic attached-diagnostic diagnostic-message diagnostic-loc loc-line loc-column)
          (only-in fhir/canonical canonical-url canonical-version)
-         "index.rkt")
+         (only-in fhir/ir/ast membership-program membership-program? membership-program-table)
+         (only-in fhir/ir/membership undecided-for membership-table membership-table-entries
+                  membership-table-folding membership-mark)
+         (only-in racket/promise delay/sync force)
+         (only-in fhir/ir/backend compiled-direct)
+         "index.rkt" "membership.rkt")
 (provide
  resolver/c
  (contract-out
@@ -70,9 +75,19 @@
   ;; the code systems a value set selects from by rule whose content is not here: its expansion
   ;; is short of them (marked valueset-unclosed) and membership of their codes is undecided
   [rule-systems-without-content (->* (resolver/c string?) ((or/c string? #f) (listof string?)) (listof string?))]
-  [missing-imports (->* (resolver/c string?) ((or/c string? #f) (listof string?)) (listof string?))])
+  [missing-imports (->* (resolver/c string?) ((or/c string? #f) (listof string?)) (listof string?))]
+  ;; the Core IR (phase 7): a value set's expansion lowered to a membership-program (#f when it does
+  ;; not expand), the route a validation takes (FHIR_TX_MEMBERSHIP: #f, 'ir, 'ir-scan), and the
+  ;; three-valued answer a binding check reads ('yes | 'no | 'unknown, 'unreached for a system the
+  ;; expansion does not reach)
+  ;; (the resolver as `procedure?`: a resolver/c contract wraps it, and the caches are kept by the
+  ;; resolver's identity — every call would miss)
+  [membership-program-of (->* (procedure? string?) ((or/c string? #f) version-policy?) (or/c #f membership-program?))]
+  [membership-verdict (-> procedure? string? any/c (or/c string? #f) (or/c 'yes 'no 'unknown 'unreached))])
  (struct-out version-policy)
  (struct-out exn:fail:terminology)
+ ;; the route a validation takes (membership.rkt's: FHIR_TX_MEMBERSHIP, #f | 'ir | 'ir-scan)
+ current-membership
  ;; the index layer (index.rkt): resolvers over packages or resources, and what they hold
  packages->resolver resources->resolver packages->code-systems
  ;; a code through the maps of a list that map between two systems ($translate naming no map)
@@ -222,6 +237,90 @@
   (define cache (hash-ref! expansion-caches resource make-hash))
   (hash-ref! cache (list url vs-version policy (current-terminology-strict?))
              (lambda () (expand-members resource url vs-version policy))))
+
+;; ---- the Core IR's route: a value set as a membership-program (membership.rkt) ----------------
+;; A CompiledValueSet is (compiled-vs Lookup Full): what the Core IR's route asks of a value set
+;;   Lookup : (code system version folded? -> (listof Member))   the membership-program's lookup,
+;;            compiled on the route's back end, answering the Members the Entries were lowered from
+;;   Full   : (promise MembershipProgram)   the program with its marks, made when first asked (a
+;;            validation reads them only for a code that is not a member, as today's route finds
+;;            them only then: forced at the same point, they raise what today's would)
+(struct compiled-vs (lookup full))
+
+;; compiled-membership : resolver url version|#f VersionPolicy
+;;                       -> (cons (listof Member) (CompiledValueSet | #f))
+;; an expansion's members with their membership-program compiled on the back end the route names,
+;; kept per resolver as the expansion is (the same key, with the route: ONE lookup a validation,
+;; as today's route makes one); #f when lowering fails, so the caller takes today's scan. A refused
+;; expansion raises, and nothing is kept.
+(define membership-caches (make-weak-hasheq))
+(define (compiled-membership resource url vs-version policy)
+  (define route (current-membership))
+  (define cache (hash-ref! membership-caches resource make-hash))
+  (hash-ref! cache (list url vs-version policy (current-terminology-strict?) route)
+             (lambda ()
+               (define members (expand-members/cached resource url vs-version policy))
+               (cons members
+                     (with-handlers ([exn:fail? (lambda (_) #f)])
+                       ;; the table without its marks is what a lookup reads; the marks come with
+                       ;; the full program (the same Entries)
+                       (define p (lower-membership resource members '() '()))
+                       (define t (membership-program-table p))
+                       (define direct (compiled-direct (compile-membership p (membership-route->backend route))))
+                       ;; an Entry answers as the Member it was lowered from (the same object)
+                       (define member-of (for/hasheq ([e (in-list (membership-table-entries t))] [m (in-list members)])
+                                           (values e m)))
+                       (compiled-vs
+                        (lambda (code system version folded?)
+                          (for/list ([e (in-list (direct code system version folded?))])
+                            (hash-ref member-of e (lambda () (entry->member e)))))
+                        (delay/sync
+                         (with-marks p (missing-imports resource url vs-version)
+                                     (remove ucum-system (rule-systems-without-content resource url vs-version))))))))))
+
+;; lower-valueset : resolver url version|#f (listof Member) -> MembershipProgram
+;; the facts a validation reads beside the members, found once: the imports not here, and the code
+;; systems selected by rule whose content is not here (UCUM is decided by its grammar)
+(define (lower-valueset resource url vs-version members)
+  (lower-membership resource members
+                    (missing-imports resource url vs-version)
+                    (remove ucum-system (rule-systems-without-content resource url vs-version))))
+
+;; with-marks : MembershipProgram (listof Url) (listof Url) -> MembershipProgram   the program with
+;; those imports and systems marked as what it cannot decide (its Entries and Folding the same)
+(define (with-marks p missing absent)
+  (define t (membership-program-table p))
+  (membership-program (membership-table (membership-table-entries t) (membership-table-folding t)
+                                        (append (for/list ([u (in-list missing)]) (membership-mark 'import u))
+                                                (for/list ([u (in-list absent)]) (membership-mark 'system u))))))
+
+;; membership-program-of : resolver url [version] [VersionPolicy] -> MembershipProgram | #f
+;; a value set's expansion (with the version policy given) as the Core IR's membership-program; #f
+;; when the expansion is refused (under current-terminology-strict?)
+(define (membership-program-of resource url [vs-version #f] [policy no-version-policy])
+  (with-handlers ([exn:fail:terminology? (lambda (_) #f)])
+    (lower-valueset resource url vs-version (expand-members/cached resource url vs-version policy))))
+
+;; membership-verdict : resolver url code system|#f -> 'yes | 'no | 'unknown | 'unreached
+;; the three-valued answer a binding check reads, through the membership-program: 'unknown when the
+;; value set expands to nothing here or the answer is "cannot say" (x-caused-by-unknown-system),
+;; 'unreached when the code's system is none of the expansion's (the caller decides that, from
+;; the definition), else $validate-code's result. An entry for the validator; nothing calls it yet.
+(define (membership-verdict resource url code system)
+  (with-handlers ([exn:fail? (lambda (_) 'unknown)])
+    (define members (expand-members/cached resource url #f no-version-policy))
+    (cond
+      [(null? members) 'unknown]
+      [(and system (not (for/or ([m (in-list members)]) (equal? (member-system m) system)))) 'unreached]
+      [else
+       (define out (parameterize ([current-membership (or (current-membership) 'ir)])
+                     (tx-validate resource url code system)))
+       (define (param name) (for/or ([p (in-list (jlist out 'parameter))]) (and (equal? (jref p 'name) name) p)))
+       (define result (let ([p (param "result")]) (if p (jref p 'valueBoolean 'none) 'none)))
+       (cond [(eq? result #t) 'yes]
+             [(param "x-caused-by-unknown-system") 'unknown]
+             [(eq? result #f) 'no]
+             [else 'unknown])])))
 
 ;; the spec's implicit-ValueSet form: decode ?v1= and compile the VCL expression to a compose
 (define (implicit-vcl-valueset url)
@@ -648,11 +747,18 @@
                  [default (for/fold ([h (version-policy-default policy)])
                                     ([(system v) (in-hash (version-policy-check policy))])
                             (if (hash-has-key? h system) h (hash-set h system v)))]))
-  (define-values (members soft)
+  ;; on the Core IR's route the members come with their membership-program, compiled (`program`
+  ;; is a CompiledValueSet, or #f: today's scan over the members); a refused expansion has none, its
+  ;; answer being the refusal
+  (define-values (members soft program)
     (with-handlers ([(lambda (e) (and (exn:fail:terminology? e)
                                       (memq (exn:fail:terminology-kind e) '(import system-version))))
-                     (lambda (e) (values '() (exn-message e)))])
-      (values (expand-members/cached resource url vs-version relaxed) #f)))
+                     (lambda (e) (values '() (exn-message e) #f))])
+      (if (current-membership)
+          (let ([kept (compiled-membership resource url vs-version relaxed)])
+            (values (car kept) #f (cdr kept)))
+          (values (expand-members/cached resource url vs-version relaxed) #f #f))))
+  (define lookup (and program (compiled-vs-lookup program)))
   (define vs (or (resource url vs-version) (implicit-vcl-valueset url)))
   (define compose (if vs (jref vs 'compose) (hasheq)))
   (define settings
@@ -672,7 +778,7 @@
              (jlist inc 'filter))
            infer-system? (and (or cc coding) #t)))
   ;; the first coding that is a member wins; otherwise report against the first coding
-  (define checks (for/list ([c (in-list codings)]) (check-coding resource members c settings)))
+  (define checks (for/list ([c (in-list codings)]) (check-coding resource members c settings lookup)))
   ;; A coding naming an unknown CODE in a system we KNOW is an ERROR, and an error anywhere makes
   ;; the whole CodeableConcept invalid — even when a sibling coding is a member (proven by the
   ;; suite's bad-cc2 cases). "Not a member" and "unknown system" are not errors in that sense.
@@ -700,15 +806,23 @@
   (define undecided
     (and (not (hash-ref outcome 'ok #f)) (not (hash-ref outcome 'error? #f)) (hash-ref outcome 'code #f)
          (not soft)
-         (let ([absent (remove ucum-system (rule-systems-without-content resource url vs-version))]
-               [missing (missing-imports resource url vs-version)]
-               [system (hash-ref outcome 'system #f)])
-           (cond [(pair? missing) (car missing)]       ; an import not here may hold any code
-                 [(null? absent) #f]
-                 [(not system) (car absent)]
-                 [(member system absent) system]
-                 [else #f]))))
-  (define missing-import? (and undecided (member undecided (missing-imports resource url vs-version)) #t))
+         (if program
+             ;; the program's marks: the same facts, found once when it was lowered
+             (let-values ([(u kind) (undecided-for (membership-program-table (force (compiled-vs-full program))) (hash-ref outcome 'system #f))]) u)
+             (let ([absent (remove ucum-system (rule-systems-without-content resource url vs-version))]
+                   [missing (missing-imports resource url vs-version)]
+                   [system (hash-ref outcome 'system #f)])
+               (cond [(pair? missing) (car missing)]       ; an import not here may hold any code
+                     [(null? absent) #f]
+                     [(not system) (car absent)]
+                     [(member system absent) system]
+                     [else #f])))))
+  (define missing-import?
+    (and undecided
+         (if program
+             (let-values ([(u kind) (undecided-for (membership-program-table (force (compiled-vs-full program))) (hash-ref outcome 'system #f))]) (eq? kind 'import))
+             (member undecided (missing-imports resource url vs-version)))
+         #t))
   (define verdict
     (cond
       [missing-import?
@@ -739,12 +853,14 @@
                            (and m (hasheq 'name "message" 'valueString m)))
                          (and undecided (hasheq 'name "x-caused-by-unknown-system" 'valueCanonical undecided)))))))
 
-;; check-coding : resolver (listof Member) Coding Asked -> (hash ok code system display message …)
+;; check-coding : resolver (listof Member) Coding Asked [Lookup|#f] -> (hash ok code system display message …)
+;; (a Lookup is (code system version folded? -> (listof Member)): the members a coding can be, asked
+;; of the value set's membership-program; #f: read from `members` here)
 ;; one coding held to the value set's members and to what the request asks: the version rules,
 ;; membership, then whether the code may be used (active, selectable), then its display.
 ;; `error?` marks a verdict that makes a whole CodeableConcept invalid; `member?` a coding that is
 ;; in the value set whatever else is wrong with it.
-(define (check-coding resource members c a)
+(define (check-coding resource members c a [lookup #f])
   (define code (jref c 'code))
   (define system (jref c 'system))
   (define policy (asked-policy a))
@@ -767,12 +883,14 @@
         (version-matches? (member-version m) version)))
   ;; the members this coding could be, the newest version first
   (define candidates
-    (sort (for/list ([m (in-list members)]
-                     #:when (code=? (member-code m))
-                     #:when (or (not system) (not (member-system m)) (equal? (member-system m) system))
-                     #:when (version-fits? m))
-            m)
-          string>? #:key (lambda (m) (or (member-version m) ""))))
+    (if lookup
+        (lookup code system version folded?)          ; the membership-program (the Core IR's route)
+        (sort (for/list ([m (in-list members)]
+                         #:when (code=? (member-code m))
+                         #:when (or (not system) (not (member-system m)) (equal? (member-system m) system))
+                         #:when (version-fits? m))
+                m)
+              string>? #:key (lambda (m) (or (member-version m) "")))))
   (define systems (remove-duplicates (filter values (map member-system candidates))))
   (define system* (or system (and (= (length systems) 1) (car systems))))
   ;; the code system a member is of: where the definition's pin is a pattern, the version the
@@ -1428,6 +1546,28 @@
   (check-false (result (tx-validate r "http://t/mass" "mL" "http://unitsofmeasure.org")))
   ;; a Coding with no system cannot be validated
   (check-false (result (tx-validate r "http://t/all" #:coding (hasheq 'code "a"))))
+  ;; the Core IR's route (FHIR_TX_MEMBERSHIP=ir): every answer above is the default route's
+  (for ([q (list (list "http://t/all" "b" "http://t/ov" "B 1") (list "http://t/all" "b" "http://t/ov" "B 3")
+                 (list "http://t/ci-all" "CODE1" "http://t/ci" #f) (list "http://t/frag-all" "y" "http://t/frag" #f)
+                 (list "http://t/import" "a" "http://t/ov" #f) (list "http://t/excl" "a" "http://t/ov" #f)
+                 (list "http://t/mass" "mL" "http://unitsofmeasure.org" #f) (list "http://t/all" "a" #f #f))])
+    (define (answer route)
+      (parameterize ([current-membership route] [current-terminology-strict? #t])
+        (with-handlers ([exn:fail? exn-message])
+          (tx-validate r (car q) (cadr q) (caddr q) #:display (cadddr q)))))
+    (check-equal? (answer 'ir) (answer #f) (format "~s" q))
+    (check-equal? (answer 'ir-scan) (answer #f) (format "~s" q)))
+  ;; membership-verdict: the validator's three-valued question, through the membership-program
+  (check-equal? (membership-verdict r "http://t/all" "a" "http://t/ov") 'yes)
+  (check-equal? (membership-verdict r "http://t/all" "zz" "http://t/ov") 'no)
+  (check-equal? (membership-verdict r "http://t/all" "a" "http://t/other") 'unreached)
+  (check-equal? (membership-verdict r "http://t/ci-all" "CODE1" "http://t/ci") 'yes)
+  (check-equal? (membership-verdict r "http://t/import" "a" "http://t/ov") 'unknown)
+  (check-equal? (membership-verdict r "http://t/nope" "a" "http://t/ov") 'unknown)
+  (check-true (membership-program? (membership-program-of r "http://t/all")))
+  ;; a value set nothing defines: refused when strict, an empty table otherwise (as the expansion)
+  (check-false (strict (lambda () (membership-program-of r "http://t/nope"))))
+  (check-equal? (membership-program-of r "http://t/nope") (membership-program (membership-table '() '() '())))
   ;; a pattern that backtracks without end decides "no", in bounded time
   (check-false (bounded-match? (pregexp "^(?:(a+)+)$") (string-append (make-string 40 #\a) "X")))
   (check-true (bounded-match? (pregexp "^(?:(a+)+)$") (make-string 40 #\a)))
