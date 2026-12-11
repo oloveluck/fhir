@@ -27,7 +27,7 @@ too, each opt-in (2026-12-10/11): validation steps 1 and 2 (`FHIR_VALIDATE_ENGIN
 (`CQL_ELM_EVALUATOR=ir`), value-set membership (`FHIR_TX_MEMBERSHIP=ir`) and a native back end for
 FHIRPath alone (`ir-chez`, which does not pay); each phase's status is under its heading in section 6.
 The IR is also a language of its own (`#lang fhir/ir <dialect>`, section 3.6), and compiling into it
-was made cheaper (2026-12-11, "What compiling into the IR costs").
+was made cheaper (2026-12-11, "What compiling into the IR costs"). What to optimize next, and in what order: `docs/ir-optimization-plan.md`.
 
 The owner: the languages should compile, not only be interpreted, and "this is the backend. This
 means later I can swap out the compiler backend." This document is the plan for the boundary that

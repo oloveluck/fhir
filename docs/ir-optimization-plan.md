@@ -1,0 +1,223 @@
+# Optimizing through the Core IR: a plan from programming-language ideas
+
+Status: plan, written 2026-12-11. Nothing in it is built. It follows `docs/core-ir.md` (the IR, its
+passes, its back ends, all built) and the measurements in fhirpath's and cql's EXPERIMENTS.md.
+
+The owner: "Create a plan for applying the optimizations looking at PL theory ideas." The question
+behind it: native code did not pay (fhirpath EXPERIMENTS.md, "A native back end"), so what must
+happen to the IR first, and in what order?
+
+## 1. What the measurements already say
+
+- **Dispatch is not the cost.** A closure call is 0.3–1.5% of a FHIRPath evaluation and 1–2% of a
+  CQL patient. ir-chez, which compiles a program to Chez code, was level with the closures on
+  repeated work and 14% slower on HL7's suite (compiling costs 0.4–5 ms a program).
+- **The cost is inside the operations**: walking to a field, reading a lazy node, generic
+  equality and decimal arithmetic on boxed values, a new list at every step, an environment
+  allocated for every item of a loop (`proj-env` in fhirpath's ir/closure.rkt).
+- **The ceiling** (fhirpath tests/ceiling: the best code, written by hand, held to the walker's
+  answers, errors and reads) against today's default, the least µs an evaluation:
+
+  | case | today | hand-written | gap | what the gap is |
+  |---|---|---|---|---|
+  | l2 `entry.exists(resource.ofType(Encounter).status = 'finished')`, 920 entries | 26.5 | 3.1 | 8x | generic `=`, field reads, a list per step |
+  | l1 `entry.resource.ofType(Observation).where(status = 'final').first()` | 45.9 | 17 | 2.7x | the same, inside a stopping loop |
+  | c5 bdl-3 over the Bundle | 110 | 48 | 2.3x | per-item operations after the invariant is hoisted |
+  | constraints (obs-6, obs-7, que-12) | 0.2–0.7 | | 1.3–2x | singleton lists, generic Booleans |
+  | s1–s3 one-step search paths | 0.17–0.44 | | 1.1–1.3x | the entry, one field read |
+
+  Each gap is a TRANSFORMATION of the program (specialize an operation by type, don't build a
+  list, pass the item without an environment). The closure back end can run every one.
+- **CQL after native FHIRHelpers**: FHIRHelpers is about a tenth of a patient; the rest is
+  finding a patient's records, reading their elements, and value-set membership. Operands and
+  query aliases are still string-keyed immutable hashes in the default evaluator (the IR route uses
+  vector frames).
+
+So: build the transformations in the IR, where every back end and every language gains; build
+native code last, and only if what is left is dispatch.
+
+## 2. The rules every step keeps
+
+The ones `docs/core-ir.md` set, which held for nine phases:
+- **Measure first.** No idea is built because the literature says it pays. Each starts with a
+  count of how many programs it changes and a timing of the cases it changes.
+- **A pass is `core -> core`, verified after it runs**; a program it leaves alone is handed back
+  as itself.
+- **A specialized operation is a catalogue variant**: the base entry under a new id (its traits,
+  effects, arity), held equal to the base over the traits material in `tests/traits-test.rkt`.
+- **Held by the harness**: every pass alone and all together as arms of the evaluator harness
+  (answers, error messages AND kinds, and what each lenient node read); generated programs;
+  each rewrite rule checked exhaustively over small inputs (the Alive-style tests of
+  `tests/optimize-test.rkt`).
+- **The error rule and the reads rule**: an error is raised where and when the walker raises it;
+  a program reads what the default reads (unread notes depend on it). A transformation that
+  would change either is refused, or said and decided by the owner.
+- **A kill criterion**, stated before building: what number makes the idea not worth keeping.
+- **No mutation analysis** (the owner stopped it).
+
+## 3. The ideas, by what they change
+
+Each item: the idea and where it comes from; what it would be here; the evidence it pays; what it
+costs; how it is held.
+
+### A. Precise facts first: type, cardinality and nullness inference (abstract interpretation)
+*Cousot & Cousot 1977; the IR's `types` and `effects` passes are instances already.*
+Everything below asks "what is this value?". Today `ir/types.rkt` knows a node's FHIR type where
+the lowering knew it, and `fhir/ir/effects` knows its card (none, one, opt, many) and whether it may
+raise. Extend the lattice:
+- **Kind**: a node of a FHIR type T, a FHIR primitive, a System value (String, Integer, Decimal,
+  Boolean, date), or unknown. `=` of two System Strings is the case worth specializing.
+- **Provenance**: read from data (lazy, may have been dropped) or computed. Only computed values
+  may skip the read rules.
+- **Nullness for CQL**: definitely null, definitely not null, maybe. CQL's three-valued logic and
+  null-propagating operators check every operand; ELM already carries `resultTypeName`, so CQL's
+  types are static and only nullness needs inferring.
+Evidence: needed by B–F; nothing to time alone. Held by `check-step-types`, extended to the new
+facts (every value reaching a node is of the kind claimed).
+
+### B. Type-directed specialization of operations (monomorphization; partial evaluation)
+*Partial evaluation of an interpreter with respect to static data (Futamura; Jones, Gomard &
+Sestoft 1993); monomorphization as compilers of ML and Rust do it.*
+The `variants` pass already does it for `ofType`/`is`/`as`. Widen it to what the ceiling's gaps
+are made of:
+- `=`, `!=`, `<` … of two System Strings, Integers, Booleans, or a code with a text: a direct
+  comparison (no equality tower, no unit or precision logic).
+- `and`/`or`/`not` of singleton Booleans; `exists()`/`empty()` of something whose card is known.
+- String functions (`startsWith`, `matches` with a literal pattern already compiled) on a known
+  String.
+- CQL: arithmetic and comparison chosen by ELM's operand types (Integer+Integer is fixnum
+  addition with the 32-bit overflow check; no promotion lookup).
+Evidence: l2 is 8x off and its body is one `=` and two field reads; the ceiling's `b` arm got
+1.3–2x on constraints from this alone. Cost: one variant per (operation, kinds) pair worth having;
+the traits test holds each. Kill: under 10% on the constraint and loop workloads.
+
+### C. Unboxed singletons (worker/wrapper; unboxing analysis)
+*Peyton Jones & Launchbury 1991 (unboxed values); Leroy 1992 (representation analysis).*
+FHIRPath's every value is a list. Where card is `one` (or `opt`), a closure could return the item
+itself (or a sentinel for none), and only the boundary of a list-valued context wraps it. In the
+closure back end this is a second calling convention per node, chosen at compile time from A's
+card.
+Evidence: the ceiling's `b` unwrapped single values; its share of the 1.3–2x is not separated.
+Measure the allocation of one constraint first. Cost: the back end's compile functions gain a
+"scalar" mode. Kill: under 5% on constraints.
+
+### D. Environments that do not escape (escape analysis; closure conversion)
+*Escape analysis (Park & Goldberg 1992; Choi et al. 1999); flat closure conversion (Appel 1992).*
+Every item of `where`/`select`/`all`/`exists` allocates an environment (`proj-env e x i`) to hold
+`$this`, `$index`, sometimes `$total`. When the body binds no variable (effects: no `binds`) and
+nothing captures the environment (no `defineVariable`, no `trace` of the environment, no lazy
+operation that keeps it), `$this` and `$index` can be arguments of the body's closure: no
+allocation per item. CQL's IR route already uses vector frames; the default CQL evaluator's
+string-keyed alias hashes are the same idea there (a slot per alias, decided when the closure is
+built).
+Evidence: the per-item cost of l1, l2, bdl-3 after B; measure allocation per item first. Kill:
+under 10% on the loop workload.
+
+### E. Superoperators: a path as one operation
+*Proebsting 1995 (superoperators); superinstructions in threaded interpreters (Ertl & Gregg).*
+A chain of field steps on known types (`code.coding.code`, `subject.reference`) is today one
+closure per step and one list per step. One closure that walks the keys, with the navigator's
+inline caches inside it, removes the intermediate lists. Selected by the back end, not a pass.
+Evidence: s1–s3 and every search parameter are such chains; the one-step gap is 1.1–1.3x and
+most of it was the entry (built). Measure on the 36 search branches of an Observation. Kill:
+under 5% on index extraction.
+
+### F. Fusion beyond stopping consumers (deforestation; stream fusion)
+*Wadler 1990 (deforestation); Gill, Launchbury & Peyton Jones 1993 (foldr/build); Coutts,
+Leshchinskiy & Stewart 2007 (stream fusion).*
+`fuse` and the pulled source of `any`/`find` are built. Widen to every consumer that folds:
+`count()`, `sum()`, `select(…)`, `where(…).count()`, `distinct()` (a seen-set as it goes),
+`exists()` without a stop. A pipeline of steps, filters and projections becomes one loop with no
+intermediate list. The reads rule applies: a consumer that stops early must still read what the
+default reads, so the source is drained (as `push-source` does).
+Evidence: l1 3x in the ceiling's `a` arm; nothing on short paths. Count how many published
+expressions have a pipeline of two or more stages before building. Kill: fewer than 5% of
+published expressions change.
+
+### G. Speculation with guards where types are unknown (type feedback; self-specializing trees)
+*Hölzle & Ungar 1994 (type feedback, polymorphic inline caches); Würthinger et al. 2012–2013
+(Truffle: node rewriting, deoptimization).*
+Some programs are lowered without a type: `fp-eval` with no root type, union branches, `repeat`,
+CQL choice elements. A site records the kinds it has met (the navigator's inline cache does this
+for steps already); after a few, it picks the variant of B for those kinds behind a guard, and
+falls back to the generic operation when the guard fails. The answer is the same either way; only
+the speed differs.
+Evidence: none yet; measure how many evaluations in the consumers run untyped programs (the
+validator types every constraint; the store's index extraction types every branch). Kill: if
+under a tenth of hot evaluations are untyped, do not build.
+
+### H. Function inlining and specialization in CQL (beta reduction; partial evaluation)
+*The FHIRHelpers natives are a hand-written instance; the general one is inlining a function
+body at a call site and specializing it by the argument types (Jones, Gomard & Sestoft).*
+Libraries call small functions of other libraries constantly (CQMCommon's `Normalize Interval`,
+`prevalenceInterval`, the QI-Core helpers). A non-recursive function under a size bound, called
+with arguments of known types, can be inlined into the caller's IR, so B, D and the IR passes see
+through it. Each call today binds operands in a hash and copies the environment (the measurement
+behind the FHIRHelpers natives: 8.4 µs a call, most of it binding).
+Evidence: count calls by function over the four QI-Core measures' MADiE cases and the whole
+patients first. Kill: under 10% a patient on the population route.
+
+### I. Moving work into the retrieve (selection pushdown)
+*Predicate pushdown in query optimization (Selinger et al. 1979; the relational optimizer's
+first rule).*
+A CQL retrieve filters only by type and code (`code-groups`, the code index, built); the date
+range of a retrieve is not implemented, and `where E.period during "Measurement Period"` filters
+every record of the class after the retrieve. With a date index per class (built once per patient,
+as the code index is), a `where` over a retrieve whose condition is a timing relation to a
+parameter fixed for the run can be answered from the index. Must keep CQL's semantics exactly
+(uncertainty intervals, nulls, a choice of period or dateTime), so it is a rewrite with a test
+over every such `where` in the corpora.
+Evidence: the whole patients (54,427 records) are where it shows; the MADiE cases have a handful
+of records and will not. Kill: under 20% on whole patients.
+
+### J. Shapes for records, and reading on demand (hidden classes; projection)
+*Self's maps (Chambers, Ungar & Lee 1989), V8's hidden classes; projection pushdown.*
+A resource's elements are read by key through a lazy node. Two ideas, the second risky:
+- A reader per (type, field) resolved once (the navigator and cql's `element-reader` already do
+  most of this): measure what is left.
+- Reading only the fields a SET of programs needs (the `Needs` analysis widened from "is anything
+  there" to "which keys"), for cold data such as a store indexing a resource it has just read.
+  The ceiling's raw-JSON arm was 33x on cold data and changed answers where a value the lenient
+  read would drop was present. Only with a validity check per value read, measured again with it.
+Kill: the first if under 5%; the second if the validity check takes back more than half its gain.
+
+### K. Native code, last (inlining intrinsics; registers; tiering)
+*Tiered compilation (HotSpot, Paleczny, Vick & Click 2001); inlining across the runtime.*
+Only once B–F are built does an operation become small enough for call overhead to matter.
+Then ir-chez can inline the specialized variants' bodies (written as templates the generator
+can paste) and keep `$this`/`$index` in registers. Compile only programs that become hot: a
+counter on a Compiled, compiled when it passes a threshold, the closures until then. Never
+for a program run once.
+Evidence to start: after M1–M3, a profile showing closure calls back above ~10% of a hot
+workload. Kill: under 10% on index extraction, validation of US Core's examples, and a measure
+over 200 copies.
+
+### Considered and not planned
+- **Equality saturation** (Willsey et al. 2021, egg): it chooses among conflicting rewrites. The
+  passes here do not conflict yet; revisit if they do.
+- **Supercompilation, whole-program specialization**: more machinery than any measured gap.
+- **Ahead-of-time native code for everything**: measured, level or slower.
+- **Raw JSON without a validity check**: changes answers.
+
+## 4. Order, with the numbers to beat
+
+| milestone | contents | measured on | target |
+|---|---|---|---|
+| M0 | Measure: the ceiling against today's default; a profile per hot consumer (index extraction, US Core validation, CQL population and whole patient, a view over 5,000 resources, a list-building map); allocation per evaluation | the existing benches | a table of gaps, and which idea each gap belongs to |
+| M1 | A (kinds, provenance), B for comparisons and Booleans, D, C | fhirpath bench (constraints, loops), the ceiling's l2, l1, bdl-3 | l2 26.5 → under 8 µs; constraints 0.745 → under 0.55 µs |
+| M2 | E, F | search, union-search, index extraction | index extraction −10% |
+| M3 | CQL: A (nullness), B by ELM types, H, I | QI-Core population, whole patients | population −15%; whole patient −30% |
+| M4 | The consumers re-measured: views, FML, validation call FHIRPath and gain without a change of their own | their benches | report; no target |
+| M5 | G, if M0 shows untyped programs are hot | the consumers' untyped share | — |
+| M6 | K, if M1–M5 leave dispatch above ~10% | the three hot workloads | −10% or not kept |
+
+Each milestone ends with every gate of `docs/core-ir.md` section 7 (the suites, the corpora, the
+harness arms, generated programs), commits per repository, the release lock, and the numbers
+written in the language's EXPERIMENTS.md, kept or not.
+
+## 5. Sizes (estimates)
+
+A: ~400 lines in fhirpath and the foundation's effects; nullness ~300 in cql. B: ~60 variants,
+~500 lines and their trait tests. C: ~400 in each closure back end. D: ~150 in fhirpath's
+closure back end, ~200 in cql's default evaluator. E: ~200. F: ~400. G: ~300. H: ~500 in cql's
+lowering. I: ~600 with its tests. J (first half): ~200. K: ~800. M0 is a day; M1 the largest.
