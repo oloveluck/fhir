@@ -24,7 +24,9 @@ one row pass (sql-on-fhir's CLAUDE.md, "Views through the Core IR"; its EXPERIME
 built (2026-12-11, behind `FML_ENGINE=ir`): maps lowered to a map-program (fhir/ir/map), targets built
 by mutation (fml's CLAUDE.md, "The mapping language through the Core IR"). Phase 7 is built (2026-12-11,
 behind `FHIR_TX_MEMBERSHIP=ir`): an expansion lowered to a membership-program (fhir/ir/membership),
-looked up by code; below. Phases 5, 6 and 8 are not on `main` yet.
+looked up by code; below. Phase 6 is built (2026-12-11, behind `CQL_ELM_EVALUATOR=ir`): a library
+lowered to a library-program (fhir/ir/library), two query passes (cql's CLAUDE.md, "CQL through the
+Core IR"). Phases 5 and 8 are not on `main` yet.
 
 The owner: the languages should compile, not only be interpreted, and "this is the backend. This
 means later I can swap out the compiler backend." This document is the plan for the boundary that
@@ -348,6 +350,28 @@ catalogue with their null rules, the interval and temporal algebra (`cql/interp/
 as their implementations.
 **Gate:** TCK 1820/1823; the evaluator test's 6,206 results; kept translations 0 of 2,051;
 eCQM 71/76; QI-Core 188/190; QDM 31/31 and 16/26; the population route's MeasureReports.
+
+**Status (2026-12-11): built, opt-in (`CQL_ELM_EVALUATOR=ir`).** Measured first (cql/EXPERIMENTS.md):
+on the population route (the QI-Core measures' MADiE cases) no query shape an IR pass reaches
+occurs — no `with`/`without`, sorts of one to three items; on a whole patient (synthetic, the MIMIC
+demo being absent) a sort's key evaluated at every comparison and a `with`'s condition evaluated for
+every pair were most of the time; the corpora's 408 `with`/`without` hold no correlated equality, so
+no hash semijoin can pay. A library-program's fields are fhir/ir/library (`lib-def`, `lib-function`,
+`lib-param`, `verify-library`). cql lowers ELM to it clause for clause with its closure compiler
+(queries as nested `each` in their phases, relationships as `any`, aggregates and sorts as their
+forms; lowering never raises); the catalogue is interp.rkt's own operator registry and algebra, plus
+the forms interp.rkt evaluates itself; two back ends, `cql-tree` (the reference) and `cql-closure`
+(staged). Two passes, both exact by first use (a part computed where it was first computed, an error
+stored nowhere): `decorrelate` (Neumann & Kemper by its general case: a loop's invariant parts once a
+run, an inner loop's parts that read only its item once an item, parts that read only the outer row
+once a row) and `sort-keys` (a key once an item). Constant folding was measured and not built:
+`decorrelate` already keeps a loop's constant parts, and the rest run once a definition. Held: the HL7
+suite, the ELM corpus and the eCQMs on six arms, 6,206 results, 0 differ; 32,000 generated queries
+(with/without over nulls, duplicates and empty lists; sorts; aggregates; errors), 0 differ; every gate
+above under the IR route; fhir-server's measure server 60/65; fhir-mcp's CQL workspace tests. Speed
+(a shared machine): a whole patient of 54,427 records 1,007 ms -> 965 without passes -> 289 with them;
+the population route 3 to 8% slower, the passes changing nothing — hence opt-in. Mutation analysis not
+done (stopped by the owner).
 
 ### Phase 7: value sets
 

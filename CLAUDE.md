@@ -4914,6 +4914,21 @@ corpora, generated maps and fhir-examples' reference pairs: 0 differ. Small maps
 filter maps ~27%, a list of 600 entries 3 to 3.6x (linear); FHIRPath's passes inside a map level; no map-level pass
 paid.
 
+**Phase 6: CQL through the IR** (2026-12-11; cql's CLAUDE.md, "CQL through the Core IR", and its
+EXPERIMENTS.md). Measured first: on the population route (the QI-Core measures' MADiE cases) no query
+shape a pass could change occurs; on a whole patient a sort's key re-evaluated at every comparison and
+a `with`'s condition at every pair were most of the time; the corpora's 408 `with`/`without` hold no
+correlated equality, so no hash semijoin. `fhir/ir/library` (new) is a library-program's fields
+(`lib-def`, `lib-function`, `lib-param`, `verify-library`). cql lowers ELM to it clause for clause with
+its closure compiler (its operator registry and algebra are the catalogue's implementations) and runs
+it on `cql-tree` (the reference) and `cql-closure` (staged); opt-in by `CQL_ELM_EVALUATOR=ir`. Two
+passes, exact by first use: `decorrelate` (a loop's invariant parts once a run, an inner loop's
+item-only parts once an item, outer-only parts once a row) and `sort-keys`. Held: the HL7 suite, the
+ELM corpus and the eCQMs on six arms (6,206 results) and 32,000 generated queries, 0 differ; every cql
+gate, fhir-server's measure server and fhir-mcp's CQL workspace tests under the route. A whole patient
+of 54,427 records 1,007 -> 289 ms with the passes (level without them); the population route 3 to 8%
+slower. Constant folding measured and not built.
+
 **Phase 7: value sets through the IR** (2026-12-11; fhir-tx's `terminology/membership.rkt`, vcl's
 CLAUDE.md). Measured first: membership is 1-2% of validating US Core's and IPS's examples, the TCK
 ~1 s in all; but `$validate-code` against a large value set was a linear scan of the expansion (18
