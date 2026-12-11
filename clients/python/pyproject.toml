@@ -41,4 +41,6 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 # the executable a platform wheel carries (clients/python/build_wheel.py puts it there)
-agentfhir = ["_bin/**/*", "py.typed", "*.pyi"]
+# (a `**` does not enter a directory whose name starts with a dot: the build's modules keep the
+# skills they serve as guides under one, so it is named)
+agentfhir = ["_bin/**/*", "_bin/**/.*/**/*", "py.typed", "*.pyi"]

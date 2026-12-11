@@ -326,9 +326,9 @@ export PATH="$PWD/dist/bin:$PATH"
 
 The first two commands fetch the source and install it as Racket packages; after them every tool
 already works as @tt{raco <tool>} (@tt{raco fsh}, @tt{raco cql}, …). @tt{build-tools.sh} builds the
-standalone tools (@tt{fsh}, @tt{cql}, …) into @tt{dist/}, about 380 MB with the HL7 packages they
-read. The two forms take the same arguments; these pages write @tt{raco <tool>}.
-@tt{fhir/tools-smoke-test.sh dist} then asks each of the twelve for one piece of real work, with
+standalone tools (@tt{fsh}, @tt{cql}, …) into @tt{dist/}, about 165 MB with the HL7 packages they
+read; a standalone tool starts as quickly as its @tt{raco} form. The two forms take the same arguments; these pages write @tt{raco <tool>}.
+@tt{fhir/tools-smoke-test.sh dist} then asks each of the thirteen for one piece of real work, with
 nothing but the tools on the path, and prints a line for each.
 
 @tt{fhir-server} needs the system's SQLite library. A tool also looks for FHIR packages in the

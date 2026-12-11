@@ -8,8 +8,17 @@
 # built from the module its `raco` command runs, with `raco exe`, and the tools are gathered with
 # `raco distribute` into out-dir/bin (the executables) and out-dir/lib (the runtime they share).
 #
+# The tools' modules are NOT embedded in the executables: they are compiled files in one directory
+# the tools share (out-dir/lib/plt/<tool>/collects; `raco exe --collects-dest`), each loaded when it
+# is first required. An embedded module is read when the process starts, wanted or not, and a tool
+# embeds two to three thousand: one FHIRPath answer took 0.6 s embedded and 0.45 s this way, which
+# is what the installed command takes. The files those modules read at run time (guides, data
+# models, bundled libraries, a SQLite built for the store) are put beside them by
+# fhir/standalone (the foundation's module of that name), which also writes the test submodules
+# out of the copied modules.
+#
 # A tool loads some modules by name at run time — the FHIR version towers, the languages' editor
-# support, optional features — so those are embedded explicitly (++lib, the third column below).
+# support, optional features — so those are named explicitly (++lib, the third column below).
 # The HL7 packages from fhir-spec go to out-dir/share/fhir-packages, where the tools look for them
 # beside the executable (fhir/spec-package; FHIR_PACKAGE_PATH names more directories).
 #
@@ -81,12 +90,29 @@ for entry in "${tools[@]}"; do
   for lib in $libs; do installed "$lib" && embed+=(++lib "$lib"); done
   printf '#lang racket/base\n(require (submod %s main))\n' "$module" > "$work/$name.rkt"
   echo "build $name"
-  raco exe "${embed[@]}" -o "$work/$name" "$work/$name.rkt"
+  raco exe --collects-dest "$work/collects" "${embed[@]}" -o "$work/$name" "$work/$name.rkt"
   built+=("$work/$name$exe")
 done
 
+# a module named only at run time (a lazy require) is not always among the copied ones: add what
+# the copied modules name and the directory lacks, until nothing is lacking
+printf '#lang racket/base\n' > "$work/named.rkt"
+for round in 1 2 3 4 5 6; do
+  named=$(racket -l- fhir/standalone --missing "$work/collects")
+  [ -z "$named" ] && break
+  echo "named at run time: $(echo $named)"
+  more=(); for lib in $named; do more+=(++lib "$lib"); done
+  raco exe --collects-dest "$work/collects" "${more[@]}" -o "$work/named" "$work/named.rkt"
+done
+if [ -n "$(racket -l- fhir/standalone --missing "$work/collects")" ]; then
+  echo "modules named at run time are still missing after six rounds" >&2; exit 1
+fi
+
 rm -rf "$out"
-raco distribute "$out" "${built[@]}"
+raco distribute ++collects-copy "$work/collects" "$out" "${built[@]}"
+# the one collects directory of the build (raco distribute names it after the first tool)
+collects=$(find "$out/lib/plt" -mindepth 2 -maxdepth 2 -type d -name collects | head -1)
+racket -l- fhir/standalone "$collects"
 
 core=$(racket -l racket/base -e '(display (collection-file-path "hl7.fhir.r5.core.tgz" "fhir-spec" #:fail (lambda (_) "")))')
 if [ -n "$core" ] && [ -f "$core" ]; then

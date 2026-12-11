@@ -7,9 +7,13 @@ step (PyPI) is yours.
 ## What is in a wheel
 
 - the toolkit's program, `fhir-api`, built with `./build-tools.sh <dir> fhir-api` from this
-  repository and the six language repositories at the commits `release/family.lock` names;
+  repository and the six language repositories at the commits `release/family.lock` names: a
+  small executable, the Racket runtime, and the program's modules as compiled files beside them
+  (`_bin/lib/plt/fhir-api/collects`), each read when it is first needed, with the guides, data
+  models and libraries those modules read;
 - a SQLite of its own (`release/build-sqlite.sh`, the version and hash in
-  `release/sqlite.lock`): the store needs SQLite 3.45 or newer, and neither Ubuntu 22.04's nor
+  `release/sqlite.lock`; `fhir/standalone` puts it in `_bin/lib/plt/fhir-api/lib`, where the
+  program looks first): the store needs SQLite 3.45 or newer, and neither Ubuntu 22.04's nor
   the one Racket's macOS distribution carries is;
 - the FHIR R4, R5 and R6 core packages (one for each version a context reads);
 - the Python client (`clients/python`).

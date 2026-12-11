@@ -302,8 +302,8 @@ call waits for what it needs. Counted from making the @tt{FhirContext}: about 0.
 FHIRPath answer, 0.9 s to a first validation, 1.3 s to a first view, 2 s to a first CQL run,
 1.8 s to a first map.
 Asked after a pause of a few seconds, each first call takes milliseconds. (Those are from a
-source checkout; the executable a wheel carries reads all of its code when it starts, about
-0.6 s more: 1.2 s to a first FHIRPath answer, 1.5 s to a first validation.)}
+source checkout; the executable a wheel carries reads its code as it needs it too, and starts in
+the same time within a few percent.)}
 @item{@bold{The definitions, once a machine.} Validation reads FHIR's own definitions from the
 core package. The first time, the toolkit unpacks them into your cache directory (27 MB for
 FHIR R4, about a second more, once); later processes read from there. @tt{FHIR_CACHE_DIR}

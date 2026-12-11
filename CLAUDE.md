@@ -111,18 +111,21 @@ This repo's root holds the family README/LICENSE and these notes; `fhir/`, `fhir
 `fhir-validation/` and `fhir-server/` are its five packages. Commands: `raco fhir` (foundation),
 `raco fhir-tx`, `raco fhir-validate`, `raco fhir-server`, and per language `raco fhirpath|cql|fsh|vcl|fml`.
 
-**Standalone tools** (`build-tools.sh`): the twelve command-line tools as executables that run without
+**Standalone tools** (`build-tools.sh`): the thirteen command-line tools as executables that run without
 Racket — the READMEs lead with them, Racket and `#lang` come second. Each is `raco exe` of a one-line
 launcher that requires the tool's raco command module BY COLLECTION (a file path to `cli.rkt` would
 make `raco exe` see a module both as a library and as a path), with `++lib` for every module the tool
 loads by name at run time (the FHIR towers, the languages' `<id>/support`, the operation modules,
 optional features — the table in the script; a tool that adds a `dynamic-require` must add it there),
 then one `raco distribute` into `dist/{bin,lib}`, and fhir-spec's packages into
-`dist/share/fhir-packages`. Three things make the executables work: `fhir/spec-package` also searches
+`dist/share/fhir-packages`. Since 2026-12-11 the modules are NOT embedded in the executables: they are
+compiled files in one directory the tools share (`--collects-dest`; "Standalone tools that start as
+the installed ones do", near the end), finished by `fhir/standalone`. Three things make the
+executables work: `fhir/spec-package` also searches
 `FHIR_PACKAGE_PATH` and `<exe>/../share/fhir-packages` (no collections in a standalone build);
 `fhir/parallel` runs sequentially when there is no Racket executable to start workers on; and no
-module may declare a runtime path to a directory it does not read at run time (`raco distribute`
-copies runtime paths — sql-on-fhir's `fetch` destination was one). Out of the executables by nature:
+module may declare a runtime path to a directory it does not read at run time (the build copies what
+runtime paths name — sql-on-fhir's `fetch` destination was one). Out of the executables by nature:
 the conformance runners, the generators, and anything that loads a user's `.rkt` file.
 
 ## Diagnostics: machine-readable feedback (`fhir/diagnostic`)
@@ -5163,3 +5166,46 @@ tables; fhirpath's and cql's CLAUDE.md and EXPERIMENTS.md their own halves.
   985; fhir-server 121,561; fhir-mcp 1,545; fhir-api 488; fhir-lsp 82; the foundation 484,116;
   fhir-examples 5,209) and every conformance command's floor.
 - Not built: prepared programs kept between processes (nothing left for it to save).
+
+## Standalone tools that start as the installed ones do (2026-12-11)
+The second item of the owner's "Do this": the executables a person without Racket runs (and the
+one a Python wheel carries) started in 1.0 s where the installed command takes 0.4.
+- **Measured first** (`PLT_LINKLET_TIMES`): an executable made by `raco exe` holds every module it
+  may need and reads them ALL when the process starts, wanted or not — the `fhirpath` tool read
+  2,270 modules to answer one expression, where the installed command reads 515; `fhir-api`
+  embeds three FHIR versions' types, six languages and the store.
+- **The layout** (`build-tools.sh`): `raco exe --collects-dest` writes the modules as compiled
+  files into ONE directory the tools share, and `raco distribute ++collects-copy` puts it at
+  `dist/lib/plt/<first tool>/collects`; an executable is a few kilobytes and a module is read
+  when it is first required, as in an installation.
+- **What `raco exe` does for embedded modules and not for copied ones** is `fhir/standalone`
+  (the foundation; `racket -l- fhir/standalone [--missing] <collects>`), found one by one:
+  (0) a module named only by a runtime module path is not always copied — the function server's
+  `mcp` command (`lazy-require` of `fhir/mcp-cli`) was not, and the wheel's own test caught it:
+  `--missing` lists such modules and the script adds them (`++lib`) until none is lacking;
+  (1) runtime files: a module's `define-runtime-path` is looked for beside the module, so each
+  relative file or directory is copied from beside the source (guides, `fhir/learn`, the skills,
+  cql's models and libraries, sql-on-fhir's package: 53 files), and each shared library a module
+  names (`(so "libsqlite3" …)`) from Racket's library directories into `collects/../lib`, the
+  user's directory first (the SQLite `release/build-sqlite.sh` builds); the specs are read as
+  `raco exe` reads them (the `runtime-paths` form); (2) the `test` submodules are written out of
+  the copied modules (7 to 8 MB of 57; embedding had stripped every unused submodule).
+- **Measured** (one machine, the least of seven; embedded / beside the executable / `raco`): one
+  FHIRPath answer 581 / 427 / 444 ms; one validation 637 / 463 / 474; `fhir-api call version` 771
+  / 380 / 394; `fhir-mcp tools` 817 / 481 / 492; the function server's first FHIRPath answer 1,015
+  / 610 / 570 and first validation 1,093 / 677 / 676. All thirteen tools: 165 MB with the HL7
+  packages (the docs said 380), 3 min 44 s to build.
+- **Held**: `tools-smoke-test.sh` (25 checks) with `/home/user` and the add-on directory hidden
+  (`unshare -m` and a tmpfs over each: no source, no Racket); a SQLite put in Racket's user
+  library directory is carried and is the one the built program maps; the wheel built from it
+  installed clean and the Python client's tests run against it (112, 31 of them skipped for
+  libraries not installed here). `clients/python/build_wheel.py` now refuses a wheel that does
+  not carry every file of the build (`not_carried`): the packaging glob skipped the directory
+  `.claude/skills`, whose name starts with a dot (pyproject.toml names it).
+- **The cost**: the wheel is 88 MB where it was 81 (compiled files compress less well than one
+  executable, and some modules are reachable only from submodules no tool runs: the grammars
+  the tests load, rackunit). Under PyPI's 100 MB. Not built: pruning those by reachability
+  (about 5 MB; it would repeat `raco exe`'s own analysis).
+- Method: a build is tested with the sources HIDDEN, not merely off the PATH (the first cut of
+  this layout, on 2026-11-26, answered in 0.4 s and failed at its first guide); and macOS is
+  seen only by the wheels workflow.

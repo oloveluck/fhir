@@ -905,10 +905,10 @@ loading by itself whenever nobody is asking, so after a few idle seconds (a note
 cells, a program reading its input) each first call takes milliseconds — a map, a value set and
 a CQL library among them.
 
-Those starting times are from a source checkout. The executable a wheel carries reads all of
-its code when it starts, which adds about 0.6 s: built on the same machine it gave a first
-FHIRPath answer after 1.2 s and a first validation after 1.5 s. Everything after the start is
-the same.
+Those starting times are from a source checkout. The executable a wheel carries starts the same
+way — its code is compiled files beside it, each read when it is first needed — and takes the
+same time within a few percent: built on one machine and timed one after the other, a first
+FHIRPath answer after 0.61 s (the checkout: 0.57 s) and a first validation after 0.68 s (0.68 s).
 
 Validation reads FHIR's own definitions from the core package. The first time that happens on a
 machine the engine unpacks them into your cache directory (27 MB for FHIR R4, about a second
