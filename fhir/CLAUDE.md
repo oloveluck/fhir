@@ -167,4 +167,7 @@ Two things phase C added here: `data-source.rkt` `layered-data-source first then
 before another: a Bundle given with a call before the server's data; `read` the first that holds
 the resource, the lists merged by type and id), and `operation.rkt` `parameters->inputs` takes a
 parameter's value by which `value[x]` key is THERE (a `valueBoolean: false` used to arrive as the
-whole parameter object, since the value was looked for by truth).
+whole parameter object, since the value was looked for by truth). And a data source may say it
+answers a patient's resources of a type by the codes at an element (`data-source/coded`,
+`data-source-coded`: every such resource and possibly more, or #f for "read the type"): the
+store does, by its search index, and a CQL retrieve asks it.

@@ -5326,10 +5326,22 @@ fhir-examples' CLAUDE.md the tests. What stands:
   ours; five were defects older than this work — four of the CQL engine, and FHIRPath's `=` of two
   dates of different precision, which answered empty even when the years differ (fhirpath's
   CLAUDE.md).
+- **A retrieve by code reads the store's index** (the plan's "a DataRequirement answered by the
+  store", measured on the MIMIC-IV demo store before it was kept). A data source may answer a
+  patient's resources of a type BY CODE (`fhir/data-source` `data-source/coded`,
+  `data-source-coded`; a layered source passes it through); fhir-server's store does
+  (`store/data-source.rkt` `coded`: the type's token parameter for exactly that element and its
+  patient parameter, where the patient holds more than `coded-threshold` = 2,000 resources of the
+  type, at most `coded-limit` = 200 codes); cql's retrieve asks it and still filters what comes
+  back. A patient of 48,554 Observations: `Library/$evaluate` with two coded retrieves 1.3-2.1 s
+  -> 0.21-0.26 s; all 100 MIMIC patients under twelve coded retrieves each 23 s -> 13.5-14 s.
+  `fhir-server/tests/coded-source-test.rkt`. The MIMIC demo (PhysioNet, 30 files, 50 MB) loads
+  here in 2 min 2 s into a 5.2 GB store (it was 3 min 19 s before the shard loader: the estimate
+  written then, "near half", held).
 - **In the foundation**: `layered-data-source` (fhir/data-source) and a fix to
   `parameters->inputs` (a `false` boolean parameter), both in fhir/CLAUDE.md.
-- Every package's suite after it: fhir 484,175 tests, fhir-server 121,561, fhirpath 8,771,
-  fhir-examples 5,306, sql-on-fhir 1,895, cql 1,703, fhir-mcp 1,545, fsh 985, fml 615, fhir-api
+- Every package's suite after it: fhir 484,175 tests, fhir-server 121,565, fhirpath 8,771,
+  fhir-examples 5,306, sql-on-fhir 1,895, cql 1,706, fhir-mcp 1,545, fsh 985, fml 615, fhir-api
   488, fhir-validation 485, vcl 411, fhir-tx 184, fhir-lsp 82; every conformance floor where it was.
 - The lesson, a sixth time in this file: an oracle that is somebody else's EXECUTION finds what
   every corpus of expected values here had passed over. The CQL engine had been held to HL7's

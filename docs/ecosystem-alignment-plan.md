@@ -219,6 +219,7 @@ not applied (a measure observation: phase E).
 | `Library/$evaluate`, `$cql` | the reference engine, 594 cases, truth committed first | as first measured 8,530 of 9,051 values the same; after reading 8,557, and the other 494 each a named difference of encoding or clock; no error here |
 | A reader of ELM JSON | this translator's ELM (round trip), the reference's 172 files, QI-Core's measures | 5,646 statements round trip; every file read; 3,020 definitions from the reference's ELM, 0 differ from the CQL |
 | A Library run from its ELM | the CQL IG's and CDC's 36 Libraries, CQL taken out | 534 definitions the same as from the CQL |
+| A retrieve by code answered by the store's index | measured first on the MIMIC-IV demo store; the eCQM and QI-Core corpora read both ways | a patient of 48,554 Observations: 1.3-2.1 s -> 0.21-0.26 s an evaluation; 2,051 definitions and 190 cases the same as read whole |
 
 Reading the differences with the reference engine was the most productive hour of the phase: ten
 things were this toolkit's, four of them defects of the CQL engine that no corpus here had shown
@@ -229,7 +230,9 @@ list of tuples). The reference's ENCODING of values was not followed where it is
 string as nothing, a time as `@T10:00`, a null and an empty list inside a tuple written alike): the
 guide's text and its published example decide the encoding, the engine the values.
 
-**Not as planned.** A Library held by its ELM answers its definitions by name; no expression is
+**Not as planned.** The store answers a retrieve's type and CODE filter, not its date: CQL states a
+date in the query's `where`, not in the retrieve, and a DataRequirement's date filter would have
+to be read out of that condition. A Library held by its ELM answers its definitions by name; no expression is
 read in it, and a CQL library that INCLUDES one published as ELM alone does not translate (that
 needs the included library's declarations read from ELM). `Library.parameter` carries no
 `cqf-cqlType` extension. A `#lang cql` module's registered Library and fhir-server's `.cql` loader

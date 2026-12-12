@@ -8,6 +8,12 @@
 ;;;   of-patient : type patient-id -> (listof resource)    a patient's resources of a type
 ;;;   search     : (type (listof (cons name value)) -> (listof resource)) | #f
 ;;;                FHIR search, when the source can execute it (the SQLite store); #f otherwise
+;;; A source may also answer a NARROWER question where asking it is cheaper than reading a type
+;;; whole (`data-source/coded`, `data-source-coded`: the store, by its search indexes):
+;;;   coded      : type patient-id element (listof code) -> (listof resource) | #f
+;;;                the patient's resources of the type that hold one of the codes (in any system)
+;;;                at the element — every one of them, and possibly others: the caller still
+;;;                filters. #f: not answered here (read the type with `of-patient`).
 ;;; Resources are FHIR JSON (jsexpr). Three sources ship: in memory (`resources->data-source`, which
 ;;; also takes Bundles), a directory of JSON files (`directory->data-source`), and the store
 ;;; (fhir-server's `store->data-source`). `current-data-source` is what operations read.
@@ -30,6 +36,11 @@
   ;; a server holds: a resource of `first` stands for the one of the same type and id in `then`
   [layered-data-source (-> data-source? data-source? data-source?)]
   [current-data-source (parameter/c data-source?)]
+  ;; data-source/coded : all read of-patient search coded -> data-source   one that also answers
+  ;; a patient's resources of a type by the codes at an element
+  [data-source/coded (-> procedure? procedure? procedure? (or/c procedure? #f) procedure? data-source?)]
+  ;; data-source-coded : data-source -> (type patient-id element codes -> resources|#f) | #f
+  [data-source-coded (-> data-source? (or/c procedure? #f))]
   [patient-reference-of (-> hash? (listof string?))]
   [bundle-resources (-> hash? (listof hash?))]
   ;; rest-url? : string -> boolean   an http(s) url: data that is a FHIR server (fhir/rest-data-source
@@ -39,6 +50,9 @@
 (define (rest-url? s) (regexp-match? #rx"^https?://" s))
 
 (struct data-source (all read of-patient search))
+(struct coded-data-source data-source (coded))
+(define (data-source/coded all read of-patient search coded) (coded-data-source all read of-patient search coded))
+(define (data-source-coded ds) (and (coded-data-source? ds) (coded-data-source-coded ds)))
 
 ;; bundle-resources : resource -> (listof resource)   a Bundle's entries (nested Bundles flattened),
 ;; any other resource as itself
@@ -94,10 +108,19 @@
           [(null? b) a]
           [else (define have (for/hash ([r (in-list a)]) (values (key r) #t)))
                 (append a (filter (lambda (r) (not (hash-ref have (key r) #f))) b))]))
-  (data-source (lambda (type) (merged ((data-source-all first) type) ((data-source-all then) type)))
-               (lambda (type id) (or ((data-source-read first) type id) ((data-source-read then) type id)))
-               (lambda (type pid) (merged ((data-source-of-patient first) type pid) ((data-source-of-patient then) type pid)))
-               #f))
+  (define all (lambda (type) (merged ((data-source-all first) type) ((data-source-all then) type))))
+  (define read (lambda (type id) (or ((data-source-read first) type id) ((data-source-read then) type id))))
+  (define of-patient
+    (lambda (type pid) (merged ((data-source-of-patient first) type pid) ((data-source-of-patient then) type pid))))
+  ;; `then` asked by code, with everything `first` holds of the type for the patient before it (the
+  ;; answer may hold more than the matches: `first` is the few resources given with a call)
+  (define then-coded (data-source-coded then))
+  (if then-coded
+      (data-source/coded all read of-patient #f
+                         (lambda (type pid element codes)
+                           (define found (then-coded type pid element codes))
+                           (and found (merged ((data-source-of-patient first) type pid) found))))
+      (data-source all read of-patient #f)))
 (define current-data-source (make-parameter empty-data-source))
 
 (module+ test
@@ -121,4 +144,20 @@
   (check-equal? ((data-source-read both) "Observation" "o1") o1*)
   (check-equal? ((data-source-read both) "Patient" "p1") p)
   (check-equal? ((data-source-of-patient both) "Observation" "p1") (list o1* o3))
-  (check-equal? ((data-source-all (layered-data-source empty-data-source ds)) "Patient") (list p)))
+  (check-equal? ((data-source-all (layered-data-source empty-data-source ds)) "Patient") (list p))
+  ;; a source that answers by code says so; any other does not
+  (define plain (resources->data-source '()))
+  (check-false (data-source-coded plain))
+  (define coded (data-source/coded (data-source-all plain) (data-source-read plain) (data-source-of-patient plain) #f
+                                   (lambda (type pid element codes) (list type pid element codes))))
+  (check-true (data-source? coded))
+  (check-equal? ((data-source-coded coded) "Observation" "p1" "code" '("4548-4")) '("Observation" "p1" "code" ("4548-4")))
+  ;; layered over one that answers by code: asked so too, what the first holds before the answer
+  (define given (resources->data-source (list (hasheq 'resourceType "Observation" 'id "g" 'subject (hasheq 'reference "Patient/p1")))))
+  (define stored (data-source/coded (data-source-all plain) (data-source-read plain) (data-source-of-patient plain) #f
+                                    (lambda (type pid element codes)
+                                      (and (equal? codes '("x")) (list (hasheq 'resourceType type 'id "s"))))))
+  (check-equal? (map (lambda (r) (hash-ref r 'id)) ((data-source-coded (layered-data-source given stored)) "Observation" "p1" "code" '("x")))
+                '("g" "s"))
+  (check-false ((data-source-coded (layered-data-source given stored)) "Observation" "p1" "code" '("y")))
+  (check-false (data-source-coded (layered-data-source stored plain))))
