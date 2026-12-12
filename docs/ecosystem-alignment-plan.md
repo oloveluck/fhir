@@ -1,0 +1,295 @@
+# Aligning the languages with the FHIR ecosystem: a plan
+
+Written 2026-12-12. Nothing in it is built. It follows the family's rules: measure first, a third
+party's truth for every phase, a decision point where an idea may be dropped.
+
+## 0. The goal, and how we will know
+
+Two end states, each measurable.
+
+- **G1. An agent writes a whole application in the FHIR languages.** No program beside the guide.
+  Measured on the material of the value experiment I (`fhir-examples/value-experiment/ig-driven/`):
+  requirements with rules of one record, across records, queries and lives, judged by scenarios of
+  HTTP requests. A new arm, "guide only", on the two use cases already run and then on the four
+  nobody has seen. The protocol's bars stand: right more often than the hand build by five points,
+  or not worse by three at two thirds of the cost.
+- **G2. A published guide compiles to an application.** `raco fhir-server serve-ig <guide>` answers
+  every operation, form and rule the guide defines. Measured on guides other people wrote (section
+  3), held to the guides' own examples and to a reference engine's answers.
+
+In the pilot of I every developer on the toolkit route wrote a guide AND a program in front of the
+generated server, because a guide could not state a rule across records or compute an answer. FHIR's
+answer to that is its Clinical Reasoning module. This plan is that module, built on the engines.
+
+## 1. The model FHIR already defines
+
+Every Clinical Reasoning operation has one shape:
+
+    a definition (by canonical) + a subject + parameters
+      + where data, content and terminology come from   ->   resources
+
+Three abstractions carry it:
+
+- **Expression** (a datatype): a language and a text, or a reference to a named expression of a
+  Library. It is the one place logic plugs into any definition: a measure's population, a plan's
+  condition, a form's calculated value, a trigger's condition.
+- **Library**: the module. Its content (source and compiled forms), its parameters (what goes in,
+  what comes out), its data requirements (what it reads), its dependencies.
+- **The definitions that use them**: Measure, PlanDefinition, ActivityDefinition, Questionnaire,
+  SubscriptionTopic. Each is data with Expressions in it; an operation evaluates it for a subject.
+
+And one rule: an evaluation proposes and never writes. `$apply` answers requests with the intent
+"proposal". Our IR has no write effect either, and the workspace already separates stage from
+commit. That stays.
+
+## 2. Where the family stands
+
+| Layer | FHIR artifact | Language | Engine | State |
+|---|---|---|---|---|
+| Data model | StructureDefinition | FSH | validator | done |
+| Vocabulary | ValueSet, CodeSystem | VCL, FSH | terminology service | done |
+| Logic | Library | CQL, FHIRPath | CQL and FHIRPath engines | engines done; the Library is partial (below) |
+| Transformation | StructureMap | mapping language | map engine | done |
+| Output | ViewDefinition | `.sof` | view engine | done |
+| Output | Measure | none (FSH instance) | `$evaluate-measure` | proportion scoring only |
+| API | CapabilityStatement, OperationDefinition | capability language, FSH | generated server | done; no operation computed from a guide |
+| Lifecycle | CRMI | `sushi-config.yaml` | store as repository | `$resolve`, `$data-requirements`, pins, export |
+| Expression | the datatype | — | none | each engine reads its own strings |
+| Behaviour | PlanDefinition, ActivityDefinition | none | none | not built |
+| Input | Questionnaire (SDC) | none | none | not built |
+| Events | TriggerDefinition, SubscriptionTopic, CDS Hooks | none | none | not built |
+
+The Library today: `text/cql` content, `relatedArtifact`, `dataRequirement`. Not written:
+`application/elm+json`, `parameter`. Not possible: running a Library from its ELM (there is no
+reader of ELM JSON). The IR's library-program holds definitions, functions and parameter defaults;
+the `using`, includes, terminology and context stay in the ELM.
+
+## 3. What published content uses
+
+Counted on 2026-12-12 over six guides fetched from packages.fhir.org and one vendored here. This is
+what sets the scope: build what content uses, in the order it uses it.
+
+| Guide | Libraries | Plans | Activities | Measures | Questionnaires | Expression languages (count) |
+|---|---|---|---|---|---|---|
+| CQL IG 2.0.0 (`hl7.fhir.uv.cql`) | 13 | – | – | – | – | – |
+| CPG 2.0.0 (`hl7.fhir.uv.cpg`) | 21 | 38 | 50 | – | – | `text/cql` 163, `text/cql-identifier` 12, `text/cql-expression` 5 |
+| SDC 4.0.0 (`hl7.fhir.uv.sdc`) | 1 | – | – | – | 38 | `text/fhirpath` 165, `application/x-fhir-query` 6, `text/cql` 1 |
+| CDC opioid CDS (`fhir.cdc.opioid-cds-r4` 2022.1.0) | 28 | 13 | 4 | – | – | `text/cql.identifier` 17 |
+| WHO immunizations (`smart.who.int.immunizations` 1.0.0) | 279 | 138 | 3 | 41 | 10 | `text/cql-expression` 959, `text/cql-identifier` 857, `text/fhirpath` 28 |
+| CQF Measures 5.0.0 (vendored) | 28 | – | – | (2 run today) | – | `text/cql-identifier` 180 |
+| Subscriptions backport 1.1.0 | – | – | – | – | – | 14 notification Bundles |
+
+What the count says:
+
+- **Five spellings, three languages.** `text/cql-identifier` (also written `text/cql.identifier`),
+  `text/cql-expression` (also the older `text/cql`), `text/fhirpath`, and a few
+  `application/x-fhir-query`. Nothing else occurs.
+- **Nearly every Library carries its CQL, its ELM, its parameters and its data requirements.**
+  363 of the 370 Libraries have `text/cql`; ELM is beside it as XML, JSON or both; 359 state
+  `parameter`. One Library (in the CQL IG) carries ELM without its CQL. So writing ELM and
+  parameters is what everyone publishes; reading ELM serves other people's content rarely.
+- **Plans are event-condition-action rules.** 182 of 189 PlanDefinitions are `eca-rule`. Their
+  triggers are `named-event` (15, the CDS Hooks hooks) and `periodic` (9). No data trigger occurs.
+- **Forms are FHIRPath.** In SDC the expressions are initial values (54), template and definition
+  extraction (52 and 42), calculated values (10), population contexts (8).
+- **One published guide holds every layer.** WHO's immunization guide has libraries, plans,
+  measures, questionnaires with responses, and 16 StructureMaps, five of them wired to forms for
+  extraction. It is the whole-application corpus for G2.
+- All of it is FHIR R4.
+
+## 4. Principles
+
+1. **FHIR's abstractions are the seams.** Expression, Library, DataRequirement and the evaluation
+   context become first-class values in the foundation. No engine keeps a private reading of them.
+2. **Every operation is the published one.** Built on its OperationDefinition from its package, as
+   `$evaluate-measure`, `$transform` and `$resolve` are today.
+3. **Evaluation proposes; a commit writes.** No write effect in the IR. Requests come out as
+   proposals; the store's transaction and its Provenance are where they become facts.
+4. **A third party's truth for every phase,** committed before our engine is asked: the guides' own
+   examples, and a reference engine run case by case (the method of experiments V and H).
+5. **Make the resource run before inventing syntax for it.** Plans, forms and measures are authored
+   as FSH instances first. A new language is a decision taken on measurements (phase J).
+6. **Where the standard has no construct, say so.** Two are known (section 7). Each gets a
+   convention over standard resources, marked as ours, never a private format.
+
+## 5. Phases
+
+Each phase: what is built, what it is held to, and what decides whether it stays.
+
+### A. The oracles and a reference engine
+
+No engine code. The cost of every later phase is set here.
+
+- Fetch and pin the guides of section 3 (`raco fhir fetch`, SHA-1 checked), into fhir-examples'
+  `ig-servers/packages` as the others are.
+- The reference: `org.opencds.cqf.fhir:cqf-fhir-cr` 4.17.0 (Maven Central; the engine behind HAPI's
+  clinical reasoning operations), driven as a library through a bridge that only calls and prints.
+- Case sets by operation: each guide's published examples, and each changed in one way (a
+  condition's data removed, a parameter left out, an answer changed).
+- **Decision.** If the reference cannot be run offline here (its classpath is large and the disk is
+  small), truth is the guides' own examples plus the expected outputs in the reference's test
+  fixtures, and each phase says which it had.
+
+### B. The seam: Expression and Context
+
+- `fhir/expression`: a table of evaluators by language. `(evaluate-expression expression context)`
+  answers values. A language's package registers its evaluator, so the foundation depends on none.
+  `text/fhirpath` is FHIRPath's procedure; `text/cql-identifier` a definition of the Library the
+  definition names; `text/cql-expression` an ad-hoc expression with those libraries included;
+  `application/x-fhir-query` a search of the data source. The two older spellings are aliases.
+- `fhir/context`: one value for subject, parameters, data, content, terminology and the clock.
+  Today's parameters (`current-data-source`, the registry, the resolver) become its parts.
+- `cql/measure` reads its criteria through the seam.
+- **Held to:** every measure floor unchanged (QI-Core 188/190, eCQM 71/76, the measure server
+  60/65); and a census test: every Expression of the section 3 guides finds an evaluator and
+  compiles (about 2,400 expressions).
+- Small. Everything after depends on it.
+
+### C. The Library as the module
+
+- Write `application/elm+json` beside `text/cql`. Write `parameter`: each CQL parameter as `in`,
+  each definition as `out`, with its type.
+- **Held to the published Libraries:** for each of the 363 that carry their CQL, translate the CQL
+  and compare our `parameter` and `dataRequirement` with the published ones, element by element.
+  Differences sorted by cause, as the ELM corpus test sorts them.
+- Library `$evaluate` and `$cql`, on the CQL IG's two OperationDefinitions, with its mapping from
+  CQL values to Parameters (`cqf-cqlType`, `cqf-isEmptyList`). Held to the IG's examples.
+- A reader of ELM JSON, so a Library runs from its ELM. Held to the corpora: each measure evaluated
+  from the reference translator's ELM gives what it gives from the CQL.
+- A DataRequirement answered by the store: type, code filter and date filter become a search, so a
+  retrieve over a large store reads an index. Measured on the MIMIC store before it is kept.
+- Our Libraries validate against the CQL IG's and CRMI's Library profiles.
+
+### D. The IR unit as a FHIR resource
+
+The owner's wish that the IR be easy to represent as FHIR. Not on the path to G1 or G2; it runs
+beside the others.
+
+- The library-program made complete: `using`, includes, terminology, context; a retrieve as an IR
+  form (it is an ELM node carried as a literal today).
+- An IR unit to a Library and back, for all six program forms: header facts as FHIR elements, the
+  program as one attachment of IR text, `derived-from` the resource it was compiled from. One law:
+  the round trip is the identity.
+- The operation catalogue as a CodeSystem (arity and effects as concept properties).
+- A CQL dialect for `#lang fhir/ir`.
+- **Decision.** If nothing reads an IR held in a Library (no second back end, no program kept
+  between processes), stop after the header: the alignment is the value, the attachment is not.
+
+### E. Measures, completed
+
+- Scoring beyond proportion: ratio, continuous variable, cohort; stratifiers; supplemental data;
+  subject-list and population reports. `cql/cqm` already computes these for QDM documents.
+- `Measure/$data-requirements`, `$collect-data`, `$care-gaps`.
+- **Held to:** more of `ecqm-content-qicore-2024` (four of its measures are vendored; take those
+  with stratifiers and ratio scoring), WHO's 41 Measures, CPG's 9 MeasureReports.
+
+### F. Forms: Questionnaire and SDC
+
+- The expression extensions, through the seam: `variable`, `initialExpression`,
+  `calculatedExpression`, `enableWhenExpression`, `answerExpression`, `candidateExpression`,
+  `itemPopulationContext`, `launchContext`.
+- `$populate` (by expression, by observation link, by StructureMap).
+- `$extract` (definition-based, template-based, StructureMap-based: the mapping language is there).
+- `$assemble` (sub-questionnaires).
+- A QuestionnaireResponse held to its Questionnaire: required, repeats, types, answer options,
+  `enableWhen`. Truth: HL7's validator, case by case, as for profiles.
+- **Held to:** SDC's 38 Questionnaires, 8 responses and 3 maps; WHO's 10 Questionnaires, 33
+  responses and the five forms wired to StructureMaps; the reference engine.
+- Rendering a form is not in this plan (section 8).
+
+### G. Behaviour: `$apply`
+
+- `ActivityDefinition/$apply`: the request resource its `kind` names, its fields carried over, each
+  `dynamicValue` (a path and an Expression) set, its `transform` (a StructureMap) applied.
+- `PlanDefinition/$apply`: applicability conditions, nested actions, definitions followed, the
+  result as R4 writes it (a CarePlan and a RequestGroup) and as CPG's operation returns it (a
+  Bundle); R5's RequestOrchestration after.
+- **A prototype decides the shape.** The hypothesis: `$apply` is a composition, with conditions
+  through the seam and dynamic values as the map engine's target writes, the action tree copied.
+  A seventh IR program form is added only for something the composition is measured not to express.
+- **Held to:** CPG (38 plans, 50 activities, 97 patients, with the Tasks and MedicationRequests its
+  worked examples produce), CDC's 13 rules, WHO's 138, the reference engine.
+
+### H. Events and decision support
+
+- Triggers as content has them: `named-event` and `periodic`. And the store's own: a commit.
+- CDS Hooks: `/cds-services` derived from the plans with named-event triggers; a hook call is
+  `$apply` with its prefetch as the data; the answer as cards (the package
+  `hl7.fhir.uv.cds-hooks-library` 1.0.1 is published for this and is to be read first).
+- Subscriptions: SubscriptionTopic, with the backport's shapes for R4; a commit notifies.
+- The loop an application runs: commit, triggers, `$apply`, proposals staged, accepted, commit.
+  Each proposal names the definition that made it; the Provenance records who accepted.
+- **Held to:** the backport's 14 notification Bundles, CDC's rules through their hooks, the CDS
+  Hooks specification's examples.
+
+### I. A guide compiled to an application (G2)
+
+- `serve-ig` serves what phases C to H built, for the definitions the guide holds, and its gap
+  report lists what it does not.
+- An operation computed from the guide: an OperationDefinition the guide defines, answered by a
+  Library's definition or a plan. The standard does not link the two (section 7).
+- A rule across records that refuses a write (section 7).
+- **Measured:** WHO's immunization guide served whole. Every example loads; every questionnaire
+  populates and extracts as its published responses show; every plan applies for the guide's
+  patients; every measure reports. Then CPG, CDC's guide and SDC. The number is unmet requirements
+  and examples reproduced, as for US Core today.
+
+### J. The agent's side (G1)
+
+- The workspace knows the new artifacts: `check`, `run` and `explain` for a plan, a form and a
+  measure; problems positioned in the FSH that wrote them; a guide page for each.
+- `app-guide.md` rewritten: where each kind of rule goes, now that every kind has a place.
+- **The measurement:** experiment I again with the arm "guide only". First the two use cases
+  already run (a pilot, after phase G), then the four unseen ones, sealed.
+- **New languages, decided here.** Published plans, forms and measures of section 3 measured as
+  FSH instances against a candidate syntax, in tokens and in an agent's errors
+  (`dsl-sizes.rkt`, the spec bench). A language is written only where that shows a gain.
+
+## 6. Order and size
+
+    A  ->  B  ->  C  ->  E, F, G (independent of one another)  ->  H  ->  I  ->  J
+                   \->  D (beside them)
+
+J's pilot can run as soon as G exists.
+
+| Phase | Size | Why |
+|---|---|---|
+| A | medium | fetching is small; the reference engine's bridge is the risk |
+| B | small | a table and a struct; one consumer moved |
+| C | medium to large | ELM reader, parameters, two operations, the store's search |
+| D | medium | a design change to the library-program |
+| E | medium | the scoring exists for QDM |
+| F | large | three extraction methods, two population methods, many extensions |
+| G | large | the semantics are spread over two guides and a reference implementation |
+| H | medium | three small protocols over `$apply` |
+| I | medium | wiring, plus the two conventions |
+| J | medium, plus runs | the experiment's harness exists |
+
+## 7. Decisions that are the owner's
+
+1. **R4 first.** All the content of section 3 is R4. R5's shapes (RequestOrchestration,
+   SubscriptionTopic as a resource) follow.
+2. **The reference engine.** `cqf-fhir-cr` plays the part HL7's validator and SUSHI play elsewhere.
+   Where it departs from the specifications, the specification wins and the departure is named.
+3. **Two conventions of our own**, because the standard has no construct:
+   - which logic answers an operation a guide defines. Proposed: the OperationDefinition names a
+     Library and a definition through an extension, as CRMI's artifacts name theirs.
+   - a rule across records that refuses a write. Proposed: a PlanDefinition triggered by the write,
+     whose applicable action carries an OperationOutcome; the server answers 422 with it.
+4. **Forms are computed, not drawn.** A renderer (LHC-Forms, for one) shows a Questionnaire; this
+   plan answers `$populate` and `$extract` and checks responses.
+5. **How far D goes** (its decision point).
+
+## 8. Not in this plan
+
+- Authorization (SMART App Launch).
+- ELM as XML: every Library that has it also carries its CQL.
+- Drawing a form or any other user interface.
+- Evidence, EvidenceVariable and the research resources.
+- Languages for plans, forms and measures, until phase J's measurement.
+
+## 9. First step
+
+Phase A and phase B together: fetch and pin the six guides, try the reference engine's bridge, and
+build the Expression seam with the census test over the guides' 2,400 expressions. That is small,
+it moves no floor, and it tells us what phase A's decision is before anything large begins.

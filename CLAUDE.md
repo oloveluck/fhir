@@ -5250,3 +5250,19 @@ have their halves, `docs/ir-optimization-plan.md` section 7 the table.
 - Held: sql-on-fhir 1,895 and fml 615 under the default, each route named and a budget of 0; fsh
   985, fhir-lsp 82, fhir-mcp 1,545, fhir-api 488 and fhir-examples 5,209 (those three also with
   both budgets 0); the suites' floors (144/144; the mapping floors).
+
+## A plan: the languages aligned with the FHIR ecosystem (2026-12-12)
+The owner: "I want to align my implementation of the languages with the fhir ecosystem create a plan
+to do this. Ultimate goal is to be able to have an agent write software entirely in the FHIR
+languages or to compile IGs directly to an application." The plan is `docs/ecosystem-alignment-plan.md`;
+NOTHING in it is built. In short: FHIR's Clinical Reasoning module already is a model of computation
+(a definition + a subject + parameters + where data, content and terminology come from -> resources),
+carried by the Expression datatype and the Library resource, and this toolkit has neither as a seam:
+each engine reads its own strings; a Library holds `text/cql`, `relatedArtifact` and
+`dataRequirement` and no ELM or `parameter`; there is no `$apply`, no Library `$evaluate`, no
+`$populate`/`$extract`, no triggers. Phases A (oracles and a reference engine) to J (experiment I
+again with a "guide only" arm). Its section 3 is a census of what published content uses, counted
+that day over CQL IG 2.0.0, CPG 2.0.0, SDC 4.0.0, CDC's opioid CDS, WHO's immunization guide,
+CQF Measures and the Subscriptions backport (fetched into the scratchpad, not vendored): 370
+Libraries, 189 PlanDefinitions (182 event-condition-action rules), three expression languages in
+five spellings, every one of them R4. The decisions it leaves to the owner are its section 7.
