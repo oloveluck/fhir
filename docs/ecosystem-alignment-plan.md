@@ -1,7 +1,8 @@
 # Aligning the languages with the FHIR ecosystem: a plan
 
-Written 2026-12-12. Nothing in it is built. It follows the family's rules: measure first, a third
-party's truth for every phase, a decision point where an idea may be dropped.
+Written 2026-12-12. It follows the family's rules: measure first, a third party's truth for every
+phase, a decision point where an idea may be dropped. **Built so far: phases A and B** (each has an
+"As built" paragraph below); everything else is a plan.
 
 ## 0. The goal, and how we will know
 
@@ -66,17 +67,18 @@ the `using`, includes, terminology and context stay in the ELM.
 
 ## 3. What published content uses
 
-Counted on 2026-12-12 over six guides fetched from packages.fhir.org and one vendored here. This is
-what sets the scope: build what content uses, in the order it uses it.
+Counted on 2026-12-12 over seven guides fetched from packages.fhir.org, by fhir-examples'
+`ecosystem/census.rkt` (its test holds every number here). This is what sets the scope: build what
+content uses, in the order it uses it.
 
 | Guide | Libraries | Plans | Activities | Measures | Questionnaires | Expression languages (count) |
 |---|---|---|---|---|---|---|
 | CQL IG 2.0.0 (`hl7.fhir.uv.cql`) | 13 | – | – | – | – | – |
-| CPG 2.0.0 (`hl7.fhir.uv.cpg`) | 21 | 38 | 50 | – | – | `text/cql` 163, `text/cql-identifier` 12, `text/cql-expression` 5 |
+| CPG 2.0.0 (`hl7.fhir.uv.cpg`) | 21 | 38 | 50 | 4 | 5 | `text/cql` 163, `text/cql-identifier` 12, `text/cql-expression` 5 |
 | SDC 4.0.0 (`hl7.fhir.uv.sdc`) | 1 | – | – | – | 38 | `text/fhirpath` 165, `application/x-fhir-query` 6, `text/cql` 1 |
 | CDC opioid CDS (`fhir.cdc.opioid-cds-r4` 2022.1.0) | 28 | 13 | 4 | – | – | `text/cql.identifier` 17 |
 | WHO immunizations (`smart.who.int.immunizations` 1.0.0) | 279 | 138 | 3 | 41 | 10 | `text/cql-expression` 959, `text/cql-identifier` 857, `text/fhirpath` 28 |
-| CQF Measures 5.0.0 (vendored) | 28 | – | – | (2 run today) | – | `text/cql-identifier` 180 |
+| CQF Measures 5.0.0 (`hl7.fhir.us.cqfmeasures`) | 36 | – | – | 21 | – | `text/cql-identifier` 180 |
 | Subscriptions backport 1.1.0 | – | – | – | – | – | 14 notification Bundles |
 
 What the count says:
@@ -85,9 +87,9 @@ What the count says:
   `text/cql-expression` (also the older `text/cql`), `text/fhirpath`, and a few
   `application/x-fhir-query`. Nothing else occurs.
 - **Nearly every Library carries its CQL, its ELM, its parameters and its data requirements.**
-  363 of the 370 Libraries have `text/cql`; ELM is beside it as XML, JSON or both; 359 state
-  `parameter`. One Library (in the CQL IG) carries ELM without its CQL. So writing ELM and
-  parameters is what everyone publishes; reading ELM serves other people's content rarely.
+  363 of the 378 Libraries have `text/cql`; ELM is beside it as XML, JSON or both; 359 state
+  `parameter`. Two Libraries carry ELM without their CQL. So writing ELM and parameters is what
+  everyone publishes; reading ELM serves other people's content rarely.
 - **Plans are event-condition-action rules.** 182 of 189 PlanDefinitions are `eca-rule`. Their
   triggers are `named-event` (15, the CDS Hooks hooks) and `periodic` (9). No data trigger occurs.
 - **Forms are FHIRPath.** In SDC the expressions are initial values (54), template and definition
@@ -130,6 +132,19 @@ No engine code. The cost of every later phase is set here.
   small), truth is the guides' own examples plus the expected outputs in the reference's test
   fixtures, and each phase says which it had.
 
+**As built (2026-12-12).** The seven guides are fetched and pinned (fhir-examples'
+`ecosystem/guides.rkt`, `ig-servers/packages.lock`), and section 3 is counted by committed code.
+**The decision: the reference runs here.** `cqf-fhir-cr` 4.17.0 as a library, 130 jars (222 MB)
+from Maven Central, offline once fetched, all six operations callable through a bridge that only
+calls and prints (fhir-examples' `ecosystem/reference/`, `reference.rkt`). Its README lists what to
+know before trusting an answer. In short: it is a reference for CDC's and WHO's content and the CQL
+IG; it finds none of CPG's Libraries (it looks a Library up by a naming convention CPG's do not
+follow), so for CPG the guide's own worked examples are the truth; for forms it is evidence only
+where it answers (it compiles FHIRPath as CQL and never runs `x-fhir-query`); and its errors arrive
+as answers, to be looked for before values are compared. **Not as planned:** the case sets are not
+made here. Each is made at the start of its operation's phase, its truth committed before this
+toolkit is asked.
+
 ### B. The seam: Expression and Context
 
 - `fhir/expression`: a table of evaluators by language. `(evaluate-expression expression context)`
@@ -144,6 +159,38 @@ No engine code. The cost of every later phase is set here.
   60/65); and a census test: every Expression of the section 3 guides finds an evaluator and
   compiles (about 2,400 expressions).
 - Small. Everything after depends on it.
+
+**As built (2026-12-12).** `fhir/expression` and `fhir/context` in the foundation;
+`fhirpath/expression` and `cql/expression` register their evaluators and are loaded by name;
+`application/x-fhir-query` is the foundation's own. `cql/measure` asks a population's criteria
+through the seam: the eCQM corpus's 80 reports are byte-identical, every measure floor is where it
+was, and the evaluation is faster than before (138-153 ms for the 80, where it was 193-246).
+Over the guides (fhir-examples' `ecosystem/census-test.rkt`):
+
+| Guide | Expressions | Prepared | Not prepared |
+|---|---|---|---|
+| WHO immunizations | 1,844 | 1,844 | – |
+| CPG | 180 | 78 | 96 need what applies them; 6 name a definition their Library lacks |
+| CQF Measures | 180 | 143 | 20 name a definition their Library lacks; 17 name no Library |
+| SDC | 172 | 167 | 2 call `weight()`; a typo; a query of another server; 1 names no Library |
+| CDC opioid | 17 | 17 | – |
+
+Every expression finds an evaluator. The 26 that name a missing definition were read one by one:
+all are the guides' own (an example Measure naming `Denominator Exclusion` where its Library says
+`Denominator Exclusions`; a Library that is one comment from its third line on). CPG's 96 are
+ActivityDefinitions, which name no Library of their own and read `Patient`, `Encounter`, `code`:
+names `$apply` gives them (phase G).
+
+A name is only FOUND when an expression is prepared, so the guides' Libraries were also translated
+whole: **359 of the 363 that carry their CQL translate with no error.** The four are this
+translator's, and are phase C's first work: `context Immunization`, a context the FHIR model does
+not declare (two of WHO's measure libraries), and a `Choice<CodeableConcept, Reference>` argument
+given to a function that takes a `Concept` (two of CDC's).
+
+**Not as planned:** a Context holds no clock or time zone (CQL's stay parameters of its own
+package: nothing reads them through a Context yet), and a CQL value has no reading as FHIR JSON
+(that reading is the CQL IG's mapping to Parameters: phase C). A function's name is recognised and
+not applied (a measure observation: phase E).
 
 ### C. The Library as the module
 
@@ -288,8 +335,9 @@ J's pilot can run as soon as G exists.
 - Evidence, EvidenceVariable and the research resources.
 - Languages for plans, forms and measures, until phase J's measurement.
 
-## 9. First step
+## 9. Next step
 
-Phase A and phase B together: fetch and pin the six guides, try the reference engine's bridge, and
-build the Expression seam with the census test over the guides' 2,400 expressions. That is small,
-it moves no floor, and it tells us what phase A's decision is before anything large begins.
+Phases A and B are done. Phase C is next, and A and B set its first items: the four Libraries the
+translator refuses; `Library.parameter` and `application/elm+json` written and held to the 363
+published Libraries; Library `$evaluate` held to the CQL IG's examples and, for CDC's and WHO's
+content, to the reference engine.

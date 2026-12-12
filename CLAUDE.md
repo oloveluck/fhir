@@ -5263,6 +5263,45 @@ each engine reads its own strings; a Library holds `text/cql`, `relatedArtifact`
 `$populate`/`$extract`, no triggers. Phases A (oracles and a reference engine) to J (experiment I
 again with a "guide only" arm). Its section 3 is a census of what published content uses, counted
 that day over CQL IG 2.0.0, CPG 2.0.0, SDC 4.0.0, CDC's opioid CDS, WHO's immunization guide,
-CQF Measures and the Subscriptions backport (fetched into the scratchpad, not vendored): 370
+CQF Measures and the Subscriptions backport (fetched into the scratchpad, not vendored): 378
 Libraries, 189 PlanDefinitions (182 event-condition-action rules), three expression languages in
 five spellings, every one of them R4. The decisions it leaves to the owner are its section 7.
+
+## Ecosystem alignment: phases A and B (2026-12-12; `docs/ecosystem-alignment-plan.md`)
+The owner, of the plan: "Go, start with A and B". What stands after them:
+- **The seam** (`fhir/fhir/expression.rkt`, `context.rkt`; the foundation's CLAUDE.md). FHIR's
+  Expression datatype is asked in ONE place: a table of evaluators by language, each registered
+  by its language's package and loaded by name (the foundation depends on none), over a Context
+  that is one evaluation (subject, parameters, data, content, variables, focus, a memo). FHIRPath
+  (`fhirpath/expression`) and CQL (`cql/expression`) register theirs; `application/x-fhir-query`
+  is the foundation's own. Three languages in five spellings, which is everything seven published
+  guides use.
+- **One consumer moved**: `cql/measure` reads a population's criteria through it. The 80 reports
+  of the eCQM corpus are byte-identical, the measure server 60/65 as it was, and the evaluation
+  is faster than before (cql's CLAUDE.md: a Library's CQL is decoded once a resource).
+- **Held to other people's content** (fhir-examples' `ecosystem/`): 2,249 of the guides' 2,393
+  expressions are prepared through the seam, every one finds an evaluator, and what is not
+  prepared is read and classed; 359 of the 363 published Libraries that carry their CQL translate
+  with no error.
+- **The reference engine runs here** (phase A's decision): `cqf-fhir-cr` 4.17.0 as a library,
+  offline once its 222 MB of jars are fetched, all six operations callable. One case asked of
+  both (WHO's first immunization measure, its example patient): the same populations. Its limits are in
+  fhir-examples' `ecosystem/reference/README.md`: usable as a reference for CDC's and WHO's
+  content and the CQL IG; not for CPG's own Libraries (found by a naming convention they do not
+  follow: the guide's worked examples are the truth there); only in part for SDC (it compiles
+  FHIRPath as CQL and never runs `x-fhir-query`).
+- **Departures from the plan as written**, each said in its "As built" section: the Context holds
+  no clock or time zone yet (CQL's stay its own parameters: nothing reads them through a Context);
+  a CQL value has no reading as FHIR JSON yet (that is the CQL IG's mapping, phase C); the case
+  sets are made at the start of each operation's phase, their truth committed before this toolkit
+  is asked, not all at once in A.
+- **Found, for phase C**: the four Libraries cql does not translate (`context Immunization`; a
+  choice argument to a function that takes a Concept); FHIRPath lacks `weight()` (two SDC forms).
+- `build-tools.sh` lists `fhirpath/expression` and `cql/expression` among what the tools load by
+  name; fhir-api's `fhirpath` function renders a date with fhirpath's `item->fhir-json` (it had
+  its own copy).
+- Method: the seam loads a language's module with `dynamic-require` in ITS OWN namespace
+  (`variable-reference->empty-namespace`): asked from another namespace the language would
+  register with a second instance of the table. And a seam must be timed on its first consumer
+  before it is kept: the first cut made measure evaluation a third slower, for a reason that had
+  nothing to do with the seam (base64 decoded twice an include).

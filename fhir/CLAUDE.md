@@ -148,3 +148,18 @@ worker (each streams the archive and keeps every k-th resource; 100 MB of JSON n
 `run-dir` sends file paths, the codegen check sends target ids. `FHIR_WORKERS=1` keeps everything
 in-process, and so does a program with no Racket executable to start workers on (a standalone build
 of the tools, `build-tools.sh`).
+
+## Expressions and the evaluation context (`expression.rkt`, `context.rkt`)
+FHIR's Clinical Reasoning operations take one thing in common — a subject, parameters, the data,
+where definitions are read — and hold their logic as Expressions (a language and a text, or a
+reference to a Library). `context.rkt` is that setting as one value (a Context: subject,
+parameters, data, content, variables, focus, and a memo an evaluator may keep what it works out
+for THIS evaluation in). `expression.rkt` is the seam: a table of evaluators by language
+(`languages`, `aliases` as data; `prepare-expression expr scope ctx` -> a Prepared;
+`run-expression`, `expression-true?`, `expression-json`), each registered by its language's
+package and loaded BY NAME in this module's own namespace the first time its language is asked
+(`fhirpath/expression`, `cql/expression`: the foundation depends on neither).
+`application/x-fhir-query` is evaluated here: a search of the Context's data, its `{{…}}` parts
+FHIRPath asked through the seam itself. What is wrong with an expression is an
+`exn:fail:expression` with a kind (no-language, not-installed, no-library, no-source,
+no-definition, not-compiled, cannot-run). The root CLAUDE.md, "Ecosystem alignment: phases A and B".
