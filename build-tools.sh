@@ -52,7 +52,7 @@ workspaces="fsh/workspace fsh/ig-workspace cql/workspace fml/workspace vcl/works
 # what the CQL engine loads by name: the ModelInfo reader, for models given as ModelInfo documents
 cqlmodels="cql/model/modelinfo-xml"
 # the last two: what fhir/expression loads by name, the evaluators of FHIR's Expression languages
-operations="fhir/sd/operations fhir/conformance/operations fhir/terminology/operations fml/operations cql/measure sql-on-fhir/operations fhir/mcp/crmi fhirpath/expression cql/expression"
+operations="fhir/sd/operations fhir/conformance/operations fhir/terminology/operations fml/operations cql/measure cql/operations sql-on-fhir/operations fhir/mcp/crmi fhirpath/expression cql/expression"
 store="fhir/store/fhir-sqlite fhir/store/ig-server fhir/store/load fhir/store/fhir-engine fhir/store/measure fhir/http/server"
 
 # what the hub (fhir-mcp's, which the function server is built on) loads by name beside the languages
