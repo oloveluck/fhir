@@ -87,8 +87,6 @@
 (define-runtime-module-path-index fhirpath-eval 'fhirpath/eval)
 (define-runtime-module-path-index fhirpath-parse 'fhirpath/parser/parse)
 (define-runtime-module-path-index fhirpath-render 'fhirpath/render)
-(define-runtime-module-path-index fhirpath-value 'fhirpath/value)
-(define-runtime-module-path-index fhirpath-temporal 'fhirpath/temporal-ops)
 (define-runtime-module-path-index cql-parse 'cql/parser/parse)
 (define-runtime-module-path-index cql-compile 'cql/compile)
 (define-runtime-module-path-index cql-error 'cql/error)
@@ -318,13 +316,8 @@
 
 ;; value-json : FHIRPath item -> jsexpr   as JSON holds it: FHIR JSON for an element, a number, a
 ;; boolean, a string — and a date, dateTime or time as FHIR JSON writes one (`1980-02-28`, not the
-;; FHIRPath literal `@1980-02-28` that the renderer gives a System value)
-(define (value-json v)
-  (define js ((from fhirpath-render 'item->json) v))
-  (define system ((from fhirpath-value 'item->system) v))
-  (if (and (string? js) (not (string? system)) ((from fhirpath-temporal 'value->moment) system))
-      (regexp-replace #rx"^@T?" js "")
-      js))
+;; FHIRPath literal `@1980-02-28`): fhirpath's own reading, the one the Expression seam gives
+(define (value-json v) ((from fhirpath-render 'item->fhir-json) v))
 
 ;; run-translate : CQL text -> its ELM, with every translation error and warning. Includes are found
 ;; among the project's .cql files, then the libraries the toolkit carries (FHIRHelpers).
