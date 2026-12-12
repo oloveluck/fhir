@@ -207,6 +207,35 @@ not applied (a measure observation: phase E).
   retrieve over a large store reads an index. Measured on the MIMIC store before it is kept.
 - Our Libraries validate against the CQL IG's and CRMI's Library profiles.
 
+**As built (2026-12-12).** cql's CLAUDE.md, "The Library as the module", has the code; fhir-examples'
+`ecosystem/` the tests. In the plan's order:
+
+| Item | Held to | Result |
+|---|---|---|
+| The four Libraries the translator refused | the guides' own CQL | 363 of 363 translate |
+| `parameter`, `dataRequirement`, `relatedArtifact` written | the 363 published Libraries, entry by entry | `parameter` 5,609 the same, 35 in three named classes; `dataRequirement` 300 the same; `relatedArtifact` 1,659 the same; nothing under no class |
+| `application/elm+json` beside the CQL | the CQL IG's and CRMI's Library profiles | nothing written is an error; one CQL and one ELM content in all 363 (75 as published) |
+| CQL values as Parameters | the CQL IG's published example (46 definitions) | 39 identical, 1 differs in which entries carry the type, 6 the published result's own |
+| `Library/$evaluate`, `$cql` | the reference engine, 594 cases, truth committed first | as first measured 8,530 of 9,051 values the same; after reading 8,557, and the other 494 each a named difference of encoding or clock; no error here |
+| A reader of ELM JSON | this translator's ELM (round trip), the reference's 172 files, QI-Core's measures | 5,646 statements round trip; every file read; 3,020 definitions from the reference's ELM, 0 differ from the CQL |
+| A Library run from its ELM | the CQL IG's and CDC's 36 Libraries, CQL taken out | 534 definitions the same as from the CQL |
+
+Reading the differences with the reference engine was the most productive hour of the phase: ten
+things were this toolkit's, four of them defects of the CQL engine that no corpus here had shown
+(an included library's own parameter default; the type of an instance built by a selector; a
+`Ratio { … }` selector; equality of intervals with a closed bound that is not there) and one of
+FHIRPath's shared date equality. The ELM reader's law found one of the translator (a property of a
+list of tuples). The reference's ENCODING of values was not followed where it is not FHIR (an empty
+string as nothing, a time as `@T10:00`, a null and an empty list inside a tuple written alike): the
+guide's text and its published example decide the encoding, the engine the values.
+
+**Not as planned.** A Library held by its ELM answers its definitions by name; no expression is
+read in it, and a CQL library that INCLUDES one published as ELM alone does not translate (that
+needs the included library's declarations read from ELM). `Library.parameter` carries no
+`cqf-cqlType` extension. A `#lang cql` module's registered Library and fhir-server's `.cql` loader
+still make Libraries with the CQL alone (the workspace's, and the seam's `library-computed`, are
+complete).
+
 ### D. The IR unit as a FHIR resource
 
 The owner's wish that the IR be easy to represent as FHIR. Not on the path to G1 or G2; it runs
@@ -337,7 +366,6 @@ J's pilot can run as soon as G exists.
 
 ## 9. Next step
 
-Phases A and B are done. Phase C is next, and A and B set its first items: the four Libraries the
-translator refuses; `Library.parameter` and `application/elm+json` written and held to the 363
-published Libraries; Library `$evaluate` held to the CQL IG's examples and, for CDC's and WHO's
-content, to the reference engine.
+Phases A, B and C are done. Next is E (measures completed: the group and population kinds the
+seam does not yet apply, a function criterion applied to each member — the measure observation),
+then F (forms). D runs beside them and is the owner's to weigh: its "Decision" stands.

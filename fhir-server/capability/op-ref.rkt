@@ -15,7 +15,8 @@
       ("$lookup" . "fhir/terminology/operations") ("$translate" . "fhir/terminology/operations")
       ("$subsumes" . "fhir/terminology/operations")
       ("$transform" . "fml/operations")
-      ("$evaluate-measure" . "cql/measure"))))
+      ("$evaluate-measure" . "cql/measure")
+      ("$evaluate" . "cql/operations") ("$cql" . "cql/operations"))))
 
 (define-syntax (op-ref stx)
   (syntax-case stx ()

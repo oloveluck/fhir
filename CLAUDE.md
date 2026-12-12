@@ -5305,3 +5305,33 @@ The owner, of the plan: "Go, start with A and B". What stands after them:
   register with a second instance of the table. And a seam must be timed on its first consumer
   before it is kept: the first cut made measure evaluation a third slower, for a reason that had
   nothing to do with the seam (base64 decoded twice an include).
+
+## Ecosystem alignment: phase C, the Library as the module (2026-12-12)
+The owner, of the plan: "Continue with the next steps". `docs/ecosystem-alignment-plan.md` has the
+table ("As built" under phase C); cql's CLAUDE.md, "The Library as the module", the code;
+fhir-examples' CLAUDE.md the tests. What stands:
+- **A CQL library is a FHIR Library, whole.** cql writes the ELM beside the CQL, `parameter` (what
+  the library takes and answers, typed), `relatedArtifact` and `dataRequirement`; the workspace's
+  Libraries are made so. Held entry by entry to the 363 Libraries seven published guides carry
+  with their CQL, and validated against the CQL IG's and CRMI's Library profiles.
+- **`Library/$evaluate` and `$cql`** (`cql/operations`, on the CQL IG's OperationDefinitions; the
+  guide's mapping of CQL values to Parameters is `cql/fhir-values`). Loaded by name where
+  operations are: fhir-mcp's `apply` (`mcp/tools.rkt` `operation-modules`), a capability app's
+  `(operation $evaluate)` (`capability/op-ref.rkt`), the standalone tools (`build-tools.sh`).
+- **A Library runs from its ELM** (`cql/elm/read`), its CQL or not: the reference translator's
+  published ELM for the CQL IG's and CDC's Libraries answers what their CQL answers.
+- **Held to the reference engine** (`cqf-fhir-cr`), 594 cases, its answers committed before ours
+  were computed: 8,530 of 9,051 values the same as first measured; after every difference was
+  read, 8,557 and 494 named differences of encoding or clock. Ten of the differences read were
+  ours; five were defects older than this work — four of the CQL engine, and FHIRPath's `=` of two
+  dates of different precision, which answered empty even when the years differ (fhirpath's
+  CLAUDE.md).
+- **In the foundation**: `layered-data-source` (fhir/data-source) and a fix to
+  `parameters->inputs` (a `false` boolean parameter), both in fhir/CLAUDE.md.
+- Every package's suite after it: fhir 484,175 tests, fhir-server 121,561, fhirpath 8,771,
+  fhir-examples 5,306, sql-on-fhir 1,895, cql 1,703, fhir-mcp 1,545, fsh 985, fml 615, fhir-api
+  488, fhir-validation 485, vcl 411, fhir-tx 184, fhir-lsp 82; every conformance floor where it was.
+- The lesson, a sixth time in this file: an oracle that is somebody else's EXECUTION finds what
+  every corpus of expected values here had passed over. The CQL engine had been held to HL7's
+  suite, three ELM corpora and four measure corpora, and the first 594 cases asked of another
+  engine found four defects in it.

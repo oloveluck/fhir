@@ -163,3 +163,8 @@ package and loaded BY NAME in this module's own namespace the first time its lan
 FHIRPath asked through the seam itself. What is wrong with an expression is an
 `exn:fail:expression` with a kind (no-language, not-installed, no-library, no-source,
 no-definition, not-compiled, cannot-run). The root CLAUDE.md, "Ecosystem alignment: phases A and B".
+Two things phase C added here: `data-source.rkt` `layered-data-source first then` (one source read
+before another: a Bundle given with a call before the server's data; `read` the first that holds
+the resource, the lists merged by type and id), and `operation.rkt` `parameters->inputs` takes a
+parameter's value by which `value[x]` key is THERE (a `valueBoolean: false` used to arrive as the
+whole parameter object, since the value was looked for by truth).

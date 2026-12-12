@@ -26,6 +26,9 @@
   [resources->data-source (-> (listof hash?) data-source?)]
   [directory->data-source (-> path-string? data-source?)]
   [empty-data-source data-source?]
+  ;; layered-data-source : first then -> data-source   data given for one evaluation over the data
+  ;; a server holds: a resource of `first` stands for the one of the same type and id in `then`
+  [layered-data-source (-> data-source? data-source? data-source?)]
   [current-data-source (parameter/c data-source?)]
   [patient-reference-of (-> hash? (listof string?))]
   [bundle-resources (-> hash? (listof hash?))]
@@ -80,6 +83,21 @@
      js)))
 
 (define empty-data-source (resources->data-source '()))
+
+;; layered-data-source : DataSource DataSource -> DataSource   `first`, then what `then` holds
+;; besides (FHIR's clinical reasoning operations take a `data` Bundle "first", the server's data
+;; "second"). It searches as `then` does when `first` holds nothing; with both it cannot search.
+(define (layered-data-source first then)
+  (define (key r) (cons (hash-ref r 'resourceType #f) (hash-ref r 'id #f)))
+  (define (merged a b)
+    (cond [(null? a) b]
+          [(null? b) a]
+          [else (define have (for/hash ([r (in-list a)]) (values (key r) #t)))
+                (append a (filter (lambda (r) (not (hash-ref have (key r) #f))) b))]))
+  (data-source (lambda (type) (merged ((data-source-all first) type) ((data-source-all then) type)))
+               (lambda (type id) (or ((data-source-read first) type id) ((data-source-read then) type id)))
+               (lambda (type pid) (merged ((data-source-of-patient first) type pid) ((data-source-of-patient then) type pid)))
+               #f))
 (define current-data-source (make-parameter empty-data-source))
 
 (module+ test
@@ -94,4 +112,13 @@
   (check-equal? ((data-source-read ds) "Patient" "p1") p)
   (check-equal? ((data-source-of-patient ds) "Observation" "p1") (list o))
   (check-equal? ((data-source-of-patient ds) "Patient" "p1") (list p))
-  (check-false (data-source-search ds)))
+  (check-false (data-source-search ds))
+  ;; data given over data held: the given resource of a type and id stands for the held one
+  (define o1* (hasheq 'resourceType "Observation" 'id "o1" 'status "amended" 'subject (hasheq 'reference "Patient/p1")))
+  (define o3 (hasheq 'resourceType "Observation" 'id "o3" 'subject (hasheq 'reference "Patient/p1")))
+  (define both (layered-data-source (resources->data-source (list o1* o3)) ds))
+  (check-equal? ((data-source-all both) "Observation") (list o1* o3 o2))
+  (check-equal? ((data-source-read both) "Observation" "o1") o1*)
+  (check-equal? ((data-source-read both) "Patient" "p1") p)
+  (check-equal? ((data-source-of-patient both) "Observation" "p1") (list o1* o3))
+  (check-equal? ((data-source-all (layered-data-source empty-data-source ds)) "Patient") (list p)))

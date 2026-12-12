@@ -243,9 +243,12 @@
 ;; `part` the parameter itself
 (define (parameters->inputs ps)
   (for/fold ([h (hash)]) ([p (in-list (hash-ref ps 'parameter '()))] #:when (string? (hash-ref p 'name #f)))
-    (define v (or (for/first ([(k v) (in-hash p)] #:when (regexp-match? #rx"^value" (symbol->string k))) v)
-                  (hash-ref p 'resource #f)
-                  p))
+    ;; its value[x] (a `false` is a value: taking the first TRUE one handed a false boolean on as
+    ;; the parameter object), else its resource, else the parameter itself (its parts)
+    (define value-key (for/first ([k (in-list (hash-keys p))] #:when (regexp-match? #rx"^value" (symbol->string k))) k))
+    (define v (cond [value-key (hash-ref p value-key)]
+                    [(hash-ref p 'resource #f)]
+                    [else p]))
     (hash-update h (hash-ref p 'name) (lambda (old) (append old (list v))) '())))
 
 ;; outputs->parameters : operation Outputs -> Parameters   a value's type is the definition's
@@ -307,5 +310,8 @@
                               (lambda (in _) (input in "resource"))))
   (check-equal? (~> p ($id) $id) p)
   (check-equal? (message (~> p ($id) ($greet #:greeting "hey"))) "hey, p1")
+  ;; a false is a value (it arrived as the parameter object)
+  (check-equal? (parameters->inputs (hasheq 'parameter (list (hasheq 'name "header" 'valueBoolean #f) (hasheq 'name "n" 'valueInteger 0))))
+                (hash "header" '(#f) "n" '(0)))
   (check-equal? (parameters->inputs (hasheq 'parameter (list (hasheq 'name "greeting" 'valueString "yo") (hasheq 'name "resource" 'resource p))))
                 (hash "greeting" '("yo") "resource" (list p))))
