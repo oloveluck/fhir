@@ -324,7 +324,8 @@ at every key of a resource. Validation gained from the same changes (US Core 657
 `docs/before-after/` holds the scripts: the family as it was on 2026-12-09, before any of this
 (`baseline.sh` checks those commits out and compiles them), and as it is now, each script run on
 one and then the other, twice; CPU time outside collection, the least round. Every number below is
-with each side's DEFAULTS; the last column switches on the two routes that are still opt-in. The
+with each side's DEFAULTS as of 2026-12-11; the last column is the two routes that were opt-in then
+(views and maps: defaults since 2026-12-12, "Views and maps by default" below). The
 tables are of the family WITH THE TIERS of the paragraph after them (the first measurement, of
 the IR taken at once, is kept beside the commands).
 
@@ -391,6 +392,36 @@ What the two tables say together: work that is repeated — a store indexing, a 
 a measure over a population, a view over a table's worth of resources — is 1.2 to 4 times faster by
 default, loops over long lists more, and a command that runs an expression once costs what it did
 before the IR. Not built: keeping prepared programs between processes (with the tiers, a short
-process prepares nothing and a long one pays microseconds once an expression). Where the opt-in
-routes win most (maps that build long lists, views) they are not yet defaults; the mapping
-route's own preparation (per map, not per expression) is why it still loses on the tutorial.
+process prepares nothing and a long one pays microseconds once an expression).
+
+**Views and maps by default (2026-12-12).** The two routes of the table's last column are
+defaults now, each behind a tier of its own, because flipped outright both made short processes
+slower (the route's modules with FHIRPath's IR cost 60 to 100 ms to load; a view's or a map's
+program some tens of microseconds to make) and the tutorial 60% slower:
+- views (`sql-on-fhir/view.rkt`): the engine for a process's first 1,000 resources, then the
+  row-program for a call of 16 resources or more (a view read anew for a few resources is cheaper
+  by the engine's plan than by a program used once);
+- maps (`fml/transform.rkt`): the engine until a map's runs have visited 1,000 rules with the type
+  registry unchanged between them, then the map-program — a map whose logical models are defined
+  anew between its runs (the tutorial) starts counting again and prepares nothing.
+Measured again on one machine (another than the table's; the family of 2026-12-09, today's engine
+named, the default, the route from the first view or run):
+
+| work | before | engine | default | at once |
+|---|---|---|---|---|
+| views, five over the eCQM patients | 2.45 ms | 2.06 | 1.21 | 1.14 |
+| views, two wide ones over 2,860 resources | 46.5 ms | 33.8 | 24.6 | 23.1 |
+| maps, matchbox's (a case) | 67.4 µs | 63.7 | 44.6 | 45.5 |
+| maps, a response of 600 items to a Patient | 2.31 ms | 1.80 | 1.21 | 1.18 |
+| maps, the same to an Observation of 600 components | 23.2 ms | 26.0 | 6.4 | 5.5 |
+| maps, a Patient of 200 names and telecoms | 19.8 ms | 23.5 | 6.5 | 6.1 |
+| maps, the tutorial (a case) | 65.9 µs | 63.1 | 63.6 | 100.8 |
+| `raco sql-on-fhir tck` (CPU) | | 600 ms | 598 | 784 |
+| `raco sql-on-fhir run` of a view over 267 files (CPU) | | 925 ms | 952 | 1,045 |
+| … over 2,120 files (CPU) | | 1,200 ms | 1,185 | 1,215 |
+| `raco fml --tck` (CPU) | | 885 ms | 895 | 988 |
+| `raco fml <map> --transform <one resource>` (CPU) | | 599 ms | 604 | 724 |
+
+Nothing measured is slower by default than by the engine. Left on the table: a view node its
+caller keeps and asks of a few resources at a time (twice as fast by the route; it stays the
+engine's), and a map's first run, which is always the engine's.

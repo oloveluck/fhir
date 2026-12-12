@@ -13,7 +13,8 @@ fhir/docs/before-after/commands.sh /tmp/baseline 5 > commands.tsv
 ```
 
 `baseline.sh` names the commits it checks out: change them to compare with another day. A line of
-`results.tsv` is the arm (`old`, `new`, and `new-optin` for the routes that are not defaults), the
+`results.tsv` is the arm (`old`, `new`, and `new-at-once`: views and maps by the Core IR's route from
+the first view and the first run, where the default takes it once it has been earned), the
 round, what was timed, the value and its unit. A value is CPU time outside garbage collection, the
 least of several rounds, each round at least a fifth of a second; the arms alternate, script by
 script. `commands.tsv` is wall time of whole commands, the least of the runs.

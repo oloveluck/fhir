@@ -18,10 +18,11 @@ safe"). Phase 2 is built (2026-12-10): effect inference per expression (`fhir/ir
 data verified after each (`fhir/ir/passes`), the each kinds `any` and `find` (IR version 3), and
 FHIRPath's passes types, fold, scopes and fuse (fhirpath's CLAUDE.md, "Optimization passes over the
 IR"; its EXPERIMENTS.md has the measurements). Since the same day ir-closure with those passes is
-FHIRPath's default evaluator. Phase 3 is built (2026-12-10, behind `SQL_ON_FHIR_ENGINE=ir`; the
-engine stays the default): a view's plan lowered to a `row-program` (IR version 4), two back ends,
+FHIRPath's default evaluator. Phase 3 is built (2026-12-10; the DEFAULT since 2026-12-12 once a
+process's views have been asked of 1,000 resources, `SQL_ON_FHIR_ENGINE=engine` names the engine): a view's plan lowered to a `row-program` (IR version 4), two back ends,
 one row pass (sql-on-fhir's CLAUDE.md, "Views through the Core IR"; its EXPERIMENTS.md). Phase 4 is
-built (2026-12-11, behind `FML_ENGINE=ir`): maps lowered to a map-program (fhir/ir/map), targets built
+built (2026-12-11; the DEFAULT since 2026-12-12 once a map's runs have visited 1,000 rules,
+`FML_ENGINE=engine` names the engine): maps lowered to a map-program (fhir/ir/map), targets built
 by mutation (fml's CLAUDE.md, "The mapping language through the Core IR"). Phases 5 to 8 are built
 too (2026-12-10/11): validation steps 1 and 2 (the DEFAULT route since 2026-12-11;
 `FHIR_VALIDATE_ENGINE=walker` names the walker), CQL (the DEFAULT
@@ -327,7 +328,7 @@ process start of 300 ms or more).
 eCQM and MIMIC sample data byte-identical; the read log's unread notes unchanged; fhir-mcp's
 views and kept-view tests.
 
-**Status (2026-12-10): built, opt-in.** The Rows of 3.3 are fhir/ir/ast's (`rows-columns`,
+**Status (2026-12-10): built, opt-in; the default behind a tier since 2026-12-12.** The Rows of 3.3 are fhir/ir/ast's (`rows-columns`,
 `rows-for` with `iter-each`/`iter-repeat`, `rows-product`, `rows-union`, and `rows-null` — the one
 row a forEachOrNull gives over no item, which 3.3 did not name), a `row-program` carries its Params,
 the verifier checks it (every path in the program's frame, column names unique in a row, a union's
@@ -355,7 +356,7 @@ catalogue.
 (tutorial, matchbox as R4, HL7's structure-mapping tests); the rule-positioned errors
 (`validate-result`'s messages) unchanged.
 
-**Status (2026-12-11): built, opt-in (`FML_ENGINE=ir`).** The map-program's body is fhir/ir/map
+**Status (2026-12-11): built, opt-in (`FML_ENGINE=ir`); the default behind a tier since 2026-12-12.** The map-program's body is fhir/ir/map
 (groups, rules with their sources and targets, calls by group index, constants; each FHIRPath
 expression a site holding FHIRPath's lowered program and the names bound where it stands; origins
 and Locs — the first language whose errors are placed by IR Locs), verified by `verify-map` with each

@@ -4899,7 +4899,7 @@ and the Rows of 3.3 plus `rows-null` (a forEachOrNull's one row over no item); `
 it (paths in the program's frame, unique column names, a union's branches and a null row of one
 shape), `fhir/ir/address` addresses it (`map-rows-exprs`), `fhir/ir/print` prints it. sql-on-fhir lowers
 its plan to it and runs it on two back ends of its own (`sof-tree`, `sof-closure`), opt-in by
-`SQL_ON_FHIR_ENGINE=ir`: rows, errors, reads and unread notes held to the engine over the suite, the
+`SQL_ON_FHIR_ENGINE=ir` (the default behind a tier since 2026-12-12: the last section): rows, errors, reads and unread notes held to the engine over the suite, the
 IG's examples, 29,999 generated views and the eCQM views as R4 and R6. Measured first: the engine's own
 share of a view is ~15% (reading the nodes and FHIRPath are the rest), so with a view kept the route
 is ~10% faster than the engine, ~20% where its one row pass, `refkey` (getReferenceKey's regular
@@ -4910,7 +4910,8 @@ groups, rules, sources, targets, calls by group index, constants, FHIRPath sites
 program and the names bound where the site stands), origins and Locs — with `verify-map` (the shape,
 lexical scopes, Locs, each site through a verifier the caller gives). fml lowers a map to it once per
 map, keeps it while what it read is what it was, and runs it on a tree back end and a staged one, the
-target built by mutation; opt-in by `FML_ENGINE=ir`. Measured first: small maps were the per-run
+target built by mutation; opt-in by `FML_ENGINE=ir` (the default behind a tier since 2026-12-12: the
+last section). Measured first: small maps were the per-run
 prologue, filter maps FHIRPath, list-building maps the quadratic immutable target. Results held to the
 engine whole (JSON, error message, kind and place, the empty-target records, log, reads) over fml's
 corpora, generated maps and fhir-examples' reference pairs: 0 differ. Small maps a fifth to a quarter faster,
@@ -5211,3 +5212,41 @@ one a Python wheel carries) started in 1.0 s where the installed command takes 0
   seen only by the wheels workflow. On the commit that made the change it built and tested all
   three wheels clean (112 tests each): Linux 88.9 MB, macOS on Apple silicon 89.5, on Intel
   91.2; on macOS the step carries Racket's OpenSSL libraries beside the SQLite.
+
+## Views and maps through the Core IR by default (2026-12-12)
+The owner: "Now make the views and maps IR routes the default". Both are, each behind a tier like
+the three of "Preparing only what earns it"; sql-on-fhir's and fml's CLAUDE.md and EXPERIMENTS.md
+have their halves, `docs/ir-optimization-plan.md` section 7 the table.
+- **Measured first**: flipped outright both made short processes slower (`raco sql-on-fhir tck`
+  605 -> 792 ms, `raco fml --tck` 885 -> 988, one `fml --transform` 599 -> 724) and the mapping
+  tutorial 60% slower. Two fixed costs: a route's modules with FHIRPath's IR are 60 to 100 ms of a
+  process that has loaded none of it (37 files, 2 MB of code, and the collection it triggers), and
+  a view's or a map's own program is some tens of microseconds to make.
+- **Views** (sql-on-fhir `view.rkt`): the engine for a process's first 1,000 resources, then the
+  row-program for a call of 16 resources or more (`SQL_ON_FHIR_ENGINE=engine|ir`,
+  `SQL_ON_FHIR_COMPILE_AFTER`). The second number is a view's own program: `$sql-run` reads its
+  view anew at every call, and for a few resources the engine's plan is cheaper than a program
+  used once.
+- **Maps** (fml `transform.rkt`): the engine until a map's runs have visited 1,000 rules while the
+  type registry stayed what it was, then the map-program (`FML_ENGINE=engine|ir`,
+  `FML_COMPILE_AFTER`). A map whose logical models are defined anew between its runs starts
+  counting again, so it prepares nothing.
+- **Five tiers now, one rule**: the reference first, the prepared form after a count of WORK —
+  FHIRPath per expression (nodes), CQL per node, validation per process (objects), views per
+  process (resources), maps per map (rules). Each differential test has an arm on both sides of
+  its switch.
+- **Measured** (one machine; before the IR / the default now): five views over the eCQM patients
+  2.45 -> 1.21 ms, two wide ones over 2,860 resources 46.5 -> 24.6 ms; matchbox's maps 67.4 ->
+  44.6 µs, a response of 600 items to an Observation 23.2 -> 6.4 ms, a Patient of 200 names 19.8
+  -> 6.5 ms; the tutorial level (65.9 and 63.6 µs). The commands above are where they were (598,
+  895 and 604 ms).
+- **Left on the table, named**: a view node its caller keeps and asks of a few resources at a
+  time would be twice as fast by the route and stays the engine's (it needs a count per node; no
+  caller in the family does that). A map's first run is always the engine's, whatever its size.
+- **Standalone tools**: sql-on-fhir named its IR module by a `dynamic-require` of its collection
+  path, which no build carried; it is a runtime module path now (fml's was a `lazy-require`). The
+  two tools built with `build-tools.sh` and run with the sources hidden answer the same on both
+  sides of each switch.
+- Held: sql-on-fhir 1,895 and fml 615 under the default, each route named and a budget of 0; fsh
+  985, fhir-lsp 82, fhir-mcp 1,545, fhir-api 488 and fhir-examples 5,209 (those three also with
+  both budgets 0); the suites' floors (144/144; the mapping floors).

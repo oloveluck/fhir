@@ -1,6 +1,6 @@
 #lang racket/base
 ;; the mapping language: the tutorial's cases, matchbox's maps over their sources, three maps over large inputs.
-;; Each tree's default engine; FML_ENGINE=ir is the opt-in route where the tree has it.
+;; Each tree's default engine; FML_ENGINE=ir takes the Core IR's route from a map's first run where the tree has it.
 (require "fml-workloads.rkt" "common.rkt")
 (for ([w (in-list workloads)])
   (define cases (workload-cases w))
