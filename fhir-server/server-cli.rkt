@@ -24,7 +24,9 @@
 ;; server does not meet and exits.
 ;; --capability picks one of several server CapabilityStatements (CQF Measures: measure-calculation-
 ;; service-example serves $evaluate-measure); --load preloads data; --tz-offset is the CQL evaluation
-;; timezone (default UTC).
+;; timezone (default UTC). --operation (repeatable) serves an implemented operation the guide's
+;; statement does not name, where its OperationDefinition applies it (`--operation '$sql-run'
+;; --operation '$sql-export'`: SQL on FHIR's queries over the store); /metadata names it.
 ;; guide-package : string -> string   what serve-ig is given, as a package: a guide's DIRECTORY
 ;; (its FSH and sushi-config.yaml) is compiled and packed for this run, through fsh, loaded when a
 ;; directory is given; its problems are printed as `raco fsh` prints them and an error stops here.
@@ -84,7 +86,8 @@
     (with-handlers ([exn:fail:user? (lambda (e) (eprintf "serve-ig: ~a\n" (exn-message e)) (exit 2))])
       (make-ig-server store (ig-package-path package) #:validate? (not (flag? "--no-validate"))
                       #:url (format "http://localhost:~a" port)
-                      #:capability (opt "--capability" #f) #:offset offset #:topics topics)))
+                      #:capability (opt "--capability" #f) #:offset offset #:topics topics
+                      #:operations (option-values args "--operation"))))
   (define gaps (srv-gaps srv))
   ;; a guide that states no server (or `--capability held`) is served from what it holds: said
   (define held? ((dynamic-require 'fhir/store/ig-plan 'ig-plan-derived?) (srv-plan srv)))
@@ -382,7 +385,7 @@
     (displayln (string-join (for/list ([v (in-vector row)]) (cell v)) ","))))
 
 (define usages
-  '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--capability id] [--topic SubscriptionTopic.json]… [--load file|dir]… [--tz-offset ±hh:mm] [--no-examples] [--no-validate] [--gaps]")
+  '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--capability id] [--topic SubscriptionTopic.json]… [--operation $code|url]… [--load file|dir]… [--tz-offset ±hh:mm] [--no-examples] [--no-validate] [--gaps]")
     ("check"            "raco fhir-server check <app.rkt>   the app's declarations compiled: one line per resource and operation, or its mistakes (exit 1)")
     ("serve"            "raco fhir-server serve <app.rkt> [port | --port n] [--store fhir.db] [--log]   (port 0: a free one, printed; --store: resources declared without a repository kept in that SQLite store, over the module's own #:store; --log: one line per request on stderr)")
     ("load"             "raco fhir-server load <store.db> <file|dir> [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4] [--validate [--package <name|file.tgz>]…]   (Bundles, resources, .cql libraries; indexed for search in that FHIR version, 4.0.1 unless said; --validate: every resource held to its type and the profiles it claims first, and nothing loaded when one has an error)")

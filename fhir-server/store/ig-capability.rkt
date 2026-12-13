@@ -136,7 +136,9 @@
              'software (hasheq 'name "fhir-server ig-server")
              'implementation (if url (hasheq 'description "generated from the IG" 'url url)
                                  (hasheq 'description (format "generated from ~a ~a" (ig-plan-name plan) (ig-plan-version plan))))
-             'rest (list (hash-set* (hash-remove (hash-remove rest 'searchParam) 'operation)
+             'rest (list (hash-set* (keep (hash-remove rest 'searchParam) 'operation
+                                          ;; the system-level operations that run
+                                          (filter (lambda (op) (operation-implemented? ex op)) (hash-ref rest 'operation '())))
                                     'resource resources
                                     ;; transaction and batch, once each: the IG's own entry (it
                                     ;; carries its expectation) where it has one

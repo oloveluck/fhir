@@ -6078,4 +6078,18 @@ have it. Here:
 - Not done, named: a fhir-mcp workspace's `.sql` files are still its own SQL over its views (a
   table named by the file); they do not go through sql-on-fhir's `script.rkt`, so `fhir.<Type>`
   is no table there yet.
+- **A generated server serves SQL on FHIR's operations when asked** (2026-12-13; the owner: "It
+  should align with the spec, I just want to make it easier to use"). `make-ig-server #:operations`
+  / `raco fhir-server serve-ig … --operation <$code | Type/$code | canonical>` (repeatable): each
+  registered operation is put in a requirement statement imported into the guide's own
+  (`operations-statement`: system level, or on the types its OperationDefinition names), so it is
+  routed, listed in `/metadata` and held by the gap report; one nothing implements is a user error
+  naming the operations there are. `sql-on-fhir/operations` is among `asked-operation-modules`:
+  loaded only for a server that asks, after the guide's types are registered and pinned (its
+  ViewDefinition model is built over R6). Found with it: `/metadata` dropped every SYSTEM-level
+  operation of the statement (`instance-capability` removed `rest.operation`); it keeps those that
+  run now. `fhir-server/tests/sql-run-server-test.rkt` (a query compiled from SQL, sent as
+  `$sql-run`'s inputs, answered over the store as CSV; a parameter of the wrong type a 400; a
+  server not asked serves neither). The client is `raco sql-on-fhir run <file> --server <base>`
+  (sql-on-fhir's CLAUDE.md).
 

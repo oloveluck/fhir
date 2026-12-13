@@ -44,7 +44,8 @@
          (only-in fhir/serialize/to-json node->jsexpr)
          (only-in fhir/serialize/read-json strip-jnum)
          (only-in fhir/result/result ok-or-raise)
-         (only-in fhir/model/registry type-registered?)
+         (only-in fhir/model/registry type-registered? pin-registered-types!)
+         (only-in fhir/release release-of release-types)
          (only-in fhir/http/cds-hooks cds-services-handler)
          (only-in fhir/store/subscriptions make-subscriptions subscriptions-written! subscription-operations bundle-written!
                   subscriptions? subscriptions-heartbeat!)
@@ -83,7 +84,10 @@
   [make-ig-server   (->* (fhir-store? path-string?)
                            (#:validate? boolean? #:url (or/c string? #f) #:capability (or/c string? #f)
                             ;; topics: SubscriptionTopic resources, as FHIR R5 writes one
-                            #:offset (or/c exact-integer? #f) #:topics (listof hash?) #:send-notification (or/c #f procedure?))
+                            #:offset (or/c exact-integer? #f) #:topics (listof hash?) #:send-notification (or/c #f procedure?)
+                            ;; operations: registered operations to serve beside what the guide's
+                            ;; statement names (a code `$sql-run`, `Type/$code`, or a canonical)
+                            #:operations (listof string?))
                            ig-server?)]
   [ig-server-heartbeat! (-> ig-server? exact-nonnegative-integer?)]
   ;; validate + upsert one resource by its id (the loader's path: ids and references preserved)
@@ -297,12 +301,15 @@
                            (h id params)))))))
 
 (define (make-ig-server store tgz #:validate? [validate? #t] #:url [url #f] #:capability [cs-choice #f]
-                        #:offset [offset 0] #:topics [topics '()] #:send-notification [send #f])
+                        #:offset [offset 0] #:topics [topics '()] #:send-notification [send #f]
+                        #:operations [extra-operations '()])
   (load-operation-modules!)
+  (when (pair? extra-operations) (load-asked-operation-modules! tgz))
   ;; a server with topics is one that also meets the backport guide's own requirement statement
   ;; (generated from its package): what that asks of Subscription is served, or is a gap
   (define plan (plan-ig-server tgz cs-choice #:held-operations held-operations
-                               #:imports (if (pair? topics) (list capability:backport-subscription-server-r4) '())))
+                               #:imports (append (if (pair? topics) (list capability:backport-subscription-server-r4) '())
+                                                 (if (pair? extra-operations) (list (operations-statement extra-operations)) '()))))
   (dynamic-require (ig-plan-tower plan) #f)                       ; register the IG's FHIR version
   (define core (ig-plan-core-tgz plan))
   ;; the IG's own dependencies (US Core under mCODE, …), found in fhir-spec: their profiles resolve
@@ -426,6 +433,25 @@
   '(fhir/sd/operations fhir/conformance/operations fhir/terminology/operations
     cql/measure cql/operations fhir/questionnaire/operations fhir/reasoning/operations fml/operations))
 
+;; asked-operation-modules : the modules of operations a server serves only when asked
+;; (`#:operations`): SQL on FHIR's carries a model of its own (ViewDefinition, built over R6), so it
+;; is loaded after the guide's FHIR version is registered and pinned, as sql-on-fhir's command line
+;; loads it, and never by a server that does not serve it
+(define asked-operation-modules '(sql-on-fhir/operations))
+
+;; load-asked-operation-modules! : path -> void   the guide's types registered and pinned, then the
+;; modules above (each one that is installed)
+(define (load-asked-operation-modules! tgz)
+  (define m (package-manifest tgz))
+  (define vs (and m (hash-ref m 'fhirVersions #f)))
+  (define r (and (pair? vs) (release-of (car vs))))
+  (parameterize ([current-namespace (variable-reference->empty-namespace (#%variable-reference))])
+    (when r
+      (dynamic-require (release-types r) #f)
+      (pin-registered-types!))
+    (for ([mod (in-list asked-operation-modules)])
+      (with-handlers ([exn:fail:filesystem? void]) (dynamic-require mod #f)))))
+
 ;; load-operation-modules! : -> void   each loaded once, in this module's own namespace (asked
 ;; from another, a second instance would register with a second table)
 (define operation-modules-loaded? #f)
@@ -435,6 +461,39 @@
     (parameterize ([current-namespace (variable-reference->empty-namespace (#%variable-reference))])
       (for ([m (in-list operation-modules)])
         (with-handlers ([exn:fail? void]) (dynamic-require m #f))))))
+
+;; operations-statement : (listof string) -> CapabilityStatement   a server statement that names
+;; each operation given (a code, `Type/$code`, or a canonical) where its OperationDefinition says it
+;; is applied: at the system level, or on each type it names at the type or instance level. Imported
+;; into the guide's own (`make-ig-server #:operations`), so the server serves it, /metadata says so
+;; and the gap report holds the server to it. One nothing has registered is a user error.
+(define (operations-statement refs)
+  (define ods
+    (for/list ([r (in-list refs)])
+      (define op (with-handlers ([exn:fail? (lambda (_) #f)]) (operation r)))
+      (unless (and op (operation-url op))
+        (raise-user-error 'serve-ig "no operation ~a is implemented here (the operations: ~a)" r
+                          (string-join (sort (remove-duplicates
+                                              (for/list ([o (in-list (registered-operations))])
+                                                (format "$~a" (hash-ref (operation-definition o) 'code))))
+                                             string<?)
+                                       ", ")))
+      (operation-definition op)))
+  (define (entry od) (hasheq 'name (hash-ref od 'code) 'definition (hash-ref od 'url)))
+  (define types
+    (remove-duplicates
+     (for*/list ([od (in-list ods)] #:when (or (eq? (hash-ref od 'type #f) #t) (eq? (hash-ref od 'instance #f) #t))
+                 [t (in-list (let ([v (hash-ref od 'resource '())]) (if (list? v) v '())))])
+       t)))
+  (hasheq 'resourceType "CapabilityStatement"
+          'rest (list (hasheq 'mode "server"
+                              'operation (for/list ([od (in-list ods)] #:when (eq? (hash-ref od 'system #f) #t)) (entry od))
+                              'resource (for/list ([t (in-list types)])
+                                          (hasheq 'type t
+                                                  'operation (for/list ([od (in-list ods)]
+                                                                        #:when (and (or (eq? (hash-ref od 'type #f) #t) (eq? (hash-ref od 'instance #f) #t))
+                                                                                    (member t (hash-ref od 'resource '()))))
+                                                               (entry od))))))))
 
 ;; registered-operation : canonical -> operation | #f
 (define (registered-operation url)
