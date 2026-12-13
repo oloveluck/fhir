@@ -86,7 +86,7 @@
 (define run-props
   (hasheq 'entry (s "CQL: one define to run (default: every define)")
           'over (s "what to run over: Patient/<id> for CQL; a type or Type/id for FHIRPath and FML (default: every patient, or the type the expression or map starts from)")
-          'parameters (hasheq 'type "object" 'description "CQL parameters by name, each a CQL expression (\"Measurement Period\": \"Interval[@2025-01-01T00:00:00.000, @2025-12-31T23:59:59.999]\"); a Measure takes periodStart and periodEnd")
+          'parameters (hasheq 'type "object" 'description "parameters by name: a CQL library's, each a CQL expression; a Measure's periodStart and periodEnd; a .sql query's @params")
           'name (s "a name for the result, its table in SQL and result://<name> (default for run: the file's name, `diabetes` for diabetes.cql); the latest result of a name is the one read")
           'as (s "\"csv\": the result's rows as CSV (the result is kept all the same)")
           'columns (s "with as: \"csv\": the columns to keep, in order (\"patient,Latest Number,Latest Date\")")
@@ -167,7 +167,7 @@
 (define (workspace-tools* h)
   (list
    (tool "write"
-         "Save a file in the workspace and get its problems back, each at its line and column: .fsh (FHIR Shorthand), .cql, .fhirpath, .vcl, .map/.fml, .sof or .view.json (a view), .json (any FHIR resource), sushi-config.yaml (the implementation guide), or workspace.yaml. Empty text deletes the file. With `ref` in place of `text`, the file is a stored definition as the text that states it, to edit: a profile or value set as FSH, a library as its CQL, the guide as sushi-config.yaml. Read learn://workspace first."
+         "Save a file in the workspace and get its problems back, each at its line and column: .fsh (FHIR Shorthand), .cql, .fhirpath, .vcl, .map/.fml, .sof or .view.json (a view), .sql, .json (any FHIR resource), sushi-config.yaml (the implementation guide), or workspace.yaml. Empty text deletes it. With `ref` in place of `text`, the file is a stored definition as the text that states it, to edit: a profile or value set as FSH, a library as its CQL, the guide as sushi-config.yaml. Read learn://workspace first."
          (schema (hasheq 'path (s "the file's path, relative to the workspace") 'text (s "the whole file")
                          'ref (s "in place of text: a stored definition — its canonical (url, or url|version) or Type/id — written as the file that states it")
                          'enforce (hasheq 'type "boolean" 'description "FSH: list the file's profiles in workspace.yaml's `profiles`, so stage and check(data) hold data to them"))
@@ -181,18 +181,18 @@
                                      #:enforce? (memq (hash-ref args 'enforce #f) '(#t "true"))
                                      #:from (let ([fs (hash-ref args 'files #f)]) (and (hash? fs) (let ([f (hash-ref fs 'text #f)]) (and (string? f) f))))))))))
    (tool "check"
-         "Every problem in the workspace (or in the files named), each at its file, line and column, with the workspace's configuration: FHIR version, packages, data. With data: true, also every stored resource held to its base type and the workspace's profiles (workspace.yaml `profiles`), violations counted by rule."
+         "Every problem in the workspace (or the files named), each at its file, line and column, with the configuration: FHIR version, packages, data. With data: true, also every stored resource held to its base type and the workspace's profiles (workspace.yaml `profiles`), violations counted by rule."
          (schema (hasheq 'paths (hasheq 'type "array" 'items (hasheq 'type "string") 'description "files to check (default: all)")
                          'data (hasheq 'type "boolean" 'description "also validate the stored data"))
                  '())
          (lambda (args) (answer (lambda () (hub-check h (let ([ps (hash-ref args 'paths '())]) (if (list? ps) (filter string? ps) '()))
                                                       #:data? (eq? (hash-ref args 'data #f) #t))))))
    (tool "run"
-         "Run a workspace file against the data: CQL -> every define per patient; FHIRPath -> the value per resource; VCL -> the expansion; FML -> each source transformed and validated; a ViewDefinition -> its rows; FSH -> the resources it defines, examples validated; a Measure -> its populations. Answers a summary, the first rows and a handle (result://rN, result://<name>) for describe, explain and SQL."
+         "Run a workspace file over the data: CQL -> every define per patient; FHIRPath -> the value per resource; VCL -> the expansion; FML -> each source transformed and validated; a ViewDefinition -> its rows; FSH -> the resources it defines, examples validated; a Measure -> its populations; a .sql query -> its rows. Answers a summary, the first rows and a handle (result://rN, result://<name>) for describe, explain and SQL."
          (schema (hash-set run-props 'path (s "the file, relative to the workspace")) '("path"))
          (lambda (args) (answer (lambda () (as-csv h args (hub-run h (need args 'path) args))))))
    (tool "query"
-         "Ask once without saving a file. language: fhirpath (an expression; `over` a type or Type/id), cql (an expression, evaluated per patient, or a whole library), vcl (an expression, expanded), search (Type?name=value…: a page of rows saying what each resource holds, `total` every match; `_count`, `_offset`, `_summary=count`; `code:text=words`), find (words: where they occur — codes by name, identifiers, names — and the search for each), view (a ViewDefinition as JSON), sql (one SELECT over the tables: each *.view.json by its file name or `name`, earlier results by name or as r1, r2 …, the store's types and search indexes). Answers like run."
+         "Ask without saving a file. language: fhirpath (an expression; `over` a type or Type/id), cql (an expression, evaluated per patient, or a whole library), vcl (an expression, expanded), search (Type?name=value…: a page of rows of what each resource holds, `total` every match; `_count`, `_offset`, `_summary=count`; `code:text=words`), find (words: where they occur — codes by name, identifiers, names — and the search for each), view (a ViewDefinition as JSON), sql (one SELECT over the tables: each view by its file name or `name`, CREATE VIEWs of .sql files, `fhir.<Type> t` (`t.<FHIRPath>` columns), earlier results by name or as r1, r2 …, the store's types and search indexes). Answers like run."
          (schema (hash-set* as-for-run 'language (hasheq 'type "string" 'enum '("fhirpath" "cql" "vcl" "search" "find" "view" "sql"))
                             'text (s "the expression, library, search, words, view or SQL statement")
                             'strict (hasheq 'type "boolean" 'description "search: refuse a parameter it cannot apply (default: listed as `ignored`)"))

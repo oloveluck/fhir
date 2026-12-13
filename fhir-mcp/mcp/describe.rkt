@@ -98,6 +98,11 @@
   (define offset (let ([o (hash-ref args 'offset 0)]) (if (exact-nonnegative-integer? o) o 0)))
   (define limit (let ([l (hash-ref args 'limit 20)]) (if (exact-positive-integer? l) l 20)))
   (define against (let ([a (hash-ref args 'against #f)]) (and (string? a) a)))
+  ;; what the workspace's files define is read first, as run and query read it: a shell's first
+  ;; call is a new process, and a canonical the workspace defines was "no definition" there.
+  ;; Results, stages and the data's census are not the files'.
+  (unless (or (regexp-match? #rx"^result://" ref) (member ref '("stages" "data")) (regexp-match? #rx"^data/" ref))
+    (refresh-unless-settled! h))
   (with-hub h
     (lambda ()
       (cond

@@ -129,4 +129,14 @@
     (check-equal? (rows "SELECT e.status, count(*) AS n FROM fhir.Encounter e GROUP BY e.status ORDER BY 1")
                   (list (hasheq 'status "finished" 'n 2) (hasheq 'status "in-progress" 'n 1)))))
 
+;; a new process's first call is a new hub: describe reads the workspace's files as run and query
+;; do (from the shell, a canonical the workspace defines was "no definition")
+(let* ([fresh (open-hub dir)] [call2 (caller fresh)])
+  (call "write" (hasheq 'path "kinds.sql" 'text "CREATE VIEW kinds AS SELECT DISTINCT e.status FROM fhir.Encounter e"))
+  (with-hub fresh
+    (lambda ()
+      (define-values (d err?) (call2 "describe" (hasheq 'ref "http://example.org/fhir/Library/kinds")))
+      (check-false err? (format "~a" d))
+      (check-equal? (hash-ref d 'name #f) "kinds"))))
+
 (delete-directory/files dir)
