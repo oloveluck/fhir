@@ -44,12 +44,13 @@
          (only-in fhir/serialize/jsexpr-util drop-false)
          (only-in fhir/primitives/temporal calendar-problem)
          (only-in fhirpath/terminology tx-service-validate tx-service-expand)
-         (only-in fhir/terminology/service expand/json validate-code/json packages->resolver missing-imports)
+         (only-in fhir/terminology/service expand/json validate-code/json packages->resolver missing-imports make-terminology/resolver)
          (only-in fhir/terminology/index find-concept cs-index csix-by-code)
          (only-in fhir/registry registered-resource)
          (only-in fhir/data-source current-data-source data-source-all)
          (only-in fhir/canonical canonical-url)
-         "resource-rules.rkt")
+         (only-in racket/promise delay force)
+         "resource-rules.rkt" "questionnaire-response.rkt")
 
 (provide
  issue issue? issue-severity issue-code issue-path issue-msg issue-location
@@ -171,8 +172,52 @@
   (for/list ([f (in-list (append (if inv? (contained-reference-findings json) '())
                                  (value-set-system-findings json)
                                  (bundle-full-url-findings json)
-                                 (derived-questionnaire-findings json questionnaire-at)))])
+                                 (derived-questionnaire-findings json questionnaire-at)
+                                 (response-findings json)))])
     (apply issue f)))
+
+;; response-findings : jsexpr -> (listof Finding)   a QuestionnaireResponse held to the Questionnaire
+;; it names (questionnaire-response.rkt), when that is at hand; a code's membership of an item's
+;; value set as the packages in context decide it. A Questionnaire that is not at hand is a
+;; warning at `questionnaire`: the answers were held to nothing.
+(define (response-findings json)
+  (define canonical (and (equal? (hash-ref json 'resourceType #f) "QuestionnaireResponse") (hash-ref json 'questionnaire #f)))
+  (define q (and (string? canonical) (questionnaire-at canonical)))
+  (cond
+    [(not (string? canonical)) '()]
+    [(not q)
+     (list (list "warning" "not-found" "QuestionnaireResponse.questionnaire"
+                 (format "questionnaire ~a is not at hand: the answers were not held to it" canonical)))]
+    [else
+     (questionnaire-response-findings
+      json q
+      #:member? (lambda (vs coding)
+                  (with-handlers ([exn:fail? (lambda (_) 'unknown)])
+                    (member? #f (canonical-url vs) (hash-ref coding 'code #f) (coding-system coding))))
+      #:enabled-by (expression-enabled json))]))
+
+;; expression-enabled : response -> (Expression -> #t | #f | 'unknown)
+;; SDC's enableWhenExpression, where it is FHIRPath: evaluated over the response, `%resource` the
+;; response, `memberOf()` answered by the terminology of the packages in context. True is enabled;
+;; false or nothing is not; several items, another language or an expression that fails decide
+;; nothing.
+(define (expression-enabled json)
+  (define node (delay (let ([r (from-json json #:lenient? #t)]) (and (ok? r) (ok-value r)))))
+  (define tx (delay (let ([r (context-terminology)]) (and r (make-terminology/resolver r)))))
+  (lambda (e)
+    (define text (hash-ref e 'expression #f))
+    (cond
+      [(not (and (equal? (hash-ref e 'language #f) "text/fhirpath") (string? text) (force node))) 'unknown]
+      [else
+       (with-handlers ([exn:fail? (lambda (_) 'unknown)])
+         (define run (ready (parse-fhirpath text) 'lenient))
+         (define externals
+           (let ([h (hash "resource" (list (force node)) "rootResource" (list (force node)))])
+             (if (force tx) (hash-set h "terminologies" (list (force tx))) h)))
+         (define answer (run (list (force node)) externals))
+         (cond [(equal? answer '(#t)) #t]
+               [(or (null? answer) (equal? answer '(#f))) #f]
+               [else 'unknown]))])))
 
 ;; questionnaire-at : url -> Questionnaire | #f   a Questionnaire by its canonical (a |version is not
 ;; matched): what a program registered, else the data source's
@@ -1942,19 +1987,33 @@
 ;; (`ValueSet.compose.exclude` as `include`). They are read in the definition the reference
 ;; names (referenced-element): the base type's, for a profile that writes the reference so.
 (define (referenced-sites idx)
-  (for*/list ([q (in-list (index-elements idx))]
-              #:unless (regexp-match? #rx":" (hash-ref q 'id ""))
-              [target (in-value (referenced-element idx q))] #:when target
-              [tpath (in-value (cdr target))]
-              [qpath (in-value (hash-ref q 'path ""))]
-              [st (in-list (own-sites (car target)))]
+  ;; a Referrer is (list element target-element target-path below?-relative-path|#f)
+  (define referrers
+    (for*/list ([q (in-list (index-elements idx))]
+                #:unless (regexp-match? #rx":" (hash-ref q 'id ""))
+                [target (in-value (referenced-element idx q))] #:when target)
+      (define tpath (cdr target))
+      (define qpath (hash-ref q 'path ""))
+      (list q (car target) tpath
+            (and (string-prefix? qpath (string-append tpath ".")) (substring qpath (add1 (string-length tpath)))))))
+  ;; the elements below a target that are defined as it, together: an item of a
+  ;; QuestionnaireResponse is under an item or under an answer, at any depth and in any mix, so
+  ;; the constraints are evaluated at `item.repeat(item | answer.item)`
+  (define (recursion tpath)
+    (define below (remove-duplicates (for/list ([r (in-list referrers)] #:when (and (equal? (caddr r) tpath) (cadddr r))) (cadddr r))))
+    (string-append tpath ".repeat(" (string-join below " | ") ")"))
+  (define seen (make-hash))
+  (for*/list ([r (in-list referrers)]
+              [tpath (in-value (caddr r))]
+              [qpath (in-value (hash-ref (car r) 'path ""))]
+              ;; the referrers below one target make ONE set of sites
+              #:unless (and (cadddr r) (hash-ref seen tpath #f))
+              [st (in-list (begin (when (cadddr r) (hash-set! seen tpath #t)) (own-sites (cadr r))))]
               #:when (or (equal? (site-path st) tpath) (string-prefix? (site-path st) (string-append tpath "."))))
     (define below (substring (site-path st) (string-length tpath)))          ; "" or ".enableWhen"
-    (define child (and (string-prefix? qpath (string-append tpath "."))
-                       (let ([c (substring qpath (add1 (string-length tpath)))]) (and (not (regexp-match? #rx"[.]" c)) c))))
     (site (site-path st)
-          (rel-path (if child
-                        (string-append tpath ".repeat(" child ")" below)
+          (rel-path (if (cadddr r)
+                        (string-append (recursion tpath) below)
                         (string-append qpath below)))
           (site-constraints st))))
 

@@ -168,6 +168,14 @@ absolute URI (a contained one by its url, with the @tt{valueset-system} extensio
 Questionnaire derived from another (@tt{derivedFrom}, with the derivation type @tt{extends} or
 @tt{compliesWith}) keeps what the other says of each item they share — its type, that it does not
 repeat, that it is required, its answer options — and, when it complies, adds no item;}
+@item{a QuestionnaireResponse against the Questionnaire it answers, when that form is at hand (a
+definition in context, or a resource of the data): every item is one the form has, where the form
+has it and in its order; a group holds items and a question answers; a question that does not
+repeat has one answer; each answer is of the question's type, one of its options or a code of its
+value set, no longer than its maximum length; a question the form's @tt{enableWhen} (or its
+@tt{enableWhenExpression}, read as FHIRPath) switches off is not answered; and, in a response
+that says it is @tt{completed} or @tt{amended}, every required item that is switched on is there.
+When the form is not at hand a warning says the answers were not held to it;}
 @item{that the JSON itself is sound: no key written twice, nothing malformed.}]
 
 @bold{The rules of each profile it is held to.} A @italic{profile} narrows a type for one setting:

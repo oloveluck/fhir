@@ -5386,3 +5386,46 @@ the tests. What stands:
   by cause it was ten defects, one rule of precision, two missing value sets and six cases of the
   content's own — and the three-way count (ours, MADiE's, the reference's) is what showed which
   differences could not be this toolkit's alone.
+
+## Ecosystem alignment: phase F, forms — a response held to its form (2026-12-13)
+The owner: "Continue with the next phases". Phase F of `docs/ecosystem-alignment-plan.md` is forms
+(Questionnaire and SDC); this is its first part, the validator's. fhir-examples' CLAUDE.md has the
+cases and the tests.
+- **A QuestionnaireResponse is held to the Questionnaire it answers**
+  (`fhir-validation/conformance/questionnaire-response.rkt`: `questionnaire-response-findings`,
+  pure over the two resources' JSON and two questions it is given — whether a coding is in a value
+  set, whether an expression switches an item on). Every item is one the form has, where the form
+  has it and in its order; a group holds items, a display nothing, a question answers; an item
+  that does not repeat is there once and has one answer; each answer is of the question's type
+  (`type-values`), one of its `answerOption`s, a code of its `answerValueSet` (a contained one by
+  its listed codes, else by its url), within `maxLength`; an item `enableWhen` switches off is not
+  answered; and, in a response whose status is `completed` or `amended`, every required item that
+  is on is there. A question with no answer satisfies no comparison of an `enableWhen`, `!=`
+  included (HL7's validator's reading); an answer counts for an `enableWhen` only where the form
+  has its item (a moved item's does not).
+- **validate.rkt** (`response-findings`, among `resource-rule-issues`): the form is found as a
+  derived Questionnaire's base is (`questionnaire-at`: the registry, then `current-data-source`);
+  not found, one WARNING at `QuestionnaireResponse.questionnaire` says the answers were not held
+  to it. Membership is the validator's own (`member?`, three-valued: 'unknown decides nothing).
+  `enableWhenExpression` (SDC; `text/fhirpath`) is evaluated over the response with `%resource`
+  and `%terminologies` (`expression-enabled`); anything but one Boolean, or an error, is unknown
+  and decides nothing.
+- **A defect found on the way**: a constraint on an element that others are defined AS (a
+  `contentReference`) was evaluated at each referrer's own path alone, so qrs-1 ("an item has
+  answers or items") was never asked of an item nested through an ANSWER
+  (`item.answer.item`). `referenced-sites` makes one set of sites for the referrers below a
+  target: `QuestionnaireResponse.item.repeat(item | answer.item)`.
+- **Held to HL7's validator, by the KIND of rule broken** (fhir-examples
+  `ecosystem/forms-validation.rkt`; HL7's verdicts committed before this was run): 41 published
+  responses of SDC, WHO's immunization guide and CPG and single changes to them, two draws. The
+  first, 794 cases HL7's validator decides: 739 the same kinds as first measured, unread; after
+  the four causes above were read, 790, and the other 4 are HL7's validator offline unable to
+  check a LOINC code that the form's own value set lists. The second draw, 611 cases nobody had
+  read: 606 as first measured, 608 after one more cause (the moved item), 3 undecided there. No
+  case under no class. On 46 cases HL7's validator raises and answers nothing.
+- Gates as they were: fhir-validation 514 tests (IG validation 330 clean, fp 0 / recall 22/26,
+  0 over-reported), fsh 985, fhir-server 121,565, fhir-mcp and fhir-api 2,033, fhir-examples 5,364
+  (every HL7 verdict floor where it was: SDC's own 717 of 736).
+- Not done: `answerExpression` and `candidateExpression` (an answer is not held to what they
+  would offer); `minValue`/`maxValue`, `minOccurs`/`maxOccurs`, `regex` and the other SDC item
+  constraints; `enableBehavior` is read (every condition unless it says `any`), `disabledDisplay` is not.
