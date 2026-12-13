@@ -5988,6 +5988,16 @@ Bundle type, its topics, and never reading the guide's own server statement or s
   `tests/spec-driven-test.rkt` (measures, scoring, the Library operations). The exceptions listed
   are CDS Hooks' own words, datatype names used as table keys, an operation's own parameter
   names, and one system url the R4 core package's copy lacks a code of (CAREGAP).
+- **The forms validator too** (fhir-validation `conformance/questionnaire-response.rkt`,
+  `resource-rules.rkt`): an item's types, a response's statuses and the issue codes are the SDC
+  target's code sets, and `questionnaire-derivationType` is a generated definition (the SDC
+  target's `also`: 100 extensions now). `fhir-validation/tests/validation-spec-driven-test.rkt`.
+  NOT swept, measured with the same scanner (literals that coincide with a published code; some
+  are codes, some are not): `conformance/validate.rkt` (the validator proper: issue codes and
+  FHIR's own element names at hundreds of sites), fhir-server `capability/runtime.rkt` (21),
+  `store/bundle.rkt` (9), `http/cds-hooks.rkt` (5), fhir-mcp `mcp/trail.rkt` (6), and the
+  language repositories other than cql. They implement FHIR's core pages, not a guide; the same
+  move applies (a `#:codes` list on a target of the core package) and is the next sweep.
 - **Coverage tables hold the new kinds** (`kernel/feature-table.rkt` `#:more`): a row for every
   generated code set, profile, server statement and search parameter, both ways.
   `racket -l fhir/subscriptions/features` prints 35 rows (28 done, 2 carried, 5 not). An

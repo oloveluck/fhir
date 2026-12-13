@@ -27,7 +27,8 @@
 
 (require racket/contract racket/list racket/string racket/match
          (only-in fhir/kernel/extension-definition extensions-of extension-value extension-definition-url)
-         (only-in fhir/questionnaire/sdc/extensions ext:sdc-questionnaire-enableWhenExpression))
+         (only-in fhir/questionnaire/sdc/extensions ext:sdc-questionnaire-enableWhenExpression)
+         (only-in fhir/questionnaire/sdc/codes code:item-type code:questionnaire-answers-status code:issue-severity code:issue-type))
 
 (provide
  (contract-out
@@ -39,14 +40,14 @@
         (#:member? (-> string? hash? (or/c 'yes 'no 'unknown)) #:enabled-by (-> hash? (or/c boolean? 'unknown)))
         (listof list?))]))
 
-(define (finding path fmt . args) (list "error" "invalid" path (apply format fmt args)))
+(define (finding path fmt . args) (list (code:issue-severity "error") (code:issue-type "invalid") path (apply format fmt args)))
 
 ;; ---- the form ------------------------------------------------------------------------------------------
 (define (items-of j) (let ([is (hash-ref j 'item '())]) (if (list? is) (filter hash? is) '())))
 (define (link item) (hash-ref item 'linkId #f))
 (define (item-type item) (hash-ref item 'type #f))
-(define (group? item) (equal? (item-type item) "group"))
-(define (display? item) (equal? (item-type item) "display"))
+(define (group? item) (equal? (item-type item) (code:item-type "group")))
+(define (display? item) (equal? (item-type item) (code:item-type "display")))
 (define (repeats? item) (eq? (hash-ref item 'repeats #f) #t))
 (define (required? item) (eq? (hash-ref item 'required #f) #t))
 
@@ -66,9 +67,13 @@
 
 ;; the value types an item's type takes (R4's item types)
 (define type-values
-  (hash "boolean" '("Boolean") "decimal" '("Decimal") "integer" '("Integer") "date" '("Date") "dateTime" '("DateTime")
-        "time" '("Time") "string" '("String") "text" '("String") "url" '("Uri") "choice" '("Coding")
-        "open-choice" '("Coding" "String") "attachment" '("Attachment") "reference" '("Reference") "quantity" '("Quantity")))
+  (hash (code:item-type "boolean") '("Boolean") (code:item-type "decimal") '("Decimal")
+        (code:item-type "integer") '("Integer") (code:item-type "date") '("Date")
+        (code:item-type "dateTime") '("DateTime") (code:item-type "time") '("Time")
+        (code:item-type "string") '("String") (code:item-type "text") '("String")
+        (code:item-type "url") '("Uri") (code:item-type "choice") '("Coding")
+        (code:item-type "open-choice") '("Coding" "String") (code:item-type "attachment") '("Attachment")
+        (code:item-type "reference") '("Reference") (code:item-type "quantity") '("Quantity")))
 
 ;; same-value : Type value Type value -> #t | #f | 'unknown   two values as a form compares them: a
 ;; Coding by code and, where both name one, system; a Quantity by value and unit code; a number by
@@ -180,7 +185,8 @@
 (define (questionnaire-response-findings r q #:member? [member? (lambda (_vs _coding) 'unknown)]
                                          #:enabled-by [enabled-by (lambda (_expression) 'unknown)])
   (define answers (answers-by-link r q))
-  (define complete? (and (member (hash-ref r 'status #f) '("completed" "amended")) #t))
+  (define complete? (and (member (hash-ref r 'status #f) (list (code:questionnaire-answers-status "completed")
+                                                               (code:questionnaire-answers-status "amended"))) #t))
   (define known (for/hash ([i (in-list (every-item q))] #:when (link i)) (values (link i) i)))
 
   ;; in-value-set : canonical coding -> 'yes | 'no | 'unknown
@@ -215,7 +221,7 @@
         (list (finding path "the answer to '~a' is a ~a, and the item is of type ~a (value~a)"
                        (link item) (string-append "value" (car v)) (item-type item) (car allowed)))]
        ;; a free text answers an open choice whatever its options
-       [(and (equal? (item-type item) "open-choice") (equal? (car v) "String")) '()]
+       [(and (equal? (item-type item) (code:item-type "open-choice")) (equal? (car v) "String")) '()]
        [(pair? options)
         (define hits (map (lambda (o) (same-value (car v) (cdr v) (car o) (cdr o))) options))
         (if (or (memq #t hits) (memq 'unknown hits))

@@ -26,7 +26,10 @@
 ;;;
 ;;; A Finding is (list severity code path message); validate.rkt makes Issues of them.
 
-(require racket/contract racket/list racket/string)
+(require racket/contract racket/list racket/string
+         (only-in fhir/kernel/extension-definition extension-definition-url)
+         (only-in fhir/questionnaire/sdc/extensions ext:questionnaire-derivationType)
+         (only-in fhir/questionnaire/sdc/codes code:issue-severity code:issue-type))
 
 (provide
  (contract-out
@@ -80,7 +83,7 @@
                 #:unless (member (string-append "#" (hash-ref c 'id))
                                  (append (strings (hash-remove res 'contained))
                                          (append-map strings (remq c cs)))))
-       (list "error" "invariant" (format "~a.contained[~a]" path i)
+       (list (code:issue-severity "error") (code:issue-type "invariant") (format "~a.contained[~a]" path i)
              (format "dom-3: the contained resource '~a' is not referred to from elsewhere in the resource that contains it, nor does it refer to that resource (`#`)"
                      (hash-ref c 'id)))))))
 
@@ -97,7 +100,7 @@
                   #:when (hash? c)
                   [s (in-value (hash-ref c 'system #f))]
                   #:when (and (string? s) (not (absolute? s))))
-        (list "error" "invalid" (format "ValueSet.compose.~a[~a].system" part i)
+        (list (code:issue-severity "error") (code:issue-type "invalid") (format "ValueSet.compose.~a[~a].system" part i)
               (format "`~a` is not an absolute URI, as a compose's system must be~a" s
                       (if (string-prefix? s "#")
                           ": name a contained code system by its url, with the extension http://hl7.org/fhir/StructureDefinition/valueset-system giving `#<id>`"
@@ -107,7 +110,7 @@
 (define (in-indexed xs) (in-parallel (in-list xs) (in-naturals)))
 
 ;; derivation : resource -> (listof (cons url code))   each derivedFrom with its derivationType code
-(define derivation-url "http://hl7.org/fhir/StructureDefinition/questionnaire-derivationType")
+(define derivation-url (extension-definition-url ext:questionnaire-derivationType))
 (define (derivations q)
   (define urls (let ([d (hash-ref q 'derivedFrom '())]) (if (list? d) d '())))
   (define exts (let ([d (hash-ref q '_derivedFrom '())]) (if (list? d) d '())))
@@ -141,7 +144,7 @@
 (define (item-findings mine theirs url complies?)
   (define by-link (for/hash ([pi (in-list theirs)] #:when (string? (hash-ref (cdr pi) 'linkId #f)))
                     (values (hash-ref (cdr pi) 'linkId) (cdr pi))))
-  (define (finding path fmt . args) (list "error" "business-rule" path (apply format fmt args)))
+  (define (finding path fmt . args) (list (code:issue-severity "error") (code:issue-type "business-rule") path (apply format fmt args)))
   (append*
    (for/list ([pi (in-list mine)])
      (define path (car pi))
@@ -266,7 +269,7 @@
                               (regexp-match? (pregexp (string-append "^https?://.+/" (regexp-quote (hash-ref res 'resourceType))
                                                                      "/[A-Za-z0-9.-]{1,64}$"))
                                              url)))
-        (list "error" "invalid" (format "Bundle.entry[~a]" i)
+        (list (code:issue-severity "error") (code:issue-type "invalid") (format "Bundle.entry[~a]" i)
               (format "the fullUrl `~a` is a RESTful url of a ~a, and the resource has no id: such a fullUrl ends with the resource's id"
                       url (hash-ref res 'resourceType))))
       '()))

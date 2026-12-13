@@ -91,7 +91,9 @@
                 '("questionnaire" "sdc") "fhir"
                 '("Questionnaire" "QuestionnaireResponse")
                 ;; the name `itemWeight` had before (FHIRPath's weight() reads either)
-                '("http://hl7.org/fhir/StructureDefinition/ordinalValue")
+                '("http://hl7.org/fhir/StructureDefinition/ordinalValue"
+                  ;; how a Questionnaire derives from another (the validator holds one to its base)
+                  "http://hl7.org/fhir/StructureDefinition/questionnaire-derivationType")
                 "raco fhir check"
                 ;; what the forms code decides by and writes: an item's type, a response's and
                 ;; an Observation's status, the Bundles of a population's queries and of what

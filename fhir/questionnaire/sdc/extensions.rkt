@@ -27,6 +27,7 @@
          ext:ordinalValue
          ext:preferredTerminologyServer
          ext:questionnaire-choiceOrientation
+         ext:questionnaire-derivationType
          ext:questionnaire-displayCategory
          ext:questionnaire-hidden
          ext:questionnaire-itemControl
@@ -252,6 +253,13 @@
                         (list)
                         '("Questionnaire.item" "Questionnaire.item.item")
                         "hl7.fhir.r4.core"))
+(define ext:questionnaire-derivationType
+  (extension-definition "questionnaire-derivationType"
+                        "http://hl7.org/fhir/StructureDefinition/questionnaire-derivationType"
+                        '("Coding")
+                        (list)
+                        '("Questionnaire.derivedFrom")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:questionnaire-displayCategory
   (extension-definition "questionnaire-displayCategory"
                         "http://hl7.org/fhir/StructureDefinition/questionnaire-displayCategory"
@@ -863,6 +871,7 @@
    ext:ordinalValue
    ext:preferredTerminologyServer
    ext:questionnaire-choiceOrientation
+   ext:questionnaire-derivationType
    ext:questionnaire-displayCategory
    ext:questionnaire-hidden
    ext:questionnaire-itemControl

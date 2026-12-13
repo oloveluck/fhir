@@ -28,6 +28,7 @@
 (define assemble '("fhir" "questionnaire/assemble.rkt"))
 (define extraction '("fhir" "questionnaire/extract.rkt"))
 (define response '("fhir" "conformance/questionnaire-response.rkt"))
+(define rules '("fhir" "conformance/resource-rules.rkt"))
 (define weight '("fhirpath" "weight.rkt"))
 (define (at file definition) (append file (list definition)))
 
@@ -52,7 +53,8 @@
          (list "sdc-questionnaire-calculatedExpression" (at populate "calculated-items") "over the response, until the values settle; not for an item nested under an answer"))
    ;; ---- a response held to its form ----------------------------------------------------------------
    (rows 'extension 'behaviour 'yes
-         (list "sdc-questionnaire-enableWhenExpression" (at response "enabled") "where it is FHIRPath; the validator evaluates it"))
+         (list "sdc-questionnaire-enableWhenExpression" (at response "enabled") "where it is FHIRPath; the validator evaluates it")
+         (list "questionnaire-derivationType" (at rules "derivations") "a Questionnaire that extends or complies with another is held to it by the validator, when the base is found"))
    (rows 'extension 'behaviour 'no
          "sdc-questionnaire-answerOptionsToggleExpression"
          "minLength" "maxDecimalPlaces" "maxSize" "mimeType"

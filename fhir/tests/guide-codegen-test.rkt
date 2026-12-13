@@ -22,7 +22,7 @@
      (test-case "the committed files are a fresh generation"
        (check-equal? (check-guide target-sdc) '()))
      (test-case "the catalogue says what the package says"
-       (check-equal? (length extension-definitions) 99)
+       (check-equal? (length extension-definitions) 100)
        (check-equal? (count (lambda (d) (equal? (extension-definition-package d) "hl7.fhir.uv.sdc")) extension-definitions) 53)
        ;; an extension of the guide: its value's type and where it stands
        (check-equal? (extension-definition-url ext:sdc-questionnaire-initialExpression)
