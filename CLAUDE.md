@@ -5347,3 +5347,42 @@ fhir-examples' CLAUDE.md the tests. What stands:
   every corpus of expected values here had passed over. The CQL engine had been held to HL7's
   suite, three ELM corpora and four measure corpora, and the first 594 cases asked of another
   engine found four defects in it.
+
+## Ecosystem alignment: phase E, measures completed (2026-12-12)
+The owner: "Continue with the next phases". `docs/ecosystem-alignment-plan.md` has the table ("As
+built" under phase E); cql's CLAUDE.md, "Measures, completed", the code; fhir-examples' CLAUDE.md
+the tests. What stands:
+- **A FHIR Measure of any published kind is evaluated** (`cql/scoring`, `cql/measure`): proportion,
+  ratio, continuous variable and cohort; patient- and episode-based; several groups; measure
+  observations; stratifiers; supplemental data in an individual report; individual, summary and
+  subject-list reports. It was patient-based proportion scoring.
+- **Held to all 71 quality measures of the 2024 QI-Core set**, over the 3,509 test cases published
+  with them: 2,906 gave the published populations as first measured, 3,378 after the differences
+  were read; the other 131 are each under a class (75 one rule left to the owner, 43 two value
+  sets the content lacks, 7 where the reference engine answers as this toolkit does, 6 named).
+  WHO's 41 measures: the reference engine's populations and scores on 160 of 164 questions. CPG's
+  nine published reports: 6.
+- **`Measure/$data-requirements`, `$collect-data`, `$care-gaps`** (cql/measure, on FHIR R4's
+  definitions), the first held to what each of the 71 Measures publishes of itself: 1,407
+  requirements the same, the rest two named rules, none on one side only.
+- **What the published cases found in the CQL engine**: ten things four vendored measures had not
+  shown, the largest that a query's `return` is distinct unless it says `all` (cql's notes list
+  them). The reference engine was a weak reference here: no report for 753 of the 3,509 patients.
+- **In this repository**:
+  - `fhir/operation`: several registered definitions of one code are told apart by how many
+    resource types each names. `Type/$code` is the definition that names the fewest (the type's
+    own), `$code` alone the one that names the most; two that name equally many are ambiguous, as
+    before. FHIR's `Measure/$data-requirements` (cql) and CRMI's `$data-requirements` of every
+    kind of artifact (fhir-mcp) are both registered in a workspace's process: without the rule
+    `apply operation=$data-requirements` became "ambiguous" the moment cql registered its own.
+  - fhir-server's `capability/op-ref.rkt` names `cql/measure` for the three new operation values.
+- Every affected suite after it: cql 1,894 tests, fhir-server 121,565 (the measure server 60/65),
+  fhir-mcp and fhir-api 2,033, the foundation with fsh and fml 485,786, fhir-examples 5,334; every
+  conformance floor where it was or higher (CQL's ELM corpora 788 of 803 and 1,965 of 2,144).
+- **Two decisions left to the owner** (the plan's section 7, items 6 and 7): which rule compares a
+  time written to the second with one written to the millisecond, and what a measure whose
+  subject is no patient is evaluated over.
+- Method: a comparison's FIRST class list is a draft. "Differs from the truth" was 603 cases; read
+  by cause it was ten defects, one rule of precision, two missing value sets and six cases of the
+  content's own — and the three-way count (ours, MADiE's, the reference's) is what showed which
+  differences could not be this toolkit's alone.

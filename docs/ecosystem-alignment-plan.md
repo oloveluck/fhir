@@ -1,8 +1,8 @@
 # Aligning the languages with the FHIR ecosystem: a plan
 
 Written 2026-12-12. It follows the family's rules: measure first, a third party's truth for every
-phase, a decision point where an idea may be dropped. **Built so far: phases A and B** (each has an
-"As built" paragraph below); everything else is a plan.
+phase, a decision point where an idea may be dropped. **Built so far: phases A, B, C and E** (each
+has an "As built" paragraph below); everything else is a plan.
 
 ## 0. The goal, and how we will know
 
@@ -262,6 +262,40 @@ beside the others.
 - **Held to:** more of `ecqm-content-qicore-2024` (four of its measures are vendored; take those
   with stratifiers and ratio scoring), WHO's 41 Measures, CPG's 9 MeasureReports.
 
+**As built (2026-12-12).** cql's CLAUDE.md, "Measures, completed", has the code (`cql/scoring`,
+`cql/measure`); fhir-examples' `ecosystem/` the tests. The plan said "more of" the 2024 eCQMs: all
+71 were taken, with every test case.
+
+| Item | Held to | Result |
+|---|---|---|
+| Ratio, continuous variable, cohort; episode-based populations; several groups; measure observations | MADiE's expected individual reports for 3,509 test cases of the 71 eCQMs | as first measured 2,906 the same (32 measures whole); after reading 3,378 (59 whole); the other 131 each under a class |
+| Stratifiers, supplemental data, subject-list and population reports | the Quality Measure guide's conformance rules (written tests); the reference engine's summaries where it gives one | written; strata are held by written tests alone: ten of the 71 measures declare stratifiers, MADiE's expected reports state no stratum, and the reference engine writes strata of no count |
+| `Measure/$data-requirements` | the effective data requirements each of the 71 Measures publishes of itself (1,773) | 1,407 the same; 180 published with more filters, 63 for a medication by reference; none on one side only |
+| `$collect-data`, `$care-gaps` | FHIR R4's OperationDefinitions (written tests) | no third party's answers exist here for either |
+| WHO's 41 Measures | the reference engine, 164 questions, asked first | 160 the same populations and scores; 4 one measure, named |
+| CPG's 9 MeasureReports | the published reports | 6 the same; 3 the published library's own contradiction, named |
+
+The eCQM cases did for the CQL engine what the reference engine's answers did in phase C: ten
+defects of the engine and the translator that four vendored measures (188 of 190 cases agreeing)
+had not shown — a query's `return` is distinct unless it says `all`; a precision on `overlaps`,
+`meets`, `starts` and `ends`; a retrieve by profile keeps what the profile fixes (QI-Core's
+"request" against its "request not to"); `Avg` and `Median` of quantities; and six more (cql's
+notes).
+
+**The reference engine is a weak reference for reports**, which section 7's second decision did
+not foresee: asked for the 3,509 patients' individual reports it gives none for 753, MADiE's
+populations for 2,528 and others for 228. MADiE's expected results, the content's own, are the
+truth the phase rests on; the reference engine decided nothing against them.
+
+**Two things left to the owner** (added to section 7): which rule compares a time written to the
+second with one written to the millisecond (75 cases turn on it); and what a measure whose library
+is in a context that is no patient's is evaluated over (WHO's IMMZIND44).
+
+**Not as planned.** Composite scoring, a subject that is a Group or a Practitioner, and
+`$care-gaps` as Da Vinci DEQM defines it (the R4 base operation is what is built) are not done.
+`$collect-data` gathers by resource type, not by code filter. 43 cases cannot be decided at all: two
+value sets their measures name are not in the content.
+
 ### F. Forms: Questionnaire and SDC
 
 - The expression extensions, through the seam: `variable`, `initialExpression`,
@@ -358,6 +392,14 @@ J's pilot can run as soon as G exists.
 4. **Forms are computed, not drawn.** A renderer (LHC-Forms, for one) shows a Questionnaire; this
    plan answers `$populate` and `$extract` and checks responses.
 5. **How far D goes** (its decision point).
+6. **A time to the second beside a time to the millisecond** (from phase E). CQL's text says the
+   two are one precision, so the comparison is decided; HL7's test suite and the reference engine
+   answer null; MADiE's engine, whose expected results the published measures carry, decides it.
+   cql follows the suite (six of its tests turn on it) and 75 of the 3,509 published cases then
+   differ; `CQL_SUBSECOND=combined` is the other rule. One of the two has to be the default.
+7. **A measure whose subject is no patient** (from phase E): WHO's IMMZIND44 counts immunization
+   events, its library in `context Immunization`, its Measure stating no subject type. Proposed:
+   the library's context is the measure's subject type when the Measure states none.
 
 ## 8. Not in this plan
 
@@ -369,6 +411,6 @@ J's pilot can run as soon as G exists.
 
 ## 9. Next step
 
-Phases A, B and C are done. Next is E (measures completed: the group and population kinds the
-seam does not yet apply, a function criterion applied to each member — the measure observation),
-then F (forms). D runs beside them and is the owner's to weigh: its "Decision" stands.
+Phases A, B, C and E are done. Next is F (forms: `$populate`, `$extract`, a response checked
+against its Questionnaire), then G (`$apply`). D runs beside them and is the owner's to weigh: its
+"Decision" stands.

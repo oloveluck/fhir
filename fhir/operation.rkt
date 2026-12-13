@@ -12,7 +12,10 @@
 ;;;   (~> qr (transform #:srcMap fml) (ensure-valid) ($snapshot))      thread a value through
 ;;;
 ;;; A reference is the definition's canonical url (a `|version` is ignored), the OperationDefinition
-;;; itself, "$code", or "Type/$code" when several operations share a code. Applying:
+;;; itself, "$code", or "Type/$code" when several operations share a code (of those, "Type/$code"
+;;; is the one that names the fewest resource types — the type's own — and "$code" the one that
+;;; names the most: FHIR's Measure/$data-requirements beside CRMI's $data-requirements of every
+;;; kind of artifact; two that name equally many are ambiguous). Applying:
 ;;;   (op [subject [parameters]] #:name value …)
 ;;;   subject    — the resource the operation is applied to: the value a pipeline threads
 ;;;   parameters — a Parameters resource, for inputs only known at run time
@@ -205,8 +208,15 @@
                             #:when (and (equal? (operation-code o) code)
                                         (or (not type) (member type (operation-resource-types o)))))
                    o))
-    (cond [(= 1 (length hits)) (car hits)]
-          [(null? hits) (operation-error "not-found" "no operation $~a~a is registered" code (if type (format " on ~a" type) ""))]
+    ;; of several, asked of a type the definition most specific to it (the fewest types named);
+    ;; asked by code alone the most general (the most); the choice must be one definition's
+    (define (reach o) (length (operation-resource-types o)))
+    (define chosen
+      (cond [(or (null? hits) (null? (cdr hits))) hits]
+            [else (define best (apply (if type min max) (map reach hits)))
+                  (filter (lambda (o) (= (reach o) best)) hits)]))
+    (cond [(null? hits) (operation-error "not-found" "no operation $~a~a is registered" code (if type (format " on ~a" type) ""))]
+          [(null? (cdr chosen)) (car chosen)]
           [else (operation-error "multiple-matches" "$~a is ambiguous: ~a — name it as Type/$~a or by url"
                                  code (string-join (sort (map operation-url hits) string<?) ", ") code)]))
   (cond
@@ -310,6 +320,18 @@
                               (lambda (in _) (input in "resource"))))
   (check-equal? (~> p ($id) $id) p)
   (check-equal? (message (~> p ($id) ($greet #:greeting "hey"))) "hey, p1")
+  ;; several definitions of one code: a type's own before a general one; by code alone the general
+  ;; one; two that name equally many types are ambiguous
+  (define (needs name types)
+    (make-operation (hash-set* od 'code "needs" 'url (string-append "http://example.org/OperationDefinition/" name) 'resource types)
+                    #:subject "resource" (lambda (in _) (hash "message" (list name)))))
+  (for-each register-operation! (list (needs "measure-needs" '("Measure")) (needs "artifact-needs" '("Library" "Measure" "ValueSet"))))
+  (check-equal? (operation-url (operation "Measure/$needs")) "http://example.org/OperationDefinition/measure-needs")
+  (check-equal? (operation-url (operation "Library/$needs")) "http://example.org/OperationDefinition/artifact-needs")
+  (check-equal? (operation-url (operation "$needs")) "http://example.org/OperationDefinition/artifact-needs")
+  (register-operation! (needs "other-measure-needs" '("Measure")))
+  (check-exn #rx"[$]needs is ambiguous: .*measure-needs.*name it as Type/[$]needs or by url" (lambda () (operation "Measure/$needs")))
+  (check-equal? (operation-url (operation "$needs")) "http://example.org/OperationDefinition/artifact-needs")
   ;; a false is a value (it arrived as the parameter object)
   (check-equal? (parameters->inputs (hasheq 'parameter (list (hasheq 'name "header" 'valueBoolean #f) (hasheq 'name "n" 'valueInteger 0))))
                 (hash "header" '(#f) "n" '(0)))
