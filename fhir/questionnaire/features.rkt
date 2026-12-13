@@ -20,6 +20,8 @@
 ;;;   use   : what it is for — 'population 'calculation 'behaviour 'scoring 'extraction 'assembly
 ;;;           'shown (how a form is laid out and shown) 'adaptive 'other
 ;;;   state : 'yes | 'partly | 'no | 'shown (nothing here shows a form: not in the plan)
+;;;           | 'carried (the code names it for what the guide says of it in ANOTHER step — assembly
+;;;             checks it, or moves it — and what it means for a form is not done)
 ;;;   where : (list collection file definition) | #f   the definition to read
 ;;;   note  : what is and is not done, in a line; "" when the state says it
 
@@ -33,6 +35,7 @@
 
 (define populate '("fhir" "questionnaire/populate.rkt"))
 (define operations '("fhir" "questionnaire/operations.rkt"))
+(define assemble '("fhir" "questionnaire/assemble.rkt"))
 (define response '("fhir" "conformance/questionnaire-response.rkt"))
 (define weight '("fhirpath" "weight.rkt"))
 (define (at file definition) (append file (list definition)))
@@ -67,10 +70,10 @@
    (rows 'extension 'behaviour 'yes
          (list "sdc-questionnaire-enableWhenExpression" (at response "enabled") "where it is FHIRPath; the validator evaluates it"))
    (rows 'extension 'behaviour 'no
-         "sdc-questionnaire-answerExpression" "sdc-questionnaire-answerOptionsToggleExpression"
-         "minValue" "maxValue" "minLength" "maxDecimalPlaces" "maxSize" "mimeType"
+         "sdc-questionnaire-answerOptionsToggleExpression"
+         "minLength" "maxDecimalPlaces" "maxSize" "mimeType"
          "questionnaire-minOccurs" "questionnaire-maxOccurs" "sdc-questionnaire-minQuantity" "sdc-questionnaire-maxQuantity"
-         "targetConstraint" "extension-Questionnaire.item.answerConstraint" "questionnaire-optionExclusive"
+         "extension-Questionnaire.item.answerConstraint" "questionnaire-optionExclusive"
          "questionnaire-unitOption" "questionnaire-unitValueSet" "sdc-questionnaire-unitOpen" "sdc-questionnaire-unitSupplementalSystem"
          "questionnaire-referenceResource" "questionnaire-referenceProfile"
          "questionnaire-signatureRequired" "questionnaireresponse-signature" "questionnaireresponse-completionMode")
@@ -79,35 +82,62 @@
          (list "ordinalValue" (at weight "extension-weight") "the name itemWeight had before: read wherever itemWeight is"))
    ;; ---- extraction and assembly --------------------------------------------------------------------
    (rows 'extension 'extraction 'no
-         "sdc-questionnaire-observationExtract" "sdc-questionnaire-observation-extract-category" "sdc-questionnaire-observationExtractEntry"
-         "sdc-questionnaire-itemExtractionContext" "sdc-questionnaire-definitionExtract" "sdc-questionnaire-definitionExtractValue"
-         "sdc-questionnaire-extractAllocateId" "sdc-questionnaire-templateExtract" "sdc-questionnaire-templateExtractBundle"
-         "sdc-questionnaire-templateExtractContext" "sdc-questionnaire-templateExtractValue" "sdc-questionnaire-targetStructureMap")
+         "sdc-questionnaire-observationExtractEntry"
+         "sdc-questionnaire-definitionExtractValue"
+         "sdc-questionnaire-extractAllocateId" "sdc-questionnaire-templateExtractBundle"
+         "sdc-questionnaire-templateExtractValue" "sdc-questionnaire-targetStructureMap")
    (rows 'extension 'assembly 'no
-         "sdc-questionnaire-subQuestionnaire" "sdc-questionnaire-assemble-expectation" "sdc-questionnaire-assembleContext"
-         "sdc-questionnaire-assembleDefinitionRoot" "sdc-questionnaire-assembledFrom")
+        
+         "sdc-questionnaire-assembleDefinitionRoot")
+   (rows 'extension 'assembly 'yes
+         (list "sdc-questionnaire-subQuestionnaire" (at assemble "imported") "the display item gives way to the form's root items, recursively; linkIdPrefix applied")
+         (list "sdc-questionnaire-assemble-expectation" (at assemble "root-extensions") "`assemble` becomes `independent`; assemble-root is removed")
+         (list "sdc-questionnaire-assembleContext" (at assemble "check-sub!") "the variables a sub-questionnaire needs are in scope where it is referenced")
+         (list "sdc-questionnaire-assembledFrom" (at assemble "root-extensions") "every descendant, at the version held"))
+   ;; named by assembly for what the guide says of them THERE, and not otherwise done
+   (rows 'extension 'behaviour 'carried
+         (list "targetConstraint" (at assemble "held") "a sub-questionnaire's goes to the item that held its display item; an element's own constraints become one")
+         (list "minValue" (at assemble "element-extensions") "written from a data element's minValue[x]")
+         (list "maxValue" (at assemble "element-extensions") "written from a data element's maxValue[x]")
+         (list "sdc-questionnaire-answerExpression" (at assemble "defined") "an item with one offers answers of its own"))
+   (rows 'extension 'extraction 'carried
+         (list "sdc-questionnaire-definitionExtract" (at assemble "prohibited") "an error at a sub-questionnaire's root")
+         (list "sdc-questionnaire-itemExtractionContext" (at assemble "prohibited") "an error at a sub-questionnaire's root")
+         (list "sdc-questionnaire-observationExtract" (at assemble "prohibited") "an error at a sub-questionnaire's root")
+         (list "sdc-questionnaire-observation-extract-category" (at assemble "prohibited") "an error at a sub-questionnaire's root")
+         (list "sdc-questionnaire-templateExtract" (at assemble "prohibited") "an error at a sub-questionnaire's root")
+         (list "sdc-questionnaire-templateExtractContext" (at assemble "prohibited") "an error at a sub-questionnaire's root"))
+   (rows 'extension 'adaptive 'carried
+         (list "sdc-questionnaire-questionnaireAdaptive" (at assemble "check-sub!") "an adaptive form cannot be a sub-questionnaire"))
+   (rows 'extension 'other 'carried
+         (list "sdc-questionnaire-preferredTerminologyServer" (at assemble "prohibited") "an error at a sub-questionnaire's root")
+         (list "sdc-questionnaire-endpoint" (at assemble "aligned-extensions") "a sub-questionnaire's agrees with its parent's")
+         (list "sdc-questionnaire-performerType" (at assemble "aligned-extensions") "a sub-questionnaire's agrees with its parent's"))
+   (rows 'extension 'shown 'carried
+         (list "sdc-questionnaire-entryMode" (at assemble "aligned-extensions") "a sub-questionnaire's agrees with its parent's")
+         (list "sdc-rendering-criticalExtension" (at assemble "aligned-extensions") "a sub-questionnaire's agrees with its parent's"))
    ;; ---- how a form is shown -------------------------------------------------------------------------
    (rows 'extension 'shown 'shown
          "questionnaire-choiceOrientation" "questionnaire-displayCategory" "questionnaire-hidden" "questionnaire-itemControl"
          "questionnaire-optionPrefix" "questionnaire-sliderStepValue" "questionnaire-supportHyperlink" "questionnaire-usageMode"
          "rendering-markdown" "rendering-style" "rendering-xhtml" "display" "designNote" "entryFormat"
          "extension-Questionnaire.item.disabledDisplay"
-         "sdc-questionnaire-choiceColumn" "sdc-questionnaire-collapsible" "sdc-questionnaire-columnCount" "sdc-questionnaire-entryMode"
+         "sdc-questionnaire-choiceColumn" "sdc-questionnaire-collapsible" "sdc-questionnaire-columnCount"
          "sdc-questionnaire-itemAnswerMedia" "sdc-questionnaire-itemMedia" "sdc-questionnaire-keyboard" "sdc-questionnaire-openLabel"
-         "sdc-questionnaire-optionalDisplay" "sdc-questionnaire-shortText" "sdc-questionnaire-width" "sdc-rendering-criticalExtension")
+         "sdc-questionnaire-optionalDisplay" "sdc-questionnaire-shortText" "sdc-questionnaire-width")
    ;; ---- the rest -------------------------------------------------------------------------------------
-   (rows 'extension 'adaptive 'no "sdc-questionnaire-questionnaireAdaptive")
    (rows 'extension 'other 'no
          "alternate-reference" "artifact-copyrightLabel" "artifact-versionAlgorithm" "extension-Questionnaire.subjectType"
-         "preferredTerminologyServer" "sdc-questionnaire-preferredTerminologyServer" "sdc-questionnaire-endpoint"
-         "sdc-questionnaire-lookupQuestionnaire" "sdc-questionnaire-performerType" "sdc-servicerequest-questionnaire"
+         "preferredTerminologyServer"
+         "sdc-questionnaire-lookupQuestionnaire" "sdc-servicerequest-questionnaire"
          "workflow-adheresTo" "workflow-triggeredBy")
    ;; ---- operations -----------------------------------------------------------------------------------
    (rows 'operation 'population 'yes
          (list "populate" (at operations "$populate") "`dataEndpoint` is refused by name"))
    (rows 'operation 'shown 'shown "populatehtml" "populatelink")
    (rows 'operation 'extraction 'no "extract")
-   (rows 'operation 'assembly 'no "assemble")
+   (rows 'operation 'assembly 'yes
+         (list "assemble" (at operations "$assemble") "sub-questionnaires, library items and data elements; a form that cannot be assembled is refused with every error"))
    (rows 'operation 'adaptive 'no "next-question")
    (rows 'operation 'other 'no "process-response")))
 
@@ -124,8 +154,8 @@
             (if (feature-where f) (format "~a ~a" (cadr (feature-where f)) (caddr (feature-where f))) "")
             (if (string=? (feature-note f) "") "" (string-append "  — " (feature-note f)))))
   (define (count-of state) (count (lambda (f) (eq? (feature-state f) state)) features))
-  (printf "\n~a features: ~a done, ~a in part, ~a not, ~a about showing a form\n"
-          (length features) (count-of 'yes) (count-of 'partly) (count-of 'no) (count-of 'shown)))
+  (printf "\n~a features: ~a done, ~a in part, ~a carried by another step, ~a not, ~a about showing a form\n"
+          (length features) (count-of 'yes) (count-of 'partly) (count-of 'carried) (count-of 'no) (count-of 'shown)))
 
 (module+ test
   (require rackunit racket/file racket/port
@@ -148,7 +178,7 @@
   (test-case "a row that says something is done names a definition its file has; one that says nothing is done names none"
     (for ([f (in-list features)])
       (case (feature-state f)
-        [(yes partly)
+        [(yes partly carried)
          (check-not-false (feature-where f) (feature-name f))
          (define file (file-of (feature-where f)))
          (when file
@@ -165,9 +195,9 @@
        (for*/list ([file (in-list files)]
                    [m (in-list (regexp-match* #px"ext:([A-Za-z0-9.-]+)" (file->string file) #:match-select cadr))])
          m)))
-    (define done (for/list ([f (in-list features)] #:when (and (eq? (feature-kind f) 'extension) (memq (feature-state f) '(yes partly)))) (feature-name f)))
+    (define done (for/list ([f (in-list features)] #:when (and (eq? (feature-kind f) 'extension) (memq (feature-state f) '(yes partly carried)))) (feature-name f)))
     (for ([n (in-list named)])
       (check-not-false (member n done) (format "~a is named in the code and its row does not say it is done" n)))
-    (when (= (length files) 4)   ; every package the rows point into is installed
+    (when (= (length files) 5)   ; every package the rows point into is installed
       (for ([n (in-list done)])
         (check-not-false (member n named) (format "~a's row says it is done and no code names it" n))))))

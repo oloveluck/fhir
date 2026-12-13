@@ -6,6 +6,13 @@
 ;;;
 ;;;   Questionnaire/$populate   a QuestionnaireResponse made from a form and the data at hand
 ;;;                             (populate.rkt has the three mechanisms)
+;;;   Questionnaire/$assemble   one form made of a modular one (assemble.rkt): the form it is
+;;;                             applied to, or `questionnaire` (the resource, a canonical, a
+;;;                             Reference). The answer is the assembled Questionnaire (`return`),
+;;;                             with `outcome` (an OperationOutcome) when there are warnings; a
+;;;                             form that cannot be assembled is refused with every error. The
+;;;                             Questionnaires and StructureDefinitions it names are read from the
+;;;                             data source, the registered resources and the packages.
 ;;;
 ;;; `$populate` takes:
 ;;;   the form      the Questionnaire it is applied to, or `questionnaire` — the resource, its
@@ -23,14 +30,15 @@
 ;;; Definitions (a Library an expression names, the StructureMap of map-based population) are read
 ;;; from the data source, the registered resources and the packages, as everywhere.
 
-(require racket/list
+(require racket/list racket/string
          (only-in "../canonical.rkt" canonical-url canonical-version)
          (only-in "../registry.rkt" registered-resource)
-         "../operation.rkt" "../data-source.rkt" "populate.rkt"
-         (only-in "sdc/operations.rkt" populate-definition)
+         "../operation.rkt" "../data-source.rkt" "populate.rkt" "assemble.rkt"
+         (only-in "../sd/sd-index.rkt" resolve-sd-raw)
+         (only-in "sdc/operations.rkt" populate-definition assemble-definition)
          "../kernel/extension-definition.rkt" "sdc/extensions.rkt")
 
-(provide $populate)
+(provide $populate $assemble)
 
 
 ;; ---- finding what a call names --------------------------------------------------------------------
@@ -124,6 +132,49 @@
    #:subject "questionnaire"))
 
 (register-operation! $populate)
+
+;; ---- Questionnaire/$assemble ----------------------------------------------------------------------
+;; definition-at : DataSource canonical -> Questionnaire | StructureDefinition | #f   what a
+;; canonical in a modular form names: a form held (the version when it names one), a registered
+;; one, or a StructureDefinition of the data, the registry or the packages
+(define (definition-at source canonical)
+  (define url (canonical-url canonical))
+  (define version (canonical-version canonical))
+  (define (stored type)
+    (for/first ([r (in-list (with-handlers ([exn:fail? (lambda (_) '())]) ((data-source-all source) type)))]
+                #:when (and (equal? (hash-ref r 'url #f) url)
+                            (or (not version) (equal? (hash-ref r 'version #f) version))))
+      r))
+  (define (registered type)
+    (define r (with-handlers ([exn:fail? (lambda (_) #f)]) (registered-resource type url)))
+    (and r (or (not version) (equal? (hash-ref r 'version #f) version)) r))
+  (or (stored "Questionnaire") (registered "Questionnaire")
+      (stored "StructureDefinition") (registered "StructureDefinition")
+      (with-handlers ([exn:fail? (lambda (_) #f)]) (resolve-sd-raw url))))
+
+;; findings-outcome : (listof Finding) -> OperationOutcome
+(define (findings-outcome findings)
+  (hasheq 'resourceType "OperationOutcome"
+          'issue (for/list ([f (in-list findings)])
+                   (hasheq 'severity (symbol->string (finding-severity f)) 'code (finding-code f) 'diagnostics (finding-text f)))))
+
+(define $assemble
+  (make-operation
+   assemble-definition
+   (lambda (in _subject)
+     (define source (current-data-source))
+     (define form (form-given in source "assemble"))
+     (define-values (assembled findings) (assemble form #:resolve (lambda (canonical) (definition-at source canonical))))
+     (cond
+       [(not assembled)
+        (define errors (filter (lambda (f) (eq? (finding-severity f) 'error)) findings))
+        (raise (exn:fail:operation (format "$assemble: ~a" (string-join (map finding-text errors) "; "))
+                                   (current-continuation-marks) (findings-outcome findings)))]
+       [(null? findings) (hash "return" (list assembled))]
+       [else (hash "return" (list assembled) "outcome" (list (findings-outcome findings)))]))
+   #:subject "questionnaire"))
+
+(register-operation! $assemble)
 
 (module+ test
   (require rackunit "../expression.rkt" "../context.rkt")

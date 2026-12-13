@@ -5507,3 +5507,54 @@ modules.
   StructureDefinitions and OperationDefinitions are data, and code that retypes them drifts;
   (2) a foundation module's `contract-out` changed and a dependent's stale compiled file raised
   `arity mismatch` from inside a contract wrapper: `raco setup` the packages before reading it.
+
+## Forms: `Questionnaire/$assemble` (2026-12-13)
+Phase F of `docs/ecosystem-alignment-plan.md`, on the generated definition and catalogue. The
+guide's page ("Modular Forms") was read from hl7.org (`/fhir/uv/sdc/en/modular.html`: the page at
+the guide's root is a language redirect).
+- **`fhir/questionnaire/assemble`** (`assemble q #:resolve` -> the assembled Questionnaire or #f,
+  and Findings). Three ways a form is written in parts: a display item with `subQuestionnaire`
+  gives way to that form's root items, recursively; an item whose `definition` is `<Questionnaire
+  url>#<linkId>` takes what that library item says where it says nothing itself, with its
+  descendants; one whose `definition` names a StructureDefinition's element takes its label,
+  cardinality, maxLength, binding, least and greatest value, its own constraints (as target
+  constraints) and the extensions the catalogue allows on an item — and a group with no question
+  of its own gets one for each child element (`<group linkId>.<relative path>`). The guide's
+  rules, each a case: a `linkIdPrefix` in scope (its value asked through the Expression seam)
+  before linkIds, `enableWhen.question`, contained ids and the references to them; a
+  sub-questionnaire's library and launch contexts to the root once, its variables and target
+  constraints to the item that held the display item; errors for a form not found, one that
+  reaches itself, an adaptive one, a modifier extension, an item-level extension at its root,
+  disagreement with its parent (security, language, implicit rules, four extensions), a needed
+  variable not in scope, a variable defined twice, duplicate linkIds; `assembledFrom` for every
+  descendant; the assemble-expectation adjusted. An error refuses the form with EVERY error.
+- **`Questionnaire/$assemble`** (`fhir/questionnaire/operations`, on the generated
+  `assemble-definition`): `return`, and `outcome` when there are warnings; canonicals are read
+  from the data source, the registry and (StructureDefinitions) the packages.
+- **`features.rkt` has a fifth state, `carried`**: an extension the code names for what the guide
+  says of it in ANOTHER step (assembly refuses `definitionExtract` at a sub-questionnaire's root,
+  moves `targetConstraint`) while what it means for a form is not done. 106 rows: 18 done, 1 in
+  part, 16 carried, 44 not, 27 about showing a form.
+- **Held** (fhir-examples `ecosystem/forms-assemble.rkt`, 28 cases: the guide's one example three
+  ways and 25 written, one to a rule; a third party's answers committed before the operation
+  existed). The reference is CSIRO's `@aehrc/sdc-assemble` 2.0.3 (npm), and it is a PARTIAL one:
+  it reads one layout (placeholders in the first root item), writes `<version>-assembled`, applies
+  no linkIdPrefix, and checks neither duplicates nor the needed variables. The same outcome on 16
+  of 28 cases; where both assemble, 96 facts the same, 99 stated only here and 45 only there —
+  every one of the 12 outcome differences and 144 facts under a class that names what the
+  reference does and what the guide says (13 classes); on no case does the reference refuse for
+  a rule of the guide while this assembles. The guide's own example cannot be assembled as
+  published: its root names its children at 3.0.0 where the package holds 4.0.0, and declares one
+  prefix on both groups (duplicate linkIds); with the second prefix as its published assembled
+  form has it, 65 facts are that form's and the other 54 are five named ways the published form
+  departs from its own inputs (expressions edited by hand, one left unparseable; linkIds with a
+  root no input has).
+- Not done: `assembleDefinitionRoot`; `cqf-knowledge-capability` and `package-source` on the
+  result; slices of a data element's children.
+- Method: (1) a published worked example is an oracle only after it is held to its own inputs
+  (the PHQ-9 total, and now this one); (2) the first cut of the cases put placeholders at the
+  form's root, which the reference refuses for its own reason — 17 of 27 answers said nothing
+  about the rule under test until the cases were moved into the layout it reads; (3) a snapshot's
+  elements all carry `ele-1`, with a source or without: "the definition's own constraints" needs
+  both tests.
+
