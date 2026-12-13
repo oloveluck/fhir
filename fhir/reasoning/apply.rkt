@@ -64,6 +64,7 @@
          (only-in "../sd/sd-index.rkt" resolve-sd-raw context-memo)
          (only-in "../kernel/extension-definition.rkt" extension-json)
          (only-in "cpg/extensions.rkt" ext:resource-pertainsToGoal ext:request-doNotPerform)
+         "cpg/codes.rkt"
          (only-in "../questionnaire/assemble.rkt" finding finding? finding-severity finding-code finding-text))
 
 (provide
@@ -103,7 +104,7 @@
 ;; ---- what the definitions say ---------------------------------------------------------------------------
 ;; snapshot-elements : type-name -> (listof ElementDefinition)
 (define (snapshot-elements type)
-  (define sd (resolve-sd-raw (string-append "http://hl7.org/fhir/StructureDefinition/" type)))
+  (define sd (resolve-sd-raw (core-definition-url type)))
   (if sd (listed (hash-ref sd 'snapshot (hasheq)) 'element) '()))
 
 ;; request-element : the element of a type that is one of the Request pattern's (the first of the
@@ -283,7 +284,7 @@
                       (list
                        ;; 1 and 2: of its type, about the subject, a draft
                        (lambda (x) (if (hash-ref definition 'profile #f) (hash-set x 'meta (hasheq 'profile (list (hash-ref definition 'profile)))) x))
-                       (lambda (x) (if (pattern/named "status") (put r x (pattern/named "status") (list "draft") what #:optional? #t) x))
+                       (lambda (x) (if (pattern/named "status") (put r x (pattern/named "status") (list (code:request-status "draft")) what #:optional? #t) x))
                        (lambda (x) (let ([e (pattern "Request.instantiatesCanonical" "Request.instantiates")])
                                      (if (and e canonical) (put r x e (list canonical) what #:optional? #t) x)))
                        (lambda (x) (let ([e (pattern "Request.subject")])
@@ -361,7 +362,7 @@
       (carried t (hasheq) '((measure . measure) (detailQuantity . detailQuantity) (detailRange . detailRange)
                             (detailCodeableConcept . detailCodeableConcept) (due . dueDuration)))))
   (define goal
-    (carried g (hasheq 'resourceType "Goal" 'id (new-id! r "goal") 'lifecycleStatus "proposed"
+    (carried g (hasheq 'resourceType "Goal" 'id (new-id! r "goal") 'lifecycleStatus (code:goal-status "proposed")
                        'subject (reference (setting-subject s)))
              '((category . category) (description . description) (priority . priority) (start . startCodeableConcept))))
   (if (pair? targets) (hash-set goal 'target targets) goal))
@@ -376,7 +377,7 @@
   (define actions (applied-actions r plan s (listed plan 'action) what))
   (set-run-applying! r (cdr (run-applying r)))
   (define group
-    (for/fold ([g (hasheq 'resourceType "RequestGroup" 'id id 'status "draft" 'intent "proposal"
+    (for/fold ([g (hasheq 'resourceType "RequestGroup" 'id id 'status (code:request-status "draft") 'intent (code:request-intent "proposal")
                           'subject (reference (setting-subject s)))])
               ([kv (in-list (list (cons 'instantiatesCanonical (and (canonical-of plan) (list (canonical-of plan))))
                                   (cons 'encounter (and (setting-encounter s) (reference (setting-encounter s))))
@@ -393,7 +394,7 @@
           (for/list ([a (in-list actions)] [n (in-naturals 1)])
             (define label (format "~a, action ~a" what (or (hash-ref a 'id #f) (hash-ref a 'title #f) n)))
             (define applicable?
-              (for/and ([c (in-list (listed a 'condition))] #:when (equal? (hash-ref c 'kind #f) "applicability"))
+              (for/and ([c (in-list (listed a 'condition))] #:when (equal? (hash-ref c 'kind #f) (code:action-condition-kind "applicability")))
                 (holds? r s (hash-ref c 'expression (hasheq)) libraries (format "~a: its applicability" label))))
             (and applicable? (applied-action r plan s a libraries label)))))
 
@@ -413,7 +414,7 @@
                                      (not (member name names)))))))
       (values k v)))
   ;; start and stop conditions go forward
-  (define conditions (filter (lambda (c) (not (equal? (hash-ref c 'kind #f) "applicability"))) (listed a 'condition)))
+  (define conditions (filter (lambda (c) (not (equal? (hash-ref c 'kind #f) (code:action-condition-kind "applicability")))) (listed a 'condition)))
   (define with-conditions (if (pair? conditions) (hash-set carried 'condition conditions) carried))
   ;; what its definition makes
   (define definition-url (hash-ref a 'definitionCanonical #f))
@@ -430,7 +431,7 @@
             [(not made) with-conditions]
             [else
              (define intent (request-element (hash-ref made 'resourceType) '("Request.intent")))
-             (define as-option (if intent (put r made intent (list "option") label #:optional? #t) made))
+             (define as-option (if intent (put r made intent (list (code:request-intent "option")) label #:optional? #t) made))
              (define overridden (dynamic r s as-option (listed a 'dynamicValue) libraries label))
              (define id (let ([given (hash-ref overridden 'id #f)])
                           (new-id! r (if (string? given) given (or (hash-ref definition 'id #f) "request")))))
@@ -486,7 +487,7 @@
 (define (care-plan plan s a)
   (define group (applied-group a))
   (define base
-    (hasheq 'resourceType "CarePlan" 'status "draft" 'intent "proposal"
+    (hasheq 'resourceType "CarePlan" 'status (code:request-status "draft") 'intent (code:care-plan-intent "proposal")
             'subject (reference (setting-subject s))))
   (for/fold ([c base])
             ([kv (in-list (list (cons 'instantiatesCanonical (and (canonical-of plan) (list (canonical-of plan))))
@@ -517,7 +518,7 @@
                   '()))
   (define types (for/hash ([x (in-list all)]) (values (hash-ref x 'id) (hash-ref x 'resourceType))))
   (define (to id) (format "~a/~a" (hash-ref types id "Resource") id))
-  (hasheq 'resourceType "Bundle" 'type "collection"
+  (hasheq 'resourceType "Bundle" 'type (code:bundle-type "collection")
           'entry (for/list ([x (in-list all)]) (hasheq 'resource (retarget x to)))))
 
 (module+ test

@@ -1,6 +1,6 @@
 #lang racket/base
 ;;; GENERATED — DO NOT EDIT (verified by raco fhir check).
-;; hl7.fhir.uv.subscriptions-backport.r4#1.1.0 (and hl7.fhir.r4.core#4.0.1, hl7.fhir.uv.extensions.r4#5.3.0-ballot-tc1 for the extensions of theirs that the guide's profiles of Subscription and Bundle and Parameters and CapabilityStatement use).
+;; hl7.fhir.uv.subscriptions-backport.r4#1.1.0 (and hl7.fhir.r4.core#4.0.1, hl7.fhir.uv.extensions.r4#5.3.0-ballot-tc1, hl7.fhir.r5.core#5.0.0 for the extensions of theirs that the guide's profiles of Subscription and Bundle and Parameters and CapabilityStatement use).
 ;; An `extension-definition` for each extension the guide defines or its profiles use: its
 ;; name, url, the types its value takes, its parts (name types min max), where it may stand,
 ;; and the package it was read from (#f: a dependency that was not read; only the url is known).
@@ -12,6 +12,7 @@
          ext:backport-max-count
          ext:backport-payload-content
          ext:backport-timeout
+         ext:capabilitystatement-expectation
          ext:capabilitystatement-subscriptiontopic-canonical)
 (define ext:backport-channel-type
   (extension-definition "backport-channel-type"
@@ -55,6 +56,13 @@
                         (list)
                         '("Subscription.channel")
                         "hl7.fhir.uv.subscriptions-backport.r4"))
+(define ext:capabilitystatement-expectation
+  (extension-definition "capabilitystatement-expectation"
+                        "http://hl7.org/fhir/StructureDefinition/capabilitystatement-expectation"
+                        '("code")
+                        (list)
+                        '("CapabilityStatement.rest.resource.interaction" "CapabilityStatement.rest.resource.searchParam" "CapabilityStatement.rest.searchParam" "CapabilityStatement.rest.operation" "CapabilityStatement.document" "CapabilityStatement.rest.interaction" "CapabilityStatement.rest.resource.searchInclude" "CapabilityStatement.rest.resource.searchRevInclude")
+                        "hl7.fhir.r4.core"))
 (define ext:capabilitystatement-subscriptiontopic-canonical
   (extension-definition "capabilitystatement-subscriptiontopic-canonical"
                         "http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/capabilitystatement-subscriptiontopic-canonical"
@@ -70,4 +78,5 @@
    ext:backport-max-count
    ext:backport-payload-content
    ext:backport-timeout
+   ext:capabilitystatement-expectation
    ext:capabilitystatement-subscriptiontopic-canonical))

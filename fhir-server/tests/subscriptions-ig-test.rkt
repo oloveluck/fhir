@@ -36,7 +36,9 @@
   (define srv
     (make-ig-server (open-fhir-store (build-path dir "admissions.db")) tgz
                     #:url "https://example.org/fhir"
-                    #:topics (list (topic "http://example.org/SubscriptionTopic/admission" '("Encounter") '("create" "update")))
+                    #:topics (list (hasheq 'resourceType "SubscriptionTopic" 'url "http://example.org/SubscriptionTopic/admission"
+                                               'status "active"
+                                               'resourceTrigger (list (hasheq 'resource "Encounter" 'supportedInteraction '("create" "update")))))
                     #:send-notification (lambda (endpoint headers bundle) (set! sent (cons (cons endpoint bundle) sent)) 200)))
   (define app (ig-server-app srv))
   (define host '(("host" . "example.org") ("content-type" . "application/fhir+json")))
@@ -94,5 +96,68 @@
     (check-equal? (length (hash-ref events 'entry)) 3)                       ; the status, and each event's Encounter
     (define-values (sa all) (ask "GET" "/Subscription/$status"))
     (check-equal? (length (hash-ref all 'entry)) 1))
+
+  ;; A guide that says nothing of subscriptions, served with a topic FHIR R5 publishes: what the
+  ;; server then does is what the backport guide's OWN requirement statement asks (generated from
+  ;; its package), and what it advertises is what the guide's published example server advertises.
+  (test-case "a server given topics meets the backport guide's own statement"
+    (define plain (build-path dir "plain"))
+    (make-directory* plain)
+    (display-to-file "id: example.plain\ncanonical: http://example.org/plain\nname: Plain\nversion: 0.1.0\nfhirVersion: 4.0.1\nstatus: draft\n"
+                     (build-path plain "sushi-config.yaml"))
+    (display-to-file
+     (string-append
+      "Instance: plain-server\nInstanceOf: CapabilityStatement\nUsage: #definition\n"
+      "* status = #draft\n* date = \"2026-12-13\"\n* kind = #requirements\n* fhirVersion = #4.0.1\n* format = #json\n"
+      "* rest.mode = #server\n* rest.resource[+].type = #Encounter\n"
+      "* rest.resource[=].interaction[+].code = #read\n* rest.resource[=].interaction[+].code = #create\n")
+     (build-path plain "server.fsh"))
+    (define plain-tgz (build-path dir "plain.tgz"))
+    (void (pack-project! (compile-project plain) plain-tgz))
+    (define admission
+      (call-with-input-file (build-path (collection-path "fhir" "tests") "vendor" "subscription-topics" "SubscriptionTopic-admission.json")
+        read-json))
+    (define with-topic
+      (make-ig-server (open-fhir-store (build-path dir "plain.db")) plain-tgz #:url "https://example.org/fhir"
+                      #:topics (list admission) #:send-notification (lambda (endpoint headers bundle) 200)))
+    (define without (make-ig-server (open-fhir-store (build-path dir "plain-2.db")) plain-tgz))
+    (define (metadata srv)
+      (bytes->jsexpr (response-body (answer (ig-server-app srv) "GET" "/metadata" host ""))))
+    (define (resource-of statement type)
+      (findf (lambda (r) (equal? (hash-ref r 'type) type)) (hash-ref (car (hash-ref statement 'rest)) 'resource)))
+    ;; without topics the guide's statement is all there is
+    (check-false (resource-of (metadata without) "Subscription"))
+    (check-equal? (ig-server-heartbeat! without) 0)
+    ;; with one: Subscription is served as the backport statement asks, the statement says which
+    ;; requirement it instantiates and names the topic by the guide's extension — the shape of
+    ;; the guide's published example server (r4-capabilitystatement-example-server)
+    (define statement (metadata with-topic))
+    (define backport "http://hl7.org/fhir/uv/subscriptions-backport/CapabilityStatement/backport-subscription-server-r4")
+    (check-not-false (member backport (hash-ref statement 'instantiates)))
+    (define sub (resource-of statement "Subscription"))
+    (check-equal? (sort (map (lambda (i) (hash-ref i 'code)) (hash-ref sub 'interaction)) string<?)
+                  '("create" "delete" "read" "search-type" "update"))        ; searched: it names search parameters
+    (check-equal? (extension-values sub ext:capabilitystatement-subscriptiontopic-canonical)
+                  (list (hash-ref admission 'url)))
+    (check-equal? (sort (map (lambda (o) (hash-ref o 'name)) (hash-ref sub 'operation)) string<?) '("$events" "$status"))
+    ;; the search parameters that statement names are searched: the core's, and the guide's own
+    (check-equal? (sort (map (lambda (p) (hash-ref p 'name)) (hash-ref sub 'searchParam)) string<?) '("status" "url"))
+    ;; what the statement asks and this server does not do is a gap, by its name
+    (check-equal? (for/list ([g (in-list (ig-server-gaps with-topic))] #:when (equal? (gap-type g) "Subscription"))
+                    (list (gap-what g) (gap-name g)))
+                  '((operation "$get-ws-binding-token")))
+    ;; and it works: a subscription to the published topic, filtered as the topic allows
+    (define r
+      (answer (ig-server-app with-topic) "POST" "/Subscription" host
+              (jsexpr->string
+               (hasheq 'resourceType "Subscription" 'status "requested" 'reason "admissions" 'criteria (hash-ref admission 'url)
+                       '_criteria (hasheq 'extension (list (extension-json ext:backport-filter-criteria "Encounter?patient=Patient/p1")))
+                       'channel (hasheq 'type "rest-hook" 'endpoint "https://client.example.org/hook" 'payload "application/fhir+json")))))
+    (check-equal? (response-status r) 201)
+    (define-values (found-status found)
+      (let ([a (answer (ig-server-app with-topic) "GET" "/Subscription?status=active" host "")])
+        (values (response-status a) (bytes->jsexpr (response-body a)))))
+    (check-equal? found-status 200)
+    (check-equal? (length (hash-ref found 'entry '())) 1))
 
   (delete-directory/files dir))

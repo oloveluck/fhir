@@ -253,15 +253,150 @@ takes the statement of "A worked example" (`rest.resource.profile`), so write on
 service takes records from outside. `--capability held` asks for this reading of a guide that
 does state a server.
 
+## A rule across records, and an operation of your own
+
+Two things a profile cannot say have a place the standard publishes, and the generated server
+acts on both. The logic is a Library, as above:
+
+```cql
+library Referrals version '1.0'
+using FHIR version '4.0.1'
+include FHIRHelpers version '4.0.1'
+parameter "limit" Integer default 1
+context Patient
+define "Open Referrals": [ServiceRequest] R where R.status = 'active'
+define "Open Count": Count("Open Referrals")
+define "Within Limit": "Open Count" <= "limit"
+define "any": exists "Open Referrals"
+```
+
+**A rule that refuses a write** is FHIR's `targetConstraint` extension on a definition: "a
+constraint that is enforced on instantiated (or target) resources". A record names the definition
+it instantiates (`instantiatesCanonical`, or the `workflow-instantiatesCanonical` extension where
+the type has no such element), and every create and update of it is held to that definition's
+constraints of severity `error`: 422, in the constraint's own words. The expression is FHIRPath
+over the record (`%target`), or a definition of the definition's Library, which is asked of the
+patient's records AS THEY WOULD STAND with the write made — so it can say "one open referral at a
+time". A `warning` refuses nothing.
+
+**An operation under a name of your own** is an OperationDefinition that carries `cqf-library`:
+with no handler written, each `out` parameter is answered by the Library's definition of that
+name, or by the one its `cqf-expression` names; an `in` parameter of a Library parameter's name
+sets it.
+
+```fsh
+// rules-and-operation
+Instance: Referrals
+InstanceOf: Library
+Usage: #definition
+* name = "Referrals"
+* version = "1.0"
+* status = #active
+* type = http://terminology.hl7.org/CodeSystem/library-type#logic-library
+* content[0].contentType = #text/cql
+* content[0].data = "BASE64-OF-THE-CQL-ABOVE"
+
+Instance: referral
+InstanceOf: ActivityDefinition
+Usage: #definition
+* status = #active
+* kind = #ServiceRequest
+* code.text = "Referral"
+* library = "http://example.org/rules/Library/Referrals"
+* extension[0].url = "http://hl7.org/fhir/StructureDefinition/targetConstraint"
+* extension[0].extension[0].url = "key"
+* extension[0].extension[0].valueId = "who"
+* extension[0].extension[1].url = "severity"
+* extension[0].extension[1].valueCode = #error
+* extension[0].extension[2].url = "expression"
+* extension[0].extension[2].valueExpression.language = #text/fhirpath
+* extension[0].extension[2].valueExpression.expression = "%target.requester.exists()"
+* extension[0].extension[3].url = "human"
+* extension[0].extension[3].valueString = "a referral says who asked for it"
+* extension[1].url = "http://hl7.org/fhir/StructureDefinition/targetConstraint"
+* extension[1].extension[0].url = "key"
+* extension[1].extension[0].valueId = "one-open"
+* extension[1].extension[1].url = "severity"
+* extension[1].extension[1].valueCode = #error
+* extension[1].extension[2].url = "expression"
+* extension[1].extension[2].valueExpression.language = #text/cql-identifier
+* extension[1].extension[2].valueExpression.expression = "Within Limit"
+* extension[1].extension[3].url = "human"
+* extension[1].extension[3].valueString = "a patient has one open referral at a time"
+* extension[2].url = "http://hl7.org/fhir/StructureDefinition/targetConstraint"
+* extension[2].extension[0].url = "key"
+* extension[2].extension[0].valueId = "why"
+* extension[2].extension[1].url = "severity"
+* extension[2].extension[1].valueCode = #warning
+* extension[2].extension[2].url = "expression"
+* extension[2].extension[2].valueExpression.language = #text/fhirpath
+* extension[2].extension[2].valueExpression.expression = "reasonCode.exists()"
+* extension[2].extension[3].url = "human"
+* extension[2].extension[3].valueString = "a referral is better with a reason"
+
+Instance: open-referrals
+InstanceOf: OperationDefinition
+Usage: #definition
+* name = "OpenReferrals"
+* status = #active
+* kind = #operation
+* code = #open-referrals
+* resource[0] = #Patient
+* system = false
+* type = false
+* instance = true
+* extension[0].url = "http://hl7.org/fhir/StructureDefinition/cqf-library"
+* extension[0].valueCanonical = "http://example.org/rules/Library/Referrals"
+* parameter[0].name = #limit
+* parameter[0].use = #in
+* parameter[0].min = 0
+* parameter[0].max = "1"
+* parameter[0].type = #integer
+* parameter[1].name = #any
+* parameter[1].use = #out
+* parameter[1].min = 1
+* parameter[1].max = "1"
+* parameter[1].type = #boolean
+* parameter[2].name = #count
+* parameter[2].use = #out
+* parameter[2].min = 1
+* parameter[2].max = "1"
+* parameter[2].type = #integer
+* parameter[2].extension[0].url = "http://hl7.org/fhir/StructureDefinition/cqf-expression"
+* parameter[2].extension[0].valueExpression.language = #text/cql-identifier
+* parameter[2].extension[0].valueExpression.expression = "Open Count"
+* parameter[3].name = #within-limit
+* parameter[3].use = #out
+* parameter[3].min = 1
+* parameter[3].max = "1"
+* parameter[3].type = #boolean
+* parameter[3].extension[0].url = "http://hl7.org/fhir/StructureDefinition/cqf-expression"
+* parameter[3].extension[0].valueExpression.language = #text/cql-identifier
+* parameter[3].extension[0].valueExpression.expression = "Within Limit"
+```
+
+Served, a ServiceRequest that instantiates `…/ActivityDefinition/referral` with no requester is a
+422 ("a referral says who asked for it (who, a constraint of …)"); a second active one for the
+same patient is a 422 ("a patient has one open referral at a time"), alone or inside a
+transaction; and `GET /Patient/<id>/$open-referrals?limit=2` answers `any`, `count` and
+`within-limit`. `tests/guide-rules-test.rkt` serves exactly these two blocks.
+
+## Notifications: topics
+
+`raco fhir-server serve-ig <guide> --topic <SubscriptionTopic.json>` (repeatable) makes the server
+one that notifies, as the Subscriptions R5 Backport guide states a server: a topic is R5's
+SubscriptionTopic resource (which resources, which interactions, the search or FHIRPath criteria
+that make a write an event, what a subscriber may filter by, what a notification includes); a
+`Subscription` written to the server names one, is sent a handshake, then each event, then a
+heartbeat when it asks for one. The server's `/metadata` then instantiates the backport guide's
+own server statement and names its topics, and `--gaps` lists what of that statement is not met.
+
 ## What a guide cannot say
 
-These are outside what a guide's resources state, and the generated server does not do them:
+These are outside what a guide's resources state, or what the generated server does with them:
 
-- a rule about OTHER stored resources that REFUSES a write (no second active record of a kind for
-  a patient; a value that must not go down from the version before): a profile sees one resource,
-  and a plan proposes, it does not refuse;
-- an operation under a name of your own (`$score`) computed from the guide's logic: the server
-  answers the standard operations for the definitions the guide holds (`$evaluate`, `$apply`,
-  `$evaluate-measure`, `$populate`, `$extract`, `$validate`, the terminology operations), and an
-  OperationDefinition of the guide's own with nothing behind it is listed by `--gaps`;
+- a target constraint INSIDE an action or an item (only a definition's own are held), and one of
+  a type whose definition says no element names what it instantiates and that carries neither
+  workflow extension;
+- an operation whose outputs are no values of a Library's definitions (it is listed by `--gaps`);
 - references are held on create and update, not on delete, and not inside a transaction Bundle.

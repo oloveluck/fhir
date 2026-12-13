@@ -46,12 +46,22 @@
          (only-in fhir/result/result ok-or-raise)
          (only-in fhir/model/registry type-registered?)
          (only-in fhir/http/cds-hooks cds-services-handler)
-         (only-in fhir/store/subscriptions make-subscriptions subscriptions-written! subscription-operations bundle-written!)
+         (only-in fhir/store/subscriptions make-subscriptions subscriptions-written! subscription-operations bundle-written!
+                  subscriptions? subscriptions-heartbeat!)
+         (only-in fhir/subscriptions/backport/serving capability:backport-subscription-server-r4
+                  [search-parameters backport:search-parameters])
+         (only-in fhir/subscriptions/backport/extensions ext:capabilitystatement-subscriptiontopic-canonical)
+         (only-in fhir/subscriptions/backport/operations status-definition events-definition)
+         (only-in fhir/kernel/extension-definition extension-json extension-definition-contexts)
+         (only-in fhir/reasoning/cpg/extensions ext:targetConstraint)
+         (only-in fhir/reasoning/constraints instantiated constraint-findings refusing? finding-human finding-key finding-definition)
+         (only-in fhir/canonical canonical-url canonical-version)
+         (only-in fhir/reasoning/defined-operation logic-defined? defined-operation)
          (only-in fhir/operation operation-definition)
          (only-in fhir/capability/runtime make-repository build-app repository-read repository-vread
                   repository-create repository-update repository-delete repository-search
                   repository-history)
-         (only-in fhir/conformance/validate validate-issues issue-severity issue-code issue-path issue-msg)
+         (only-in fhir/conformance/validate validate-issues issue issue-severity issue-code issue-path issue-msg)
          (only-in fhir/parallel parallel-map)
          (only-in json jsexpr->string)
          "fhir-sqlite.rkt" "fhir-engine.rkt" "ig-params.rkt" "bundle.rkt" "ig-plan.rkt" "ig-capability.rkt"
@@ -72,8 +82,10 @@
  (contract-out
   [make-ig-server   (->* (fhir-store? path-string?)
                            (#:validate? boolean? #:url (or/c string? #f) #:capability (or/c string? #f)
-                            #:offset (or/c exact-integer? #f) #:topics list? #:send-notification (or/c #f procedure?))
+                            ;; topics: SubscriptionTopic resources, as FHIR R5 writes one
+                            #:offset (or/c exact-integer? #f) #:topics (listof hash?) #:send-notification (or/c #f procedure?))
                            ig-server?)]
+  [ig-server-heartbeat! (-> ig-server? exact-nonnegative-integer?)]
   ;; validate + upsert one resource by its id (the loader's path: ids and references preserved)
   [ig-server-put!   (-> ig-server? hash? (or/c 'ok any/c))]
   ;; every example in the IG package, through ig-server-put!
@@ -81,7 +93,12 @@
 
 ;; app : the capability app (serve with http/server) ; gaps : (listof gap)
 ;; held : Held   the system profiles every write of a type is held to
-(struct ig-server (plan app gaps catalog sd-packages store validate? tgz held))
+(struct ig-server (plan app gaps catalog sd-packages store validate? tgz held subs))
+
+;; ig-server-heartbeat! : IgServer -> natural   the heartbeats due to its topic-based
+;; subscriptions, sent (0 for a server with no topics); whoever owns a clock calls it
+(define (ig-server-heartbeat! srv)
+  (if (ig-server-subs srv) (subscriptions-heartbeat! (ig-server-subs srv)) 0))
 
 ;; the interactions the repository implements (ig-repository)
 (define supported-interactions '("read" "vread" "create" "update" "delete" "search-type"
@@ -119,9 +136,35 @@
                      ;; what the server holds is where a written resource's canonicals are read: a
                      ;; QuestionnaireResponse is held to the form it answers when the server has it
                      [current-data-source (or data (current-data-source))])
-        (filter (lambda (i) (member (issue-severity i) '("error" "fatal")))
-                (validate-issues js #:profiles (held (hash-ref js 'resourceType "")))))
+        (append
+         (filter (lambda (i) (member (issue-severity i) '("error" "fatal")))
+                 (validate-issues js #:profiles (held (hash-ref js 'resourceType ""))))
+         (if data (constraint-errors js data) '())))
       '()))
+
+;; constraint-errors : jsexpr DataSource -> (listof issue)   the target constraints (FHIR's
+;; `targetConstraint`, fhir/reasoning/constraints) of the definitions the resource says it
+;; instantiates and the server holds, that do not hold and are errors — asked of the server's
+;; data as it would stand with the resource written. A definition is looked for among the types
+;; the extension's own definition says it may stand on.
+(define constraint-holders
+  (remove-duplicates
+   (for/list ([c (in-list (extension-definition-contexts ext:targetConstraint))] #:unless (regexp-match? #rx"[.]" c)) c)))
+(define (constraint-errors js data)
+  (define (resolve canonical)
+    (define url (canonical-url canonical))
+    (define version (canonical-version canonical))
+    (for*/first ([type (in-list constraint-holders)]
+                 [r (in-list (with-handlers ([exn:fail? (lambda (_) '())]) ((data-source-all data) type)))]
+                 #:when (and (equal? (hash-ref r 'url #f) url)
+                             (or (not version) (equal? (hash-ref r 'version #f) version))))
+      r))
+  (if (null? (instantiated js))
+      '()
+      (for/list ([f (in-list (constraint-findings js resolve data))]
+                 #:when (refusing? (list f)))
+        (issue "error" "invariant" (hash-ref js 'resourceType "")
+               (format "~a (~a, a constraint of ~a)" (finding-human f) (finding-key f) (finding-definition f))))))
 
 ;; statement-of : IgPlan string -> jsexpr   the server statement's rest.resource entry of a type
 (define (statement-of plan type)
@@ -256,15 +299,22 @@
 (define (make-ig-server store tgz #:validate? [validate? #t] #:url [url #f] #:capability [cs-choice #f]
                         #:offset [offset 0] #:topics [topics '()] #:send-notification [send #f])
   (load-operation-modules!)
-  (define plan (plan-ig-server tgz cs-choice #:held-operations held-operations))
+  ;; a server with topics is one that also meets the backport guide's own requirement statement
+  ;; (generated from its package): what that asks of Subscription is served, or is a gap
+  (define plan (plan-ig-server tgz cs-choice #:held-operations held-operations
+                               #:imports (if (pair? topics) (list capability:backport-subscription-server-r4) '())))
   (dynamic-require (ig-plan-tower plan) #f)                       ; register the IG's FHIR version
   (define core (ig-plan-core-tgz plan))
   ;; the IG's own dependencies (US Core under mCODE, …), found in fhir-spec: their profiles resolve
   ;; Parents and claimed profiles during validation, their SearchParameters join the catalog
   (define deps (dependency-packages tgz))
   (define catalog
-    (for/fold ([c (search-params-from-package core)]) ([p (in-list (append deps (list tgz)))])
-      (merge-search-params c (search-params-from-package p))))
+    (let ([packaged (for/fold ([c (search-params-from-package core)]) ([p (in-list (append deps (list tgz)))])
+                      (merge-search-params c (search-params-from-package p)))])
+      ;; with topics, the search parameters the backport guide defines on Subscription
+      (if (pair? topics)
+          (merge-search-params packaged (search-params-from-resources backport:search-parameters))
+          packaged)))
   (define served
     (filter (lambda (r) (type-registered? (string->symbol (ig-resource-type r)))) (ig-plan-resources plan)))
   ;; the IG's OperationDefinitions, then the core package's (ValueSet-expand lives in core)
@@ -281,9 +331,31 @@
   (define ex (executes (lambda (code) (and (member code supported-interactions) #t))
                        (lambda (type name) (executable? catalog type name))
                        include-supported?
-                       (lambda (u) (implemented-url? u))))
+                       ;; with topics, the two operations of the backport guide served over
+                       ;; this server's own subscriptions (below), by their generated definitions
+                       (lambda (u) (or (implemented-url? u)
+                                       (logic-defined? (hash-ref ods u #f))
+                                       (and (pair? topics)
+                                            (member u (map (lambda (d) (hash-ref d 'url)) (list status-definition events-definition)))
+                                            #t)))))
   (define gaps (plan-gaps plan served ex))
-  (define capability (ok-or-raise (from-json (instance-capability plan served ex url) #:lenient? #t)))
+  ;; the topics are advertised as the guide says an R4 server advertises them: its extension on
+  ;; the statement's Subscription entry, a canonical each
+  (define (advertising statement)
+    (define (with-topics res)
+      (if (equal? (hash-ref res 'type #f) "Subscription")
+          (hash-set res 'extension
+                    (append (let ([es (hash-ref res 'extension '())]) (if (list? es) es '()))
+                            (for/list ([t (in-list topics)])
+                              (extension-json ext:capabilitystatement-subscriptiontopic-canonical (hash-ref t 'url)))))
+          res))
+    (hash-set statement 'rest
+              (for/list ([rest (in-list (hash-ref statement 'rest '()))])
+                (hash-set rest 'resource (map with-topics (hash-ref rest 'resource '()))))))
+  (define capability
+    (ok-or-raise (from-json (let ([statement (instance-capability plan served ex url)])
+                              (if (pair? topics) (advertising statement) statement))
+                            #:lenient? #t)))
   (define data (store->data-source store #:search-params catalog))
   ;; what the statement holds every resource of a type to: its system profile, its references
   (define-values (held unresolved) (system-profiles plan sd-packages))
@@ -338,7 +410,7 @@
                                                  #:data data))
                ;; CDS Hooks over the plans the store holds (http/cds-hooks): /cds-services
                #:metadata (hash 'cds-services (cds-services-handler data sd-packages))))
-  (ig-server plan app gaps catalog sd-packages store validate? tgz held))
+  (ig-server plan app gaps catalog sd-packages store validate? tgz held subs))
 
 (define (ig-server-put! srv js0)
   (define js (strip-jnum js0))
@@ -402,6 +474,9 @@
 ;; $docref is built here from the IG's own OperationDefinition (it needs the store's search)
 (define (implementation-of url ods)
   (cond [(member url (map operation-url (registered-operations))) (operation url)]
+        ;; an operation the guide defines and says the Library of (FHIR's `cqf-library`): made
+        ;; from the definition and the Library's logic, with no handler (fhir/reasoning/defined-operation)
+        [(logic-defined? (hash-ref ods url #f)) (defined-operation (hash-ref ods url))]
         [(member url docref-urls) (docref-operation (hash-ref ods url))]
         [else #f]))
 

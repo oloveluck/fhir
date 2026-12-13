@@ -1,0 +1,10 @@
+The two SubscriptionTopic resources FHIR R5 publishes as examples, as the package holds them.
+
+  package : hl7.fhir.r5.examples 5.0.0  (https://packages.fhir.org/hl7.fhir.r5.examples/5.0.0)
+  sha256  : 129eb96eaeab3b14b4c3a89a2e3593a0a79ebddb56ef46e15fac6928a0a5976e  (the package archive)
+  files   : package/SubscriptionTopic-admission.json, package/SubscriptionTopic-example.json
+  fetched : 2026-12-13
+  license : HL7 FHIR, CC0
+
+Unchanged. They are what fhir/subscriptions/topic.rkt reads a topic from, and what fhir-server's
+subscription tests give a server as its topics.

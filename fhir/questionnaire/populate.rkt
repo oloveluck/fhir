@@ -38,7 +38,7 @@
 
 (require racket/contract racket/list racket/string racket/match racket/date
          "../expression.rkt" "../context.rkt" "../data-source.rkt" "../operation.rkt"
-         "../kernel/extension-definition.rkt" "sdc/extensions.rkt")
+         "../kernel/extension-definition.rkt" "sdc/extensions.rkt" "sdc/codes.rkt")
 
 (provide
  (contract-out
@@ -114,39 +114,39 @@
   (define unit-coding (extension-value item unit))
   (define (same-unit? q) (or (not (hash? unit-coding)) (equal? (hash-ref unit-coding 'code #f) (or (hash-ref q 'code #f) (hash-ref q 'unit #f)))))
   (match type
-    ["boolean" (and (boolean? v) (cons 'valueBoolean v))]
-    ["decimal" (cond [(real? v) (cons 'valueDecimal v)]
+    [(code:item-type "boolean") (and (boolean? v) (cons 'valueBoolean v))]
+    [(code:item-type "decimal") (cond [(real? v) (cons 'valueDecimal v)]
                      [(and (quantity? v) (not (hash-ref v 'comparator #f)) (same-unit? v)) (cons 'valueDecimal (hash-ref v 'value))]
                      [else #f])]
-    ["integer" (cond [(exact-integer? v) (cons 'valueInteger v)]
+    [(code:item-type "integer") (cond [(exact-integer? v) (cons 'valueInteger v)]
                      [(and (quantity? v) (not (hash-ref v 'comparator #f)) (same-unit? v)
                            (let ([n (hash-ref v 'value)]) (= n (round n))))
                       (cons 'valueInteger (inexact->exact (round (hash-ref v 'value))))]
                      [else #f])]
-    ["date" (and (date-text? v) (cons 'valueDate (substring v 0 (min 10 (string-length v)))))]
-    ["dateTime" (and (date-text? v) (cons 'valueDateTime v))]
-    ["time" (and (string? v) (regexp-match? #px"^[0-9]{2}:[0-9]{2}" v) (cons 'valueTime v))]
-    [(or "string" "text") (cond [(string? v) (cons 'valueString v)]
+    [(code:item-type "date") (and (date-text? v) (cons 'valueDate (substring v 0 (min 10 (string-length v)))))]
+    [(code:item-type "dateTime") (and (date-text? v) (cons 'valueDateTime v))]
+    [(code:item-type "time") (and (string? v) (regexp-match? #px"^[0-9]{2}:[0-9]{2}" v) (cons 'valueTime v))]
+    [(or (code:item-type "string") (code:item-type "text")) (cond [(string? v) (cons 'valueString v)]
                                 [(real? v) (cons 'valueString (number->string v))]
                                 [else #f])]
-    ["url" (and (string? v) (cons 'valueUri v))]
-    [(or "choice" "open-choice")
+    [(code:item-type "url") (and (string? v) (cons 'valueUri v))]
+    [(or (code:item-type "choice") (code:item-type "open-choice"))
      (cond [(coding? v) (cons 'valueCoding v)]
            ;; a CodeableConcept: its first coding
            [(and (hash? v) (pair? (listed v 'coding))) (cons 'valueCoding (car (listed v 'coding)))]
            [(string? v)
             (define hits (filter (lambda (c) (equal? (hash-ref c 'code #f) v)) (option-codings item)))
             (cond [(and (pair? hits) (null? (cdr hits))) (cons 'valueCoding (car hits))]
-                  [(equal? type "open-choice") (cons 'valueString v)]
+                  [(equal? type (code:item-type "open-choice")) (cons 'valueString v)]
                   [else #f])]
            [else #f])]
-    ["quantity" (and (quantity? v) (cons 'valueQuantity v))]
-    ["reference"
+    [(code:item-type "quantity") (and (quantity? v) (cons 'valueQuantity v))]
+    [(code:item-type "reference")
      (cond [(and (hash? v) (string? (hash-ref v 'resourceType #f)) (string? (hash-ref v 'id #f)))
             (cons 'valueReference (hasheq 'reference (format "~a/~a" (hash-ref v 'resourceType) (hash-ref v 'id))))]
            [(and (hash? v) (string? (hash-ref v 'reference #f))) (cons 'valueReference v)]
            [else #f])]
-    ["attachment" (and (hash? v) (cons 'valueAttachment v))]
+    [(code:item-type "attachment") (and (hash? v) (cons 'valueAttachment v))]
     [_ #f]))
 
 ;; ---- the response ------------------------------------------------------------------------------------------
@@ -261,7 +261,9 @@
          (for/first ([(k v) (in-hash o)] #:when (regexp-match? #rx"^value[A-Z]" (symbol->string k))) v))
        (define candidates
          (for/list ([o (in-list ((data-source-of-patient data) "Observation" (last (string-split subject "/"))))]
-                    #:when (and (member (hash-ref o 'status #f) '("final" "amended" "corrected"))
+                    #:when (and (member (hash-ref o 'status #f)
+                                         (list (code:observation-status "final") (code:observation-status "amended")
+                                               (code:observation-status "corrected")))
                                 (coded? o)
                                 ;; an observation about something else than the subject (a fetus) is not the subject's
                                 (not (hash-has-key? o 'focus))
@@ -279,8 +281,8 @@
     (define vars (with-variables item vars0 focus))
     (define period (or (extension-value item link-period) period0))
     (match (hash-ref item 'type #f)
-      ["display" '()]
-      ["group"
+      [(code:item-type "display") '()]
+      [(code:item-type "group")
        (define context (let ([es (expressions item population-context)]) (and (pair? es) (car es))))
        (define bindings
          (cond [(not context) (list vars)]
@@ -329,7 +331,7 @@
        (define vars (with-variables qi vars0 response))
        (define e (let ([es (expressions qi calculated-expression)]) (and (pair? es) (car es))))
        (cond
-         [(equal? (hash-ref qi 'type #f) "group")
+         [(equal? (hash-ref qi 'type #f) (code:item-type "group"))
           (define groups (if (null? mine) (list (response-item qi '() '())) mine))
           (for*/list ([g (in-list groups)]
                       [children (in-value (calculated (items-of qi) (listed g 'item) vars response))]
@@ -345,7 +347,7 @@
          [else mine]))))
 
   (define base
-    (let* ([r (hasheq 'resourceType "QuestionnaireResponse" 'status "in-progress")]
+    (let* ([r (hasheq 'resourceType "QuestionnaireResponse" 'status (code:questionnaire-answers-status "in-progress"))]
            [r (if (string? (hash-ref q 'url #f))
                   (hash-set r 'questionnaire (if (string? (hash-ref q 'version #f)) (format "~a|~a" (hash-ref q 'url) (hash-ref q 'version)) (hash-ref q 'url)))
                   r)]
@@ -411,7 +413,7 @@
       (define e (hasheq 'language "application/x-fhir-query" 'expression (if (string? url) url "")))
       (define found (if (string? url) (asked e launch #f) '()))
       (hasheq 'resource (searchset found (and (string? url) (asked-url e launch #f))))))
-  (define source (or given (hasheq 'resourceType "Bundle" 'type "batch-response" 'entry answers)))
+  (define source (or given (hasheq 'resourceType "Bundle" 'type (code:bundle-type "batch-response") 'entry answers)))
   (with-handlers ([exn:fail? (lambda (x) (issue! "the form's map ~a: ~a" canonical (exn-message x)) #f)])
     (parameterize ([current-data-source (or content data)])
       (apply-operation "StructureMap/$transform" source #:source canonical))))
@@ -421,7 +423,7 @@
 ;; server here to name; a published map tells its Bundles apart by `link.url.contains('/Condition?')`)
 (define (searchset found url)
   (define bundle
-    (hasheq 'resourceType "Bundle" 'type "searchset" 'total (length found)
+    (hasheq 'resourceType "Bundle" 'type (code:bundle-type "searchset") 'total (length found)
             'entry (map (lambda (r) (hasheq 'resource r)) found)))
   (if url (hash-set bundle 'link (list (hasheq 'relation "self" 'url (string-append "/" url)))) bundle))
 

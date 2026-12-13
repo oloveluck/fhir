@@ -8,6 +8,13 @@ never `../model/node.rkt`). The vendored spec tarballs are the separate `fhir-sp
 `spec-package.rkt` — nothing here depends on them statically (codegen and snapshot generation need them
 at run time and say so).
 
+## Spec driven, first
+The repository's first rule (the root CLAUDE.md, "The rule: everything is spec driven"): what a
+published package or specification states is generated (`codegen/`), hand-written modules say only
+what prose says and name the specification's things through the generated modules, a coverage
+table has a row for everything generated, and `tests/spec-driven-test.rkt` fails on a published
+url or code typed as text in a behaviour module.
+
 ## Architecture (bottom-up)
 - **Result, not exceptions** (`result/`): validation returns `(ok v)`/`(err e)`; every error carries
   the `spec-url` it violated.
@@ -69,7 +76,17 @@ notification, with `subscriptions/features.rkt` its table. And one thing that is
 generated the same way from what its specification does publish: CDS Hooks, from the tables of
 its Markdown source (`codegen/hooks-spec.rkt`, `raco fhir regen cds-hooks` ->
 `reasoning/hooks/spec.rkt`; `kernel/hook-definition.rkt`; the behaviour over it is
-`reasoning/hooks.rkt`, the table `reasoning/hook-features.rkt`). A plan's triggers are read in one
+`reasoning/hooks.rkt`, the table `reasoning/hook-features.rkt`). Since 2026-12-13 a guide target also
+generates `codes.rkt` — its code sets, each with a compile-time check (`kernel/code-set.rkt`:
+`(code:<set> "x")` does not compile when the set lacks `x`; a target's `#:codes` names value sets
+beyond the guide's own) — the fixed values of its profiles (`fixed:<id>` in `profiles.rkt`), and,
+with `#:serving? #t`, `serving.rkt` (its CapabilityStatements and SearchParameters);
+`kernel/spec-driven.rkt` reads a behaviour module's source for a published url or code typed as
+text, and `tests/spec-driven-test.rkt` holds the modules here to it. `subscriptions/topic.rkt`
+reads R5's SubscriptionTopic (the backport's model of a topic); `reasoning/constraints.rkt` holds
+a resource to the `targetConstraint`s of the definition it instantiates, and
+`reasoning/defined-operation.rkt` answers an OperationDefinition that names a Library
+(`cqf-library`) from that Library (the root CLAUDE.md, "Spec driven, all of it"). A plan's triggers are read in one
 place (`reasoning/triggers.rkt`: named events, periodic ones and whether one is due), and
 `reasoning/proposals.rkt` turns what `$apply` answered into a transaction a store can keep.
 

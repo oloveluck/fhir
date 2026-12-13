@@ -29,6 +29,7 @@
 ;;;               reads or writes though no profile of the guide slices them in (an older name of
 ;;;               one; one the guide's text names). Each must be defined by a base: generation
 ;;;               fails otherwise, so this list is the one place such a url is written
+;;;   codes     : value sets whose codes the code names, beyond the guide's own (see the struct)
 ;;;   check     : the command that holds the committed files to a fresh generation, as the
 ;;;               generated files' first line names it ("raco fhir check")
 ;;; A target of another package (a language's own guide) is made there, with this struct.
@@ -38,10 +39,13 @@
 (require racket/contract racket/list racket/string racket/file racket/path
          (only-in fhir/spec-package spec-package-path)
          (only-in fhir/package read-package)
-         (only-in "gen.rkt" operations-source banner check-command committed-path))
+         (only-in "gen.rkt" operations-source embedded-json banner check-command committed-path))
 
 (provide
- (struct-out guide-target)
+ guide-target guide-target?
+ guide-target-id guide-target-package guide-target-package-name guide-target-bases guide-target-out-root
+ guide-target-collection guide-target-profiled guide-target-also guide-target-check guide-target-codes
+ guide-target-serving?
  (contract-out
   [target-sdc guide-target?]
   [target-cpg guide-target?]
@@ -55,7 +59,28 @@
   [check-guide (-> guide-target? (listof string?))]
   [check-guide/id (-> symbol? (listof string?))]))
 
-(struct guide-target (id package package-name bases out-root collection profiled also check) #:transparent)
+;; `codes` (a keyword of the constructor: a target that needs none says nothing) is the value sets
+;; the hand-written code names codes of BEYOND the guide's own and those its definitions bind as
+;; required — a core value set, mostly. Each must expand from a base's own code systems:
+;; generation fails otherwise.
+;; `serving?`: the guide states a server (CapabilityStatements of kind `requirements`, its
+;; SearchParameters) that code here builds; they are generated as data (`serving.rkt`).
+(struct guide-target* (id package package-name bases out-root collection profiled also check codes serving?) #:transparent)
+(define (guide-target id package package-name bases out-root collection profiled also check
+                      #:codes [codes '()] #:serving? [serving? #f])
+  (guide-target* id package package-name bases out-root collection profiled also check codes serving?))
+(define guide-target-serving? guide-target*-serving?)
+(define guide-target? guide-target*?)
+(define guide-target-id guide-target*-id)
+(define guide-target-package guide-target*-package)
+(define guide-target-package-name guide-target*-package-name)
+(define guide-target-bases guide-target*-bases)
+(define guide-target-out-root guide-target*-out-root)
+(define guide-target-collection guide-target*-collection)
+(define guide-target-profiled guide-target*-profiled)
+(define guide-target-also guide-target*-also)
+(define guide-target-check guide-target*-check)
+(define guide-target-codes guide-target*-codes)
 
 (define target-sdc
   (guide-target 'sdc
@@ -67,7 +92,17 @@
                 '("Questionnaire" "QuestionnaireResponse")
                 ;; the name `itemWeight` had before (FHIRPath's weight() reads either)
                 '("http://hl7.org/fhir/StructureDefinition/ordinalValue")
-                "raco fhir check"))
+                "raco fhir check"
+                ;; what the forms code decides by and writes: an item's type, a response's and
+                ;; an Observation's status, the Bundles of a population's queries and of what
+                ;; is extracted, the issues of what could not be done
+                #:codes '("http://hl7.org/fhir/ValueSet/item-type"
+                          "http://hl7.org/fhir/ValueSet/questionnaire-answers-status"
+                          "http://hl7.org/fhir/ValueSet/observation-status"
+                          "http://hl7.org/fhir/ValueSet/bundle-type"
+                          "http://hl7.org/fhir/ValueSet/http-verb"
+                          "http://hl7.org/fhir/ValueSet/issue-type"
+                          "http://hl7.org/fhir/ValueSet/issue-severity")))
 
 ;; Clinical Practice Guidelines: its `$apply` operations, and the extensions it defines or its
 ;; profiles of PlanDefinition and ActivityDefinition use (fhir/reasoning/)
@@ -88,8 +123,38 @@
                   ;; a Library's parameter given with a call (a hook's draft orders): that it is
                   ;; a list, whatever the number of values given, and a list of none
                   "http://hl7.org/fhir/StructureDefinition/cqf-cqlType"
-                  "http://hl7.org/fhir/StructureDefinition/cqf-isEmptyList")
-                "raco fhir check"))
+                  "http://hl7.org/fhir/StructureDefinition/cqf-isEmptyList"
+                  ;; a definition's constraint on the resources that instantiate it, and the two
+                  ;; ways a resource whose type has no element for it names the definition it
+                  ;; instantiates or shall comply with (reasoning/constraints.rkt)
+                  "http://hl7.org/fhir/StructureDefinition/targetConstraint"
+                  "http://hl7.org/fhir/StructureDefinition/workflow-instantiatesCanonical"
+                  "http://hl7.org/fhir/StructureDefinition/workflow-shallComplyWith"
+                  ;; the Library an artifact's logic is in, and an expression that gives an
+                  ;; element its value: an operation a guide defines, answered by its logic
+                  ;; (reasoning/defined-operation.rkt)
+                  "http://hl7.org/fhir/StructureDefinition/cqf-library"
+                  "http://hl7.org/fhir/StructureDefinition/cqf-expression")
+                "raco fhir check"
+                ;; the severities a target constraint may have
+                ;; and what applying a definition writes and decides by: a request's status
+                ;; and intent, a goal's, a condition's kind, an action's type and selection, the
+                ;; Bundle and the transaction a result is, the issues of what could not be done
+                #:codes '("http://hl7.org/fhir/ValueSet/constraint-severity"
+                          "http://hl7.org/fhir/ValueSet/issue-type"
+                          "http://hl7.org/fhir/ValueSet/issue-severity"
+                          "http://hl7.org/fhir/ValueSet/operation-parameter-use"
+                          "http://hl7.org/fhir/ValueSet/request-status"
+                          "http://hl7.org/fhir/ValueSet/request-intent"
+                          "http://hl7.org/fhir/ValueSet/request-priority"
+                          "http://hl7.org/fhir/ValueSet/care-plan-intent"
+                          "http://hl7.org/fhir/ValueSet/goal-status"
+                          "http://hl7.org/fhir/ValueSet/action-condition-kind"
+                          "http://hl7.org/fhir/ValueSet/action-selection-behavior"
+                          "http://hl7.org/fhir/ValueSet/action-type"
+                          "http://hl7.org/fhir/ValueSet/trigger-type"
+                          "http://hl7.org/fhir/ValueSet/bundle-type"
+                          "http://hl7.org/fhir/ValueSet/http-verb")))
 
 ;; The Subscriptions backport for R4: its three operations (`$status`, `$events`,
 ;; `$get-ws-binding-token`) and the extensions an R4 Subscription carries what R5 has elements for
@@ -98,13 +163,34 @@
   (guide-target 'backport
                 (lambda () (spec-package-path "inputs/hl7.fhir.uv.subscriptions-backport.r4-1.1.0.tgz"))
                 "hl7.fhir.uv.subscriptions-backport.r4"
+                ;; R5's core last: the guide carries R5's subscriptions back, and two value sets
+                ;; it binds or reads by (the kinds of notification; what a topic triggers on) are
+                ;; R5's own. R4's definition of a url both have is the one taken.
                 (list (cons (lambda () (spec-package-path "hl7.fhir.r4.core.tgz")) "hl7.fhir.r4.core")
                       (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
-                            "hl7.fhir.uv.extensions.r4"))
+                            "hl7.fhir.uv.extensions.r4")
+                      (cons (lambda () (spec-package-path "hl7.fhir.r5.core.tgz")) "hl7.fhir.r5.core"))
                 '("subscriptions" "backport") "fhir"
                 '("Subscription" "Bundle" "Parameters" "CapabilityStatement")
-                '()
-                "raco fhir check"))
+                ;; how strongly a requirement statement asks for each thing it lists (the
+                ;; backport's, and every guide's a server is generated from)
+                '("http://hl7.org/fhir/StructureDefinition/capabilitystatement-expectation")
+                "raco fhir check"
+                ;; an R4 Subscription's own codes, a notification Bundle's, and what an R5
+                ;; SubscriptionTopic (which an R4 server's topics are written as) triggers on
+                #:serving? #t
+                #:codes '("http://hl7.org/fhir/ValueSet/subscription-channel-type"
+                          "http://hl7.org/fhir/ValueSet/bundle-type"
+                          "http://hl7.org/fhir/ValueSet/http-verb"
+                          "http://hl7.org/fhir/ValueSet/search-entry-mode"
+                          "http://hl7.org/fhir/ValueSet/interaction-trigger"
+                          "http://hl7.org/fhir/ValueSet/subscriptiontopic-cr-behavior"
+                          ;; what a statement lists of a type, how strongly, and a statement's own status
+                          "http://hl7.org/fhir/ValueSet/type-restful-interaction"
+                          "http://hl7.org/fhir/ValueSet/system-restful-interaction"
+                          "http://hl7.org/fhir/ValueSet/capability-statement-kind"
+                          "http://hl7.org/fhir/ValueSet/conformance-expectation"
+                          "http://hl7.org/fhir/ValueSet/publication-status")))
 
 (define guide-targets (list target-sdc target-cpg target-backport))
 (define (guide-target-for id) (findf (lambda (t) (eq? (guide-target-id t) id)) guide-targets))
@@ -208,11 +294,149 @@
                      (operations-source (map (lambda (od) (hash-remove od 'text)) ods))))
          '())
      (list (cons (append root '("extensions.rkt")) (extensions-source entries provenance)))
+     ;; the codes its value sets list, and those of the value sets the code names beyond them
+     (let ([sets (code-sets t version guide-sds)])
+       (if (pair? sets)
+           (list (cons (append root '("codes.rkt")) (codes-source sets (guide-target-package-name t))))
+           '()))
+     ;; the server the guide states: its requirement statements and its search parameters
+     (if (guide-target-serving? t)
+         (let-values ([(_c statements) (definitions-of ((guide-target-package t)) #rx"^(package/)?CapabilityStatement-")]
+                      [(_s parameters) (definitions-of ((guide-target-package t)) #rx"^(package/)?SearchParameter-")])
+           (list (cons (append root '("serving.rkt"))
+                       (serving-source (map (lambda (r) (hash-remove r 'text)) statements)
+                                       (map (lambda (r) (hash-remove r 'text)) parameters)
+                                       (format "~a#~a" (guide-target-package-name t) (or version "?"))))))
+         '())
      ;; a guide that profiles Parameters says what such a resource holds: its profiles as data
      (if (member "Parameters" (or (guide-target-profiled t) '()))
          (list (cons (append root '("profiles.rkt"))
                      (profiles-source guide-sds (format "~a#~a" (guide-target-package-name t) (or version "?")))))
          '()))))
+
+;; ---- code sets ---------------------------------------------------------------------------------------------
+;; A Set is (list name url package codeds): `define-code-set`'s arguments, codeds (list system code display)
+;; terminology-of : path -> (values version valuesets-by-url codesystems-by-url)   read once a process
+(define terminology-memo (make-hash))
+(define (terminology-of file)
+  (define kept
+    (hash-ref! terminology-memo (path->string file)
+               (lambda ()
+                 (define-values (version vss) (definitions-of file #rx"ValueSet-"))
+                 (define-values (_v css) (definitions-of file #rx"CodeSystem-"))
+                 (define (by-url rs) (for/hash ([r (in-list rs)] #:when (string? (hash-ref r 'url #f))) (values (hash-ref r 'url) r)))
+                 (list version (by-url vss) (by-url css)))))
+  (apply values kept))
+
+;; expansion : ValueSet (url -> CodeSystem | #f) -> (listof Coded) | #f   the codes a value set
+;; lists, from its own compose and the code systems at hand: an include that enumerates concepts
+;; or takes a system whole. A filter, an import, an exclude, a system not at hand: #f.
+(define (expansion vs code-system)
+  (define compose (hash-ref vs 'compose #f))
+  (define includes (and (hash? compose) (hash-ref compose 'include '())))
+  (define (displays cs)
+    (let walk ([concepts (if cs (hash-ref cs 'concept '()) '())])
+      (append* (for/list ([c (in-list concepts)] #:when (hash? c))
+                 (cons (cons (hash-ref c 'code "") (hash-ref c 'display #f)) (walk (hash-ref c 'concept '())))))))
+  (and (pair? includes)
+       (null? (hash-ref compose 'exclude '()))
+       (let ([per (for/list ([inc (in-list includes)])
+                    (define system (hash-ref inc 'system #f))
+                    (define known (displays (and system (code-system system))))
+                    (cond [(or (hash-ref inc 'filter #f) (hash-ref inc 'valueSet #f) (not system)) #f]
+                          [(list? (hash-ref inc 'concept #f))
+                           (for/list ([c (in-list (hash-ref inc 'concept))])
+                             (list system (hash-ref c 'code)
+                                   (or (hash-ref c 'display #f)
+                                       (let ([k (assoc (hash-ref c 'code) known)]) (and k (cdr k))))))]
+                          [(code-system system) (for/list ([k (in-list known)]) (list system (car k) (cdr k)))]
+                          [else #f]))])
+         (and (andmap values per) (remove-duplicates (append* per))))))
+
+;; code-sets : GuideTarget version (listof StructureDefinition) -> (listof Set)   by name: every value
+;; set the guide defines and every one its definitions bind as required, where it expands; and each
+;; the target names (`codes`), which must
+(define (code-sets t version guide-sds)
+  (define own-name (format "~a#~a" (guide-target-package-name t) (or version "?")))
+  (define-values (_own-version own-vss own-css) (terminology-of ((guide-target-package t))))
+  (define sources                                   ; (list package-label valuesets codesystems), the guide's first
+    (cons (list own-name own-vss own-css)
+          (for/list ([b (in-list (guide-target-bases t))])
+            (define-values (v vss css) (terminology-of ((car b))))
+            (list (format "~a#~a" (cdr b) (or v "?")) vss css))))
+  (define (code-system url) (for/or ([s (in-list sources)]) (hash-ref (caddr s) url #f)))
+  (define (resolved url)                            ; -> (cons package-label ValueSet) | #f
+    (for/or ([s (in-list sources)]) (let ([vs (hash-ref (cadr s) url #f)]) (and vs (cons (car s) vs)))))
+  (define bound
+    (for*/list ([sd (in-list guide-sds)]
+                [e (in-list (hash-ref (hash-ref sd 'differential (hasheq)) 'element '()))]
+                [b (in-value (hash-ref e 'binding #f))]
+                #:when (and (hash? b) (equal? (hash-ref b 'strength #f) "required") (string? (hash-ref b 'valueSet #f))))
+      (car (string-split (hash-ref b 'valueSet) "|"))))
+  (define named (guide-target-codes t))
+  (define sets
+    (for*/list ([url (in-list (remove-duplicates (append (hash-keys own-vss) bound named)))]
+                [found (in-value (resolved url))]
+                [codeds (in-value (and found (expansion (cdr found) code-system)))]
+                #:when (or codeds
+                           (and (member url named)
+                                (raise-user-error 'guide "~a names ~a among `codes`, and ~a"
+                                                  (guide-target-id t) url
+                                                  (if found
+                                                      "it does not expand from the code systems of the guide and its bases"
+                                                      "neither the guide nor a base defines it")))))
+      (list (last (string-split url "/")) url (car found) codeds)))
+  (define sorted (sort sets string<? #:key car))
+  (let ([twice (check-duplicates (map car sorted))])
+    (when twice (raise-user-error 'guide "~a: two value sets are named ~a" (guide-target-id t) twice)))
+  sorted)
+
+;; codes-source : (listof Set) package-name -> module text
+(define (codes-source sets package-name)
+  (string-append
+   "#lang racket/base\n" (banner) "\n"
+   ";; The codes of the value sets " package-name " defines or binds as required, and of those the\n"
+   ";; code written over it names: for each, `codes:<id>` (the set) and `(code:<id> \"code\")`, which\n"
+   ";; does not compile for a code the set lacks. Each set says the package it was read from.\n"
+   "(require fhir/kernel/code-set)\n"
+   "(provide code-sets\n"
+   (string-join (for/list ([s (in-list sets)]) (format "         codes:~a code:~a" (car s) (car s))) "\n")
+   ")\n"
+   (apply string-append
+          (for/list ([s (in-list sets)])
+            (define-values (name url package codeds) (apply values s))
+            (string-append
+             "(define-code-set " name "\n"
+             "  " (format "~s" url) "\n"
+             "  " (format "~s" package)
+             (apply string-append
+                    (for/list ([c (in-list codeds)]) (format "\n  (~s ~s ~s)" (car c) (cadr c) (caddr c))))
+             ")\n")))
+   "(define code-sets\n  (list"
+   (apply string-append (for/list ([s (in-list sets)]) (string-append "\n   codes:" (car s))))
+   "))\n"))
+
+;; serving-source : (listof CapabilityStatement) (listof SearchParameter) provenance -> module text
+(define (serving-source statements parameters provenance)
+  (define (id r) (hash-ref r 'id))
+  (string-append
+   "#lang racket/base\n" (banner) "\n"
+   ";; " provenance ".\n"
+   ";; The server the guide states: each of its CapabilityStatements (`capability:<id>`) and its\n"
+   ";; SearchParameters (`search-parameters`), as the package holds them, without the narrative.\n"
+   "(require json)\n"
+   "(provide capability-statements search-parameters\n"
+   (string-join (for/list ([c (in-list statements)]) (string-append "         capability:" (id c))) "\n")
+   ")\n"
+   (apply string-append
+          (for/list ([c (in-list statements)])
+            (string-append "(define capability:" (id c) "\n  " (embedded-json c) ")\n")))
+   "(define capability-statements\n  (list"
+   (apply string-append (for/list ([c (in-list statements)]) (string-append "\n   capability:" (id c))))
+   "))\n"
+   "(define search-parameters\n  (list"
+   (apply string-append (for/list ([p (in-list parameters)]) (string-append "\n   " (embedded-json p))))
+   "))\n"))
 
 ;; ---- profiles of resources, and of Parameters -----------------------------------------------------------
 ;; parameters-of : StructureDefinition -> (listof Param)   a profile of Parameters read as data: each
@@ -241,6 +465,23 @@
             sds))
   (define (id sd) (last (string-split (hash-ref sd 'url) "/")))
   (define of-parameters (filter (lambda (sd) (equal? (hash-ref sd 'type #f) "Parameters")) profiles))
+  ;; what a profile fixes itself (its differential's fixed[x] and pattern[x]), by element id;
+  ;; a Parameters slice's name is said by `params:` already
+  (define (fixed sd)
+    (for*/list ([e (in-list (hash-ref (hash-ref sd 'differential (hasheq)) 'element '()))]
+                #:unless (regexp-match? #rx"^Parameters[.].*[.]name$" (hash-ref e 'id ""))
+                [(k v) (in-hash e)]
+                #:when (regexp-match? #rx"^(fixed|pattern)[A-Z]" (symbol->string k)))
+      (cons (hash-ref e 'id) v)))
+  (define with-fixed (filter (lambda (sd) (pair? (fixed sd))) profiles))
+  (define (datum-text v)
+    (cond [(hash? v) (string-append "(hasheq"
+                                    (apply string-append
+                                           (for/list ([k (in-list (sort (hash-keys v) symbol<?))])
+                                             (format " '~a ~a" k (datum-text (hash-ref v k)))))
+                                    ")")]
+          [(list? v) (string-append "(list" (apply string-append (for/list ([x (in-list v)]) (string-append " " (datum-text x)))) ")")]
+          [else (format "~s" v)]))
   (define (param-text p indent)
     (define-values (name low high types parts) (apply values p))
     (string-append
@@ -255,16 +496,25 @@
    ";; " provenance ".\n"
    ";; The canonical of each profile of a resource the guide defines (`profile:<id>`), and each of its\n"
    ";; profiles of Parameters as data (`params:<id>`): the parameters it names, each with its\n"
-   ";; cardinality, the types its value takes and its parts.\n"
+   ";; cardinality, the types its value takes and its parts. And what a profile fixes itself\n"
+   ";; (`fixed:<id>`: a value by the id of the element it fixes or gives as a pattern).\n"
    "(require fhir/kernel/parameters-profile)\n"
    "(provide\n"
    (string-join (append (for/list ([sd (in-list profiles)]) (string-append "         profile:" (id sd)))
-                        (for/list ([sd (in-list of-parameters)]) (string-append "         params:" (id sd))))
+                        (for/list ([sd (in-list of-parameters)]) (string-append "         params:" (id sd)))
+                        (for/list ([sd (in-list with-fixed)]) (string-append "         fixed:" (id sd))))
                 "\n")
    ")\n"
    (apply string-append
           (for/list ([sd (in-list profiles)])
             (format "(define profile:~a ~s)\n" (id sd) (hash-ref sd 'url))))
+   (apply string-append
+          (for/list ([sd (in-list with-fixed)])
+            (string-append "(define fixed:" (id sd) "\n  (hash"
+                           (apply string-append
+                                  (for/list ([f (in-list (sort (fixed sd) string<? #:key car))])
+                                    (format "\n   ~s ~a" (car f) (datum-text (cdr f)))))
+                           "))\n")))
    (apply string-append
           (for/list ([sd (in-list of-parameters)])
             (string-append

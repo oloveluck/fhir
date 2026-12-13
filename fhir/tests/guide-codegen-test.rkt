@@ -67,7 +67,8 @@
                      '("events" "get-ws-binding-token" "status"))
        (check-equal? (sort (map extension-definition-name backport:extension-definitions) string<?)
                      '("backport-channel-type" "backport-filter-criteria" "backport-heartbeat-period" "backport-max-count"
-                       "backport-payload-content" "backport-timeout" "capabilitystatement-subscriptiontopic-canonical"))
+                       "backport-payload-content" "backport-timeout" "capabilitystatement-expectation"
+                       "capabilitystatement-subscriptiontopic-canonical"))
        ;; the guide's profile of Parameters (a notification's status), as data
        (check-equal? (map profiled-parameter-name (parameters-profile-parameters backport:params:backport-subscription-status-r4))
                      '("subscription" "topic" "status" "type" "events-since-subscription-start" "notification-event" "error"))

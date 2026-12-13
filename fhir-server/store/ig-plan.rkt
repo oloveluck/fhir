@@ -37,14 +37,27 @@
          ;; a package's manifest and the packages it builds on are the foundation's (fhir/package-set):
          ;; the validator's command line reads the same set
          (only-in fhir/package-set package-manifest version-matches?
-                  [package-dependencies dependency-packages]))
+                  [package-dependencies dependency-packages])
+         ;; the codes and the extension a statement is written with: generated (the backport
+         ;; guide's target carries what any requirement statement uses)
+         (only-in fhir/kernel/extension-definition extension-definition-url)
+         (only-in fhir/subscriptions/backport/extensions ext:capabilitystatement-expectation)
+         fhir/subscriptions/backport/codes)
 
 (provide
  (struct-out ig-plan) (struct-out ig-resource)
  (contract-out
   [package-manifest     (-> path-string? (or/c hash? #f))]
   [ig-package-path      (-> string? path?)]
-  [plan-ig-server       (->* (path-string?) ((or/c string? #f) #:held-operations (-> string? (listof pair?))) ig-plan?)]
+  [plan-ig-server       (->* (path-string?) ((or/c string? #f) #:held-operations (-> string? (listof pair?))
+                                             #:imports (listof hash?))
+                             ig-plan?)]
+  ;; ig-plan-imports : IgPlan -> (listof canonical)   the statements it was given to import
+  [ig-plan-imports      (-> ig-plan? (listof string?))]
+  ;; importing : CapabilityStatement (listof CapabilityStatement) -> CapabilityStatement   FHIR's
+  ;; `imports`: the statement with every capability of the others (a type, an interaction, a
+  ;; search parameter, an operation it does not state itself)
+  [importing            (-> hash? (listof hash?) hash?)]
   [ig-plan-derived?     (-> ig-plan? boolean?)]
   [held-capability-statement (->* ((or/c hash? #f) list? list?) ((-> string? (listof pair?))) hash?)]
   [expectation-of       (-> hash? string?)]
@@ -55,7 +68,7 @@
 (struct ig-plan (name version fhir-version tower core-tgz ig-cs resources) #:transparent)
 (struct ig-resource (type interactions search-params profiles) #:transparent)
 
-(define expectation-url "http://hl7.org/fhir/StructureDefinition/capabilitystatement-expectation")
+(define expectation-url (extension-definition-url ext:capabilitystatement-expectation))
 
 ;; ---- the package ------------------------------------------------------------------------------
 
@@ -79,7 +92,7 @@
 (define (expectation-of h)
   (or (for/or ([e (in-list (jlist (hash-ref h 'extension '())))])
         (and (equal? (hash-ref e 'url #f) expectation-url) (hash-ref e 'valueCode #f)))
-      "MAY"))
+      (code:conformance-expectation "MAY")))
 
 ;; server-rest : CapabilityStatement -> rest | #f   its rest entry with mode = server
 (define (server-rest cs)
@@ -97,7 +110,8 @@
          js)))
 
 ;; plan-ig-server : path [capability] -> IgPlan   read the package as the specification of a server
-(define (plan-ig-server tgz [capability #f] #:held-operations [held-operations (lambda (_) '())])
+(define (plan-ig-server tgz [capability #f] #:held-operations [held-operations (lambda (_) '())]
+                        #:imports [imports '()])
   (define-values (manifest resources examples) (read-package tgz))
   (define fv (let ([vs (and manifest (hash-ref manifest 'fhirVersions #f))])
                (cond [(and (list? vs) (pair? vs)) (car vs)]
@@ -109,20 +123,62 @@
   (when (and capability (not held?) (not stated))
     (raise-user-error 'fhir "~a ships no server CapabilityStatement (rest.mode = server) with id or url ~a" tgz capability))
   (define server-cs
-    (if stated (with-implied-search stated) (held-capability-statement manifest resources examples held-operations)))
+    (importing
+     (if stated (with-implied-search stated) (held-capability-statement manifest resources examples held-operations))
+     (map with-implied-search imports)))
   (define plan
     (ig-plan (and manifest (hash-ref manifest 'name #f)) (and manifest (hash-ref manifest 'version #f))
              fv tower (spec-package-path core-file) server-cs
              (map resource-plan (hash-ref (server-rest server-cs) 'resource '()))))
   (unless stated (hash-set! derived-plans plan #t))
+  (hash-set! imported-by plan (filter string? (map (lambda (cs) (hash-ref cs 'url #f)) imports)))
   plan)
+
+;; ---- a statement that imports others -------------------------------------------------------------
+;; imported-by : the canonicals each plan imported, by the plan's identity
+(define imported-by (make-weak-hasheq))
+(define (ig-plan-imports plan) (hash-ref imported-by plan '()))
+
+;; unioned : (listof hash) (listof hash) key -> (listof hash)   the first list, then what the
+;; second names (by `key`) that the first does not
+(define (unioned own more key)
+  (define named (map (lambda (x) (hash-ref x key #f)) own))
+  (append own (filter (lambda (x) (not (member (hash-ref x key #f) named))) more)))
+
+(define (importing cs imports)
+  (for/fold ([cs cs]) ([other (in-list imports)])
+    (define rest (server-rest cs))
+    (define theirs (server-rest other))
+    (cond
+      [(not (and rest theirs)) cs]
+      [else
+       (define own (jlist (hash-ref rest 'resource '())))
+       (define merged
+         (append
+          (for/list ([res (in-list own)])
+            (define more (findf (lambda (r) (equal? (hash-ref r 'type #f) (hash-ref res 'type #f)))
+                                (jlist (hash-ref theirs 'resource '()))))
+            (if more
+                (for/fold ([res res]) ([k+key (in-list '((interaction . code) (searchParam . name) (operation . name)))])
+                  (define all (unioned (jlist (hash-ref res (car k+key) '())) (jlist (hash-ref more (car k+key) '())) (cdr k+key)))
+                  (if (null? all) res (hash-set res (car k+key) all)))
+                res))
+          (filter (lambda (r) (not (member (hash-ref r 'type #f) (map (lambda (o) (hash-ref o 'type #f)) own))))
+                  (jlist (hash-ref theirs 'resource '())))))
+       (define operations (unioned (jlist (hash-ref rest 'operation '())) (jlist (hash-ref theirs 'operation '())) 'name))
+       (define rest* (let ([r (hash-set rest 'resource merged)]) (if (null? operations) r (hash-set r 'operation operations))))
+       (hash-set cs 'rest (for/list ([r (in-list (jlist (hash-ref cs 'rest '())))]) (if (eq? r rest) rest* r)))])))
 
 ;; ---- a guide that states no server ------------------------------------------------------------
 ;; derived-plans : the plans read from what a guide holds, by identity
 (define derived-plans (make-weak-hasheq))
 (define (ig-plan-derived? plan) (hash-ref derived-plans plan #f))
 
-(define held-interactions '("read" "vread" "search-type" "create" "update" "delete" "history-instance"))
+(define held-interactions
+  (list (code:type-restful-interaction "read") (code:type-restful-interaction "vread")
+        (code:type-restful-interaction "search-type") (code:type-restful-interaction "create")
+        (code:type-restful-interaction "update") (code:type-restful-interaction "delete")
+        (code:type-restful-interaction "history-instance")))
 
 ;; made-types : resource -> (listof String)   the types a definition reads or makes when applied
 (define (made-types r)
@@ -161,8 +217,8 @@
           'url (format "~a/CapabilityStatement/held"
                        (let ([c (and manifest (hash-ref manifest 'canonical #f))]) (if (string? c) c "http://example.org")))
           'name "Held"
-          'status "active"
-          'kind "requirements"
+          'status (code:publication-status "active")
+          'kind (code:capability-statement-kind "requirements")
           'date "2026-12-13"
           'description (format "What a server of ~a holds: the guide states no server, so this is read from its content."
                                (or name "this guide"))
@@ -206,11 +262,11 @@
 ;; imply-search : rest.resource -> rest.resource
 (define (imply-search res)
   (define codes (for/list ([i (in-list (hash-ref res 'interaction '()))]) (hash-ref i 'code #f)))
-  (if (and (not (member "search-type" codes))
+  (if (and (not (member (code:type-restful-interaction "search-type") codes))
            (for/or ([k (in-list '(searchParam searchInclude searchRevInclude))]) (pair? (hash-ref res k '()))))
       (hash-set res 'interaction
                 (append (hash-ref res 'interaction '())
-                        (list (hasheq 'code "search-type"
+                        (list (hasheq 'code (code:type-restful-interaction "search-type")
                                       'extension (list (hasheq 'url expectation-url 'valueCode (expectation-of res)))))))
       res))
 

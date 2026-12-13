@@ -42,7 +42,7 @@
          "../operation.rkt" "../data-source.rkt" "populate.rkt" "assemble.rkt" "extract.rkt"
          (only-in "../sd/sd-index.rkt" resolve-sd-raw)
          (only-in "sdc/operations.rkt" populate-definition assemble-definition extract-definition)
-         "../kernel/extension-definition.rkt" "sdc/extensions.rkt")
+         "../kernel/extension-definition.rkt" "sdc/extensions.rkt" "sdc/codes.rkt")
 
 (provide $populate $assemble $extract)
 
@@ -91,7 +91,7 @@
 (define (issues-outcome issues)
   (hasheq 'resourceType "OperationOutcome"
           'issue (for/list ([i (in-list issues)])
-                   (hasheq 'severity "warning" 'code "processing" 'diagnostics i))))
+                   (hasheq 'severity (code:issue-severity "warning") 'code (code:issue-type "processing") 'diagnostics i))))
 
 ;; ---- Questionnaire/$populate ----------------------------------------------------------------------
 ;; data-given : Inputs -> DataSource

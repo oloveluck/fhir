@@ -45,7 +45,7 @@
 
 (require racket/contract racket/list racket/match racket/string
          "../canonical.rkt" "../expression.rkt" "../context.rkt"
-         "../kernel/extension-definition.rkt" "sdc/extensions.rkt")
+         "../kernel/extension-definition.rkt" "sdc/extensions.rkt" "sdc/codes.rkt")
 
 (provide
  (struct-out finding)
@@ -156,7 +156,7 @@
   (for ([name (in-list (filter string? (extension-values sub needed)))])
     (unless (or (member name (env-names e)) (and (equal? name "linkIdPrefix") (env-prefix e)))
       (refuse! "invalid" "it needs the variable `~a`, which is not in scope where it is referenced" name)))
-  (when (equal? (extension-value sub expectation) "assemble-root")
+  (when (equal? (extension-value sub expectation) (code:assemble-expectation "assemble-root"))
     (note! a 'warning "informational" "sub-questionnaire ~a says it is a root form only (assemble-root)" canonical))
   (= before (length (acc-findings a))))
 
@@ -186,7 +186,7 @@
   ids)
 
 ;; ---- items ---------------------------------------------------------------------------------------------------
-(define (placeholder? i) (and (equal? (hash-ref i 'type #f) "display") (pair? (extensions-of i sub-questionnaire))))
+(define (placeholder? i) (and (equal? (hash-ref i 'type #f) (code:item-type "display")) (pair? (extensions-of i sub-questionnaire))))
 
 ;; renamed : item prefix -> item   its linkId and the questions its conditions name, prefixed
 (define (renamed i prefix)
@@ -263,13 +263,15 @@
   (match codes
     [(list code)
      (case code
-       [("string" "id" "oid" "uuid") "string"] [("markdown") "text"] [("boolean") "boolean"]
-       [("decimal") "decimal"] [("integer" "positiveInt" "unsignedInt") "integer"]
-       [("date") "date"] [("dateTime" "instant") "dateTime"] [("time") "time"]
-       [("uri" "url" "canonical") "url"] [("code" "Coding" "CodeableConcept") "choice"]
-       [("Quantity") "quantity"] [("Attachment") "attachment"] [("Reference") "reference"]
-       [else "group"])]
-    [_ "group"]))
+       [("string" "id" "oid" "uuid") (code:item-type "string")] [("markdown") (code:item-type "text")]
+       [("boolean") (code:item-type "boolean")]
+       [("decimal") (code:item-type "decimal")] [("integer" "positiveInt" "unsignedInt") (code:item-type "integer")]
+       [("date") (code:item-type "date")] [("dateTime" "instant") (code:item-type "dateTime")] [("time") (code:item-type "time")]
+       [("uri" "url" "canonical") (code:item-type "url")] [("code" "Coding" "CodeableConcept") (code:item-type "choice")]
+       [("Quantity") (code:item-type "quantity")] [("Attachment") (code:item-type "attachment")]
+       [("Reference") (code:item-type "reference")]
+       [else (code:item-type "group")])]
+    [_ (code:item-type "group")]))
 
 ;; item-extension? : extension -> boolean   one the catalogue allows on a Questionnaire's item
 (define item-extension-urls
@@ -342,7 +344,7 @@
         (cons 'required (and (hash-ref element 'min #f) (> (hash-ref element 'min) 0) #t))
         (cons 'repeats (and max (not (member max '("0" "1"))) #t))
         (cons 'maxLength (hash-ref element 'maxLength #f))
-        (cons 'answerValueSet (and binding (member (hash-ref i 'type #f) '("choice" "open-choice")) binding))))
+        (cons 'answerValueSet (and binding (member (hash-ref i 'type #f) (list (code:item-type "choice") (code:item-type "open-choice"))) binding))))
 
 ;; elements-of : StructureDefinition -> (listof ElementDefinition)
 (define (elements-of sd)
@@ -368,7 +370,7 @@
       (define stub (hasheq 'linkId (string-append (hash-ref group 'linkId "") "." (substring k (add1 (string-length root))))
                            'definition (string-append url "#" k) 'type type))
       (define item (taking stub (from-element stub x) (element-extensions x url) a "its definition"))
-      (define below (if (equal? type "group") (loop k) '()))
+      (define below (if (equal? type (code:item-type "group")) (loop k) '()))
       (if (null? below) item (hash-set item 'item below)))))
 
 ;; find-item : (listof item) linkId -> item | #f
@@ -411,17 +413,18 @@
           [else
            (define taken (taking i (from-element i element) (element-extensions element url) a
                                  (format "the element ~a" fragment)))
-           (define questions? (for/or ([c (in-list (hash-ref taken 'item '()))]) (not (equal? (hash-ref c 'type #f) "display"))))
-           (if (and (equal? (hash-ref taken 'type #f) "group") (not questions?))
+           (define questions? (for/or ([c (in-list (hash-ref taken 'item '()))]) (not (equal? (hash-ref c 'type #f) (code:item-type "display")))))
+           (if (and (equal? (hash-ref taken 'type #f) (code:item-type "group")) (not questions?))
                (let ([more (generated taken element all url a)])
                  (if (null? more) taken (hash-set taken 'item (append (hash-ref taken 'item '()) more))))
                taken)])]
        [_
         (define choice-without-answers?
-          (and (member (hash-ref i 'type #f) '("choice" "open-choice"))
+          (and (member (hash-ref i 'type #f) (list (code:item-type "choice") (code:item-type "open-choice")))
                (not (or (hash-has-key? i 'answerOption) (hash-has-key? i 'answerValueSet)
                         (pair? (extensions-of i ext:sdc-questionnaire-answerExpression))))))
-        (note! a (if (or (not (hash-has-key? i 'text)) choice-without-answers?) 'error 'warning) "not-found"
+        (define severity (if (or (not (hash-has-key? i 'text)) choice-without-answers?) 'error 'warning))
+        (note! a severity "not-found"
                "item ~a: its definition ~a is not found~a" who definition
                (cond [(not (hash-has-key? i 'text)) ", and it has no text of its own"]
                      [choice-without-answers? ", and it offers no answers of its own"]
@@ -442,7 +445,7 @@
             (for/list ([x (in-list (extensions q))])
               (cond [(not (is? x expectation)) x]
                     [else (match (extension-value (hasheq 'extension (list x)) expectation)
-                            ["assemble-root" #f]
+                            [(code:assemble-expectation "assemble-root") #f]
                             [(regexp #rx"^assemble-(.+)$" (list _ rest)) (extension-json expectation (string-append "independent-" rest))]
                             [_ x])]))))
   (define (launch-name x) (let ([n (part-value x launch-context "name")]) (and (hash? n) (hash-ref n 'code #f))))

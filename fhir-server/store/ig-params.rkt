@@ -32,6 +32,9 @@
   ;; package tgz [+ type filter] -> hash type-sym -> (listof search-param)
   [search-params-from-package
    (->* (path-string?) (#:types (or/c #f (listof symbol?))) (hash/c symbol? (listof search-param?)))]
+  ;; search-params-from-resources : (listof SearchParameter) -> catalog   of SearchParameters at
+  ;; hand (a guide's, generated as data), per base type
+  [search-params-from-resources (-> (listof hash?) (hash/c symbol? (listof search-param?)))]
   ;; merge catalogs (later entries win per (type, name))
   [merge-search-params (-> (hash/c symbol? list?) (hash/c symbol? list?) (hash/c symbol? list?))]))
 
@@ -48,6 +51,11 @@
   (define-values (_m sps _e) (read-package tgz #:select (lambda (f) (string-prefix? f "SearchParameter-"))))
   (for ([sp (in-list sps)]) (add-search-parameter! catalog (cdr sp) #f))
   (with-every-type (for/hash ([(k v) (in-hash catalog)]) (values k (reverse v)))))
+
+(define (search-params-from-resources sps)
+  (define catalog (make-hash))
+  (for ([sp (in-list sps)]) (add-search-parameter! catalog sp #f))
+  (for/hash ([(k v) (in-hash catalog)]) (values k (reverse v))))
 
 ;; with-every-type : catalog -> catalog   the parameters FHIR defines on Resource for every type
 ;; (`_profile`, `_tag`, `_security`, `_source`: a resource's meta), each type's after its own. The

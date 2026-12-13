@@ -13,9 +13,10 @@
 ;;; (Clinical Practice Guidelines) are the tables.
 ;;;
 ;;; A Feature is (feature kind name use state where note)
-;;;   kind  : 'extension | 'operation
+;;;   kind  : 'extension | 'operation | a kind of the table's own for whatever else its guide's
+;;;           package gives and is generated ('code-set, 'profile, 'statement, 'search-parameter)
 ;;;   name  : the extension's name (the last step of its url) | the operation's code, or its
-;;;           definition's id where a guide defines one code twice
+;;;           definition's id where a guide defines one code twice | the id of anything else
 ;;;   use   : what it is for, a symbol of the table's own
 ;;;   state : 'yes | 'partly | 'no | 'shown (about showing something: not in the plan)
 ;;;           | 'carried (the code names it for what the guide says of it in ANOTHER step, and what
@@ -33,7 +34,10 @@
           ;; table-problems : features, the generated extension names, the generated operation names,
           ;; how many files the rows point into -> (listof string)   every way the table and the
           ;; code disagree; '() is the law
-          [table-problems (-> (listof feature?) (listof string?) (listof string?) exact-nonnegative-integer? (listof string?))]))
+          ;; #:more: the generated names of each further kind the table has rows for
+          [table-problems (->* ((listof feature?) (listof string?) (listof string?) exact-nonnegative-integer?)
+                               (#:more (listof (cons/c symbol? (listof string?))))
+                               (listof string?))]))
 
 (struct feature (kind name use state where note) #:transparent)
 
@@ -62,7 +66,7 @@
   (with-handlers ([exn:fail? (lambda (_) #f)])
     (let ([p (collection-file-path (cadr where) (car where))]) (and (file-exists? p) p))))
 
-(define (table-problems features extension-names operation-names file-count)
+(define (table-problems features extension-names operation-names file-count #:more [more '()])
   (define (names kind) (sort (for/list ([f (in-list features)] #:when (eq? (feature-kind f) kind)) (feature-name f)) string<?))
   (define (both-ways kind given)
     (append (for/list ([n (in-list (remove* given (names kind)))]) (format "a row for the ~a ~a, which the package does not give" kind n))
@@ -93,8 +97,13 @@
   (define done (for/list ([f (in-list features)] #:when (and (eq? (feature-kind f) 'extension) (done? f))) (feature-name f)))
   (append (both-ways 'extension extension-names)
           (both-ways 'operation operation-names)
+          (append* (for/list ([kind+names (in-list more)]) (both-ways (car kind+names) (cdr kind+names))))
+          (for/list ([f (in-list features)]
+                     #:unless (memq (feature-kind f) (append '(extension operation) (map car more))))
+            (format "a row of kind ~a, which nothing generated is given for" (feature-kind f)))
           pointers
-          (for/list ([n (in-list named)] #:unless (member n done))
+          ;; (a name that is none of this table's is another guide's: a file may serve several)
+          (for/list ([n (in-list named)] #:when (member n extension-names) #:unless (member n done))
             (format "~a is named in the code and its row does not say it is done" n))
           ;; only when every package the rows point into is installed
           (if (= (length files) file-count)
@@ -113,6 +122,9 @@
   (check-equal? (table-problems table '("a" "c") '("op") 2)
                 '("a row for the extension b, which the package does not give" "no row for the extension c"))
   (check-equal? (table-problems (rows 'extension 'x 'yes "a") '("a") '() 1) '("a says something is done and names no definition"))
+  ;; further kinds are held both ways too, and a kind nothing is given for is said
+  (check-equal? (table-problems (rows 'code-set 'x 'no "s") '() '() 0 #:more '((code-set "s" "t"))) '("no row for the code-set t"))
+  (check-equal? (table-problems (rows 'code-set 'x 'no "s") '() '() 0) '("a row of kind code-set, which nothing generated is given for"))
   (check-equal? (table-problems (rows 'extension 'x 'no (list "a" '("fhir" "kernel/feature-table.rkt" "rows") "")) '("a") '() 0)
                 '("a says nothing is done and names a definition"))
   (check-equal? (table-problems (rows 'extension 'x 'yes (list "a" '("fhir" "kernel/feature-table.rkt" "nope") "")) '("a") '() 0)

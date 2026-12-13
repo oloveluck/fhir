@@ -19,9 +19,10 @@
 ;;;   The statement itself is jsexpr: `rest` is its rest.mode = server entry, `res` one rest.resource.
 
 (require racket/contract racket/list racket/string racket/date
+         fhir/subscriptions/backport/codes
          (only-in "ig-plan.rkt" ig-plan? ig-plan-ig-cs ig-plan-name ig-plan-version ig-plan-resources
                   ig-resource? ig-resource-type ig-resource-interactions ig-resource-search-params
-                  expectation-of server-rest))
+                  expectation-of server-rest ig-plan-imports))
 
 (provide
  (struct-out gap) (struct-out executes)
@@ -42,7 +43,7 @@
 
 ;; searchable? : rest.resource -> Boolean   does it declare search-type?
 (define (searchable? res)
-  (for/or ([i (in-list (hash-ref res 'interaction '()))]) (equal? (hash-ref i 'code #f) "search-type")))
+  (for/or ([i (in-list (hash-ref res 'interaction '()))]) (equal? (hash-ref i 'code #f) (code:type-restful-interaction "search-type"))))
 
 ;; has-interaction? : IgResource code -> Boolean
 (define (has-interaction? r code) (and (assoc code (ig-resource-interactions r)) #t))
@@ -69,14 +70,14 @@
 (define (plan-gaps plan served ex)
   (append
    (for*/list ([r (in-list (ig-plan-resources plan))] #:unless (memq r served))
-     (gap (ig-resource-type r) 'resource (ig-resource-type r) "SHALL" "type not in this FHIR version's tower"))
+     (gap (ig-resource-type r) 'resource (ig-resource-type r) (code:conformance-expectation "SHALL") "type not in this FHIR version's tower"))
    (append-map (lambda (r) (resource-gaps r ex)) served)
    (rest-gaps (server-rest (ig-plan-ig-cs plan)) ex)))
 
 ;; resource-gaps : IgResource Executes -> (listof Gap)   its interactions and parameters not run
 (define (resource-gaps r ex)
   (define type (ig-resource-type r))
-  (define searches? (has-interaction? r "search-type"))
+  (define searches? (has-interaction? r (code:type-restful-interaction "search-type")))
   (append
    (for/list ([i (in-list (ig-resource-interactions r))] #:unless ((executes-interaction? ex) (car i)))
      (gap type 'interaction (car i) (cdr i) "interaction not implemented"))
@@ -84,7 +85,7 @@
               #:unless (and searches? ((executes-search-param? ex) type (car sp))))
      (gap type 'search-param (car sp) (caddr sp)
           (if searches?
-              (format "~a parameter not executable" (or (cadr sp) "unknown"))
+              (format "~a parameter not executable" (or (cadr sp) "untyped"))
               "the IG does not declare search-type for this type")))))
 
 ;; rest-gaps : rest Executes -> (listof Gap)
@@ -126,10 +127,12 @@
                                       jurisdiction copyright instantiates imports _instantiates))])
       (hash-remove h k)))
   (hash-set* base
-             'kind "instance"
-             'status "active"
+             'kind (code:capability-statement-kind "instance")
+             'status (code:publication-status "active")
              'date (today-string)
-             'instantiates (list (string-append (hash-ref cs 'url) "|" (or (ig-plan-version plan) "")))
+             ;; the guide's own statement, and each requirement statement it was given to import
+             'instantiates (cons (string-append (hash-ref cs 'url) "|" (or (ig-plan-version plan) ""))
+                                 (ig-plan-imports plan))
              'software (hasheq 'name "fhir-server ig-server")
              'implementation (if url (hasheq 'description "generated from the IG" 'url url)
                                  (hasheq 'description (format "generated from ~a ~a" (ig-plan-name plan) (ig-plan-version plan))))
@@ -138,9 +141,9 @@
                                     ;; transaction and batch, once each: the IG's own entry (it
                                     ;; carries its expectation) where it has one
                                     'interaction (remove-duplicates
-                                                  (filter (lambda (i) (member (hash-ref i 'code #f) '("transaction" "batch")))
+                                                  (filter (lambda (i) (member (hash-ref i 'code #f) (list (code:system-restful-interaction "transaction") (code:system-restful-interaction "batch"))))
                                                           (append (hash-ref rest 'interaction '())
-                                                                  (list (hasheq 'code "transaction") (hasheq 'code "batch"))))
+                                                                  (list (hasheq 'code (code:system-restful-interaction "transaction")) (hasheq 'code (code:system-restful-interaction "batch")))))
                                                   #:key (lambda (i) (hash-ref i 'code #f)))))))
 
 ;; trim-resource : rest.resource Executes -> rest.resource

@@ -315,8 +315,10 @@ $ raco fhir-server serve-ig guide --port 8080 --no-examples}|
 
 The package's @tt{store/app-guide.md} is this route on one page, with a whole small guide (a
 clinic's INR readings): what each line of the CapabilityStatement makes the server do, where each
-kind of rule goes, and what a guide cannot say (a rule about other stored resources, a computed
-answer). Every statement in it is run by the package's tests.
+kind of rule goes — a rule about a patient's other records that refuses a write (FHIR's
+@tt{targetConstraint} on the definition a record instantiates) and an operation of your own
+answered by a Library (@tt{cqf-library} on its OperationDefinition) among them — and what a guide
+cannot say. Every statement in it is run by the package's tests.
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @bold{option} @bold{what it does})
@@ -328,6 +330,7 @@ answer). Every statement in it is run by the package's tests.
       (list @tt{--no-validate} "store what is written without validating it")
       (list @tt{--bearer <token>} @elem{require @tt{Authorization: Bearer <token>} on every request but @tt{GET /metadata}})
       (list @tt{--tz-offset ±hh:mm} @elem{the timezone measures are evaluated in (@secref["measures"]); UTC when absent})
+      (list @tt{--topic <SubscriptionTopic.json>} @elem{notify subscribers of this topic (a FHIR R5 SubscriptionTopic resource); repeatable. The server then follows the Subscriptions R5 Backport guide's own server statement too: a @tt{Subscription} written to it is sent a handshake, each event and its heartbeats})
       (list @tt{--gaps} "print the unmet requirements and stop"))]
 
 @section[#:tag "declare"]{A server you declare}
@@ -859,7 +862,9 @@ transaction endpoint.}
 connection; no HEAD or OPTIONS, no CORS headers.}
 @item{@bold{Operations.} Those implemented in the family (validation, terminology, snapshot,
 transform, measure evaluation, US Core's @tt{$docref}) and the ones you declare. No
-@tt{$everything} or patient compartments, no subscriptions, bulk export or GraphQL.}
+@tt{$everything} or patient compartments, no bulk export or GraphQL. Subscriptions
+(@tt{serve-ig --topic}) notify over rest-hook only, once, with no retry; a subscription's events
+and their numbers are kept in the process, so a server started again counts from 1.}
 @item{@bold{FHIR versions.} A declared server is R6 and cannot be made R4 or R5; an R4 client's
 JSON is accepted where the two versions agree (the capability guide lists where they differ). A
 generated server has its guide's version.}

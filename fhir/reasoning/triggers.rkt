@@ -20,7 +20,7 @@
 ;;;     action : (listof Natural)  where the action that carries it stands: the index at each depth
 ;;;   A Moment is a Real: seconds since the epoch.
 
-(require racket/contract racket/list)
+(require racket/contract racket/list "cpg/codes.rkt")
 (provide (struct-out trigger)
          (contract-out
           [plan-triggers (-> hash? (listof trigger?))]
@@ -49,14 +49,18 @@
                           here))
                (of (hashes (hash-ref a 'action '())) here))))))
 
+;; the two kinds decided here, each a code of FHIR's trigger types (generated: cpg/codes.rkt)
+(define kind:named-event (string->symbol (code:trigger-type "named-event")))
+(define kind:periodic (string->symbol (code:trigger-type "periodic")))
+
 ;; named-events : PlanDefinition -> (listof String)   each once, in order
 (define (named-events plan)
   (remove-duplicates
-   (for/list ([t (in-list (plan-triggers plan))] #:when (and (eq? (trigger-kind t) 'named-event) (trigger-name t)))
+   (for/list ([t (in-list (plan-triggers plan))] #:when (and (eq? (trigger-kind t) kind:named-event) (trigger-name t)))
      (trigger-name t))))
 
 (define (periodic-triggers plan)
-  (filter (lambda (t) (eq? (trigger-kind t) 'periodic)) (plan-triggers plan)))
+  (filter (lambda (t) (eq? (trigger-kind t) kind:periodic)) (plan-triggers plan)))
 
 ;; unit-seconds : UCUM's units of time that Timing.repeat.periodUnit takes (FHIR's UnitsOfTime)
 (define unit-seconds
@@ -81,7 +85,7 @@
 ;; #f for a trigger that is not periodic: time does not raise it.
 (define (due? t last now)
   (cond
-    [(not (eq? (trigger-kind t) 'periodic)) #f]
+    [(not (eq? (trigger-kind t) kind:periodic)) #f]
     [(interval-seconds (trigger-timing t))
      => (lambda (interval) (or (not last) (>= (- now last) interval)))]
     [else 'unknown]))

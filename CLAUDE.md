@@ -5,6 +5,40 @@ measures, maps) as Racket `#lang`s and the tools that check them, so a person or
 requirement to a validated FHIR artifact with positioned feedback (language-oriented programming;
 JSON only, no XML). Worked examples, and the spec-driven benchmark, live in the `fhir-examples` repo.
 
+## The rule: everything is spec driven
+The owner, 2026-12-13: "It's the core point of the library to have everything spec driven." And
+before: "Is the spec being implemented by hand? I thought the IG packages should be downloaded and
+used to generate the implementation?" This is the first thing to hold new work to.
+- **What a published artifact states is GENERATED from it, never typed.** A FHIR package (core, a
+  guide, the extensions package) carries StructureDefinitions, OperationDefinitions, extension
+  definitions, profiles, CodeSystems and ValueSets, SearchParameters, CapabilityStatements. Each
+  of those the code needs comes from a generated module (`raco fhir regen <target>`,
+  `raco fhir check`; `fhir/codegen/guide.rkt` for a guide, `gen.rkt` for a release) or is read
+  from the package at run time. A specification that is in no package is generated from what it
+  does publish (CDS Hooks: the tables of its Markdown source).
+- **Hand-written code is only what prose says** (the steps of an operation, a mapping a page
+  describes), and it names the specification's things THROUGH the generated modules: an
+  extension by its definition (`ext:<name>`), an operation by its generated definition, a
+  parameter by its generated profile, a code by its code system's checked form
+  (`(code:<system> "x")`: a code the system lacks does not compile), a profile by
+  `profile:<id>`. No url, no code of a published code system, no element or parameter name of a
+  published profile is a bare string in behaviour code.
+- **Before building anything, look for the package.** Ask: is there an implementation guide or a
+  core definition for this (a CapabilityStatement that states the server, a CodeSystem that lists
+  the codes, an extension that already carries the idea)? `fhir-spec/` and `fhir-spec/inputs/`
+  hold what is vendored; `raco fhir fetch` gets the rest. "The standard has no construct" is a
+  claim to check against the extensions package first: twice it was wrong (`targetConstraint`,
+  `cqf-library`/`cqf-expression`).
+- **A coverage table has a row for everything generated** (`fhir/kernel/feature-table`: done, in
+  part, carried, not), so what is not implemented is a list, and a newer package fails the table
+  until a row says what is done with what is new.
+- **A test fails when the rule is broken**: the generated tree is a fresh generation
+  (`raco fhir check all`); the behaviour modules hold no published url or code as text
+  (`fhir/tests/spec-driven-test.rkt`); what the code builds is valid against the guide's own
+  profiles and reproduces its published examples.
+- Where a guide's requirement exists as a CapabilityStatement, the server is held to THAT
+  statement (its gaps are the report), not to a list of mine.
+
 ## Package map (the family)
 Thirteen Racket packages in seven git repos, plus `fhir-examples` (examples and the benchmark). The foundation keeps
 the `fhir` collection; each language is its own collection (`#lang cql`, `(require cql/compile)`).
@@ -5754,7 +5788,9 @@ names; a coverage table has a row for everything generated.
   content, nothing, each focus's url alone, or each resource with the request that made it).
   `subscriptions/features.rkt` is the coverage table (10 rows: 4 done, 3 carried, 3 not).
 - **A commit notifies** (fhir-server `store/subscriptions.rkt`). `make-subscriptions store
-  #:topics #:base [#:send #:catalog #:now]`; a Topic is `(topic url types interactions)` — R4 has
+  #:topics #:base [#:send #:catalog #:now]`; a Topic was `(topic url types interactions)`, a
+  struct of this toolkit's own (since later the same day it is R5's SubscriptionTopic resource:
+  "Spec driven, all of it", at the end) — R4 has
   no SubscriptionTopic resource, so a server's topics are given, as the guide says an R4 server
   defines its own. `subscriptions-written! subs type id action`, called after a committed write:
   a Subscription written as `requested` is sent a handshake and becomes `active` (or `error`: the
@@ -5795,7 +5831,8 @@ names; a coverage table has a row for everything generated.
   (carried); events and their numbers live in the process (a restart starts at 1: `$events`
   answers what this process saw); websocket, email and message channels; `$get-ws-binding-token`;
   topics are not advertised in the CapabilityStatement; `raco fhir-server serve-ig` has no flag
-  for topics (they are a Racket argument); the R4B notification examples (R4B's own
+  for topics (they are a Racket argument) — heartbeats, the advertising and the flag were done
+  later the same day ("Spec driven, all of it"); the R4B notification examples (R4B's own
   SubscriptionStatus resource, which this toolkit reads as R4 and so lacks); a scheduler; and in
   the agent workspace an `apply`'s answer is not kept as a result, so it cannot be staged by
   name (phase J).
@@ -5876,7 +5913,9 @@ to read where the content is.
 - **Not built, the owner's to decide** (the plan's section 7, item 3): an operation a guide
   DEFINES answered by a Library's definition or a plan (the standard names no link between an
   OperationDefinition and logic), and a rule across records that refuses a write. Both need a
-  convention of this toolkit's own; neither is invented here. Also not done: the held statement
+  convention of this toolkit's own; neither is invented here. (WRONG, found later the same day:
+  the extensions package publishes a construct for each, and both are built on those — "Spec
+  driven, all of it".) Also not done: the held statement
   lists no search parameters (search runs by the store's catalogue all the same); a guide's
   examples of types FHIR's release lacks are skipped; `--no-examples` on a held guide loads no
   definition either.
@@ -5915,4 +5954,97 @@ Phase J of `docs/ecosystem-alignment-plan.md`, its first part: what does not wai
   I again with the arm "guide only" needs a guide to state the two things the pilot's developers
   wrote a program for — a rule across records, an operation of their own — and both need a
   convention the standard does not give. New languages are decided by that measurement.
+  (Neither needs one: next section. The measurement is the next step, its protocol entry first.)
+
+## Spec driven, all of it (2026-12-13)
+The owner, of the phase H and I work: "Fix all of this... make a note in the agent files about
+this. It's the core point of the library to have everything spec driven", and "Don't subscriptions
+also have an IG package? Is it being generated from there?" The rule is the first section of this
+file now. What it found, measured before it was changed: the modules written from guides' prose
+(reasoning, forms, subscriptions, the guide-server's plan, cql's measures) typed about 240
+literals that are codes of published code systems, and the subscriptions work had generated the
+backport guide's operations, extensions and profiles while typing its codes, a notification's
+Bundle type, its topics, and never reading the guide's own server statement or search parameters.
+- **Code sets are generated, and a code is checked when the module compiles**
+  (`fhir/kernel/code-set.rkt`; `codegen/guide.rkt` `code-sets`, `codes-source` -> each target's
+  `codes.rkt`): every ValueSet the guide defines, every one its profiles bind as required (where
+  it expands from the packages at hand), and the value sets a target names (`#:codes`: generation
+  fails when one does not expand). `(define-code-set name url package (system code display) …)`
+  gives `codes:<name>` (the set as data: `code-set-codes`, `code-of?`, `coding-of`, `concept-of`,
+  `code-system-of`) and `code:<name>`, a form and a match pattern: `(code:request-status "draft")`
+  is the string, and `(code:request-status "drafted")` is a syntax error that lists the codes.
+  Backport 14 sets, CPG 23, SDC 22; cql's two targets 15 and 2 (its CLAUDE.md).
+- **A profile's fixed values are generated** (`profiles.rkt`: `fixed:<profile id>`, the
+  differential's fixed and pattern values by element path): a notification is a `history` Bundle
+  because the guide's notification profile fixes it, read from there.
+- **A guide's server statement and search parameters are generated** (a target with `#:serving?
+  #t` gets `serving.rkt`: `capability:<id>`, `search-parameters`).
+- **`fhir/kernel/spec-driven.rkt`** reads a module's SOURCE (`literal-problems`): outside its test
+  submodules and outside `(code:… )` forms, a string that is a published url, a code of one of
+  the module's code sets, or an issue code that is no issue type is a problem — unless it is
+  listed by name with its reason, and a listed exception that no longer occurs is a problem too.
+  `fhir/tests/spec-driven-test.rkt` (the foundation's behaviour modules), fhir-server's
+  `tests/spec-driven-test.rkt` (subscriptions, the guide server's plan and statement), cql's
+  `tests/spec-driven-test.rkt` (measures, scoring, the Library operations). The exceptions listed
+  are CDS Hooks' own words, datatype names used as table keys, an operation's own parameter
+  names, and one system url the R4 core package's copy lacks a code of (CAREGAP).
+- **Coverage tables hold the new kinds** (`kernel/feature-table.rkt` `#:more`): a row for every
+  generated code set, profile, server statement and search parameter, both ways.
+  `racket -l fhir/subscriptions/features` prints 35 rows (28 done, 2 carried, 5 not). An
+  `ext:<name>` a table's files name must have a row that says done when it is one of THAT
+  guide's extensions (a file such as `store/ig-server.rkt` serves several guides).
+- **Subscriptions, from the package and R5's own model.** A topic is the resource FHIR R5
+  defines, SubscriptionTopic (`fhir/subscriptions/topic.rkt`: its elements declared by their R5
+  ids and held to R5's StructureDefinition; `fhir/tests/vendor/subscription-topics/` holds R5's
+  two published examples). `make-subscriptions store #:topics (listof SubscriptionTopic) …`; the
+  struct `(topic url types interactions)` is gone. A write is an event by the topic's resource
+  triggers: the type and interaction; then the search criteria of the version before and after
+  (`queryCriteria`: previous, current, resultForCreate, resultForDelete, requireBoth) WHERE
+  STATED, else the FHIRPath criteria over `%previous` and `%current` — R5's page says a trigger
+  is met "using either", and the published admission topic states both, its FHIRPath answering
+  nothing on a create. A Subscription may filter only by what the topic's `canFilterBy` lists; a
+  notification includes what `notificationShape` says. Heartbeats are sent
+  (`subscriptions-heartbeat!`, called by whoever owns a clock). A server given topics IMPORTS the
+  backport guide's own requirement statement (FHIR's `imports`: `store/ig-plan.rkt` `importing`,
+  `ig-plan-imports`), merges its four SearchParameters into the catalogue, names its topics by
+  the guide's `capabilitystatement-subscriptiontopic-canonical` extension and `instantiates` the
+  guide's statement; the gap report then holds the server to the GUIDE's list, and the one
+  requirement not met is `$get-ws-binding-token` (no websocket channel).
+  `raco fhir-server serve-ig <guide> --topic <SubscriptionTopic.json>` (repeatable) serves it,
+  with a heartbeat thread. `tests/subscription-topics-test.rkt`, `subscriptions-ig-test.rkt`.
+- **A rule across records that refuses a write: `targetConstraint`** (the extensions package: "a
+  constraint that is enforced on instantiated (or target) resources"; `fhir/reasoning/constraints.rkt`,
+  fhir-server `store/ig-server.rkt` `constraint-errors`). A resource names the definition it
+  instantiates through the element its type's definition maps to the workflow pattern's
+  `instantiatesCanonical` (found from the `workflow` mapping, not listed), or through the
+  `workflow-instantiatesCanonical` / `workflow-shallComplyWith` extensions; every create and
+  update, single or in a transaction, is held to that definition's constraints of severity error
+  (422, the constraint's `human` words with its key and the definition's url). The expression is
+  any Expression language through the seam: FHIRPath over `%target`, or a definition of the
+  definition's Library asked of the data AS IT WOULD STAND with the write made (the target laid
+  over the store: `layered-data-source`). A warning refuses nothing; a constraint that cannot be
+  evaluated is a warning that says so.
+- **An operation a guide defines, answered by its logic: `cqf-library` and `cqf-expression`**
+  (`fhir/reasoning/defined-operation.rkt`; `store/ig-server.rkt` `implementation-of`). An
+  OperationDefinition that carries `cqf-library` is served with no handler: each `out` parameter
+  is the Library's definition of the parameter's name, or the one its `cqf-expression` names;
+  an `in` parameter of a Library parameter's name sets it; the subject is the instance, or the
+  `subject` input.
+- Both are in `store/app-guide.md` ("A rule across records, and an operation of your own"), and
+  `fhir-server/tests/guide-rules-test.rkt` serves the guide's own two blocks: a referral with no
+  requester refused; a second open referral for a patient refused, alone and in a transaction,
+  and taken once the first is completed; `$open-referrals` answered by the Library.
+- **Not done, named**: a target constraint inside an action or an item (only a definition's own
+  are held); a type whose definition maps no element to `instantiatesCanonical` and that carries
+  neither workflow extension (MeasureReport names its Measure by `measure`, which no mapping
+  calls an instantiation); `max-count` batching, channels other than rest-hook, a topic's
+  `eventTrigger`s, retries, events kept across a restart; a LOINC code and UCUM units are still
+  written as text where a guide's prose names one (no package here holds LOINC).
+- Method: (1) before writing "the standard has no construct", search the extensions package
+  (`hl7.fhir.uv.extensions.r4`, in `fhir-spec/inputs/`) by what the construct would be called:
+  both of phase I's "conventions" were there; (2) a bulk rewrite of literals into `(code:… )`
+  forms put forms inside QUOTED lists, where they are data: look for `'((code:` after one;
+  (3) a struct that gains a field (`guide-target`, `ig-server`) breaks every stale compiled
+  dependent with `instantiate-linklet: mismatch`, in other repositories too: `raco setup` the
+  family before reading a failure.
 

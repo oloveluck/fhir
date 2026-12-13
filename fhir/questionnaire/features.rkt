@@ -127,7 +127,22 @@
    (rows 'operation 'assembly 'yes
          (list "assemble" (at operations "$assemble") "sub-questionnaires, library items and data elements; a form that cannot be assembled is refused with every error"))
    (rows 'operation 'adaptive 'no "next-question")
-   (rows 'operation 'other 'no "process-response")))
+   (rows 'operation 'other 'no "process-response")
+   ;; ---- the codes generated with the guide (sdc/codes.rkt) ----------------------------------------------
+   (rows 'code-set 'codes 'yes
+         (list "assemble-expectation" (at assemble "check-sub!") "")
+         (list "bundle-type" (at populate "mapped") "")
+         (list "http-verb" (at extraction "entry->json") "")
+         (list "issue-severity" (at operations "issues-outcome") "")
+         (list "issue-type" (at operations "issues-outcome") "also what every issue this code makes is held to (tests/spec-driven-test.rkt)")
+         (list "item-type" (at populate "answer-of") "")
+         (list "observation-extract-relationship" (at extraction "observations") "")
+         (list "observation-status" (at populate "fill") "")
+         (list "questionnaire-answers-status" (at populate "fill") ""))
+   (rows 'code-set 'codes 'no
+         "administrative-gender" "collapsible" "dex-mimetype" "entryMode" "formBehaviorConditions" "keyboardType"
+         "launchContext" "performerType" "questionnaire-answer-constraint" "resource-types" "sdc-profile-example"
+         "sdc-question-library-states" "task-code")))
 
 (define (feature-named kind name)
   (findf (lambda (f) (and (eq? (feature-kind f) kind) (equal? (feature-name f) name))) features))
@@ -135,10 +150,12 @@
 (module+ main (print-features features "about showing a form"))
 
 (module+ test
-  (require rackunit "sdc/extensions.rkt" "sdc/operations.rkt" "../kernel/extension-definition.rkt")
+  (require rackunit "sdc/extensions.rkt" "sdc/operations.rkt" "sdc/codes.rkt" "../kernel/extension-definition.rkt"
+           "../kernel/code-set.rkt")
   ;; the table and the code agree, both ways (kernel/feature-table.rkt says what that means)
   (check-equal? (table-problems features
                                 (map extension-definition-name extension-definitions)
                                 (map (lambda (od) (hash-ref od 'code)) operation-definitions)
-                                6)
+                                6
+                                #:more (list (cons 'code-set (map code-set-name code-sets))))
                 '()))

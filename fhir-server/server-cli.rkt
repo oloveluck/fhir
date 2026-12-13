@@ -8,7 +8,7 @@
 ;;;   raco fhir-server evaluate-measure <store.db> <Measure> --period-start D --period-end D …
 
 (require racket/list (only-in racket/os getpid)
-         (only-in json jsexpr->string write-json)
+         (only-in json jsexpr->string write-json read-json)
          (only-in racket/file make-temporary-file)
          (only-in racket/string string-join)
          (only-in fhir/release release-of release-types release-core load-release-types! fhir-version-list)
@@ -72,9 +72,19 @@
   (let ([note ((dynamic-require 'fhir/package-set 'missing-dependencies-note) (ig-package-path package))])
     (when note (eprintf "note: ~a\n" note)))
   (define store (open-store db))
-  (define srv (make-ig-server store (ig-package-path package) #:validate? (not (flag? "--no-validate"))
-                              #:url (format "http://localhost:~a" port)
-                              #:capability (opt "--capability" #f) #:offset offset))
+  ;; --topic <SubscriptionTopic.json> (repeatable): the topics the server's subscriptions are to,
+  ;; each a SubscriptionTopic as FHIR R5 writes one; with any, the server notifies
+  (define topics
+    (for/list ([file (in-list (option-values args "--topic"))])
+      (unless (file-exists? file) (eprintf "serve-ig: cannot read ~a\n" file) (exit 2))
+      (define js (with-handlers ([exn:fail? (lambda (_) #f)]) (call-with-input-file file read-json)))
+      (unless (hash? js) (eprintf "serve-ig: ~a is not a JSON resource\n" file) (exit 2))
+      js))
+  (define srv
+    (with-handlers ([exn:fail:user? (lambda (e) (eprintf "serve-ig: ~a\n" (exn-message e)) (exit 2))])
+      (make-ig-server store (ig-package-path package) #:validate? (not (flag? "--no-validate"))
+                      #:url (format "http://localhost:~a" port)
+                      #:capability (opt "--capability" #f) #:offset offset #:topics topics)))
   (define gaps (srv-gaps srv))
   ;; a guide that states no server (or `--capability held`) is served from what it holds: said
   (define held? ((dynamic-require 'fhir/store/ig-plan 'ig-plan-derived?) (srv-plan srv)))
@@ -116,6 +126,12 @@
      (define bearer (opt "--bearer" #f))
      (define stop (listening serve-app (srv-app srv) port #:bearer bearer #:on-listen (lambda (p) (set! port p))))
      (when bearer (printf "requests need: Authorization: Bearer ~a  (GET /metadata is public)\n" bearer))
+     ;; heartbeats are owed on a clock: asked each second (nothing is sent unless one is due)
+     (when (pair? topics)
+       (define heartbeat! (dynamic-require 'fhir/store/ig-server 'ig-server-heartbeat!))
+       (printf "notifying on ~a topic(s): ~a\n" (length topics)
+               (string-join (for/list ([t (in-list topics)]) (format "~a" (hash-ref t 'url "?"))) ", "))
+       (void (thread (lambda () (let loop () (sleep 1) (with-handlers ([exn:fail? void]) (heartbeat!  srv)) (loop))))))
      (printf "FHIR server for ~a on http://localhost:~a  (store: ~a; Ctrl-C, or kill ~a, to stop)\n" ig port db (getpid))
      (flush-output)                                 ; a script waiting on a log file reads the line now
      (with-handlers ([exn:break? (lambda (_) (stop))]) (sync/enable-break never-evt))]))
@@ -366,7 +382,7 @@
     (displayln (string-join (for/list ([v (in-vector row)]) (cell v)) ","))))
 
 (define usages
-  '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--capability id] [--load file|dir]… [--tz-offset ±hh:mm] [--no-examples] [--no-validate] [--gaps]")
+  '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--capability id] [--topic SubscriptionTopic.json]… [--load file|dir]… [--tz-offset ±hh:mm] [--no-examples] [--no-validate] [--gaps]")
     ("check"            "raco fhir-server check <app.rkt>   the app's declarations compiled: one line per resource and operation, or its mistakes (exit 1)")
     ("serve"            "raco fhir-server serve <app.rkt> [port | --port n] [--store fhir.db] [--log]   (port 0: a free one, printed; --store: resources declared without a repository kept in that SQLite store, over the module's own #:store; --log: one line per request on stderr)")
     ("load"             "raco fhir-server load <store.db> <file|dir> [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4] [--validate [--package <name|file.tgz>]…]   (Bundles, resources, .cql libraries; indexed for search in that FHIR version, 4.0.1 unless said; --validate: every resource held to its type and the profiles it claims first, and nothing loaded when one has an error)")

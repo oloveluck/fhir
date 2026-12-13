@@ -19,6 +19,10 @@
 (define apply-file '("fhir" "reasoning/apply.rkt"))
 (define operations '("fhir" "reasoning/operations.rkt"))
 (define hooks-file '("fhir" "reasoning/hooks.rkt"))
+(define constraints '("fhir" "reasoning/constraints.rkt"))
+(define defined '("fhir" "reasoning/defined-operation.rkt"))
+(define proposals '("fhir" "reasoning/proposals.rkt"))
+(define triggers '("fhir" "reasoning/triggers.rkt"))
 (define (at file definition) (append file (list definition)))
 
 (define features
@@ -50,6 +54,35 @@
          "cpg-directionOfRecommendation" "cpg-rating" "cqf-qualityOfEvidence" "cqf-strengthOfRecommendation"
          "cpg-goalFor" "cpg-planFor")
    (rows 'extension 'form 'no "cpg-answerValueSetSource" "cpg-itemImage" "cpg-responseImage")
+   ;; ---- a definition's constraints on what instantiates it (reasoning/constraints.rkt) ----------------
+   (rows 'extension 'constraint 'yes
+         (list "targetConstraint" (at constraints "target-constraints") "at a definition's root: held on the resources that instantiate it, in any expression language; a server refuses a write that breaks one of severity error")
+         (list "workflow-instantiatesCanonical" (at constraints "instantiated") "how a resource whose type has no element for it names the definition it instantiates")
+         (list "workflow-shallComplyWith" (at constraints "instantiated") "the definition whose expectations a resource is to meet"))
+   ;; ---- an operation a guide defines, answered by its logic (reasoning/defined-operation.rkt) -----------
+   (rows 'extension 'operation 'yes
+         (list "cqf-library" (at defined "defined-operation") "on an OperationDefinition: the Library its outputs are read in; on a definition: where its constraints' expressions are read")
+         (list "cqf-expression" (at defined "expression-of") "on an operation's out parameter: the expression that is its value"))
+   ;; ---- the codes generated with the guide (cpg/codes.rkt) ---------------------------------------------
+   (rows 'code-set 'codes 'yes
+         (list "action-condition-kind" (at apply-file "applied-actions") "")
+         (list "action-selection-behavior" (at hooks-file "cards") "")
+         (list "action-type" (at hooks-file "action-kind") "")
+         (list "bundle-type" (at apply-file "bundle") "")
+         (list "care-plan-intent" (at apply-file "care-plan") "")
+         (list "constraint-severity" (at constraints "target-constraints") "")
+         (list "goal-status" (at apply-file "applied-goal") "")
+         (list "http-verb" (at proposals "proposal-transaction") "")
+         (list "issue-severity" (at constraints "findings-outcome") "")
+         (list "issue-type" (at constraints "findings-outcome") "also what every issue this code makes is held to (tests/spec-driven-test.rkt)")
+         (list "operation-parameter-use" (at hooks-file "library-parameters") "")
+         (list "request-intent" (at apply-file "applied-plan") "")
+         (list "request-priority" (at hooks-file "indicator") "")
+         (list "request-status" (at apply-file "applied-activity") "")
+         (list "trigger-type" (at triggers "named-events") "named events and periodic triggers; the data triggers are read and not acted on"))
+   (rows 'code-set 'codes 'no
+         "anc-reason-for-visit-vs" "cpg-active-condition-vs" "cpg-activity-type-vs" "cpg-casefeature-pertinence-vs"
+         "cpg-casefeature-type-vs" "cpg-common-persona-vs" "cpg-common-process-vs" "cpg-recommendation-direction-vs")
    ;; ---- operations -----------------------------------------------------------------------------------
    (rows 'operation 'apply 'yes
          (list "cpg-activitydefinition-apply" (at operations "$cpg-apply-activity") "the request; what could not be computed is its messages")
@@ -59,10 +92,12 @@
 (module+ main (print-features features "about showing a form"))
 
 (module+ test
-  (require rackunit "cpg/extensions.rkt" "cpg/operations.rkt" "../kernel/extension-definition.rkt")
+  (require rackunit "cpg/extensions.rkt" "cpg/operations.rkt" "cpg/codes.rkt" "../kernel/extension-definition.rkt"
+           "../kernel/code-set.rkt")
   ;; the table and the code agree, both ways
   (check-equal? (table-problems features
                                 (map extension-definition-name extension-definitions)
                                 (map (lambda (od) (hash-ref od 'id)) operation-definitions)
-                                2)
+                                7
+                                #:more (list (cons 'code-set (map code-set-name code-sets))))
                 '()))

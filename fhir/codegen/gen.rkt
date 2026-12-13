@@ -38,6 +38,9 @@
   ;; what a guide without types of its own is generated with (guide.rkt): the operations module of
   ;; a package's OperationDefinitions, and the banner every generated file begins with
   [operations-source (-> (listof hash?) string?)]
+  ;; embedded-json : jsexpr -> text of an expression that is the value: its JSON, keys in name
+  ;; order, a line to a value, read when the module is loaded
+  [embedded-json (-> any/c string?)]
   [banner (-> string?)]
   [check-command (parameter/c string?)]))
 
@@ -380,6 +383,9 @@
          (for/list ([r (in-list targets)]) (format "(operation-entry 'instance code ~s handler)" r))
          '())))
   (values code (format "~a-definition" base) (format "~a-operation" base) entries))
+
+(define (embedded-json js)
+  (string-append "(string->jsexpr\n   " (multiline-string-literal (jsexpr->canonical-string js)) ")"))
 
 (define (operations-source ods)
   (string-append

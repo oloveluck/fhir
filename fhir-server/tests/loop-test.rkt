@@ -60,7 +60,9 @@
 
   (define subs
     (make-subscriptions store #:base "https://example.org/fhir" #:catalog catalog #:send on-notification
-                        #:topics (list (topic "http://example.org/SubscriptionTopic/admission" '("Encounter") '("create")))))
+                        #:topics (list (hasheq 'resourceType "SubscriptionTopic" 'url "http://example.org/SubscriptionTopic/admission"
+                                               'status "active"
+                                               'resourceTrigger (list (hasheq 'resource "Encounter" 'supportedInteraction '("create")))))))
   (define (write! js action)
     (put! js)
     (subscriptions-written! subs (hash-ref js 'resourceType) (hash-ref js 'id) action))

@@ -8,12 +8,14 @@
 ;;; What the guide's PACKAGE states is generated and only named here (subscriptions/backport/):
 ;;; the extensions an R4 Subscription carries what R5 has elements for (the generated extension definitions), the
 ;;; parameters of a notification's status and their types (`params:backport-subscription-status-r4`,
-;;; a profile of Parameters), the two profiles' canonicals. What its pages say in prose is written
-;;; here ("Topic-Based Subscription Components", "Notifications"):
-;;;   - a notification is a Bundle of type `history` whose first entry is the subscription's
+;;; a profile of Parameters), the two profiles' canonicals, the type its notification profile
+;;; gives the Bundle (`fixed:…`), and every code: a subscription's status and channel, the kinds
+;;; of notification, how much one carries, the interactions a topic triggers on, an entry's HTTP
+;;; verb (`codes:…`, `code:…`: a code its value set lacks does not compile). What its pages say in
+;;; prose is written here ("Topic-Based Subscription Components", "Notifications"):
+;;;   - a notification is a Bundle whose first entry is the subscription's
 ;;;     status, a Parameters resource, as the answer of `GET …/Subscription/<id>/$status`;
-;;;   - the status says the subscription, its topic, its status, the notification's type
-;;;     (handshake | heartbeat | event-notification | query-status | query-event), how many events
+;;;   - the status says the subscription, its topic, its status, the notification's type, how many events
 ;;;     there have been since the subscription started and, for an event notification, each event:
 ;;;     its number, when, and — unless the content asked for is `empty` — its focus;
 ;;;   - with `full-resource` content each event's resource follows as an entry of its own, with
@@ -24,23 +26,23 @@
 ;;;                             heartbeat timeout max-count)
 ;;;   topic     : string | #f            the topic's canonical (R4: `Subscription.criteria`)
 ;;;   filters   : (listof string)        each `Type?search` the subscriber narrows the topic by
-;;;   status    : string                 requested | active | error | off
-;;;   channel   : string                 rest-hook | websocket | email | message
+;;;   status    : string                 a code of `codes:subscription-status`
+;;;   channel   : string                 a code of `codes:subscription-channel-type`
 ;;;   endpoint  : string | #f, headers : (listof string), payload : string | #f (a MIME type)
-;;;   content   : 'empty | 'id-only | 'full-resource
+;;;   content   : symbol                 a code of `codes:backport-content-value-set`, as a symbol
 ;;;   heartbeat, timeout : natural | #f  (seconds);  max-count : natural | #f (events a notification)
 ;;;
 ;;; An Event is (event number timestamp focus interaction additional)
 ;;;   number      : natural            its place among the subscription's events, from 1
 ;;;   timestamp   : string             an instant
 ;;;   focus       : resource           the resource the event is about (with its id)
-;;;   interaction : 'create | 'update | 'delete
+;;;   interaction : symbol             a code of `codes:interaction-trigger`, as a symbol
 ;;;   additional  : (listof resource)  what the topic says to send with the focus (an encounter's
 ;;;                                    patient): the guide's "additional context"
 
 (require racket/contract racket/list racket/string
-         "../kernel/extension-definition.rkt" "../kernel/parameters-profile.rkt"
-         "backport/extensions.rkt" "backport/profiles.rkt")
+         "../kernel/extension-definition.rkt" "../kernel/parameters-profile.rkt" "../kernel/code-set.rkt"
+         "backport/extensions.rkt" "backport/profiles.rkt" "backport/codes.rkt")
 
 (provide (struct-out subscribed) (struct-out event)
          (contract-out
@@ -60,13 +62,28 @@
                              hash?)]
           ;; filter-parts : string -> (values type query) | (values #f #f)   `Encounter?patient=Patient/123`
           [filter-parts (-> string? (values (or/c string? #f) (or/c string? #f)))]
-          [notification-kinds (listof symbol?)]))
+          [notification-kinds (listof symbol?)]
+          ;; what a notification carries, and the interactions an event may be of, as the symbols
+          ;; a Subscribed and an Event hold
+          [contents (listof symbol?)]
+          [interactions (listof symbol?)]))
 
 (struct subscribed (id topic filters status channel endpoint headers payload content heartbeat timeout max-count) #:transparent)
 (struct event (number timestamp focus interaction additional) #:transparent)
 
-(define notification-kinds '(handshake heartbeat event-notification query-status query-event))
+(define (symbols set) (map string->symbol (code-set-codes set)))
+(define notification-kinds (symbols codes:subscription-notification-type))
 (define notification-kind/c (apply or/c notification-kinds))
+(define contents (symbols codes:backport-content-value-set))
+(define interactions (symbols codes:interaction-trigger))
+;; the kinds that carry events; what a notification may hold of each
+(define event-kinds
+  (map string->symbol (list (code:subscription-notification-type "event-notification")
+                            (code:subscription-notification-type "query-event"))))
+(define content:empty (string->symbol (code:backport-content-value-set "empty")))
+(define content:full (string->symbol (code:backport-content-value-set "full-resource")))
+(define interaction:create (string->symbol (code:interaction-trigger "create")))
+(define interaction:delete (string->symbol (code:interaction-trigger "delete")))
 
 (define (object j key) (let ([v (and (hash? j) (hash-ref j key #f))]) (if (hash? v) v (hasheq))))
 (define (text j key) (let ([v (and (hash? j) (hash-ref j key #f))]) (and (string? v) v)))
@@ -80,13 +97,13 @@
   (subscribed (text sub 'id)
               (text sub 'criteria)
               (filter string? (extension-values (object sub '_criteria) ext:backport-filter-criteria))
-              (or (text sub 'status) "requested")
-              (or (text channel 'type) "rest-hook")
+              (or (text sub 'status) (code:subscription-status "requested"))
+              (or (text channel 'type) (code:subscription-channel-type "rest-hook"))
               (text channel 'endpoint)
               (let ([hs (hash-ref channel 'header '())]) (if (list? hs) (filter string? hs) '()))
               (text channel 'payload)
               (let ([c (extension-value (object channel '_payload) ext:backport-payload-content)])
-                (if (member c '("id-only" "full-resource")) (string->symbol c) 'empty))
+                (if (code-of? codes:backport-content-value-set c) (string->symbol c) content:empty))
               (extension-value channel ext:backport-heartbeat-period)
               (extension-value channel ext:backport-timeout)
               (extension-value channel ext:backport-max-count)))
@@ -111,13 +128,13 @@
      (list (entry "status" (or status (subscribed-status s)))
            (entry "type" (symbol->string kind))
            (entry "events-since-subscription-start" (number->string since)))
-     (if (memq kind '(event-notification query-event))
+     (if (memq kind event-kinds)
          (for/list ([e (in-list events)])
            (parameter-entry/parts
             status-profile "notification-event"
             (append (list (cons "event-number" (number->string (event-number e)))
                           (cons "timestamp" (event-timestamp e)))
-                    (if (eq? (subscribed-content s) 'empty)
+                    (if (eq? (subscribed-content s) content:empty)
                         '()
                         (cons (cons "focus" (hasheq 'reference (reference-of base (event-focus e))))
                               (for/list ([r (in-list (event-additional e))])
@@ -135,34 +152,34 @@
   (define status-entry
     (let ([e (hasheq 'resource (status-parameters s kind #:base base #:events events #:events-since since
                                                   #:status status #:error failure #:id id)
-                     'request (hasheq 'method "GET" 'url (format "~a/Subscription/~a/$status" base (or (subscribed-id s) "")))
+                     'request (hasheq 'method (code:http-verb "GET") 'url (format "~a/Subscription/~a/$status" base (or (subscribed-id s) "")))
                      'response (hasheq 'status "200"))])
       (if id (hash-set e 'fullUrl (string-append "urn:uuid:" id)) e)))
   (define resources
-    (if (and (eq? (subscribed-content s) 'full-resource) (memq kind '(event-notification query-event)))
+    (if (and (eq? (subscribed-content s) content:full) (memq kind event-kinds))
         (append*
          (for/list ([e (in-list events)])
            (define r (event-focus e))
            (define type (hash-ref r 'resourceType ""))
            (append
-            (if (eq? (event-interaction e) 'delete)
+            (if (eq? (event-interaction e) interaction:delete)
                 '()
                 (list (hasheq 'fullUrl (reference-of base r)
                               'resource r
-                              'request (if (eq? (event-interaction e) 'create)
-                                           (hasheq 'method "POST" 'url type)
-                                           (hasheq 'method "PUT" 'url (format "~a/~a" type (hash-ref r 'id ""))))
-                              'response (hasheq 'status (if (eq? (event-interaction e) 'create) "201" "200")))))
+                              'request (if (eq? (event-interaction e) interaction:create)
+                                           (hasheq 'method (code:http-verb "POST") 'url type)
+                                           (hasheq 'method (code:http-verb "PUT") 'url (format "~a/~a" type (hash-ref r 'id ""))))
+                              'response (hasheq 'status (if (eq? (event-interaction e) interaction:create) "201" "200")))))
             ;; what is sent with it is as it stands on the server: a read
             (for/list ([a (in-list (event-additional e))])
               (hasheq 'fullUrl (reference-of base a)
                       'resource a
-                      'request (hasheq 'method "GET" 'url (format "~a/~a" (hash-ref a 'resourceType "") (hash-ref a 'id "")))
+                      'request (hasheq 'method (code:http-verb "GET") 'url (format "~a/~a" (hash-ref a 'resourceType "") (hash-ref a 'id "")))
                       'response (hasheq 'status "200"))))))
         '()))
   (hasheq 'resourceType "Bundle"
           'meta (hasheq 'profile (list profile:backport-subscription-notification-r4))
-          'type "history"
+          'type (hash-ref fixed:backport-subscription-notification-r4 "Bundle.type")
           'timestamp timestamp
           'entry (cons status-entry resources)))
 

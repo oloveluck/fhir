@@ -24,7 +24,11 @@
   (define refuse? #f)
   (define subs
     (make-subscriptions store
-                        #:topics (list (topic "http://example.org/SubscriptionTopic/admission" '("Encounter") '("create" "update")))
+                        ;; a topic as FHIR R5 writes one: every create and update of an Encounter
+                        #:topics (list (hasheq 'resourceType "SubscriptionTopic"
+                                               'url "http://example.org/SubscriptionTopic/admission" 'status "active"
+                                               'resourceTrigger (list (hasheq 'resource "Encounter"
+                                                                              'supportedInteraction '("create" "update")))))
                         #:base "https://example.org/fhir/"
                         #:catalog catalog
                         #:now (lambda () "2026-12-13T10:00:00Z")

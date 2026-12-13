@@ -42,7 +42,7 @@
 
 (require racket/contract racket/list racket/match racket/string racket/lazy-require
          "../canonical.rkt" "../expression.rkt" "../context.rkt" "../operation.rkt"
-         "../kernel/extension-definition.rkt" "sdc/extensions.rkt"
+         "../kernel/extension-definition.rkt" "sdc/extensions.rkt" "sdc/codes.rkt"
          (only-in "../sd/element-index.rkt" type-index child-elements element-index?)
          "../sd/element-step.rkt"
          (only-in "assemble.rkt" finding finding? finding-severity finding-code finding-text))
@@ -104,7 +104,7 @@
   (define id (hash-ref resource 'id #f))
   (hasheq 'fullUrl (or (entry-full-url e) ((run-new-id r)))
           'resource resource
-          'request (for/fold ([q (hasheq 'method (if id "PUT" "POST") 'url (if id (string-append type "/" id) type))])
+          'request (for/fold ([q (hasheq 'method (if id (code:http-verb "PUT") (code:http-verb "POST")) 'url (if id (string-append type "/" id) type))])
                              ([(k v) (in-hash (entry-conditions e))] #:when v)
                      (hash-set q k v))))
 
@@ -222,7 +222,7 @@
   (define q (run-response r))
   (define authored (hash-ref q 'authored #f))
   (define (given o key value) (if value (hash-set o key value) o))
-  (let* ([o (hasheq 'resourceType "Observation" 'status "final" 'code (hasheq 'coding codes))]
+  (let* ([o (hasheq 'resourceType "Observation" 'status (code:observation-status "final") 'code (hasheq 'coding codes))]
          [o (given o 'category (and (pair? categories) categories))]
          [o (given o 'basedOn (let ([b (listed q 'basedOn)]) (and (pair? b) b)))]
          [o (given o 'partOf (let ([b (listed q 'partOf)]) (and (pair? b) b)))]
@@ -257,7 +257,7 @@
       (define codes (extracted-codes f flag*))
       (define-values (es cs ms)
         (cond
-          [(equal? (hash-ref f 'type #f) "group")
+          [(equal? (hash-ref f 'type #f) (code:item-type "group"))
            (define url (and (pair? codes) (group-url f p vars* r)))
            (define-values (es cs ms) (walk (below p) flag* categories* subject* (or url parent) vars*))
            (cond
@@ -266,7 +266,7 @@
                                [o (if (pair? cs) (hash-set o 'component cs) o)]
                                [o (if (pair? ms) (hash-set o 'hasMember (for/list ([m (in-list ms)]) (hasheq 'reference m))) o)])
                           o))
-              (values (cons (entry o url (hasheq)) es) '() (if (equal? flag* "member") (list url) '()))]
+              (values (cons (entry o url (hasheq)) es) '() (if (equal? flag* (code:observation-extract-relationship "member")) (list url) '()))]
              [url (values es '() '())]
              [else (values es cs ms)])]
           [(pair? codes)
@@ -276,21 +276,21 @@
                          #:when value)
                value))
            (cond
-             [(and parent (equal? flag* "component"))
+             [(and parent (equal? flag* (code:observation-extract-relationship "component")))
               (values '() (for/list ([v (in-list made)]) (hasheq 'code (hasheq 'coding codes) (car v) (cdr v))) '())]
              [else
               (define stated (entry-stated f p vars* r))
               (define es
                 (for/list ([v (in-list made)] [n (in-naturals)])
                   (define o (let* ([o (hash-set (observation r codes categories* subject*) (car v) (cdr v))]
-                                   [o (if (and parent (equal? flag* "derived"))
+                                   [o (if (and parent (equal? flag* (code:observation-extract-relationship "derived")))
                                           (hash-set o 'derivedFrom (append (listed o 'derivedFrom) (list (hasheq 'reference parent))))
                                           o)]
                                    [o (if (hash-ref stated 'id #f) (hash-set o 'id (hash-ref stated 'id)) o)])
                               o))
                   ;; a stated fullUrl is the first answer's: a second Observation needs its own
                   (entry o (or (and (zero? n) (hash-ref stated 'fullUrl #f)) ((run-new-id r))) (hash-ref stated 'conditions))))
-              (values es '() (if (and parent (equal? flag* "member")) (map entry-full-url es) '()))])]
+              (values es '() (if (and parent (equal? flag* (code:observation-extract-relationship "member"))) (map entry-full-url es) '()))])]
           [else (walk (below p) flag* categories* subject* parent vars*)]))
       (values (append entries es) (append components cs) (append members ms))))
   (define (derived-from? e url)
@@ -440,14 +440,13 @@
 ;; (cons path node), path the element's ("Patient.name"), node its mutable hash.
 (struct building (canonical type root))
 
-(define core-prefix "http://hl7.org/fhir/StructureDefinition/")
 ;; resource-type-of : Run canonical -> string | #f   the type a canonical defines or profiles
 (define (resource-type-of r canonical)
   (define url (canonical-url canonical))
   (define profile ((run-resolve r) canonical))
   (cond [(and profile (string? (hash-ref profile 'type #f))) (hash-ref profile 'type)]
-        [(and (string-prefix? url core-prefix) (type-index (substring url (string-length core-prefix))))
-         (substring url (string-length core-prefix))]
+        [(and (core-definition-type url) (type-index (core-definition-type url)))
+         (core-definition-type url)]
         [else #f]))
 
 ;; An Element (a step of a definition path: its JSON key, whether it repeats, its types, where its
@@ -543,7 +542,7 @@
         [(not type) (note! r 'error "not-found" "~a: the definition ~a is not at hand" what canonical) (values active finishers)]
         [else
          (define root (make-hasheq (list (cons 'resourceType type))))
-         (unless (string-prefix? (canonical-url canonical) core-prefix)
+         (unless (core-definition-type canonical)
            (hash-set! root 'meta (hasheq 'profile (list canonical))))
          (define b (building (canonical-url canonical) type root))
          (define (part name) (one-text r (part-value e definition-extract name) focus vars (format "~a: ~a" what name)))
@@ -617,7 +616,7 @@
       [(extension-value form template-bundle) (template-bundle-of r)]
       [else
        (define entries (append (templated r) (defined r) (observations r)))
-       (hasheq 'resourceType "Bundle" 'type "transaction" 'entry (for/list ([e (in-list entries)]) (entry->json e r)))]))
+       (hasheq 'resourceType "Bundle" 'type (code:bundle-type "transaction") 'entry (for/list ([e (in-list entries)]) (entry->json e r)))]))
   (define findings (remove-duplicates (reverse (run-findings r))))   ; said once, however many values met it
   (values (and result (not (for/or ([f (in-list findings)]) (eq? (finding-severity f) 'error))) result) findings))
 

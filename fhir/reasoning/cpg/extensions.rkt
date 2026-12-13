@@ -35,12 +35,17 @@
          ext:cpg-summaryDefinitionFor
          ext:cpg-summaryFor
          ext:cqf-cqlType
+         ext:cqf-expression
          ext:cqf-isEmptyList
+         ext:cqf-library
          ext:cqf-messages
          ext:cqf-qualityOfEvidence
          ext:cqf-strengthOfRecommendation
          ext:request-doNotPerform
-         ext:resource-pertainsToGoal)
+         ext:resource-pertainsToGoal
+         ext:targetConstraint
+         ext:workflow-instantiatesCanonical
+         ext:workflow-shallComplyWith)
 (define ext:cpg-answerValueSetSource
   (extension-definition "cpg-answerValueSetSource"
                         "http://hl7.org/fhir/uv/cpg/StructureDefinition/cpg-answerValueSetSource"
@@ -244,6 +249,13 @@
                         (list)
                         '("ParameterDefinition" "Parameters.parameter" "Parameters.parameter.part")
                         "hl7.fhir.uv.extensions.r4"))
+(define ext:cqf-expression
+  (extension-definition "cqf-expression"
+                        "http://hl7.org/fhir/StructureDefinition/cqf-expression"
+                        '("Expression")
+                        (list)
+                        '("Element")
+                        "hl7.fhir.r4.core"))
 (define ext:cqf-isEmptyList
   (extension-definition "cqf-isEmptyList"
                         "http://hl7.org/fhir/StructureDefinition/cqf-isEmptyList"
@@ -251,6 +263,13 @@
                         (list)
                         '("Parameters.parameter.value" "Parameters.parameter.part.value")
                         "hl7.fhir.uv.extensions.r4"))
+(define ext:cqf-library
+  (extension-definition "cqf-library"
+                        "http://hl7.org/fhir/StructureDefinition/cqf-library"
+                        '("canonical")
+                        (list)
+                        '("Element")
+                        "hl7.fhir.r4.core"))
 (define ext:cqf-messages
   (extension-definition "cqf-messages"
                         "http://hl7.org/fhir/StructureDefinition/cqf-messages"
@@ -286,6 +305,33 @@
                         (list)
                         '("Resource")
                         "hl7.fhir.r4.core"))
+(define ext:targetConstraint
+  (extension-definition "targetConstraint"
+                        "http://hl7.org/fhir/StructureDefinition/targetConstraint"
+                        '()
+                        (list
+                         (extension-part "key" '("id") 1 "1")
+                         (extension-part "requirements" '("markdown") 0 "1")
+                         (extension-part "severity" '("code") 1 "1")
+                         (extension-part "expression" '("Expression") 1 "1")
+                         (extension-part "human" '("string") 1 "1")
+                         (extension-part "location" '("string") 0 "*"))
+                        '("ActivityDefinition" "ActivityDefinition.participant" "ActivityDefinition.dosage" "Measure" "Measure.group" "Measure.group.population" "Measure.group.stratifier" "Measure.supplementalData" "PlanDefinition" "PlanDefinition.goal" "PlanDefinition.goal.target" "PlanDefinition.actor" "PlanDefinition.action" "Questionnaire" "Questionnaire.item")
+                        "hl7.fhir.uv.extensions.r4"))
+(define ext:workflow-instantiatesCanonical
+  (extension-definition "workflow-instantiatesCanonical"
+                        "http://hl7.org/fhir/StructureDefinition/workflow-instantiatesCanonical"
+                        '("canonical")
+                        (list)
+                        '("Observation" "DiagnosticReport" "Media" "Condition" "SupplyDelivery" "CommunicationRequest" "SupplyRequest")
+                        "hl7.fhir.r4.core"))
+(define ext:workflow-shallComplyWith
+  (extension-definition "workflow-shallComplyWith"
+                        "http://hl7.org/fhir/StructureDefinition/workflow-shallComplyWith"
+                        '("Reference" "canonical" "uri")
+                        (list)
+                        '("ActivityDefinition" "Appointment" "CarePlan" "CommunicationRequest" "DeviceRequest" "ImmunizationRecommendation" "Measure" "MedicationRequest" "NutritionOrder" "OperationDefinition" "PlanDefinition" "Basic" "RequestGroup" "ServiceRequest" "SupplyRequest" "Task" "VisionPrescription")
+                        "hl7.fhir.uv.extensions.r4"))
 (define extension-definitions
   (list
    ext:cpg-answerValueSetSource
@@ -317,9 +363,14 @@
    ext:cpg-summaryDefinitionFor
    ext:cpg-summaryFor
    ext:cqf-cqlType
+   ext:cqf-expression
    ext:cqf-isEmptyList
+   ext:cqf-library
    ext:cqf-messages
    ext:cqf-qualityOfEvidence
    ext:cqf-strengthOfRecommendation
    ext:request-doNotPerform
-   ext:resource-pertainsToGoal))
+   ext:resource-pertainsToGoal
+   ext:targetConstraint
+   ext:workflow-instantiatesCanonical
+   ext:workflow-shallComplyWith))

@@ -14,7 +14,7 @@
 ;;; Accepting a proposal is a write like any other, and is the application's: which status an
 ;;; accepted request takes differs by its type (a ServiceRequest is `active`, a Task `requested`).
 
-(require racket/contract racket/list racket/string)
+(require racket/contract racket/list racket/string "cpg/codes.rkt")
 (provide (contract-out
           [proposed-resources (-> hash? (listof hash?))]
           [proposal-transaction (->* (hash?) (#:new-id (-> string?)) hash?)]
@@ -62,11 +62,11 @@
   (define resources (proposed-resources answer))
   (define urns (for/list ([_ (in-list resources)]) (string-append "urn:uuid:" (new-id))))
   (hasheq 'resourceType "Bundle"
-          'type "transaction"
+          'type (code:bundle-type "transaction")
           'entry (for/list ([r (in-list (renamed resources urns))] [urn (in-list urns)])
                    (hasheq 'fullUrl urn
                            'resource (hash-remove r 'id)
-                           'request (hasheq 'method "POST" 'url (hash-ref r 'resourceType))))))
+                           'request (hasheq 'method (code:http-verb "POST") 'url (hash-ref r 'resourceType))))))
 
 ;; proposed-with-ids : answer [#:new-id (-> String)] -> (listof resource)
 ;; the answer's resources, each under an id of its own (where a store is written by id: a

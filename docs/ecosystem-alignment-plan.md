@@ -111,8 +111,14 @@ What the count says:
    examples, and a reference engine run case by case (the method of experiments V and H).
 5. **Make the resource run before inventing syntax for it.** Plans, forms and measures are authored
    as FSH instances first. A new language is a decision taken on measurements (phase J).
-6. **Where the standard has no construct, say so.** Two are known (section 7). Each gets a
-   convention over standard resources, marked as ours, never a private format.
+6. **Where the standard has no construct, say so.** Two were thought known (section 7); both
+   turned out to have a published construct in the extensions package, found only when the claim
+   was checked against it. "The standard has no construct" is checked against the packages first.
+7. **Everything a package states is generated** (added 2026-12-13, the owner's rule: "It's the
+   core point of the library to have everything spec driven"): definitions, extensions, profiles,
+   code sets, the server statement, search parameters. Hand-written code is what prose says, and
+   names the rest through the generated modules; a test fails on a published url or code typed
+   as text (`fhir/tests/spec-driven-test.rkt`).
 
 ## 5. Phases
 
@@ -413,6 +419,24 @@ event, the trigger's verdict, `$apply`, the transaction, the Provenance a write 
 that runs them end to end. Not done: retries and queues, heartbeats and batching, other channels
 than rest-hook, events kept across a restart, a scheduler, a `serve-ig` flag for topics.
 
+**As built, third part (2026-12-13): subscriptions from the package, all of it.** The owner:
+"Don't subscriptions also have an IG package? Is it being generated from there?" It has
+(`hl7.fhir.uv.subscriptions-backport.r4` 1.1.0, vendored), and until this part only its
+operations, extensions and profiles were generated: the codes (notification types, payload
+content, channel types, statuses), a notification's `Bundle.type`, the topics, and the guide's own
+server CapabilityStatement and SearchParameters were typed by hand or not used.
+
+| what | where | held to |
+|---|---|---|
+| the guide's code sets, with a compile-time check; a profile's fixed values (`Bundle.type` is `history` because the notification profile fixes it) | `fhir/kernel/code-set.rkt`; `subscriptions/backport/codes.rkt`, `profiles.rkt` (`fixed:<id>`) | a fresh generation; a code its set lacks does not compile |
+| a topic is R5's SubscriptionTopic resource (the backport's own model of one), its elements declared by R5's definition | `fhir/subscriptions/topic.rkt` | R5's StructureDefinition; R5's two published example topics |
+| which write is an event: query criteria before and after, FHIRPath criteria, `canFilterBy`, `notificationShape` | fhir-server `store/subscriptions.rkt` | `tests/subscription-topics-test.rkt` (the published admission topic) |
+| the server is held to the guide's own CapabilityStatement (imported), its four SearchParameters, topics advertised by the guide's extension | `subscriptions/backport/serving.rkt`; `store/ig-plan.rkt` `importing`; `store/ig-server.rkt` | `tests/subscriptions-ig-test.rkt`: the one requirement not met is `$get-ws-binding-token` |
+| heartbeats; `serve-ig --topic <SubscriptionTopic.json>` | `subscriptions-heartbeat!`; `server-cli.rkt` | their tests; the command run |
+
+Still not done: `max-count` batching, channels other than rest-hook, a topic's `eventTrigger`s,
+retries, events kept across a restart.
+
 ### I. A guide compiled to an application (G2)
 
 - `serve-ig` serves what phases C to H built, for the definitions the guide holds, and its gap
@@ -460,6 +484,20 @@ operations the guide itself defines that nothing implements (SDC 4, CPG 1). NOT 
 conventions of section 7, item 3 (an operation a guide defines computed from its logic; a rule
 across records that refuses a write) — they are the owner's to decide and nothing was invented.
 
+**As built, later the same day: both are published constructs, and are served.** Checked
+against the extensions package (which the claim "the standard has no construct" had not been):
+`targetConstraint` ("a constraint that is enforced on instantiated (or target) resources": a key,
+a severity, an Expression in any language, human words) and `cqf-library` with `cqf-expression`.
+
+| what | where | held to |
+|---|---|---|
+| a write is held to the target constraints of the definition it instantiates; a CQL constraint is asked of the patient's records as they would stand | `fhir/reasoning/constraints.rkt`; fhir-server `store/ig-server.rkt` `constraint-errors` | `tests/guide-rules-test.rkt`: one open referral a patient, alone and in a transaction |
+| an OperationDefinition that names a Library (`cqf-library`) is served with no handler: each output the Library's definition of its name, or the one its `cqf-expression` names | `fhir/reasoning/defined-operation.rkt` | the same test: `$open-referrals` |
+
+Both are generated definitions of the CPG target (`also`), read by `ext:…`. Not done: a
+constraint inside an action or an item; a type with no element or workflow extension that says
+what a resource instantiates.
+
 ### J. The agent's side (G1)
 
 - The workspace knows the new artifacts: `check`, `run` and `explain` for a plan, a form and a
@@ -478,9 +516,10 @@ plan by name; a write to a generated server is validated with the server's own d
 reach (a response held to its form); `app-guide.md` says where each kind of rule goes. NOT done:
 `check`, `run` and `explain` of a plan, a form and a measure as workspace verbs of their own (they
 are FSH instances, checked as such, and applied with `apply`); the measurement (experiment I with
-the arm "guide only") and the decision on new languages, which need section 7's item 3 decided
-first — a guide cannot yet state a rule across records or an operation of its own, and those are
-what the pilot's developers wrote a program for.
+the arm "guide only") and the decision on new languages. The measurement no longer waits on a
+decision: a guide can state a rule across records and an operation of its own (phase I, "later
+the same day"), which is what the pilot's developers wrote a program for. It costs agent
+sessions, so it is stated in the experiment's protocol before it is run.
 
 ## 6. Order and size
 
@@ -508,7 +547,11 @@ J's pilot can run as soon as G exists.
    SubscriptionTopic as a resource) follow.
 2. **The reference engine.** `cqf-fhir-cr` plays the part HL7's validator and SUSHI play elsewhere.
    Where it departs from the specifications, the specification wins and the departure is named.
-3. **Two conventions of our own**, because the standard has no construct:
+3. **(Closed, 2026-12-13: neither needed a convention.)** The standard HAS both constructs, in
+   the extensions package: `cqf-library`/`cqf-expression` on an OperationDefinition, and
+   `targetConstraint` on the definition a resource instantiates. Both are built on those (phase
+   I). What was proposed, kept for the record — two conventions of our own, because the standard
+   was thought to have no construct:
    - which logic answers an operation a guide defines. Proposed: the OperationDefinition names a
      Library and a definition through an extension, as CRMI's artifacts name theirs.
    - a rule across records that refuses a write. Proposed: a PlanDefinition triggered by the write,
@@ -547,7 +590,7 @@ J's pilot can run as soon as G exists.
 Phases A, B, C, E, F, G, H and I are done. What F leaves is in `fhir/questionnaire/features` (36
 rows that say "not"); what G leaves is in its table above and in `fhir/reasoning/features`; what H
 leaves is in `fhir/reasoning/hook-features`, `fhir/subscriptions/features` and its two "As built"
-sections; what I leaves is the two conventions of section 7, item 3, which wait on the owner.
+sections; I is done (the two things a guide could not say are said with published extensions).
 J is begun (the workspace's side of the loop, `app-guide.md`); its measurement — experiment I
-again with the arm "guide only" — waits on the two conventions of section 7, item 3. D runs beside them and is the owner's
-to weigh: its "Decision" stands.
+again with the arm "guide only" — is the next step: protocol entry first, then the two use cases
+already run as a pilot. D runs beside them and is the owner's to weigh: its "Decision" stands.

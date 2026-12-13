@@ -58,6 +58,7 @@
          "../kernel/hook-definition.rkt"
          (only-in "hooks/spec.rkt" wire-objects hook-definitions)
          (only-in "cpg/extensions.rkt" ext:cqf-cqlType ext:cqf-isEmptyList)
+         "cpg/codes.rkt"
          (only-in "triggers.rkt" named-events)
          (only-in "operations.rkt" $cpg-apply-plan))
 
@@ -162,7 +163,7 @@
 
 ;; resource-type? : string -> boolean
 (define (resource-type? type)
-  (define sd (resolve-sd-raw (string-append "http://hl7.org/fhir/StructureDefinition/" type)))
+  (define sd (resolve-sd-raw (core-definition-url type)))
   (and (hash? sd) (equal? (hash-ref sd 'kind #f) "resource")))
 
 ;; library-parameters : (listof Library) (listof resource) -> Parameters | #f   each `in`
@@ -174,7 +175,7 @@
     (remove-duplicates
      (for*/list ([l (in-list libs)]
                  [p (in-list (hashes (hash-ref l 'parameter '())))]
-                 #:when (and (equal? (hash-ref p 'use #f) "in") (string? (hash-ref p 'name #f))
+                 #:when (and (equal? (hash-ref p 'use #f) (code:operation-parameter-use "in")) (string? (hash-ref p 'name #f))
                              (string? (hash-ref p 'type #f)) (resource-type? (hash-ref p 'type))))
        (cons (hash-ref p 'name) (hash-ref p 'type)))))
   (define entries
@@ -200,13 +201,16 @@
           (let ([e (hash-ref context 'encounterId #f)]) (and (string? e) (referenced e "Encounter")))
           (let ([u (hash-ref context 'userId #f)]) (and (string? u) (regexp-match? #rx"/" u) u))
           (and (pair? given)
-               (hasheq 'resourceType "Bundle" 'type "collection"
+               (hasheq 'resourceType "Bundle" 'type (code:bundle-type "collection")
                        'entry (for/list ([r (in-list given)]) (hasheq 'resource r))))
           (library-parameters (libraries plan resolve) of-context)))
 
 ;; ---- the RequestGroup as cards ------------------------------------------------------------------------
 (define (indicator priority)
-  (case priority [("urgent") "warning"] [("asap" "stat") "critical"] [else "info"]))
+  ;; a request's priority (FHIR's) as a card's indicator (CDS Hooks' own three words)
+  (cond [(equal? priority (code:request-priority "urgent")) "warning"]
+        [(member priority (list (code:request-priority "asap") (code:request-priority "stat"))) "critical"]
+        [else "info"]))
 
 ;; documents : (listof RelatedArtifact) -> (listof (cons label url|#f))   those that are documentation
 ;; and can be shown
@@ -223,7 +227,10 @@
 (define (action-kind action)
   (define codes (for/list ([c (in-list (hashes (hash-ref (let ([t (hash-ref action 'type #f)]) (if (hash? t) t (hasheq))) 'coding '())))])
                   (hash-ref c 'code #f)))
-  (cond [(member "update" codes) "update"] [(member "remove" codes) "delete"] [else "create"]))
+  ;; FHIR's action types, as CDS Hooks' own three
+  (cond [(member (code:action-type "update") codes) "update"]
+        [(member (code:action-type "remove") codes) "delete"]
+        [else "create"]))
 
 ;; cards : PlanDefinition Bundle -> (listof Card)
 (define (cards plan applied)
@@ -279,7 +286,7 @@
                                  suggestions)]
                 [c (if (pair? suggestions)
                        (hash-set* c 'suggestions suggestions
-                                  'selectionBehavior (if (equal? (hash-ref action 'selectionBehavior #f) "at-most-one") "at-most-one" "any"))
+                                  'selectionBehavior (if (equal? (hash-ref action 'selectionBehavior #f) (code:action-selection-behavior "at-most-one")) "at-most-one" "any"))
                        c)]
                 [c (if (pair? links) (hash-set c 'links links) c)])
            c)))
