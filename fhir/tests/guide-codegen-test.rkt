@@ -1,0 +1,35 @@
+#lang racket/base
+
+;;; guide-codegen-test.rkt — the modules generated from a guide's package (codegen/guide.rkt:
+;;; questionnaire/sdc/ from Structured Data Capture 4.0.0) are what a fresh generation gives, and
+;;; say what the package says.
+
+(module+ test
+  (require rackunit racket/list
+           fhir/spec-package fhir/codegen/guide fhir/kernel/extension-definition
+           fhir/questionnaire/sdc/extensions
+           (only-in fhir/questionnaire/sdc/operations operation-definitions populate-definition))
+  (cond
+    [(not (spec-package-path "hl7.fhir.uv.sdc-4.0.0.tgz" #:optional? #t))
+     (printf "guide-codegen-test: the SDC package is not installed (fhir-spec): skipped\n")]
+    [else
+     (test-case "the committed files are a fresh generation"
+       (check-equal? (check-guide target-sdc) '()))
+     (test-case "the catalogue says what the package says"
+       (check-equal? (length extension-definitions) 98)
+       (check-equal? (count (lambda (d) (equal? (extension-definition-package d) "hl7.fhir.uv.sdc")) extension-definitions) 53)
+       ;; an extension of the guide: its value's type and where it stands
+       (check-equal? (extension-definition-url ext:sdc-questionnaire-initialExpression)
+                     "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-initialExpression")
+       (check-equal? (extension-definition-types ext:sdc-questionnaire-initialExpression) '("Expression"))
+       (check-not-false (member "Questionnaire.item" (extension-definition-contexts ext:sdc-questionnaire-initialExpression)))
+       ;; a complex one: its parts
+       (check-equal? (map extension-part-name (extension-definition-parts ext:sdc-questionnaire-launchContext))
+                     '("name" "type" "description" "multiplesAllowed"))
+       ;; one of the core package, used by the guide's profiles; one of a dependency that is not read
+       (check-equal? (extension-definition-package ext:variable) "hl7.fhir.r4.core")
+       (check-false (extension-definition-package ext:itemWeight)))
+     (test-case "the operations are the package's"
+       (check-equal? (sort (map (lambda (od) (hash-ref od 'code)) operation-definitions) string<?)
+                     '("assemble" "extract" "next-question" "populate" "populatehtml" "populatelink" "process-response"))
+       (check-equal? (hash-ref populate-definition 'url) "http://hl7.org/fhir/uv/sdc/OperationDefinition/Questionnaire-populate"))]))

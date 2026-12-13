@@ -174,4 +174,7 @@
     (check-equal? (ig-plan-fhir-version plan) "4.0.1")
     (check-equal? (ig-plan-tower plan) 'fhir/r4/schemas)
     (check-true (and (findf (lambda (r) (equal? (ig-resource-type r) "Patient")) (ig-plan-resources plan)) #t))
-    (check-equal? (dependency-packages us-core) '())))      ; US Core depends on core and extensions only
+    ;; of what US Core declares beyond the core and extensions packages (SDC, SMART App Launch, PHIN
+    ;; VADS), fhir-spec holds SDC 4.0.0
+    (check-equal? (map (lambda (p) (let-values ([(_d name _x) (split-path p)]) (path->string name))) (dependency-packages us-core))
+                  '("hl7.fhir.uv.sdc-4.0.0.tgz"))))

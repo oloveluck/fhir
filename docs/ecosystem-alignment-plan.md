@@ -310,6 +310,21 @@ value sets their measures name are not in the content.
   responses and the five forms wired to StructureMaps; the reference engine.
 - Rendering a form is not in this plan (section 8).
 
+**As built so far (2026-12-13; F is not finished: `$extract` and `$assemble` are next).**
+
+| | |
+|---|---|
+| What the guide's package states | generated from it (`raco fhir regen sdc`): its 7 OperationDefinitions, and a catalogue of the 53 extensions it defines and the 45 others its form profiles use. The hand-written code names them through the generated modules |
+| Coverage | `fhir/questionnaire/features`: a row for each of those 105 things — 12 done, 1 in part, 63 not, 29 about showing a form |
+| A response held to its form | in the validator. Against HL7's validator by the kind of rule broken, its verdicts committed first: 739 of 794 cases as first measured, 790 after reading (the other 4 it cannot decide offline); a second draw nobody had read: 606 of 611, then 608 |
+| `Questionnaire/$populate` | the three mechanisms, initial values, calculated values; 53 published forms populated for a written patient. The reference engine's 23 answers: 21 the same, 2 one named difference; the guide's own map-based example: 7 of 11 published answers, the 4 others the publication's |
+| `weight()` | in the FHIRPath engine |
+
+The first cut wrote the extensions' urls and copied the OperationDefinitions by hand; the owner
+asked why the package was not generating them, and it now does. What cannot be generated is what
+the guide says only in prose (how a form is populated, how a response is held to its form): that
+is the hand-written part, and the coverage table is the index between the two.
+
 ### G. Behaviour: `$apply`
 
 - `ActivityDefinition/$apply`: the request resource its `kind` names, its fields carried over, each

@@ -5429,3 +5429,73 @@ cases and the tests.
 - Not done: `answerExpression` and `candidateExpression` (an answer is not held to what they
   would offer); `minValue`/`maxValue`, `minOccurs`/`maxOccurs`, `regex` and the other SDC item
   constraints; `enableBehavior` is read (every condition unless it says `any`), `disabledDisplay` is not.
+
+## Forms: generated from the guide's package where the package says it; `$populate` (2026-12-13)
+The owner, seeing the first cut of phase F: "Is the spec being implemented by hand? I thought the
+IG packages should be downloaded and used to generate the implementation?" It was, more than it
+should have been: three OperationDefinitions copied out of the package, and every extension's url
+and `value[x]` key typed as strings. What a package carries is now generated from it; what only
+the guide's prose says is written by hand and names the package's things through the generated
+modules.
+- **`fhir/codegen/guide`** (`guide-target`, `target-sdc`, `guide-files`, `generate-guide`,
+  `check-guide`; `raco fhir regen sdc`, `raco fhir check sdc`, and both under `all`). A guide with
+  no resource types of its own has no tower; it has, generated into `fhir/questionnaire/sdc/`:
+  `operations.rkt` (the package's seven OperationDefinitions as data with the towers' scaffold
+  constructors, by gen.rkt's own `operations-source`, without the publisher's narrative) and
+  `extensions.rkt` — an `extension-definition` (`fhir/kernel/extension-definition`: name, url, the
+  types its value takes, its parts, where it may stand, the package it was read from) for each of
+  the 53 extensions the package defines and each of the 45 others its profiles of Questionnaire
+  and QuestionnaireResponse use (33 read from the R4 core package; 12 are a dependency's that is
+  not vendored: their url alone). Identifiers are `ext:<name>`, so a guide that drops an
+  extension breaks the build. `fhir-spec/hl7.fhir.uv.sdc-4.0.0.tgz` is the input (SOURCE-igs.txt);
+  `fhir/tests/guide-codegen-test.rkt` holds the committed files to a fresh generation.
+- **Reading by definition** (`extensions-of`, `extension-values`, `extension-value`, `part-value`
+  in the same kernel module): the value is read under the key the definition's types name, a
+  part by the name and types its definition gives. No url or `valueExpression` is written in the
+  code that implements the guide; the validator's `enableWhenExpression` and FHIRPath's
+  `itemWeight` read the catalogue too.
+- **`fhir/questionnaire/features`** (`racket -l fhir/questionnaire/features` prints it): a row
+  for EVERY extension and operation the package gives — what it is for, whether it is done, the
+  definition to read. Its test holds it both ways (a row for each and for nothing else; a row
+  that says done names a definition its file has; the extensions the hand-written code names are
+  the rows that say done). Today: 105 rows — 12 done, 1 in part, 63 not, 29 about showing a
+  form, which is not in the plan. A newer package regenerated fails there until a row says what
+  is done with what is new.
+- **`Questionnaire/$populate`** (`fhir/questionnaire/operations`, on the generated definition;
+  loaded by name where operations are: fhir-mcp's `operation-modules`, `capability/op-ref.rkt`,
+  `build-tools.sh`). The handler is `fhir/questionnaire/populate` (`populate`, `calculate`): the
+  guide's three mechanisms — StructureMap-based (the form's source queries answered as a
+  batch-response Bundle, each searchset with its own `link`, given to the map through
+  `StructureMap/$transform`; it takes precedence, as the guide says), expression-based
+  (`launchContext`, `variable`, `itemPopulationContext`, `initialExpression`; `%questionnaire`),
+  observation-based (the subject's latest final Observation of the item's code within
+  `observationLinkPeriod`, no `focus`, a value of the item's type and unit) — then the form's
+  `initial` values, then `calculatedExpression`s over the response until they settle. Every
+  expression goes through the seam (`fhir/expression`); a variable keeps its value as the
+  language that made it gave it and as FHIR JSON (a Held: a datatype's JSON does not say its type,
+  so a patient's name handed on as JSON read as nothing), and an expression of another language
+  reads the JSON. What cannot be populated is an Issue (the operation's `issues`), never a
+  failure. `calculate` is the same calculation over a response a caller holds.
+- **In the seam** (`fhir/expression`): `value-json` (a value an expression gave, as FHIR JSON,
+  without running it again) and `query-url` (an `x-fhir-query` as the search it asks).
+- **FHIRPath's `weight()`** (fhirpath's CLAUDE.md): two of the guide's forms score with it.
+- **Held** (fhir-examples `ecosystem/forms-populate.rkt`; the reference engine's answers
+  committed before this was run): 53 forms populated for a written patient. The reference engine
+  (which compiles FHIRPath as CQL and runs no query) gives 23 answers; 21 are the same, and the 2
+  others are one named difference: it ignores a form's StructureMap. 27 more answers are given
+  only here, each by a mechanism of the guide read off the form (11 a population context, 7 an
+  initial expression, 5 an Observation, 1 calculated: the test holds the counts as floors), and
+  the answers the written data must give are asserted one by one (the latest FINAL weight, not
+  the later preliminary one; the patient's related persons, not another's). The guide's own
+  example of map-based population: its map over its published Bundle gives 7 of the 11 published
+  answers; the 4 others are the published response's own (a status the map writes as a Coding
+  and the response holds as text; a medication given by reference, which has no name to read).
+  Through the operation over a store — the form's queries run as searches — the same 10 answers.
+- Not done, each a row of the table: `candidateExpression`, `contextExpression`, `cqf-expression`
+  (a value computed for an element), `%qitem`, a calculated item nested under an answer,
+  `$extract`, `$assemble`. The CQL guide's two operations (cql's `definitions/`) are still copies
+  of the package's files, not generated: the same generator applies.
+- Method: (1) ask what a package can state before writing a line from a guide's page — its
+  StructureDefinitions and OperationDefinitions are data, and code that retypes them drifts;
+  (2) a foundation module's `contract-out` changed and a dependent's stale compiled file raised
+  `arity mismatch` from inside a contract wrapper: `raco setup` the packages before reading it.

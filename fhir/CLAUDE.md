@@ -48,6 +48,15 @@ it generates. The exemplar was `target-sof` (the SQL-on-FHIR IG, whitelist `View
 suite's deliberately-invalid view). It was removed with SQL-on-FHIR on 2026-11-02; no IG target is
 configured today.
 
+**A guide with no types of its own generates too** (`codegen/guide.rkt`, `raco fhir regen sdc`):
+its OperationDefinitions as data with their scaffolds, and a catalogue of its extensions
+(`kernel/extension-definition.rkt`: an `extension-definition` each, with readers that take the
+definition, so no url or value key is typed by hand). Structured Data Capture is the first:
+`questionnaire/sdc/` is generated from `hl7.fhir.uv.sdc-4.0.0.tgz`, `questionnaire/populate.rkt`
+and `operations.rkt` are the hand-written behaviour over it, and `questionnaire/features.rkt` has
+a row for every extension and operation the package gives (the root CLAUDE.md, "Forms: generated
+from the guide's package").
+
 **OperationDefinitions generate too**: `load-package` also collects the package's
 `OperationDefinition-*.json` (sorted by (code, id)), and any package that ships them gets a generated
 `<tower>/operations.rkt` — each OD verbatim as data (`<code>-definition`, embedded as canonical

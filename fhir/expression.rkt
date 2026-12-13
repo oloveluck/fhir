@@ -59,8 +59,13 @@
   [run-expression (-> prepared? context? any/c)]
   [expression-true? (-> prepared? context? boolean?)]
   [expression-json (-> prepared? context? (listof any/c))]
+  ;; value-json : a Value the prepared expression gave (run-expression's answer), as FHIR JSON:
+  ;; for a caller that keeps the value itself as well
+  [value-json (-> prepared? any/c (listof any/c))]
   ;; evaluate-expression : prepared and run at once (an expression asked once)
   [evaluate-expression (-> hash? scope? context? any/c)]
+  ;; query-url : an `application/x-fhir-query` expression as the search it asks
+  [query-url (-> hash? scope? context? string?)]
   [expression-error (->* (symbol? hash? string?) () #:rest list? none/c)]))
 
 (struct scope (libraries type) #:transparent)
@@ -127,11 +132,12 @@
 
 (define (run-expression p ctx) ((prepared-run p) ctx))
 (define (expression-true? p ctx) (and ((evaluator-truth (prepared-evaluator p)) (run-expression p ctx)) #t))
-(define (expression-json p ctx)
+(define (expression-json p ctx) (value-json p (run-expression p ctx)))
+(define (value-json p value)
   (define json (evaluator-json (prepared-evaluator p)))
   (unless json
     (raise-user-error 'expression "a value of ~a has no reading as FHIR JSON yet" (prepared-language p)))
-  (json (run-expression p ctx)))
+  (json value))
 (define (evaluate-expression expression sc ctx) (run-expression (prepare-expression expression sc ctx) ctx))
 
 ;; ---- application/x-fhir-query -------------------------------------------------------------------
@@ -172,14 +178,33 @@
     (define search (data-source-search (context-data run-ctx)))
     (unless search
       (expression-error 'cannot-run expression "~s is a search, and this data cannot be searched" text))
-    (search (query-type q)
-            (for/list ([p (in-list (query-parts q))])
-              (cons (car p)
-                    (string-append*
-                     (for/list ([piece (in-list (cdr p))])
-                       (if (string? piece)
-                           piece
-                           (string-join (map text-of (expression-json piece run-ctx)) ",")))))))))
+    (search (query-type q) (asked-parts q run-ctx))))
+
+;; asked-parts : Query Context -> (listof (name . value))   the search's parameters, each
+;; `{{…}}` part answered
+(define (asked-parts q run-ctx)
+  (for/list ([p (in-list (query-parts q))])
+    (cons (car p)
+          (string-append*
+           (for/list ([piece (in-list (cdr p))])
+             (if (string? piece)
+                 piece
+                 (string-join (map text-of (expression-json piece run-ctx)) ",")))))))
+
+;; query-url : Expression Scope Context -> String   a search as it is asked, its `{{…}}` parts
+;; answered: `Type?name=value&…` (what a server would give back as the searchset's own link)
+(define (query-url expression sc ctx)
+  (define text (hash-ref expression 'expression #f))
+  (define m (and (string? text) (regexp-match #px"^/?([A-Za-z]+)(?:[?](.*))?$" text)))
+  (unless m (expression-error 'not-compiled expression "~s is not a search: write it as Type?name=value" text))
+  (define parts
+    (for/list ([pair (in-list (if (caddr m) (string-split (caddr m) "&") '()))] #:unless (equal? pair ""))
+      (define kv (regexp-match #rx"^([^=]*)=?(.*)$" pair))
+      (cons (cadr kv) (template (caddr kv) sc ctx expression))))
+  (define asked (asked-parts (query (cadr m) parts) ctx))
+  (string-append (cadr m)
+                 (if (null? asked) "" "?")
+                 (string-join (for/list ([p (in-list asked)]) (string-append (car p) "=" (cdr p))) "&")))
 
 ;; text-of : jsexpr -> String   a value as a search parameter holds it
 (define (text-of v)

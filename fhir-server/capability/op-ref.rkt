@@ -17,7 +17,8 @@
       ("$transform" . "fml/operations")
       ("$evaluate-measure" . "cql/measure") ("$measure-data-requirements" . "cql/measure")
       ("$collect-data" . "cql/measure") ("$care-gaps" . "cql/measure")
-      ("$evaluate" . "cql/operations") ("$cql" . "cql/operations"))))
+      ("$evaluate" . "cql/operations") ("$cql" . "cql/operations")
+      ("$populate" . "fhir/questionnaire/operations"))))
 
 (define-syntax (op-ref stx)
   (syntax-case stx ()

@@ -35,3 +35,11 @@ hl7.fhir.uv.crmi-2.0.0.tgz — Canonical Resource Management Infrastructure 2.0.
   examples to its profiles. Its dependencies (hl7.fhir.uv.extensions.r4 5.3.0, hl7.terminology.r4
   7.2.0) are NOT vendored: fsh loads the newest copy of each it finds into every project's context
   (ig-config.rkt `implicit-packages`), so putting them here would change every FSH compile.
+
+hl7.fhir.uv.sdc-4.0.0.tgz — Structured Data Capture 4.0.0 (STU 4, FHIR 4.0.1, CC0-1.0), from
+  https://packages.fhir.org/hl7.fhir.uv.sdc/4.0.0 (sha1 d3f58dd5761e6728a4312c523011e2bc3096d29c),
+  retrieved 2026-12-12. A CODEGEN INPUT: `raco fhir regen sdc` generates fhir/questionnaire/sdc/
+  from it (the guide's OperationDefinitions as data with their scaffolds, and the catalogue of the
+  extensions it defines and its profiles of Questionnaire and QuestionnaireResponse use), and
+  `raco fhir check` holds the committed files to a fresh generation. Its dependencies beyond the
+  R4 core package are not vendored: an extension of theirs is in the catalogue by its url alone.

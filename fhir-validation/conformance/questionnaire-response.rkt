@@ -25,7 +25,9 @@
 ;;;
 ;;; A Finding is (list severity code path message), as resource-rules.rkt's.
 
-(require racket/contract racket/list racket/string racket/match)
+(require racket/contract racket/list racket/string racket/match
+         (only-in fhir/kernel/extension-definition extensions-of extension-value extension-definition-url)
+         (only-in fhir/questionnaire/sdc/extensions ext:sdc-questionnaire-enableWhenExpression))
 
 (provide
  (contract-out
@@ -51,10 +53,6 @@
 ;; every-item : form-or-item -> (listof item)   every item at any depth
 (define (every-item j) (append-map (lambda (i) (cons i (every-item i))) (items-of j)))
 
-(define (extension-of item url-end)
-  (for/first ([e (in-list (let ([es (hash-ref item 'extension '())]) (if (list? es) es '())))]
-              #:when (and (hash? e) (string? (hash-ref e 'url #f)) (regexp-match? (regexp (string-append (regexp-quote url-end) "$")) (hash-ref e 'url))))
-    e))
 
 ;; ---- values ----------------------------------------------------------------------------------------------
 ;; value-of : answer-or-option-or-condition prefix -> (cons key value) | #f   its `value[x]` (or
@@ -149,8 +147,9 @@
 (define (enabled item answers enabled-by)
   (define cs (let ([c (hash-ref item 'enableWhen '())]) (if (list? c) (filter hash? c) '())))
   (cond
-    [(extension-of item "sdc-questionnaire-enableWhenExpression")
-     => (lambda (e) (let ([x (hash-ref e 'valueExpression #f)]) (if (hash? x) (enabled-by x) 'unknown)))]
+    ;; SDC's extension, by its definition in the guide's package (generated: no url written here)
+    [(pair? (extensions-of item ext:sdc-questionnaire-enableWhenExpression))
+     (let ([x (extension-value item ext:sdc-questionnaire-enableWhenExpression)]) (if (hash? x) (enabled-by x) 'unknown))]
     [(null? cs) #t]
     [else
      (define rs (map (lambda (c) (condition-holds c answers)) cs))
@@ -356,7 +355,7 @@
   (check-equal? (length (hash-ref (answers-by-link (r "in-progress" (hasheq 'linkId "visits" 'item (list (ri "when" (hasheq 'valueDate "2024-01-01"))))) form) "when")) 1)
   ;; an enableWhenExpression is the caller's to answer
   (define by-expression
-    (item "x" "string" 'extension (list (hasheq 'url "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-enableWhenExpression"
+    (item "x" "string" 'extension (list (hasheq 'url (extension-definition-url ext:sdc-questionnaire-enableWhenExpression)
                                                 'valueExpression (hasheq 'language "text/fhirpath" 'expression "false")))))
   (check-equal? (enabled by-expression (make-hash) (lambda (e) 'unknown)) 'unknown)
   (check-equal? (enabled by-expression (make-hash) (lambda (e) (equal? (hash-ref e 'expression) "true"))) #f)

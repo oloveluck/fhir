@@ -34,7 +34,12 @@
                                        (or/c string? #f)
                                        exact-nonnegative-integer? exact-nonnegative-integer?))]
   ;; committed-path : relpath [collection] -> absolute path under the collection root
-  [committed-path (->* ((listof string?)) (string?) path?)]))
+  [committed-path (->* ((listof string?)) (string?) path?)]
+  ;; what a guide without types of its own is generated with (guide.rkt): the operations module of
+  ;; a package's OperationDefinitions, and the banner every generated file begins with
+  [operations-source (-> (listof hash?) string?)]
+  [banner (-> string?)]
+  [check-command (parameter/c string?)]))
 
 ;; committed-path : (listof string) [collection] -> path
 ;; relpath's first segment names a sub-collection of the target's collection (fhir's r4, r5, r6, or an
