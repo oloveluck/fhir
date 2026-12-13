@@ -428,6 +428,7 @@ J's pilot can run as soon as G exists.
 
 ## 9. Next step
 
-Phases A, B, C and E are done. Next is F (forms: `$populate`, `$extract`, a response checked
-against its Questionnaire), then G (`$apply`). D runs beside them and is the owner's to weigh: its
-"Decision" stands.
+Phases A, B, C, E and F are done (F: a response held to its form, `$populate`, `$assemble`,
+`$extract`; what it leaves is in its table and in `fhir/questionnaire/features`: 36 rows that say
+"not", `answerExpression` and `candidateExpression` among them). Next is G (`$apply`). D runs
+beside them and is the owner's to weigh: its "Decision" stands.
