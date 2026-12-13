@@ -1,6 +1,6 @@
 #lang racket/base
 ;;; GENERATED — DO NOT EDIT (verified by raco fhir check).
-;; hl7.fhir.uv.sdc#4.0.0 (and hl7.fhir.r4.core#4.0.1 for the extensions of it that the guide's profiles of Questionnaire and QuestionnaireResponse use).
+;; hl7.fhir.uv.sdc#4.0.0 (and hl7.fhir.r4.core#4.0.1, hl7.fhir.uv.extensions.r4#5.3.0-ballot-tc1 for the extensions of theirs that the guide's profiles of Questionnaire and QuestionnaireResponse use).
 ;; An `extension-definition` for each extension the guide defines or its profiles use: its
 ;; name, url, the types its value takes, its parts (name types min max), where it may stand,
 ;; and the package it was read from (#f: a dependency that was not read; only the url is known).
@@ -24,6 +24,7 @@
          ext:mimeType
          ext:minLength
          ext:minValue
+         ext:ordinalValue
          ext:preferredTerminologyServer
          ext:questionnaire-choiceOrientation
          ext:questionnaire-displayCategory
@@ -107,24 +108,24 @@
 (define ext:alternate-reference
   (extension-definition "alternate-reference"
                         "http://hl7.org/fhir/StructureDefinition/alternate-reference"
-                        '()
+                        '("Reference")
                         (list)
-                        '()
-                        #f))
+                        '("Reference")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:artifact-copyrightLabel
   (extension-definition "artifact-copyrightLabel"
                         "http://hl7.org/fhir/StructureDefinition/artifact-copyrightLabel"
-                        '()
+                        '("string")
                         (list)
-                        '()
-                        #f))
+                        '("ActivityDefinition" "Basic" "CapabilityStatement" "Basic" "CodeSystem" "CompartmentDefinition" "Basic" "ConceptMap" "DeviceDefinition" "ExampleScenario" "GraphDefinition" "Group" "ImplementationGuide" "Library" "Measure" "Medication" "MedicationKnowledge" "MessageDefinition" "NamingSystem" "ObservationDefinition" "OperationDefinition" "PlanDefinition" "Questionnaire" "SearchParameter" "SpecimenDefinition" "Substance" "Basic" "Basic" "StructureDefinition" "StructureMap" "TerminologyCapabilities" "ValueSet")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:artifact-versionAlgorithm
   (extension-definition "artifact-versionAlgorithm"
                         "http://hl7.org/fhir/StructureDefinition/artifact-versionAlgorithm"
-                        '()
+                        '("Coding" "string")
                         (list)
-                        '()
-                        #f))
+                        '("Basic" "ActivityDefinition" "CapabilityStatement" "Basic" "CodeSystem" "CompartmentDefinition" "Basic" "ConceptMap" "DeviceDefinition" "ExampleScenario" "GraphDefinition" "Group" "ImplementationGuide" "Library" "Measure" "Medication" "MedicationKnowledge" "MessageDefinition" "NamingSystem" "ObservationDefinition" "OperationDefinition" "PlanDefinition" "Questionnaire" "SearchParameter" "SpecimenDefinition" "Substance" "Basic" "Basic" "StructureDefinition" "StructureMap" "TerminologyCapabilities" "ValueSet")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:cqf-expression
   (extension-definition "cqf-expression"
                         "http://hl7.org/fhir/StructureDefinition/cqf-expression"
@@ -184,10 +185,10 @@
 (define ext:itemWeight
   (extension-definition "itemWeight"
                         "http://hl7.org/fhir/StructureDefinition/itemWeight"
-                        '()
+                        '("decimal")
                         (list)
-                        '()
-                        #f))
+                        '("Coding" "Questionnaire.item.answerOption" "QuestionnaireResponse.item.answer.value")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:maxDecimalPlaces
   (extension-definition "maxDecimalPlaces"
                         "http://hl7.org/fhir/StructureDefinition/maxDecimalPlaces"
@@ -230,13 +231,20 @@
                         (list)
                         '("Questionnaire.item")
                         "hl7.fhir.r4.core"))
+(define ext:ordinalValue
+  (extension-definition "ordinalValue"
+                        "http://hl7.org/fhir/StructureDefinition/ordinalValue"
+                        '("decimal")
+                        (list)
+                        '("Coding" "Questionnaire.item.answerOption" "CodeSystem.concept" "ValueSet.compose.include.concept")
+                        "hl7.fhir.r4.core"))
 (define ext:preferredTerminologyServer
   (extension-definition "preferredTerminologyServer"
                         "http://hl7.org/fhir/StructureDefinition/preferredTerminologyServer"
-                        '()
+                        '("url")
                         (list)
-                        '()
-                        #f))
+                        '("Questionnaire" "Questionnaire.item" "ElementDefinition")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:questionnaire-choiceOrientation
   (extension-definition "questionnaire-choiceOrientation"
                         "http://hl7.org/fhir/StructureDefinition/questionnaire-choiceOrientation"
@@ -325,9 +333,11 @@
   (extension-definition "questionnaire-supportHyperlink"
                         "http://hl7.org/fhir/StructureDefinition/questionnaire-supportHyperlink"
                         '()
-                        (list)
-                        '()
-                        #f))
+                        (list
+                         (extension-part "label" '("string") 1 "1")
+                         (extension-part "link" '("uri") 1 "1"))
+                        '("Questionnaire.item")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:questionnaire-unit
   (extension-definition "questionnaire-unit"
                         "http://hl7.org/fhir/StructureDefinition/questionnaire-unit"
@@ -800,9 +810,15 @@
   (extension-definition "targetConstraint"
                         "http://hl7.org/fhir/StructureDefinition/targetConstraint"
                         '()
-                        (list)
-                        '()
-                        #f))
+                        (list
+                         (extension-part "key" '("id") 1 "1")
+                         (extension-part "requirements" '("markdown") 0 "1")
+                         (extension-part "severity" '("code") 1 "1")
+                         (extension-part "expression" '("Expression") 1 "1")
+                         (extension-part "human" '("string") 1 "1")
+                         (extension-part "location" '("string") 0 "*"))
+                        '("ActivityDefinition" "ActivityDefinition.participant" "ActivityDefinition.dosage" "Measure" "Measure.group" "Measure.group.population" "Measure.group.stratifier" "Measure.supplementalData" "PlanDefinition" "PlanDefinition.goal" "PlanDefinition.goal.target" "PlanDefinition.actor" "PlanDefinition.action" "Questionnaire" "Questionnaire.item")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:variable
   (extension-definition "variable"
                         "http://hl7.org/fhir/StructureDefinition/variable"
@@ -813,17 +829,17 @@
 (define ext:workflow-adheresTo
   (extension-definition "workflow-adheresTo"
                         "http://hl7.org/fhir/StructureDefinition/workflow-adheresTo"
-                        '()
+                        '("Reference" "canonical" "uri")
                         (list)
-                        '()
-                        #f))
+                        '("CarePlan" "Condition" "Communication" "DiagnosticReport" "DocumentReference" "Encounter" "FamilyMemberHistory" "Immunization" "ImmunizationEvaluation" "Observation" "Procedure" "QuestionnaireResponse" "SupplyDelivery")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:workflow-triggeredBy
   (extension-definition "workflow-triggeredBy"
                         "http://hl7.org/fhir/StructureDefinition/workflow-triggeredBy"
-                        '()
+                        '("Reference" "canonical" "uri")
                         (list)
-                        '()
-                        #f))
+                        '("CarePlan" "CarePlan.activity.plannedActivityReference" "CommunicationRequest" "DeviceRequest" "Encounter" "ImmunizationRecommendation" "NutritionOrder" "Procedure" "Basic" "RequestGroup" "SupplyRequest" "ServiceRequest" "Task" "Condition" "Communication" "DiagnosticReport" "DocumentReference" "FamilyMemberHistory" "Immunization" "Observation" "QuestionnaireResponse" "SupplyDelivery")
+                        "hl7.fhir.uv.extensions.r4"))
 (define extension-definitions
   (list
    ext:alternate-reference
@@ -844,6 +860,7 @@
    ext:mimeType
    ext:minLength
    ext:minValue
+   ext:ordinalValue
    ext:preferredTerminologyServer
    ext:questionnaire-choiceOrientation
    ext:questionnaire-displayCategory

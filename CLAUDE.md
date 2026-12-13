@@ -5444,21 +5444,29 @@ modules.
   constructors, by gen.rkt's own `operations-source`, without the publisher's narrative) and
   `extensions.rkt` — an `extension-definition` (`fhir/kernel/extension-definition`: name, url, the
   types its value takes, its parts, where it may stand, the package it was read from) for each of
-  the 53 extensions the package defines and each of the 45 others its profiles of Questionnaire
-  and QuestionnaireResponse use (33 read from the R4 core package; 12 are a dependency's that is
-  not vendored: their url alone). Identifiers are `ext:<name>`, so a guide that drops an
-  extension breaks the build. `fhir-spec/hl7.fhir.uv.sdc-4.0.0.tgz` is the input (SOURCE-igs.txt);
-  `fhir/tests/guide-codegen-test.rkt` holds the committed files to a fresh generation.
+  the 53 extensions the package defines and each of the 46 others its profiles of Questionnaire
+  and QuestionnaireResponse use or the code reads (34 read from the R4 core package, 9 from the
+  extensions package, 3 cross-version ones no package defines: their url alone). Identifiers are
+  `ext:<name>`, so a guide that drops an extension breaks the build.
+  `fhir-spec/hl7.fhir.uv.sdc-4.0.0.tgz` is the input (SOURCE-igs.txt), with the packages it is
+  built on as a target's `bases` (searched in order; `fhir-spec/inputs/` holds the extensions
+  packages: a subfolder, so nothing but codegen finds them); an extension the code reads that no
+  profile names is a target's `also` (`ordinalValue`), and generation fails when no base defines
+  one. `fhir/tests/guide-codegen-test.rkt` holds the committed files to a fresh generation.
+  A language's package may have targets of its own: cql's `target.rkt` generates `cql/guides/`
+  (the CQL guide's two operations and extensions; the Quality Measure guide's), so `Library/$evaluate`,
+  the mapping of CQL values and a Measure's scoring read their definitions and write no url.
 - **Reading by definition** (`extensions-of`, `extension-values`, `extension-value`, `part-value`
   in the same kernel module): the value is read under the key the definition's types name, a
-  part by the name and types its definition gives. No url or `valueExpression` is written in the
-  code that implements the guide; the validator's `enableWhenExpression` and FHIRPath's
-  `itemWeight` read the catalogue too.
+  part by the name and types its definition gives; `extension-json` and `extension-json/parts`
+  write one the same way. No url or `valueExpression` is written in the code that implements the
+  guide; the validator's `enableWhenExpression` and FHIRPath's `itemWeight` and `ordinalValue`
+  read the catalogue too.
 - **`fhir/questionnaire/features`** (`racket -l fhir/questionnaire/features` prints it): a row
   for EVERY extension and operation the package gives — what it is for, whether it is done, the
   definition to read. Its test holds it both ways (a row for each and for nothing else; a row
   that says done names a definition its file has; the extensions the hand-written code names are
-  the rows that say done). Today: 105 rows — 12 done, 1 in part, 63 not, 29 about showing a
+  the rows that say done). Today: 106 rows — 13 done, 1 in part, 63 not, 29 about showing a
   form, which is not in the plan. A newer package regenerated fails there until a row says what
   is done with what is new.
 - **`Questionnaire/$populate`** (`fhir/questionnaire/operations`, on the generated definition;
@@ -5493,8 +5501,8 @@ modules.
   Through the operation over a store — the form's queries run as searches — the same 10 answers.
 - Not done, each a row of the table: `candidateExpression`, `contextExpression`, `cqf-expression`
   (a value computed for an element), `%qitem`, a calculated item nested under an answer,
-  `$extract`, `$assemble`. The CQL guide's two operations (cql's `definitions/`) are still copies
-  of the package's files, not generated: the same generator applies.
+  `$extract`, `$assemble`. (The CQL guide's two operations were copies of the package's files in
+  cql's `definitions/`: generated since the same day, cql's CLAUDE.md.)
 - Method: (1) ask what a package can state before writing a line from a guide's page — its
   StructureDefinitions and OperationDefinitions are data, and code that retypes them drifts;
   (2) a foundation module's `contract-out` changed and a dependent's stale compiled file raised

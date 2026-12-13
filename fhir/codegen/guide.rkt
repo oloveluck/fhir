@@ -16,13 +16,23 @@
 ;;; generated; the code that implements it names the guide's extensions and operations through
 ;;; these modules, and a table beside it says of each whether it is implemented.
 ;;;
-;;; A GuideTarget is (guide-target id package-file package-name base-file base-name out-root
-;;; collection profiled):
-;;;   base-file : the core package the guide is built on (an extension the guide uses is looked up
-;;;               there when the guide does not define it)
+;;; A GuideTarget is (guide-target id package package-name bases out-root collection profiled also
+;;; check):
+;;;   package   : (-> path)   the guide's package
+;;;   bases     : (listof (cons (-> path) name))   the packages the guide is built on, in the order
+;;;               an extension the guide uses and does not define is looked up in them (the core
+;;;               package, then the extensions package the guide declares). One that is only a
+;;;               generator's input lives in fhir-spec/inputs/, where no dependency is looked for
 ;;;   out-root  : the directory under the collection, as path segments ("questionnaire" "sdc")
-;;;   profiled  : the resource types whose profiles' extensions are catalogued
-;;; Deterministic: the files are a function of the two packages (names sorted, data by `~s`), and
+;;;   profiled  : the resource types whose profiles' extensions are catalogued | #f (every profile)
+;;;   also      : (listof url)   extensions of the bases that the code written against the guide
+;;;               reads or writes though no profile of the guide slices them in (an older name of
+;;;               one; one the guide's text names). Each must be defined by a base: generation
+;;;               fails otherwise, so this list is the one place such a url is written
+;;;   check     : the command that holds the committed files to a fresh generation, as the
+;;;               generated files' first line names it ("raco fhir check")
+;;; A target of another package (a language's own guide) is made there, with this struct.
+;;; Deterministic: the files are a function of the packages (names sorted, data by `~s`), and
 ;;; `check-guide` byte-compares them with the committed ones.
 
 (require racket/contract racket/list racket/string racket/file racket/path
@@ -43,14 +53,19 @@
   [check-guide (-> guide-target? (listof string?))]
   [check-guide/id (-> symbol? (listof string?))]))
 
-(struct guide-target (id package-file package-name base-file base-name out-root collection profiled) #:transparent)
+(struct guide-target (id package package-name bases out-root collection profiled also check) #:transparent)
 
 (define target-sdc
   (guide-target 'sdc
                 (lambda () (spec-package-path "hl7.fhir.uv.sdc-4.0.0.tgz")) "hl7.fhir.uv.sdc"
-                (lambda () (spec-package-path "hl7.fhir.r4.core.tgz")) "hl7.fhir.r4.core"
+                (list (cons (lambda () (spec-package-path "hl7.fhir.r4.core.tgz")) "hl7.fhir.r4.core")
+                      (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
+                            "hl7.fhir.uv.extensions.r4"))
                 '("questionnaire" "sdc") "fhir"
-                '("Questionnaire" "QuestionnaireResponse")))
+                '("Questionnaire" "QuestionnaireResponse")
+                ;; the name `itemWeight` had before (FHIRPath's weight() reads either)
+                '("http://hl7.org/fhir/StructureDefinition/ordinalValue")
+                "raco fhir check"))
 
 (define guide-targets (list target-sdc))
 (define (guide-target-for id) (findf (lambda (t) (eq? (guide-target-id t) id)) guide-targets))
@@ -106,7 +121,7 @@
 (define (used-urls sds types)
   (sort
    (remove-duplicates
-    (for*/list ([sd (in-list sds)] #:when (member (hash-ref sd 'type #f) types)
+    (for*/list ([sd (in-list sds)] #:when (or (not types) (member (hash-ref sd 'type #f) types))
                 [e (in-list (elements sd))]
                 [t (in-list (hash-ref e 'type '()))] #:when (equal? (hash-ref t 'code #f) "Extension")
                 [p (in-list (hash-ref t 'profile '()))])
@@ -115,25 +130,37 @@
 
 ;; ---- the files ----------------------------------------------------------------------------------------
 (define (guide-files t)
-  (parameterize ([check-command (format "raco ~a check" (guide-target-collection t))])
-    (define-values (version guide-sds) (definitions-of ((guide-target-package-file t)) #rx"StructureDefinition-"))
-    (define-values (_v ods) (definitions-of ((guide-target-package-file t)) #rx"OperationDefinition-"))
+  (parameterize ([check-command (guide-target-check t)])
+    (define-values (version guide-sds) (definitions-of ((guide-target-package t)) #rx"StructureDefinition-"))
+    (define-values (_v ods) (definitions-of ((guide-target-package t)) #rx"OperationDefinition-"))
     (define own (filter extension-definition? guide-sds))
     (define own-urls (map (lambda (sd) (hash-ref sd 'url)) own))
-    (define outside (filter (lambda (u) (not (member u own-urls))) (used-urls guide-sds (guide-target-profiled t))))
-    (define-values (base-version base-sds)
-      (definitions-of ((guide-target-base-file t)) #rx"StructureDefinition-"))
-    (define base-by-url (for/hash ([sd (in-list base-sds)] #:when (extension-definition? sd)) (values (hash-ref sd 'url) sd)))
+    (define outside
+      (filter (lambda (u) (not (member u own-urls)))
+              (remove-duplicates (append (used-urls guide-sds (guide-target-profiled t)) (guide-target-also t)))))
+    ;; each base: its name, version and extension definitions by url
+    (define bases
+      (for/list ([b (in-list (guide-target-bases t))])
+        (define-values (base-version base-sds) (definitions-of ((car b)) #rx"StructureDefinition-"))
+        (list (cdr b) base-version
+              (for/hash ([sd (in-list base-sds)] #:when (extension-definition? sd)) (values (hash-ref sd 'url) sd)))))
     (define entries
       (sort (append (map (lambda (sd) (entry-of sd (guide-target-package-name t))) own)
                     (for/list ([u (in-list outside)])
-                      (cond [(hash-ref base-by-url u #f) => (lambda (sd) (entry-of sd (guide-target-base-name t)))]
-                            [else (list (last (string-split u "/")) u '() '() '() #f)])))
+                      (or (for/or ([b (in-list bases)])
+                            (let ([sd (hash-ref (caddr b) u #f)]) (and sd (entry-of sd (car b)))))
+                          (and (member u (guide-target-also t))
+                               (raise-user-error 'guide "~a names ~a among `also`, and none of its bases defines it"
+                                                 (guide-target-id t) u))
+                          (list (last (string-split u "/")) u '() '() '() #f))))
             string<? #:key car))
     (define provenance
-      (format "~a#~a (and ~a#~a for the extensions of it that the guide's profiles of ~a use)"
-              (guide-target-package-name t) (or version "?") (guide-target-base-name t) (or base-version "?")
-              (string-join (guide-target-profiled t) " and ")))
+      (format "~a#~a (and ~a for the extensions of theirs that ~a use)"
+              (guide-target-package-name t) (or version "?")
+              (string-join (for/list ([b (in-list bases)]) (format "~a#~a" (car b) (or (cadr b) "?"))) ", ")
+              (if (guide-target-profiled t)
+                  (format "the guide's profiles of ~a" (string-join (guide-target-profiled t) " and "))
+                  "the guide's profiles")))
     (define root (guide-target-out-root t))
     (append
      ;; without the publisher's generated narrative (`text`: the same facts again, as HTML)

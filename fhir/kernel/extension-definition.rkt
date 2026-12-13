@@ -7,7 +7,8 @@
 ;;; typed by hand, and a guide that drops or retypes an extension breaks the build or the reading.
 
 (provide (struct-out extension-definition) (struct-out extension-part)
-         extensions-of extension-values extension-value part-value)
+         extensions-of extension-values extension-value part-value
+         extension-json extension-json/parts)
 
 ;; name     : string   the last step of its url ("sdc-questionnaire-initialExpression")
 ;; url      : string   its canonical
@@ -61,6 +62,35 @@
     (and (hash? s) (equal? (hash-ref s 'url #f) name)
          (let ([b (value-under s (extension-part-types part))]) (and b (unbox b))))))
 
+;; ---- writing by definition ------------------------------------------------------------------------
+;; value-key : types who [type] -> Symbol   the `value[x]` key: the definition's one type, or the
+;; one of its types the caller names
+(define (value-key types who [type #f])
+  (define t
+    (cond [(and type (or (not (list? types)) (null? types) (member type types))) type]
+          [type (raise-arguments-error 'extension-json "the extension's value is not of that type" "extension" who "type" type "types" types)]
+          [(and (list? types) (pair? types) (null? (cdr types))) (car types)]
+          [else (raise-arguments-error 'extension-json "the extension's value may be of several types, or none: say which" "extension" who "types" types)]))
+  (string->symbol (string-append "value" (string-upcase (substring t 0 1)) (substring t 1))))
+
+;; extension-json : ExtensionDefinition value [#:type type] -> extension-json   an extension of that
+;; definition holding the value, under the key the definition's type names
+(define (extension-json def value #:type [type #f])
+  (hasheq 'url (extension-definition-url def)
+          (value-key (extension-definition-types def) (extension-definition-name def) type) value))
+
+;; extension-json/parts : ExtensionDefinition (listof (cons part-name value)) -> extension-json   a
+;; complex extension: each part given, in the order given, under the key its definition names
+(define (extension-json/parts def parts)
+  (hasheq 'url (extension-definition-url def)
+          'extension
+          (for/list ([p (in-list parts)])
+            (define part (for/first ([x (in-list (extension-definition-parts def))] #:when (equal? (extension-part-name x) (car p))) x))
+            (unless part
+              (raise-arguments-error 'extension-json/parts "the extension has no such part" "extension" (extension-definition-name def) "part" (car p)))
+            (hasheq 'url (car p)
+                    (value-key (extension-part-types part) (format "~a.~a" (extension-definition-name def) (car p))) (cdr p)))))
+
 (module+ test
   (require rackunit)
   (define d (extension-definition "x" "http://e/x" '("Expression" "string") '() '("Questionnaire.item") "p"))
@@ -82,6 +112,13 @@
   (check-equal? (part-value e complex "name") (hasheq 'code "patient"))
   (check-equal? (part-value e complex "type") "Patient")
   (check-exn #rx"no such part" (lambda () (part-value e complex "nope")))
+  ;; writing: the key is the definition's
+  (check-equal? (extension-json (extension-definition "b" "http://e/b" '("boolean") '() '() "p") #t) (hasheq 'url "http://e/b" 'valueBoolean #t))
+  (check-equal? (extension-json d "two" #:type "string") (hasheq 'url "http://e/x" 'valueString "two"))
+  (check-exn #rx"several types" (lambda () (extension-json d "two")))
+  (check-exn #rx"not of that type" (lambda () (extension-json d 2 #:type "integer")))
+  (check-equal? (extension-json/parts complex (list (cons "name" (hasheq 'code "patient")) (cons "type" "Patient"))) e)
+  (check-exn #rx"no such part" (lambda () (extension-json/parts complex (list (cons "nope" 1)))))
   ;; a definition that was not read: any value key
   (check-equal? (extension-value (hasheq 'extension (list (hasheq 'url "http://e/u" 'valueDecimal 2)))
                                  (extension-definition "u" "http://e/u" '() '() '() #f))

@@ -75,7 +75,8 @@
          "questionnaire-referenceResource" "questionnaire-referenceProfile"
          "questionnaire-signatureRequired" "questionnaireresponse-signature" "questionnaireresponse-completionMode")
    (rows 'extension 'scoring 'yes
-         (list "itemWeight" (at weight "form-weights") "FHIRPath's weight(): the answer's own, the form's options and value sets, the code system's property"))
+         (list "itemWeight" (at weight "form-weights") "FHIRPath's weight(): the answer's own, the form's options and value sets, the code system's property")
+         (list "ordinalValue" (at weight "extension-weight") "the name itemWeight had before: read wherever itemWeight is"))
    ;; ---- extraction and assembly --------------------------------------------------------------------
    (rows 'extension 'extraction 'no
          "sdc-questionnaire-observationExtract" "sdc-questionnaire-observation-extract-category" "sdc-questionnaire-observationExtractEntry"

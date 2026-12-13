@@ -55,7 +55,10 @@ definition, so no url or value key is typed by hand). Structured Data Capture is
 `questionnaire/sdc/` is generated from `hl7.fhir.uv.sdc-4.0.0.tgz`, `questionnaire/populate.rkt`
 and `operations.rkt` are the hand-written behaviour over it, and `questionnaire/features.rkt` has
 a row for every extension and operation the package gives (the root CLAUDE.md, "Forms: generated
-from the guide's package").
+from the guide's package"). A target names the packages the guide is built on (`bases`), the
+extensions the code reads beyond what profiles use (`also`: generation fails when no base defines
+one) and the command its banner tells a reader to run (`check`); a language's package may hold
+targets of its own (cql's `target.rkt`).
 
 **OperationDefinitions generate too**: `load-package` also collects the package's
 `OperationDefinition-*.json` (sorted by (code, id)), and any package that ships them gets a generated

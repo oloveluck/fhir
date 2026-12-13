@@ -314,8 +314,8 @@ value sets their measures name are not in the content.
 
 | | |
 |---|---|
-| What the guide's package states | generated from it (`raco fhir regen sdc`): its 7 OperationDefinitions, and a catalogue of the 53 extensions it defines and the 45 others its form profiles use. The hand-written code names them through the generated modules |
-| Coverage | `fhir/questionnaire/features`: a row for each of those 105 things — 12 done, 1 in part, 63 not, 29 about showing a form |
+| What the guide's package states | generated from it (`raco fhir regen sdc`): its 7 OperationDefinitions, and a catalogue of the 53 extensions it defines and the 46 others its form profiles use or the code reads (43 read from the R4 core and extensions packages). The hand-written code names them through the generated modules |
+| Coverage | `fhir/questionnaire/features`: a row for each of those 106 things — 13 done, 1 in part, 63 not, 29 about showing a form |
 | A response held to its form | in the validator. Against HL7's validator by the kind of rule broken, its verdicts committed first: 739 of 794 cases as first measured, 790 after reading (the other 4 it cannot decide offline); a second draw nobody had read: 606 of 611, then 608 |
 | `Questionnaire/$populate` | the three mechanisms, initial values, calculated values; 53 published forms populated for a written patient. The reference engine's 23 answers: 21 the same, 2 one named difference; the guide's own map-based example: 7 of 11 published answers, the 4 others the publication's |
 | `weight()` | in the FHIRPath engine |

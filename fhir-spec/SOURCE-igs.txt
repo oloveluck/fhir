@@ -41,5 +41,17 @@ hl7.fhir.uv.sdc-4.0.0.tgz — Structured Data Capture 4.0.0 (STU 4, FHIR 4.0.1, 
   retrieved 2026-12-12. A CODEGEN INPUT: `raco fhir regen sdc` generates fhir/questionnaire/sdc/
   from it (the guide's OperationDefinitions as data with their scaffolds, and the catalogue of the
   extensions it defines and its profiles of Questionnaire and QuestionnaireResponse use), and
-  `raco fhir check` holds the committed files to a fresh generation. Its dependencies beyond the
-  R4 core package are not vendored: an extension of theirs is in the catalogue by its url alone.
+  `raco fhir check` holds the committed files to a fresh generation.
+
+inputs/ — packages that are CODEGEN INPUTS only (FHIR 4.0.1, CC0-1.0, from
+  https://packages.fhir.org/<id>/<version>, retrieved 2026-12-13). They are in a subfolder on
+  purpose: package look-up (fhir/package-set), fsh's implicit packages and the standalone build
+  read the top level alone, so nothing but a codegen target that names one finds it.
+  inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz  sha1 4890812026915c293a938df552cd69eaa67520bd
+      the extensions package SDC 4.0.0 declares: the definitions of the extensions its profiles
+      use that are neither its own nor the R4 core package's
+  inputs/hl7.fhir.uv.extensions.r4-5.2.0.tgz             sha1 2c7e21436dfa35ba7209696d63247538b851968a
+      the same for "Using CQL with FHIR" 2.0.0 and (in place of its 5.1.0) the Quality Measure guide
+  inputs/hl7.fhir.uv.cql-2.0.0.tgz                       sha1 adf9758ce76280a6a5141cb5020bc2adc8e2f187
+      "Using CQL with FHIR" 2.0.0: cql's target.rkt generates cql/guides/cql/ from it
+      (Library/$evaluate, $cql, the extensions of the mapping of CQL values)

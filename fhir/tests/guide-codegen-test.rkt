@@ -16,7 +16,7 @@
      (test-case "the committed files are a fresh generation"
        (check-equal? (check-guide target-sdc) '()))
      (test-case "the catalogue says what the package says"
-       (check-equal? (length extension-definitions) 98)
+       (check-equal? (length extension-definitions) 99)
        (check-equal? (count (lambda (d) (equal? (extension-definition-package d) "hl7.fhir.uv.sdc")) extension-definitions) 53)
        ;; an extension of the guide: its value's type and where it stands
        (check-equal? (extension-definition-url ext:sdc-questionnaire-initialExpression)
@@ -26,9 +26,13 @@
        ;; a complex one: its parts
        (check-equal? (map extension-part-name (extension-definition-parts ext:sdc-questionnaire-launchContext))
                      '("name" "type" "description" "multiplesAllowed"))
-       ;; one of the core package, used by the guide's profiles; one of a dependency that is not read
+       ;; one of the core package, used by the guide's profiles; one of the extensions package the
+       ;; guide declares; one of a dependency that is not among the inputs (its url alone)
        (check-equal? (extension-definition-package ext:variable) "hl7.fhir.r4.core")
-       (check-false (extension-definition-package ext:itemWeight)))
+       (check-equal? (extension-definition-package ext:itemWeight) "hl7.fhir.uv.extensions.r4")
+       (check-equal? (extension-definition-types ext:itemWeight) '("decimal"))
+       (check-false (extension-definition-package ext:extension-Questionnaire.subjectType))
+       (check-equal? (count (lambda (d) (not (extension-definition-package d))) extension-definitions) 3))
      (test-case "the operations are the package's"
        (check-equal? (sort (map (lambda (od) (hash-ref od 'code)) operation-definitions) string<?)
                      '("assemble" "extract" "next-question" "populate" "populatehtml" "populatelink" "process-response"))
