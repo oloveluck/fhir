@@ -6114,3 +6114,28 @@ have it. Here:
   before an R4 workspace pinned its own (`InsuranceProduct` in an R4 workspace: versions-session);
   run.rkt loads it lazily. And sql-on-fhir's `compile-sql` now requires `@name` of each query in a
   file of several statements (it wrote `name: null`).
+
+## The CQL engine beside the other open-source CQL engines (2026-12-13)
+The owner: CQL's performance on measures against the other open-source engines, and how compiling
+makes it better. fhir-examples' `compare/cql-engines/` (method committed first) runs the 71 eCQMs
+of the 2024 QI-Core set over their 3,509 MADiE cases on one machine:
+
+| engine | cases right | warm per case |
+|---|---|---|
+| cql | 3,378 | 0.8 ms |
+| cqf-fhir-cr (Java) | 2,528 | 8.6 ms |
+| cql-execution (JavaScript) | 3,375 | 70.6 ms |
+
+At scale, Breast Cancer Screening's 11,600 patients take cql 1.96 s on one thread, fhir4ds 4.5 s
+on four cores, and cql-execution 766 s.
+
+The attribution, with cql's switches:
+
+- walked with every technique off: 2.87 ms;
+- compiled to closures: 0.79 ms.
+
+So compiling is about 1.7 times on small patients (3.5 on a 54,427-record one), and even walked
+cql is 3 times the Java engine. cql's TESTING.md, "Performance", has the tables.
+
+Found on the way and fixed in cql: `$evaluate-measure` asked one patient at a time rebuilt every
+value set's member table and re-prepared the Library at each call (55 ms -> 0.5 ms a case).
