@@ -36,6 +36,7 @@
 (define populate '("fhir" "questionnaire/populate.rkt"))
 (define operations '("fhir" "questionnaire/operations.rkt"))
 (define assemble '("fhir" "questionnaire/assemble.rkt"))
+(define extraction '("fhir" "questionnaire/extract.rkt"))
 (define response '("fhir" "conformance/questionnaire-response.rkt"))
 (define weight '("fhirpath" "weight.rkt"))
 (define (at file definition) (append file (list definition)))
@@ -63,7 +64,7 @@
          (list "questionnaire-unit" (at populate "answer-of") "a Quantity answers a decimal or integer item only in the item's unit; no unit is converted"))
    (rows 'extension 'population 'no
          "sdc-questionnaire-candidateExpression" "sdc-questionnaire-contextExpression" "cqf-expression"
-         "sdc-questionnaire-isSubject" "sdc-questionnaireresponse-isSubject")
+         "sdc-questionnaireresponse-isSubject")
    (rows 'extension 'calculation 'yes
          (list "sdc-questionnaire-calculatedExpression" (at populate "calculated-items") "over the response, until the values settle; not for an item nested under an answer"))
    ;; ---- a response held to its form ----------------------------------------------------------------
@@ -81,11 +82,19 @@
          (list "itemWeight" (at weight "form-weights") "FHIRPath's weight(): the answer's own, the form's options and value sets, the code system's property")
          (list "ordinalValue" (at weight "extension-weight") "the name itemWeight had before: read wherever itemWeight is"))
    ;; ---- extraction and assembly --------------------------------------------------------------------
-   (rows 'extension 'extraction 'no
-         "sdc-questionnaire-observationExtractEntry"
-         "sdc-questionnaire-definitionExtractValue"
-         "sdc-questionnaire-extractAllocateId" "sdc-questionnaire-templateExtractBundle"
-         "sdc-questionnaire-templateExtractValue" "sdc-questionnaire-targetStructureMap")
+   (rows 'extension 'extraction 'yes
+         (list "sdc-questionnaire-targetStructureMap" (at extraction "extract") "the response through StructureMap/$transform; it takes precedence")
+         (list "sdc-questionnaire-observationExtract" (at extraction "observations") "on the form, an item or a code, inherited and overridden; a coded group by its relationship (component, member, derived, independent)")
+         (list "sdc-questionnaire-observation-extract-category" (at extraction "categories-of") "the item's or code's, else the nearest ancestor's")
+         (list "sdc-questionnaire-observationExtractEntry" (at extraction "observations") "what the entry of an extracted Observation says beside its resource")
+         (list "sdc-questionnaire-isSubject" (at extraction "observations") "the answer of such an item is the subject of what its group extracts")
+         (list "sdc-questionnaire-templateExtract" (at extraction "templated") "a contained template a resource, once for each repetition of its item")
+         (list "sdc-questionnaire-templateExtractBundle" (at extraction "template-bundle-of") "one contained Bundle as the template of the whole result")
+         (list "sdc-questionnaire-templateExtractContext" (at extraction "filled") "the part repeated for each value; left out for none")
+         (list "sdc-questionnaire-templateExtractValue" (at extraction "filled") "the value put where the extension stands; the element left out for none")
+         (list "sdc-questionnaire-definitionExtract" (at extraction "defined") "a resource for the item, of the profile's type; updated when its id is answered")
+         (list "sdc-questionnaire-definitionExtractValue" (at extraction "defined") "a fixed or computed value at an element; a choice by the member the value is")
+         (list "sdc-questionnaire-extractAllocateId" (at extraction "allocated") "a new urn:uuid in the variable it names, where it stands and below"))
    (rows 'extension 'assembly 'no
         
          "sdc-questionnaire-assembleDefinitionRoot")
@@ -101,12 +110,7 @@
          (list "maxValue" (at assemble "element-extensions") "written from a data element's maxValue[x]")
          (list "sdc-questionnaire-answerExpression" (at assemble "defined") "an item with one offers answers of its own"))
    (rows 'extension 'extraction 'carried
-         (list "sdc-questionnaire-definitionExtract" (at assemble "prohibited") "an error at a sub-questionnaire's root")
-         (list "sdc-questionnaire-itemExtractionContext" (at assemble "prohibited") "an error at a sub-questionnaire's root")
-         (list "sdc-questionnaire-observationExtract" (at assemble "prohibited") "an error at a sub-questionnaire's root")
-         (list "sdc-questionnaire-observation-extract-category" (at assemble "prohibited") "an error at a sub-questionnaire's root")
-         (list "sdc-questionnaire-templateExtract" (at assemble "prohibited") "an error at a sub-questionnaire's root")
-         (list "sdc-questionnaire-templateExtractContext" (at assemble "prohibited") "an error at a sub-questionnaire's root"))
+         (list "sdc-questionnaire-itemExtractionContext" (at assemble "prohibited") "an error at a sub-questionnaire's root"))
    (rows 'extension 'adaptive 'carried
          (list "sdc-questionnaire-questionnaireAdaptive" (at assemble "check-sub!") "an adaptive form cannot be a sub-questionnaire"))
    (rows 'extension 'other 'carried
@@ -135,7 +139,8 @@
    (rows 'operation 'population 'yes
          (list "populate" (at operations "$populate") "`dataEndpoint` is refused by name"))
    (rows 'operation 'shown 'shown "populatehtml" "populatelink")
-   (rows 'operation 'extraction 'no "extract")
+   (rows 'operation 'extraction 'yes
+         (list "extract" (at operations "$extract") "by a StructureMap, templates, definitions and observations; a response that cannot be extracted is refused with every error"))
    (rows 'operation 'assembly 'yes
          (list "assemble" (at operations "$assemble") "sub-questionnaires, library items and data elements; a form that cannot be assembled is refused with every error"))
    (rows 'operation 'adaptive 'no "next-question")
@@ -198,6 +203,6 @@
     (define done (for/list ([f (in-list features)] #:when (and (eq? (feature-kind f) 'extension) (memq (feature-state f) '(yes partly carried)))) (feature-name f)))
     (for ([n (in-list named)])
       (check-not-false (member n done) (format "~a is named in the code and its row does not say it is done" n)))
-    (when (= (length files) 5)   ; every package the rows point into is installed
+    (when (= (length files) 6)   ; every package the rows point into is installed
       (for ([n (in-list done)])
         (check-not-false (member n named) (format "~a's row says it is done and no code names it" n))))))

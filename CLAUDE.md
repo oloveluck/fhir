@@ -5558,3 +5558,56 @@ the guide's root is a language redirect).
   elements all carry `ele-1`, with a source or without: "the definition's own constraints" needs
   both tests.
 
+## Forms: `QuestionnaireResponse/$extract` (2026-12-13)
+Phase F of `docs/ecosystem-alignment-plan.md`, on the generated definition and catalogue; the
+guide's page is "Form Data Extraction" (hl7.org `/fhir/uv/sdc/en/extraction.html`).
+- **`fhir/questionnaire/extract`** (`extract response form #:transform #:resolve #:new-id` -> the
+  resource extracted or #f, and Findings). The guide's four mechanisms. StructureMap-based: a form
+  that names a map (`targetStructureMap`) gives the response to `StructureMap/$transform`, and
+  what the map makes is the result. The three others make one transaction Bundle (a POST each,
+  a PUT for a resource that has an id, the entry's fullUrl and conditions as its extension
+  states). Observation-based (`observations`): a coded question marked `observationExtract` — on
+  itself, one of its codes, an ancestor or the form; inherited and switched off — is an
+  Observation for each answer, with what the guide lists from the response (status, subject,
+  encounter, basedOn, partOf, effective and issued from `authored`, performer, derivedFrom), the
+  category of `observation-extract-category` (the item's or code's, else the nearest
+  ancestor's), a coded group by its relationship (components, members, derived), `isSubject`.
+  Template-based (`templated`, `template-bundle-of`, `filled`): a contained resource, or one
+  contained Bundle, with `templateExtractContext` (what repeats, left out for no value) and
+  `templateExtractValue` (the value where the extension stands; the element left out for none).
+  Definition-based (`defined`): `definitionExtract` starts a resource of a type or profile, an
+  item's `definition` (`<canonical>#<path>`) says where its answers go, `definitionExtractValue`
+  a fixed or computed value; elements are found in the type's definition
+  (`fhir/sd/element-index`), a choice by `value[x]`, `value[x]:valueQuantity`, `valueQuantity`
+  or its bare name (`Observation.effective`, as the guide's own example writes it: the member
+  the answer is, else the one the value reads as — `member-read-as`). `extractAllocateId` puts a
+  new `urn:uuid` in a variable. Every expression goes through the seam with the response as
+  `%resource`; every extension is read by its generated definition. Extraction goes on past a
+  value that cannot be computed (the guide: "log the error and continue"); a result with an
+  error is not returned, and a finding is said once.
+- **`QuestionnaireResponse/$extract`** (`fhir/questionnaire/operations`, on the generated
+  `extract-definition`): the form from `questionnaire`, else by the response's canonical;
+  `return`, and `issues` for warnings. Named in `capability/op-ref.rkt`.
+- **`extension-json/parts` takes `(of-type type value)`** (kernel/extension-definition) for a
+  part whose definition allows several types (a `fixed-value`).
+- **`features.rkt`**: 106 rows — 31 done, 1 in part, 11 carried, 36 not, 27 about showing a form.
+- **Held** (fhir-examples `ecosystem/forms-extract.rkt`, 53 cases; each reference's answers
+  committed before the operation was run on a case). No implementation at hand does all four
+  mechanisms: HL7's validator's StructureMap engine for the map-based cases (WHO's immunization
+  guide's 33 published responses, SDC's own), CSIRO's `@aehrc/sdc-template-extract` for the
+  templates, cqf-fhir-cr for observations and definitions. As first measured, unread: no
+  map-based case the same (all 33 of WHO's refused). After reading: **34 of 36 map-based cases
+  state the same 2,630 facts as HL7's engine**, the two others WHO's own map writing a Quantity
+  into a Quantity's number (refused here, written there); the template cases CSIRO's library
+  does, the same 91 facts; cqf-fhir-cr raises on 6 of 13 cases and, where it answers, extracts
+  every coded item whatever the form marks — every difference under one of seven named classes.
+- **What reading it fixed in fml** (its CLAUDE.md, "Published maps"): a value a target with no
+  context makes (`create('<model>') as model`, `cc(…) as coding`) is a target that later groups
+  write into and read; `translate`'s output in any case; a choice given a type it does not take.
+- Not done, named in extract.rkt: updating the Observation an answer was populated from; a
+  profile's fixed values and slices in definition-based extraction; the older
+  `itemExtractionContext`; `sdc-questionnaireresponse-isSubject`.
+- Method: the guide's own definition-based example names a choice by its bare name and gives
+  its third measurement values with no `definitionExtract` to start a resource (the map and
+  template versions of the same form extract it): a published example is read as content to be
+  handled, and what it leaves out is warned of, not guessed.

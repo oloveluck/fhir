@@ -8,7 +8,7 @@
 
 (provide (struct-out extension-definition) (struct-out extension-part)
          extensions-of extension-values extension-value part-value
-         extension-json extension-json/parts)
+         extension-json extension-json/parts (struct-out of-type))
 
 ;; name     : string   the last step of its url ("sdc-questionnaire-initialExpression")
 ;; url      : string   its canonical
@@ -79,6 +79,10 @@
   (hasheq 'url (extension-definition-url def)
           (value-key (extension-definition-types def) (extension-definition-name def) type) value))
 
+;; A part's value may be given with its type, where the part's definition allows several:
+;; (of-type "boolean" #t)
+(struct of-type (type value) #:transparent)
+
 ;; extension-json/parts : ExtensionDefinition (listof (cons part-name value)) -> extension-json   a
 ;; complex extension: each part given, in the order given, under the key its definition names
 (define (extension-json/parts def parts)
@@ -88,8 +92,11 @@
             (define part (for/first ([x (in-list (extension-definition-parts def))] #:when (equal? (extension-part-name x) (car p))) x))
             (unless part
               (raise-arguments-error 'extension-json/parts "the extension has no such part" "extension" (extension-definition-name def) "part" (car p)))
+            (define typed? (of-type? (cdr p)))
             (hasheq 'url (car p)
-                    (value-key (extension-part-types part) (format "~a.~a" (extension-definition-name def) (car p))) (cdr p)))))
+                    (value-key (extension-part-types part) (format "~a.~a" (extension-definition-name def) (car p))
+                               (and typed? (of-type-type (cdr p))))
+                    (if typed? (of-type-value (cdr p)) (cdr p))))))
 
 (module+ test
   (require rackunit)

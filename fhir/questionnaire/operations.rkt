@@ -13,6 +13,12 @@
 ;;;                             form that cannot be assembled is refused with every error. The
 ;;;                             Questionnaires and StructureDefinitions it names are read from the
 ;;;                             data source, the registered resources and the packages.
+;;;   QuestionnaireResponse/$extract   resources made from a response and its form (extract.rkt):
+;;;                             the response it is applied to, or `questionnaire-response`; the
+;;;                             form given as `questionnaire`, else the one the response names,
+;;;                             read from the data. The answer is `return` — what the form's map
+;;;                             made, or a transaction Bundle — with `issues` when there are
+;;;                             warnings; an extraction with an error is refused with every issue.
 ;;;
 ;;; `$populate` takes:
 ;;;   the form      the Questionnaire it is applied to, or `questionnaire` — the resource, its
@@ -33,12 +39,12 @@
 (require racket/list racket/string
          (only-in "../canonical.rkt" canonical-url canonical-version)
          (only-in "../registry.rkt" registered-resource)
-         "../operation.rkt" "../data-source.rkt" "populate.rkt" "assemble.rkt"
+         "../operation.rkt" "../data-source.rkt" "populate.rkt" "assemble.rkt" "extract.rkt"
          (only-in "../sd/sd-index.rkt" resolve-sd-raw)
-         (only-in "sdc/operations.rkt" populate-definition assemble-definition)
+         (only-in "sdc/operations.rkt" populate-definition assemble-definition extract-definition)
          "../kernel/extension-definition.rkt" "sdc/extensions.rkt")
 
-(provide $populate $assemble)
+(provide $populate $assemble $extract)
 
 
 ;; ---- finding what a call names --------------------------------------------------------------------
@@ -175,6 +181,35 @@
    #:subject "questionnaire"))
 
 (register-operation! $assemble)
+
+;; ---- QuestionnaireResponse/$extract ---------------------------------------------------------------
+(define $extract
+  (make-operation
+   extract-definition
+   (lambda (in _subject)
+     (define source (current-data-source))
+     (define response
+       (let ([r (input in "questionnaire-response")])
+         (if (and (hash? r) (equal? (hash-ref r 'resourceType #f) "QuestionnaireResponse"))
+             r
+             (operation-error "invalid" "$extract: apply it to a QuestionnaireResponse, or give `questionnaire-response`"))))
+     (define form
+       (let ([given (input in "questionnaire")] [named (hash-ref response 'questionnaire #f)])
+         (cond [(and (hash? given) (equal? (hash-ref given 'resourceType #f) "Questionnaire")) given]
+               [(not (string? named)) (operation-error "invalid" "$extract: the response names no Questionnaire: give `questionnaire`")]
+               [(form-at source named)]
+               [else (operation-error "not-found" "$extract: the Questionnaire ~a is not in the data: give `questionnaire`" named)])))
+     (define-values (made findings) (extract response form #:resolve (lambda (canonical) (definition-at source canonical))))
+     (cond
+       [(not made)
+        (define errors (filter (lambda (f) (eq? (finding-severity f) 'error)) findings))
+        (raise (exn:fail:operation (format "$extract: ~a" (string-join (map finding-text errors) "; "))
+                                   (current-continuation-marks) (findings-outcome findings)))]
+       [(null? findings) (hash "return" (list made))]
+       [else (hash "return" (list made) "issues" (list (findings-outcome findings)))]))
+   #:subject "questionnaire-response"))
+
+(register-operation! $extract)
 
 (module+ test
   (require rackunit "../expression.rkt" "../context.rkt")

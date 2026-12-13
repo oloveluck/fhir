@@ -19,7 +19,8 @@
       ("$collect-data" . "cql/measure") ("$care-gaps" . "cql/measure")
       ("$evaluate" . "cql/operations") ("$cql" . "cql/operations")
       ("$populate" . "fhir/questionnaire/operations")
-      ("$assemble" . "fhir/questionnaire/operations"))))
+      ("$assemble" . "fhir/questionnaire/operations")
+      ("$extract" . "fhir/questionnaire/operations"))))
 
 (define-syntax (op-ref stx)
   (syntax-case stx ()
