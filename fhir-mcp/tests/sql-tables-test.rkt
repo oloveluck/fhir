@@ -3,10 +3,12 @@
 ;;; sql-tables-test.rkt — a table defined by a SQL statement over the workspace's views.
 ;;;
 ;;; A ViewDefinition reads ONE resource type. A relational schema someone hands you does not: its
-;;; `admissions` table has the patient's number, which FHIR keeps on the Patient. So a workspace
-;;; file `<name>.sql` is the table `<name>`: one reading statement over the views (and over other
-;;; such tables), a join under the column names the schema asks for. Queries then name it as they
-;;; name a view, and a query written for that schema runs unchanged.
+;;; `admissions` table has the patient's number, which FHIR keeps on the Patient. So a workspace's
+;;; `.sql` files are SQL on FHIR's (sql-files.rkt): `CREATE VIEW admissions AS …` is the table
+;;; `admissions` (a SQLView) over the views (and over other such tables, and `fhir.<Type>`), a join
+;;; under the column names the schema asks for. Queries then name it as they name a view, and a
+;;; query written for that schema runs unchanged. A statement that is no CREATE VIEW is a query
+;;; (a SQLQuery): run, with its parameters, and selected from by nothing.
 
 (require rackunit racket/file racket/string json
          fhir/mcp/workspace fhir/mcp/verbs fhir/mcp/init
@@ -58,11 +60,11 @@
                   (list (hasheq 'day "2125-01-01") (hasheq 'day "2125-03-01"))
                   "the day as the record wrote it: 23:50 at -05:00 is the 1st, not the 2nd of UTC")
     ;; the file runs as any file does, its result named by it
-    (define ran (call "run" (hasheq 'path "admissions.sql")))
+    (define ran (call "run" (hasheq 'path "admissions.sql")))   ; a file of one view runs the view
     (check-equal? (hash-ref ran 'columns) '("subject_id" "hadm_id" "admittime" "dischtime"))
     (check-equal? (hash-ref (hash-ref ran 'summary) 'rows) 2)
     ;; a table defined over another defined table
-    (call "write" (hasheq 'path "stays_per_patient.sql" 'text "SELECT subject_id, COUNT(*) AS stays FROM admissions GROUP BY subject_id"))
+    (call "write" (hasheq 'path "stays_per_patient.sql" 'text "CREATE VIEW stays_per_patient AS SELECT subject_id, COUNT(*) AS stays FROM admissions GROUP BY subject_id"))
     (check-equal? (rows "SELECT stays FROM stays_per_patient WHERE subject_id = 1002") (list (hasheq 'stays 1)))
     ;; a commit shows in the table: its views are made again, the table is only a statement
     (define st2 (call "stage" (hasheq 'fsh (string-append "Instance: stay3\nInstanceOf: Encounter\n* status = #finished\n"
@@ -73,7 +75,7 @@
 
     ;; the resource behind a row (the guide's advice): an answer computed over the schema can say
     ;; what it rests on, and the resource is one call away
-    (call "write" (hasheq 'path "stays.sql" 'text "SELECT CAST(a.hadm_id AS INTEGER) AS hadm_id, 'Encounter/' || a.id AS fhir_id FROM fhir_admissions a"))
+    (call "write" (hasheq 'path "stays.sql" 'text "CREATE VIEW stays AS SELECT CAST(a.hadm_id AS INTEGER) AS hadm_id, 'Encounter/' || a.id AS fhir_id FROM fhir_admissions a"))
     (check-equal? (rows "SELECT fhir_id FROM stays WHERE hadm_id = 5001") (list (hasheq 'fhir_id "Encounter/stay1")))
     (let-values ([(text err?) (call* "describe" (hasheq 'ref "Encounter/stay1" 'as "fsh"))])
       (check-false err?)
@@ -82,16 +84,49 @@
     ;; ---- what is wrong is said -----------------------------------------------------------------
     ;; not a reading statement: a problem of the file, when it is written
     (define bad (call "write" (hasheq 'path "wipe.sql" 'text "DELETE FROM admissions")))
-    (check-regexp-match #rx"wipe.sql:1:1 error: a .sql file defines a table by one SELECT" (car (hash-ref bad 'problems)))
+    (check-regexp-match #rx"wipe.sql:1:1 error: a statement of a SQL file is a query" (car (hash-ref bad 'problems)))
     (call "write" (hasheq 'path "wipe.sql" 'text ""))
     ;; a column its views lack: said when the table is used, naming the table
-    (call "write" (hasheq 'path "broken.sql" 'text "SELECT a.shoe_size FROM fhir_admissions a"))
+    (call "write" (hasheq 'path "broken.sql" 'text "CREATE VIEW broken AS SELECT a.shoe_size FROM fhir_admissions a"))
     (check-regexp-match #rx"no such column: a.shoe_size" (refused "query" (hasheq 'language "sql" 'text "SELECT * FROM broken")))
     (call "write" (hasheq 'path "broken.sql" 'text ""))
     ;; one name, one definition
-    (call "write" (hasheq 'path "fhir_patients.sql" 'text "SELECT 1 AS x"))
+    (call "write" (hasheq 'path "fhir_patients.sql" 'text "CREATE VIEW fhir_patients AS SELECT 1 AS x"))
     (check-regexp-match #rx"fhir_patients.sql and a view are both named fhir_patients" (refused "query" (hasheq 'language "sql" 'text "SELECT * FROM admissions")))
     (call "write" (hasheq 'path "fhir_patients.sql" 'text ""))
-    (check-equal? (length (rows "SELECT * FROM admissions")) 3)))
+    (check-equal? (length (rows "SELECT * FROM admissions")) 3)
+
+    ;; ---- as SQL on FHIR writes it ---------------------------------------------------------------
+    ;; a query is no table: run with its parameters; selected from, it is said what it is
+    (call "write" (hasheq 'path "stays-of.sql" 'text (guide-block-text guide "stays-of")))
+    (define of (call "run" (hasheq 'path "stays-of.sql" 'parameters (hasheq 'subject 1002))))
+    (check-equal? (map (lambda (r) (hash-ref r 'hadm_id)) (hash-ref of 'rows)) '(5002 5003))
+    (check-regexp-match #rx"subject is an integer, and \"many\" is no number"
+                        (refused "run" (hasheq 'path "stays-of.sql" 'parameters (hasheq 'subject "many"))))
+    (define unset (call "run" (hasheq 'path "stays-of.sql")))
+    (check-equal? (hash-ref unset 'rows) '())
+    (check-regexp-match #rx"no value was given for the parameter `subject`" (car (hash-ref (hash-ref unset 'summary) 'notes)))
+    (call "write" (hasheq 'path "latest.sql" 'text "SELECT max(admittime) AS t FROM admissions"))
+    (check-regexp-match #rx"latest.sql states `latest` as a query.*CREATE VIEW latest AS"
+                        (refused "query" (hasheq 'language "sql" 'text "SELECT * FROM latest")))
+    ;; several statements in one file: each view a table; a query names itself
+    (call "write" (hasheq 'path "schema.sql" 'text (string-append "CREATE VIEW women AS SELECT subject_id FROM fhir_patients WHERE gender = 'female';\n"
+                                                                    "CREATE VIEW men AS SELECT subject_id FROM fhir_patients WHERE gender = 'male';\n"
+                                                                    "-- @name: everyone\nSELECT * FROM women UNION ALL SELECT * FROM men")))
+    (check-equal? (rows "SELECT subject_id FROM men") (list (hasheq 'subject_id "1002")))
+    (check-equal? (hash-ref (call "run" (hasheq 'path "schema.sql")) 'rows) (list (hasheq 'subject_id "1001") (hasheq 'subject_id "1002")))
+    (check-equal? (hash-ref (call "run" (hasheq 'path "schema.sql" 'entry "women")) 'rows) (list (hasheq 'subject_id "1001")))
+    ;; and the resources a file compiles to are the workspace's, as the guide defines them
+    (let ([d (call "describe" (hasheq 'ref "http://example.org/fhir/Library/women"))])
+      (check-equal? (hash-ref d 'resourceType #f) "Library"))
+    (call "write" (hasheq 'path "schema.sql" 'text ""))
+    ;; a resource type read as a table, no view written (the guide's own block)
+    (call "write" (hasheq 'path "admissions.sql" 'text (guide-block-text guide "admissions-direct")))
+    (check-equal? (rows "SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 1001 AND admissions.dischtime IS NOT NULL")
+                  (list (hasheq 'hadm_id 5001)))
+    (check-equal? (rows "SELECT count(*) AS n FROM admissions") (list (hasheq 'n 3)))
+    ;; and asked without a file
+    (check-equal? (rows "SELECT e.status, count(*) AS n FROM fhir.Encounter e GROUP BY e.status ORDER BY 1")
+                  (list (hasheq 'status "finished" 'n 2) (hasheq 'status "in-progress" 'n 1)))))
 
 (delete-directory/files dir)

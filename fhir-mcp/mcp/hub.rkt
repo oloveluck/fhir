@@ -21,10 +21,11 @@
 
 (require racket/list racket/string racket/file racket/path racket/match json fhir/lang/workspace
          (only-in "sql.rkt" reading?)
+         (only-in "sql-files.rkt" file-statements statement-resources view-names-of)
          (only-in fhir/serialize/fast-json fast-string->jsexpr fast-bytes->jsexpr fast-read-json)
          (only-in fhir/serialize/json-position json-path-location)
          (only-in fhir/diagnostic diagnostic loc loc-source loc-line loc-column diagnostic-loc diagnostic-severity
-                  diagnostic-message)
+                  diagnostic-message exn:fail:diagnostic? exn:fail:diagnostic-diagnostic)
          (only-in fhir/registry register-resources! unregister-source! registered-source registered-by registry-generation)
          (only-in fhir/data-source current-data-source data-source data-source-all data-source-read data-source-search
                   data-source-of-patient directory->data-source resources->data-source empty-data-source bundle-resources
@@ -45,7 +46,7 @@
 (lazy-require [db (sqlite3-connect query-list disconnect)])
 
 (provide (struct-out hub) (struct-out stored) (struct-out change) (struct-out staged) hub-root open-hub data-remote? call-allowing-remote-writes
-         configure! use-source! source-resources open-place store-file? data-store-path open-store with-hub guide-file? current-manifest current-repository hub-manifest path-string rel from-here at-root?
+         configure! use-source! source-resources open-place store-file? data-store-path open-store with-hub guide-file? current-manifest current-repository hub-manifest sql-known path-string rel from-here at-root?
          inside argument-source shown-path path-from-here files-by-language refresh! settle! settled? refresh-unless-settled! problems-of problem-json count-severity
          state-dir saved-names next-number save-state! staged->jsexpr store! result-of result-of* stage-of
          result-uri result-listing hub-result-uris hub-read-result pending-stage-ids
@@ -375,13 +376,33 @@
   (for/fold ([acc (hash)]) ([f (in-list (workspace-files (hub-ws h)))])
     (hash-update acc (workspace-language-of f) (lambda (l) (append l (list (cons f (file->string f))))) '())))
 
-;; sql-problems : files -> diagnostics   a `<name>.sql` file defines the table `<name>`: one reading
-;; statement over the views (and other tables). Whether its tables and columns exist is said when
-;; it is run: finding out means computing the views it names.
-(define (sql-problems files)
-  (for/list ([f (in-list files)] #:unless (reading? (cdr f)))
-    (diagnostic 'sql 'parse 'error "a .sql file defines a table by one SELECT (or WITH … SELECT) statement"
-                (loc (path-string (car f)) 1 1 #f #f))))
+;; sql-artifacts : workspace files earlier-resources -> (values resources diagnostics)
+;; Each `.sql` file as SQL on FHIR defines it (sql-files.rkt): its SQLViews and SQLQueries, and
+;; the ViewDefinitions derived for its `fhir.<Type>` tables; a problem of a file at its place.
+;; Whether the tables it names and their columns exist is said when it is run: finding out means
+;; computing the views it names.
+(define (sql-artifacts ws files earlier)
+  (define canonical (ws-config-canonical (workspace-config ws)))
+  (define known (sql-known canonical earlier (map cdr files)))
+  (for/fold ([rs '()] [ds '()]) ([f (in-list files)])
+    (with-handlers ([exn:fail:diagnostic? (lambda (e) (values rs (append ds (list (exn:fail:diagnostic-diagnostic e)))))])
+      (define-values (ss warnings) (file-statements (path-string (car f)) (cdr f) canonical known))
+      ;; each Library is at <canonical>/Library/<name> (a workspace's view is at
+      ;; <canonical>/ViewDefinition/<name>), so it is found by its canonical
+      (define placed (for/list ([r (in-list (statement-resources ss))])
+                       (if (or (hash-has-key? r 'url) (not (string? (hash-ref r 'name #f)))) r
+                           (hash-set r 'url (format "~a/Library/~a" canonical (hash-ref r 'name))))))
+      (values (append rs placed) (append ds warnings)))))
+
+;; sql-known : canonical resources texts -> Known   the tables a `.sql` file may name besides its
+;; own: the workspace's views by name, and every file's SQL views
+(define (sql-known canonical resources texts)
+  (for/fold ([h (for/hash ([r (in-list resources)]
+                           #:when (and (equal? (hash-ref r 'resourceType #f) "ViewDefinition")
+                                       (string? (hash-ref r 'name #f)) (string? (hash-ref r 'url #f))))
+                  (values (hash-ref r 'name) (hash-ref r 'url)))])
+            ([n (in-list (append-map view-names-of texts))])
+    (hash-set h n (format "~a/Library/~a" canonical n))))
 
 ;; json-artifacts : workspace files -> (values resources diagnostics)   the workspace's FHIR JSON
 (define (json-artifacts ws files)
@@ -438,7 +459,7 @@
                [(and was (equal? (compiled-files was) files) (same-resources? (compiled-basis was) basis))
                 (values (compiled-resources was) (compiled-diagnostics was))]
                [(equal? lang "fhir") (json-artifacts ws files)]
-               [(equal? lang "sql") (values '() (sql-problems files))]
+               [(equal? lang "sql") (sql-artifacts ws files earlier)]
                [else
                 (define sup (workspace-support lang))
                 (if sup
@@ -471,7 +492,7 @@
 ;; hub-defined : hub -> (listof resource)   what the workspace's files define, as of the last
 ;; refresh: FHIR JSON first, then each language's in the order they are computed
 (define (hub-defined h)
-  (append* (for/list ([lang (in-list (append '("fhir") workspace-languages))])
+  (append* (for/list ([lang (in-list (append '("fhir") workspace-languages '("sql")))])
              (define c (hash-ref (hub-cache h) lang #f))
              (if c (compiled-resources c) '()))))
 

@@ -13,11 +13,19 @@
          (only-in fhir/sd/sd-index current-sd-packages) (only-in fhir/operation apply-operation)
          (only-in racket/lazy-require lazy-require) (only-in file/sha1 sha1)
          "search-index.rkt" "sql.rkt" "views.rkt" "view-cache.rkt" "results.rkt" "hub.rkt" "data.rkt" "digest.rkt"
-         (only-in "dependencies.rkt" dependency-rows dependency-columns))
+         (only-in "dependencies.rkt" dependency-rows dependency-columns)
+         (only-in "sql-files.rkt" file-statements fhir-sources? view-names-of stmt-kind stmt-name stmt-sql stmt-derived stmt-library)
+         (only-in fhir/registry registered-by)
+         (only-in sql-on-fhir/sql-text sql-parameters))
 
 ;; Contracted in workspace.rkt; describe and stage use the rest.
 ;; the database library, loaded when a store is first read (sql.rkt says why)
 (lazy-require [db (sqlite3-connect disconnect query-value)])
+
+;; the guide's typed parameters (sql-on-fhir's operations), loaded when a `.sql` query is run: that
+;; module builds the ViewDefinition model over R6, and a workspace of another version that loaded
+;; it with the hub would have R6's types registered before its own were pinned
+(lazy-require [sql-on-fhir/operations (text-parameters library-parameter-values parameters-not-given)])
 
 (provide execute hub-run hub-query current-extra-tables view-table element? hub-explain search-store)
 
@@ -38,7 +46,7 @@
     (lambda ()
       (cond
         [(equal? lang "fhir") (run-json h text opts)]
-        [(equal? lang "sql") (run-sql h text)]
+        [(equal? lang "sql") (run-sql h text opts path)]
         [(equal? lang "search") (run-search h text opts)]
         [(equal? lang "find") (run-find h text)]
         [else (define sup (support-for lang))
@@ -76,7 +84,7 @@
                       '())])
       (if (pair? reads) (hash-set o 'reads reads) o)))
   (define r (audited h (string-append "query " language) (hasheq 'kind "query" 'language language 'text text)
-                     (lambda () (if (equal? lang "sql") (run-sql h text) (execute h lang #f text opts)))))
+                     (lambda () (if (equal? lang "sql") (run-sql h text opts #f) (execute h lang #f text opts)))))
   (define answer (result-json (store! h (stored lang #f text opts r)) r (hash-ref opts 'name #f)))
   (define asked (hash-ref args 'name #f))
   (if (and (string? asked) (not (equal? asked (hash-ref opts 'name #f))))
@@ -148,24 +156,29 @@
 ;; the data (data-stamp), the workspace's files (a definition a file states is read before the
 ;; store's) and the engine (engine-stamp). Only a store's views are kept (data-stamp).
 (define (kept-view h f kind compute [definitions (lambda () (definitions-stamp h))] [stamp-of (lambda (type) (data-stamp h type))])
-  (define stamp (stamp-of (view-resource f)))
+  (kept-view/text h (rel h f) (file->string f) (view-resource f) kind compute definitions stamp-of))
+
+;; kept-view/text : hub label text type kind (-> table) … -> (or/c kept table)   the same for a
+;; view known by its text: a file's, or one a `.sql` file's `fhir.<Type>` derived (label names it)
+(define (kept-view/text h label text type kind compute [definitions (lambda () (definitions-stamp h))] [stamp-of (lambda (type) (data-stamp h type))])
+  (define stamp (stamp-of type))
   (cond
     ;; a view that reads the clock has other rows tomorrow: never kept
-    [(reads-the-clock? (file->string f)) (compute)]
+    [(reads-the-clock? text) (compute)]
     ;; resources given in memory (use-source!) never change: a view's rows over them are kept with
     ;; the data source for as long as it lives — a caller that loaded its data once and asks
     ;; several statements of a view computes the view once (and SQL keeps the table loaded)
     [(and (not stamp) (source-resources h))
      (hash-ref! (hash-ref! rows-in-memory (hub-data h) make-hash)
-                (list kind (file->string f) (ws-config-fhir-version (workspace-config (hub-ws h))) (hub-packages h) (definitions))
+                (list kind text (ws-config-fhir-version (workspace-config (hub-ws h))) (hub-packages h) (definitions))
                 (lambda () (let ([t (compute)]) (if (table? t) (lasting! t) t))))]
     [(not stamp) (compute)]
     [else
       (kept-rows (build-path (hub-root h) ".fhir-mcp" "views.db")
                  ;; named by its place in the workspace, not on the disk: a copy of the workspace
                  ;; (with a copy of, or a link to, this file) reads the rows already made
-                 (format "~a ~a" kind (rel h f))
-                 (key-of (list 'view-cache 1 kind (file->string f)
+                 (format "~a ~a" kind label)
+                 (key-of (list 'view-cache 1 kind text
                                (ws-config-fhir-version (workspace-config (hub-ws h))) (hub-packages h)
                                stamp (definitions) (engine-stamp)))
                  compute)]))
@@ -260,7 +273,7 @@
 ;; file's rows, named by its file (`patients.view.json` is `patients`) and by its `name`, and every
 ;; earlier result whose rows are a table (`r1`, `r2`, …: a CQL run's defines per patient, a view's
 ;; rows), so a cohort can be joined with a view's columns
-(define (run-sql h text)
+(define (run-sql h text [opts (hasheq)] [path #f])
   ;; read once a statement: the workspace's files (listed and told apart by language), and what
   ;; every view's key holds of them (definitions-stamp: each defining file read and hashed). A
   ;; statement over fifteen views did both fifteen times, which was two fifths of its time.
@@ -310,34 +323,108 @@
   (define tables (make-hash))
   (for ([nt (in-list (append (builtin-tables h) (current-extra-tables) results history-views views))])
     (hash-set! tables (car nt) (once (cdr nt))))
-  ;; A table a `<name>.sql` file defines: its statement over the views, under the file's name.
-  ;; When every table it reads is kept (views over a store, other such tables), its rows are kept
-  ;; too — computed once and indexed (view-cache.rkt `kept-select`), under a key of its statement
-  ;; and of the tables it read; otherwise (it reads a result, the store's own tables, or it does
-  ;; not run) it is the statement itself, run inside each query, where its errors are said.
+  ;; The `.sql` files, as SQL on FHIR defines them (sql-files.rkt): a `CREATE VIEW name AS …` is the
+  ;; table `name`; a query is run, and is no table; `fhir.<Type> alias` is read through the
+  ;; ViewDefinition derived for it, which is a table too. When every table a SQL view reads is
+  ;; kept (views over a store, other such tables), its rows are kept too — computed once and
+  ;; indexed (view-cache.rkt `kept-select`), under a key of its SQL and of the tables it read;
+  ;; otherwise (it reads a result, the store's own tables, or it does not run) it is its SQL, run
+  ;; inside each query, where its errors are said.
   (define cache (build-path (hub-root h) ".fhir-mcp" "views.db"))
-  (for ([f (in-list files)] #:when (equal? (workspace-language-of f) "sql"))
-    (define name (file-stem f))
-    (when (assoc name views)
-      (error 'sql (format "~a and a view are both named ~a: a table has one definition" (rel h f) name)))
-    (hash-set! tables name
+  (define canonical (ws-config-canonical (workspace-config (hub-ws h))))
+  (define sql-files (filter (lambda (f) (equal? (workspace-language-of f) "sql")) files))
+  (define texts (for/hash ([f (in-list sql-files)]) (values f (file->string f))))
+  (define known (sql-known canonical (registered-by (lambda (s) (equal? s (list 'workspace "sql-on-fhir")))) (hash-values texts)))
+  ;; each file's statements; a file that does not compile has none, and its message is said when
+  ;; a table it would make is named
+  (define-values (compiled broken)
+    (for/fold ([ok '()] [bad (hash)] #:result (values (reverse ok) bad)) ([f (in-list sql-files)])
+      (with-handlers ([exn:fail? (lambda (e) (values ok (for/fold ([b bad]) ([n (in-list (view-names-of (hash-ref texts f)))])
+                                                          (hash-set b n (format "~a: ~a" (rel h f) (exn-message e))))))])
+        (define-values (ss _) (file-statements (path->string f) (hash-ref texts f) canonical known))
+        (values (cons (cons f ss) ok) bad))))
+  (define (derived-table! v)
+    (define json (jsexpr->string v))
+    (hash-set! tables (hash-ref v 'name)
                (once (lambda ()
-                       (define body (file->string f))
-                       (with-handlers ([exn:fail? (lambda (_) (defined body))])
-                         (define read (for/list ([d (in-list (tables-named body (remove name (hash-keys tables))))])
-                                        (cons d ((hash-ref tables d)))))
-                         (if (and (reading? body) (pair? read) (andmap (lambda (r) (kept? (cdr r))) read))
-                             (let ([deps (sort (for/list ([r (in-list read)]) (cons (car r) (kept-name (cdr r)))) string<? #:key car)])
-                               (kept-select cache (format "sql ~a" (rel h f))
-                                            (key-of (list 'sql-table 1 (statement body) deps))
-                                            deps (statement body)))
-                             (defined body)))))))
-  (define t (with-handlers ([exn:fail:user? (lambda (e) (error 'sql (regexp-replace #rx"^sql: " (exn-message e) "")))])
-              (sql-query text (for/hash ([(n th) (in-hash tables)]) (values n th))
-                         #:database (data-store-path h)
-                         ;; tables that last as long as data given in memory are kept loaded for it
-                         #:beside (and (source-resources h) (hub-data h)))))
-  (run-result "table" (table-columns t) (table-rows t) (hasheq 'rows (length (table-rows t)))))
+                       (kept-view/text h (format "derived ~a" (hash-ref v 'name)) json (hash-ref v 'resource) 'current
+                                       (lambda () (let ([r (execute h "sql-on-fhir" #f json (hasheq))])
+                                                    (table (run-result-columns r) (run-result-rows r))))
+                                       definitions stamp-of)))))
+  (define queries (make-hash))                           ; a query's name -> its file
+  (for* ([f+ss (in-list compiled)] [s (in-list (cdr f+ss))])
+    (define f (car f+ss))
+    (for-each derived-table! (stmt-derived s))
+    (cond
+      [(eq? (stmt-kind s) 'query) (hash-set! queries (stmt-name s) f)]
+      [else
+       (define name (stmt-name s))
+       (when (assoc name views)
+         (error 'sql (format "~a and a view are both named ~a: a table has one definition" (rel h f) name)))
+       (define body (stmt-sql s))
+       (define label (if (null? (cdr (cdr f+ss))) (format "sql ~a" (rel h f)) (format "sql ~a ~a" (rel h f) name)))
+       (hash-set! tables name
+                  (once (lambda ()
+                          (with-handlers ([exn:fail? (lambda (_) (defined body))])
+                            (define read (for/list ([d (in-list (tables-named body (remove name (hash-keys tables))))])
+                                           (cons d ((hash-ref tables d)))))
+                            (if (and (reading? body) (pair? read) (andmap (lambda (r) (kept? (cdr r))) read))
+                                (let ([deps (sort (for/list ([r (in-list read)]) (cons (car r) (kept-name (cdr r)))) string<? #:key car)])
+                                  (kept-select cache label (key-of (list 'sql-table 1 (statement body) deps)) deps (statement body)))
+                                (defined body))))))]))
+  ;; what is run: a file's statement (`entry` names it; else its first query, else its first view),
+  ;; with the parameters given; or the text asked, its `fhir.<Type>` tables derived as a file's are
+  (define-values (sql values* notes)
+    (cond
+      [path
+       (define ss (cond [(assoc path compiled) => cdr]
+                        [else (file-statements (path->string path) (file->string path) canonical known)]))
+       (when (null? ss) (error 'run (format "~a holds no statement" (rel h path))))
+       (define entry (hash-ref opts 'entry #f))
+       (define s (cond [entry (or (findf (lambda (s) (equal? (stmt-name s) entry)) ss)
+                                  (error 'run (format "~a has no statement called ~a (it has ~a)" (rel h path) entry (string-join (map stmt-name ss) ", "))))]
+                       [(findf (lambda (s) (eq? (stmt-kind s) 'query)) ss) => values]
+                       [else (car ss)]))
+       (define given (for/list ([(n v) (in-hash (hash-ref opts 'parameters (hash)))]) (cons (format "~a" n) (format "~a" v))))
+       (define lib (stmt-library s))
+       (define vals (library-parameter-values lib (text-parameters lib given)))
+       (values (stmt-sql s)
+               (for/list ([n (in-list (sql-parameters (stmt-sql s)))]) (hash-ref vals n 'null))
+               (for/list ([p (in-list (parameters-not-given lib (map car given)))])
+                 (format "no value was given for the parameter `~a` (~a): it is NULL in the SQL" (car p) (cdr p))))]
+      [(fhir-sources? text)
+       (define-values (ss _) (file-statements "query.sql" text canonical known))
+       (unless (and (= (length ss) 1) (eq? (stmt-kind (car ss)) 'query))
+         (raise-user-error 'sql "one SELECT (or WITH … SELECT) statement over the views' tables"))
+       (for-each derived-table! (stmt-derived (car ss)))
+       (values (stmt-sql (car ss)) '() '())]
+      [else (values text '() '())]))
+  (define t (with-handlers ([exn:fail:user? (lambda (e) (error 'sql (said-of-tables (regexp-replace #rx"^sql: " (exn-message e) "") sql queries broken h)))])
+              (parameterize ([current-sql-parameters values*])
+                (sql-query sql (for/hash ([(n th) (in-hash tables)]) (values n th))
+                           #:database (data-store-path h)
+                           ;; tables that last as long as data given in memory are kept loaded for it
+                           #:beside (and (source-resources h) (hub-data h))))))
+  (run-result "table" (table-columns t) (table-rows t)
+              (let ([summary (hasheq 'rows (length (table-rows t)))])
+                (if (null? notes) summary (hash-set summary 'notes notes)))))
+
+;; said-of-tables : message sql queries broken hub -> message   a table SQLite does not have (or
+;; the statement names none) that a `.sql` file states as a query, or would make but does not
+;; compile, said so
+(define (said-of-tables msg sql queries broken h)
+  (define names
+    (match (regexp-match #px"no such table: (?:[A-Za-z_]+[.])?([A-Za-z_][A-Za-z0-9_]*)" msg)
+      [(list _ n) (list n)]
+      [_ (if (regexp-match? #rx"^the statement names none of the tables" msg)
+             (remove-duplicates (regexp-match* #px"[A-Za-z_][A-Za-z0-9_]*" sql))
+             '())]))
+  (or (for/or ([n (in-list names)])
+        (cond [(hash-ref queries n #f)
+               => (lambda (f) (format "~a (~a states `~a` as a query, which is run and is no table: CREATE VIEW ~a AS … makes a table)" msg (rel h f) n n))]
+              [(hash-ref broken n #f) => (lambda (why) (format "~a (~a)" msg why))]
+              [else #f]))
+      msg))
 
 ;; ---- search ------------------------------------------------------------------------------------
 ;; run-search : "Type?params" options -> run-result   FHIR search where the data source can run it.

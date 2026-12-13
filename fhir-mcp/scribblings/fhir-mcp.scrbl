@@ -162,7 +162,7 @@ The file's ending says which language it is in.
       (list @tt{*.vcl} "one VCL expression: a value set" "the codes it holds" "which part of it holds a given code")
       (list @elem{@tt{*.map}, @tt{*.fml}} "FHIR Mapping Language: a conversion" "each source converted, the result checked" "one conversion, its problems at the map's rules")
       (list @tt{*.view.json} "a SQL on FHIR view: a table over resources" "its rows" "the rows one resource gives, and why")
-      (list @tt{*.sql} "a table defined by one SQL statement over the views" "its rows" "")
+      (list @tt{*.sql} "SQL, as SQL on FHIR writes it: CREATE VIEW makes a table over the views, a SELECT alone is a query" "the query's rows, with its parameters" "")
       (list @tt{*.json} "any FHIR resource" "its validation" "its problems")
       (list @tt{sushi-config.yaml} "the implementation guide" "what the workspace defines, as a list" "")
       (list @tt{*.capability.rkt} "a FHIR server, declared" "the server, started over the workspace's store" "what it supports"))]
@@ -218,9 +218,10 @@ and @tt{total}, every match. @tt{raco fhir guide data} is the one page an agent 
 @section[#:tag "tables"]{Tables over the data}
 
 Some questions are easier asked of a table. A @italic{view} (a SQL on FHIR ViewDefinition) turns
-one kind of resource into rows; a @tt{.sql} file is a table defined by one statement over the
-views, for what a single view cannot say, such as a join. Here two views, each a few lines of
-JSON, give the HbA1c results and the patients, and a statement joins them:
+one kind of resource into rows; a @tt{.sql} file holds SQL as the SQL on FHIR standard writes it:
+@tt{CREATE VIEW} makes a table over the views, for what a single view cannot say, such as a join.
+Here two views, each a few lines of JSON, give the HbA1c results and the patients, and a SQL view
+joins them:
 
 @verbatim|{$ cat a1c.view.json
 {"resourceType": "ViewDefinition", "name": "a1c", "status": "active", "resource": "Observation",
@@ -235,6 +236,7 @@ $ cat patients.view.json
    {"name": "id", "path": "getResourceKey()"},
    {"name": "name", "path": "name.first().given.first() + ' ' + name.first().family"}]}]}
 $ cat latest_a1c.sql
+CREATE VIEW latest_a1c AS
 SELECT p.name, a.date, a.value
 FROM a1c a JOIN patients p ON p.id = a.patient
 WHERE a.date = (SELECT max(date) FROM a1c WHERE patient = a.patient)
@@ -243,8 +245,25 @@ name,date,value
 Ann Lee,2025-11-03,8.9
 Bo Ruiz,2025-10-10,6.1}|
 
-@tt{latest_a1c} is now a table like any other: @tt{SELECT name FROM latest_a1c WHERE value > 8}
-answers @tt{Ann Lee}. Over a store, a view's rows are computed once and kept until the data or the
+@tt{latest_a1c} is now a table like any other. A @tt{SELECT} alone in a @tt{.sql} file is a
+@italic{query}: no table, but run, with the parameters it declares:
+
+@verbatim|{$ cat above.sql
+-- @param: limit decimal
+SELECT name, value FROM latest_a1c WHERE value > :limit
+$ raco fhir-mcp call run path=above.sql 'parameters:={"limit": 8}' as=csv
+name,value
+Ann Lee,8.9}|
+
+And a resource type is a table with no view written: @tt{FROM fhir.Observation o} reads the
+Observations, and @tt{o.<FHIRPath>} is a column (a view is made for it):
+
+@verbatim|{$ raco fhir-mcp call query language=sql text="SELECT o.value.ofType(Quantity).value AS value FROM fhir.Observation o WHERE o.subject.getReferenceKey(Patient) = 'bo'" as=csv
+value
+6.1}|
+
+Each @tt{.sql} file is also what the standard defines: its SQL views and queries are SQLView and
+SQLQuery Libraries of the workspace, found by their canonicals. Over a store, a view's rows are computed once and kept until the data or the
 view changes, so a view over a million resources is slow the first time only. This is also how an
 agent works with data whose users think in a relational schema: it defines the schema's tables
 over the FHIR store once, and queries written for that schema then run as they stand.

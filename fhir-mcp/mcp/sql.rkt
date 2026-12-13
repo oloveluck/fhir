@@ -39,6 +39,9 @@
   [lasting! (-> table? table?)]
   ;; tables-named : sql (listof name) -> (listof name)   the names the statement mentions
   [tables-named (-> string? (listof string?) (listof string?))]
+  ;; current-sql-parameters : the values of the statement's `:name` parameters, in the order they
+  ;; first stand (SQLite numbers them so)
+  [current-sql-parameters (parameter/c list?)]
   ;; history-resources : store-file type -> (listof jsexpr)   every version of every resource of the
   ;; type, oldest first (meta.versionId says which), read-only
   [history-resources (-> path-string? string? (listof hash?))]))
@@ -149,11 +152,13 @@
 ;; the columns of the tables it reads
 (define (answer-of c sql named)
   (define r (with-handlers ([exn:fail:sql? (lambda (e) (raise-user-error 'sql (with-columns (sql-message e) c named)))])
-              (query c (statement sql))))
+              (apply query c (statement sql) (map cell-in (current-sql-parameters)))))
   (define cols (for/list ([h (in-list (rows-result-headers r))]) (cdr (assq 'name h))))
   (table cols
          (for/list ([v (in-list (rows-result-rows r))])
            (for/hasheq ([col (in-list cols)] [x (in-vector v)]) (values (string->symbol col) (cell-out x c))))))
+
+(define current-sql-parameters (make-parameter '()))
 
 (define (sql-query sql tables #:database [store #f] #:beside [owner #f])
   (unless (reading? sql)

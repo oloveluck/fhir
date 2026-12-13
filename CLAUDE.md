@@ -6075,9 +6075,7 @@ have it. Here:
 - **`fhir/codegen/guide` takes `#:profiles? #t`**: a guide's profiles are generated as data
   (`profiles.rkt`: `profile:<id>`, `fixed:<id>`) though it profiles no Parameters. sql-on-fhir's
   target uses it (`profile:SQLQuery`, `fixed:SQLView`: the Library type each fixes).
-- Not done, named: a fhir-mcp workspace's `.sql` files are still its own SQL over its views (a
-  table named by the file); they do not go through sql-on-fhir's `script.rkt`, so `fhir.<Type>`
-  is no table there yet.
+- (Not done then, done the same day, below: a workspace's `.sql` files through `script.rkt`.)
 - **A generated server serves SQL on FHIR's operations when asked** (2026-12-13; the owner: "It
   should align with the spec, I just want to make it easier to use"). `make-ig-server #:operations`
   / `raco fhir-server serve-ig … --operation <$code | Type/$code | canonical>` (repeatable): each
@@ -6092,4 +6090,27 @@ have it. Here:
   `$sql-run`'s inputs, answered over the store as CSV; a parameter of the wrong type a 400; a
   server not asked serves neither). The client is `raco sql-on-fhir run <file> --server <base>`
   (sql-on-fhir's CLAUDE.md).
-
+- **The agent workspace's `.sql` files are SQL on FHIR's** (2026-12-13; the owner, asked whether
+  the workspace should follow the guide: "Continue with the next steps"). A workspace `.sql` file
+  is compiled by sql-on-fhir's `script.rkt` (fhir-mcp `mcp/sql-files.rkt`: `file-statements`,
+  a Stmt a statement's kind, name, SQL as run, derived views and Library). `CREATE VIEW name AS
+  SELECT …` is the table `name` (a SQLView), over the views, other such tables and
+  `fhir.<Type> alias` (`alias.<FHIRPath>` a column; the ViewDefinition derived for it is a table
+  too, its rows kept like a file's view: run.rkt `kept-view/text`). A `SELECT` alone is a query
+  (a SQLQuery): `run path=q.sql parameters:={…}` runs it — `entry` names a statement, else the
+  file's first query, else its first view — with its `-- @param`s held to their declared types
+  (sql-on-fhir/operations' new `library-parameter-values`) and bound as SQLite parameters
+  (sql.rkt `current-sql-parameters`; one not given is NULL and said in `notes`); no SQL selects
+  from it, and naming it as a table says so (`said-of-tables`). `query language=sql` text that
+  reads `fhir.<Type>` is compiled the same way. A file's resources are the workspace's
+  (`sql-artifacts` in hub.rkt: each Library at `<canonical>/Library/<name>`, `hub-defined`
+  includes them); a file that does not compile is a problem at its place, and a table it would
+  make says why when named. It was: a `<name>.sql` file held ONE bare SELECT and was the table
+  `<name>`. Rewritten to `CREATE VIEW`: fhir-mcp's tests and guide (`learn/tables.md`, with a
+  `fhir.<Type>` form of the worked example and a query with a parameter), the manual, fhir-examples'
+  population SQL arm and the two recorded FHIR-AgentBench table workspaces (each file prefixed
+  `CREATE VIEW <stem> AS`; their kept rows are computed again once). Found: `sql-on-fhir/operations`
+  builds the ViewDefinition model over R6, so required with the hub it registered R6's types
+  before an R4 workspace pinned its own (`InsuranceProduct` in an R4 workspace: versions-session);
+  run.rkt loads it lazily. And sql-on-fhir's `compile-sql` now requires `@name` of each query in a
+  file of several statements (it wrote `name: null`).
