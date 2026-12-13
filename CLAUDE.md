@@ -5984,7 +5984,7 @@ Bundle type, its topics, and never reading the guide's own server statement or s
   the module's code sets, or an issue code that is no issue type is a problem — unless it is
   listed by name with its reason, and a listed exception that no longer occurs is a problem too.
   `fhir/tests/spec-driven-test.rkt` (the foundation's behaviour modules), fhir-server's
-  `tests/spec-driven-test.rkt` (subscriptions, the guide server's plan and statement), cql's
+  `tests/server-spec-driven-test.rkt` (subscriptions, the guide server's plan and statement), cql's
   `tests/spec-driven-test.rkt` (measures, scoring, the Library operations). The exceptions listed
   are CDS Hooks' own words, datatype names used as table keys, an operation's own parameter
   names, and one system url the R4 core package's copy lacks a code of (CAREGAP).
@@ -6046,5 +6046,9 @@ Bundle type, its topics, and never reading the guide's own server statement or s
   forms put forms inside QUOTED lists, where they are data: look for `'((code:` after one;
   (3) a struct that gains a field (`guide-target`, `ig-server`) breaks every stale compiled
   dependent with `instantiate-linklet: mismatch`, in other repositories too: `raco setup` the
-  family before reading a failure.
+  family before reading a failure; (4) the first push failed on CI and nowhere here: fhir-server's
+  test was named `tests/spec-driven-test.rkt` like the foundation's, and the two packages share
+  the `fhir` collection (`raco pkg install: packages conflict`). Linked packages are not checked
+  for that; `fhir/tests/workflow-test.rkt` now holds that no two packages of this repository
+  provide one module path.
 

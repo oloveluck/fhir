@@ -1,8 +1,9 @@
 #lang racket/base
 
-;;; tests/spec-driven-test.rkt — the repository's first rule, held for the server's modules that
+;;; tests/server-spec-driven-test.rkt — the repository's first rule, held for the server's modules that
 ;;; implement what guides state (the root CLAUDE.md, "The rule: everything is spec driven"; the
-;;; foundation's kernel/spec-driven.rkt and its own tests/spec-driven-test.rkt): they name the
+;;; foundation's kernel/spec-driven.rkt and its own tests/spec-driven-test.rkt; this file has a
+;;; name of its own because the two packages share the `fhir` collection): they name the
 ;;; guides' urls and codes through the generated modules and type none as text. Each exception is
 ;;; named with its reason.
 

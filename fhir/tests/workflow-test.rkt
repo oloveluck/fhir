@@ -14,10 +14,12 @@
 ;;;     so a new package is built and tested from nothing too;
 ;;;   - release/family.lock (the commits a release is built from) names exactly the family's other
 ;;;     repositories the workflow installs, each by a whole commit id;
-;;;   - the wheels workflow names files that are there.
+;;;   - the wheels workflow names files that are there;
+;;;   - no two packages of this repository hold a module of one collection path (the install
+;;;     refuses that: it stopped the build on 2026-12-13, and linked packages never show it).
 ;;; Outside a checkout (an installed package has no .github) there is nothing to check.
 
-(require rackunit racket/file racket/list racket/string racket/runtime-path (only-in setup/getinfo get-info/full))
+(require rackunit racket/file racket/list racket/string racket/path racket/runtime-path (only-in setup/getinfo get-info/full))
 
 (define-runtime-path repository "../..")
 (define workflow (build-path repository ".github" "workflows" "docs.yml"))
@@ -52,6 +54,21 @@
         (path->string d)))
     (check-true (> (length here) 5))
     (check-equal? (sort local string<?) (sort here string<?)))
+  (test-case "no two packages of this repository provide one module path"
+    ;; packages that share a collection are refused by `raco pkg install` when both hold a module
+    ;; of one path (linked packages, as on a developer's machine, are never checked for it)
+    (define (modules package)
+      (define dir (build-path repository package))
+      (define collection ((get-info/full dir) 'collection (lambda () package)))
+      (for/list ([f (in-directory dir (lambda (d) (not (member (path->string (file-name-from-path d)) '("compiled" ".git")))))]
+                 #:when (regexp-match? #rx"[.]rkt$" (path->string f))
+                 #:unless (equal? (path->string (file-name-from-path f)) "info.rkt"))
+        (cons (format "~a/~a" collection (path->string (find-relative-path (simplify-path dir) (simplify-path f)))) package)))
+    (define all (append* (map modules local)))
+    (define clashes
+      (for/list ([group (in-list (group-by car all))] #:when (> (length group) 1))
+        (format "~a is in ~a" (car (car group)) (string-join (map cdr group) " and "))))
+    (check-equal? clashes '()))
   (test-case "the release's lock file names the family's other repositories, each at a commit"
     (define lock (build-path repository "release" "family.lock"))
     (check-true (file-exists? lock))
