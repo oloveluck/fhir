@@ -5804,3 +5804,86 @@ names; a coverage table has a row for everything generated.
   an empty store; (2) CPG's `$apply` answers a Parameters of Bundles (one a subject), R4's a
   CarePlan: read an answer through `proposed-resources`, not by its top-level keys.
 
+## A published guide served whole (2026-12-13)
+Phase I of `docs/ecosystem-alignment-plan.md` (the plan's G2: a guide compiled to an
+application). Measured first, on four guides other people wrote (fhir-examples'
+`ecosystem/served.rkt`, which is where every number below is printed from): WHO's immunization
+guide and CDC's opioid rules state NO server (no CapabilityStatement), Clinical Practice
+Guidelines states one of a single type, SDC four partial ones. So a generated server had nothing
+to read where the content is.
+- **A guide read from what it holds** (fhir-server `store/ig-plan.rkt`
+  `held-capability-statement`, `ig-plan-derived?`): with no server statement — or
+  `#:capability "held"`, `raco fhir-server serve-ig <guide> --capability held` — the statement is
+  derived: every type the package has a resource of, the types its Libraries read (their
+  published data requirements) and its definitions make (an ActivityDefinition's kind; a plan's
+  RequestGroup, CarePlan, Goal; a form's QuestionnaireResponse; a measure's MeasureReport), each
+  read, searched and written; and per type the operations the guide defines and the registered
+  operations for that type (one a code: where FHIR's `$apply` and a guide's share a code, the one
+  `Type/$code` means). The gap report then lists the guide's own OperationDefinitions nothing
+  implements (SDC: `next-question`, `populatehtml`, `populatelink`, `process-response`; CPG:
+  `summary`).
+- **The operations a server may serve are loaded by name** (`store/ig-server.rkt`
+  `operation-modules`, `load-operation-modules!`, `named-operations`, `held-operations`): the
+  terminology, measure, Library, forms, reasoning and mapping operations (the last when fml is
+  installed). A statement that names an operation neither the guide's package nor the core
+  package defines (another guide's) is served by the registered operation's own definition.
+  `build-tools.sh` lists them for the standalone `fhir-server`.
+- **A held guide's definitions are stored as published** (`load-ig-examples!`): every resource
+  of the package is loaded, and a definition that does not validate is stored and LISTED (its
+  reason begins `stored as published: `), because the operations are applied to it; an example
+  that is no definition is refused as before. WHO's guide: 748 stored, 47 of them invalid by
+  this validator — and by HL7's, asked of the same files (41 Measures without the improvement
+  notation their profile requires, two forms with unreferenced contained resources, codes its
+  own code system lacks, an extension of the wrong type).
+- **A store's definitions are read once a state of the store** (`store/data-source.rkt`
+  `definition-types`, `kept`): every request that applies a plan or evaluates a Library read
+  every Library of the store (to find includes by name) and every value set, parsed anew — 0.8 s
+  a `$apply` and 1.3 s a `$evaluate` over WHO's 279 Libraries, 98% of it that reading — and, the
+  resources being new objects each time, nothing an engine keeps by a resource's identity (a
+  Library's decoded text, parse and translation) outlived the request. The resources of a
+  definition type are kept with the store's stamp (the last history row) and `all`, and a
+  search by `url` alone, answer from them until any write. After: 5 ms a plan, 5 ms a Library
+  (the first request of a process reads them once: about a second for WHO's). Data is never
+  kept. `tests/kept-definitions-test.rkt`.
+- **An operation's answer reaches the wire as the operation gave it**
+  (`capability/runtime.rkt` `answered-as!`, `answered-json`; `http/router.rkt` `wire-json`). The
+  adapter read the answer leniently into the server's types and wrote THAT: whatever the types
+  do not hold was lost without a word. WHO's maps write a Coding where a CodeableConcept stands
+  (HL7's engine writes the same), and `$extract` over HTTP answered resources with no codes.
+  Found by the law below. `tests/answered-json-test.rkt`.
+- **A validator false positive** (fhir-validation `validate.rkt` `root-below`; the walker and
+  the IR route): a datatype's constraint inside a resource that is a Bundle's entry (or a
+  Parameters' resource) was asked with the OUTER resource as `%resource`, so `#id` references
+  (ref-1) inside an entry were looked for among what the Bundle contains: two of CPG's own
+  Bundles were refused, which HL7's validator passes. A resource that is not contained is its
+  own root. `conformance/tests/bundled-root-test.rkt` (4 of 10 checks fail without it).
+- **`$extract` finds a form the response contains** (`questionnaire: "#id"`, how SDC publishes
+  an adaptive form's response): `fhir/questionnaire/operations.rkt`.
+- **Measured** (the four guides, each resource loaded, each definition asked through the
+  server's HTTP layer for the guide's own patients; then THE LAW: every answer set, fact for
+  fact, beside the same operation in process over the same resources in memory):
+  WHO 748 stored; 20 of 20 populations, 31 of 33 extractions (the two: WHO's own map, a
+  Quantity into a number), 276 of 276 plan applications, 6 of 6 activities, 41 of 41 measures,
+  279 of 279 Libraries — 653 the same as in process, 2 refused both ways. CDC 131 stored; 13 of
+  13 plans, 4 of 4 activities, 27 of 28 Libraries (the one is a ModelInfo). CPG 572 stored (2
+  examples refused: RequestGroups breaking FHIR's rqg-1, which HL7's validator refuses too); 10
+  of 10, 3 of 3, 76 of 76, 100 of 100, 4 of 4 measures, 20 of 21 Libraries (an asset
+  collection). SDC 201 stored; 38 of 38 populations, 5 of 8 extractions (three responses name a
+  form the guide does not publish), 1 of 1. One answer in all differs from in process: a form
+  whose population runs a query, which a store answers and an in-memory source refuses in other
+  words. `tests/held-guide-test.rkt` is the same shape on a guide written in the test (no
+  fetched package).
+- **Not built, the owner's to decide** (the plan's section 7, item 3): an operation a guide
+  DEFINES answered by a Library's definition or a plan (the standard names no link between an
+  OperationDefinition and logic), and a rule across records that refuses a write. Both need a
+  convention of this toolkit's own; neither is invented here. Also not done: the held statement
+  lists no search parameters (search runs by the store's catalogue all the same); a guide's
+  examples of types FHIR's release lacks are skipped; `--no-examples` on a held guide loads no
+  definition either.
+- Method: (1) a law between two routes found three defects no count of 200s could (answers
+  that lost content, a reference that unpacked Bundles — mine —, and the false positive);
+  (2) the first profile, not a guess, said where a request's second went: reading, not
+  computing; (3) HL7's validator was asked about every cause before a refusal was called the
+  guide's own — and its one extra refusal (sdc-2) was its loading a newer SDC than the guide
+  declares, which this file already names.
+

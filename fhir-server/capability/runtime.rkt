@@ -93,6 +93,9 @@
   [operation-outcome-not-supported (-> string? fhir?)]
   [operation-result? (-> any/c boolean?)]
   [refused! (-> any/c any/c)]
+  ;; answered-as! : node jsexpr -> node ; answered-json : node -> jsexpr | #f
+  [answered-as! (-> any/c hash? any/c)]
+  [answered-json (-> any/c (or/c hash? #f))]
   [make-searchset (->* (any/c) (#:links list?) fhir?)]
   [operation-outcome-invalid (-> string? fhir?)]
   [operation-outcome-exception (-> string? fhir?)]
@@ -823,6 +826,16 @@
 ;; of the wrong type): never the operation's result, so it answers by its issue code (400), not 200
 (define refusals (make-weak-hasheq))
 (define (refused! n) (hash-set! refusals n #t) n)
+
+;; answered-as! : node JSON -> node   what an operation answered, kept beside the node it was read
+;; into. The node is a LENIENT reading by this server's FHIR version: it leaves out what the
+;; version's types do not hold, and a guide's own content makes such things (WHO's maps write a
+;; Coding where a CodeableConcept stands, as HL7's mapping engine writes it too). An answer is
+;; written to the wire as the operation gave it (`answered-json`): the same operation asked in a
+;; program and asked of a server says the same.
+(define answers (make-weak-hasheq))
+(define (answered-as! n js) (hash-set! answers n js) n)
+(define (answered-json n) (hash-ref answers n #f))
 (define (returns-outcome? od)
   (for/or ([p (in-list (navigate (list od) 'parameter))])
     (and (equal? (leaf->string (single (navigate (list p) 'use))) "out")

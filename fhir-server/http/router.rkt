@@ -27,7 +27,7 @@
          (only-in fhir/result/result ok? ok-value)
          (only-in fhirpath/value item->system)
          (only-in fhir/capability/runtime
-                  inputs-as-text?
+                  inputs-as-text? answered-json
                   app? app-capability-statement app-transaction app-metadata app-repositories app-operation-definitions dispatch
                   operation-result? make-searchset operation-outcome
                   read-request vread-request create-request update-request delete-request
@@ -47,10 +47,14 @@
   [parse-query (-> string? (listof (cons/c symbol? string?)))]))
 
 ;; ---- the router ----------------------------------------------------------------------------
+;; wire-json : node -> jsexpr   an operation's answer as the operation gave it, any other node as
+;; it is written
+(define (wire-json node) (or (answered-json node) (node->jsexpr node)))
+
 (define (handle app method path query body)
   (define segs (path-segments path))
   (define-values (kind node) (route/format app method segs query body))
-  (values (status-of app segs kind node) (and node (node->jsexpr node))))
+  (values (status-of app segs kind node) (and node (wire-json node))))
 
 ;; status-of : app segments kind node -> status   an interaction the app does not offer on a type it
 ;; serves is 405 Method Not Allowed (the type exists here); an unknown type or route stays 404; a
@@ -107,7 +111,7 @@
              (hash-ref js 'contentType "application/octet-stream"))]
     [else
      (values status
-             (string->bytes/utf-8 (if node (fhir-json->string (node->jsexpr node)) ""))   ; resourceType first
+             (string->bytes/utf-8 (if node (fhir-json->string (wire-json node)) ""))   ; resourceType first
              fhir-json-type)]))
 
 ;; route : app method (listof segment) query body -> (values kind node)

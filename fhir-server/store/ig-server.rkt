@@ -251,7 +251,8 @@
 
 (define (make-ig-server store tgz #:validate? [validate? #t] #:url [url #f] #:capability [cs-choice #f]
                         #:offset [offset 0] #:topics [topics '()] #:send-notification [send #f])
-  (define plan (plan-ig-server tgz cs-choice))
+  (load-operation-modules!)
+  (define plan (plan-ig-server tgz cs-choice #:held-operations held-operations))
   (dynamic-require (ig-plan-tower plan) #f)                       ; register the IG's FHIR version
   (define core (ig-plan-core-tgz plan))
   ;; the IG's own dependencies (US Core under mCODE, …), found in fhir-spec: their profiles resolve
@@ -263,8 +264,14 @@
   (define served
     (filter (lambda (r) (type-registered? (string->symbol (ig-resource-type r)))) (ig-plan-resources plan)))
   ;; the IG's OperationDefinitions, then the core package's (ValueSet-expand lives in core)
-  (define ods (let ([core-ods (package-operation-definitions (ig-plan-core-tgz plan))])
-                (for/fold ([h core-ods]) ([(k v) (in-hash (package-operation-definitions tgz))]) (hash-set h k v))))
+  ;; and, for an operation the statement names that neither package defines (a guide that names
+  ;; another guide's operation; a guide read from what it holds), the registered operation's own
+  (define ods (let* ([core-ods (package-operation-definitions (ig-plan-core-tgz plan))]
+                     [packaged (for/fold ([h core-ods]) ([(k v) (in-hash (package-operation-definitions tgz))]) (hash-set h k v))])
+                (for/fold ([h packaged]) ([u (in-list (named-operations (ig-plan-ig-cs plan)))]
+                                          #:unless (hash-has-key? h u))
+                  (define op (registered-operation u))
+                  (if op (hash-set h u (operation-definition op)) h))))
   (define sd-packages (append (list tgz) deps (list core)))
   ;; what this server executes, held against the IG's statement: the gaps and the instance statement
   (define ex (executes (lambda (code) (and (member code supported-interactions) #t))
@@ -334,6 +341,52 @@
         [else (fhir-update! (ig-server-store srv) js #:search-params (ig-server-catalog srv)) 'ok]))
 
 ;; ---- IG operations ---------------------------------------------------------------------------
+;; operation-modules : the modules that register the operations this family implements, by name.
+;; A server generated from a guide serves those its statement names; the packages that hold them
+;; may not be installed (the mapping language's is no dependency of this package).
+(define operation-modules
+  '(fhir/sd/operations fhir/conformance/operations fhir/terminology/operations
+    cql/measure cql/operations fhir/questionnaire/operations fhir/reasoning/operations fml/operations))
+
+;; load-operation-modules! : -> void   each loaded once, in this module's own namespace (asked
+;; from another, a second instance would register with a second table)
+(define operation-modules-loaded? #f)
+(define (load-operation-modules!)
+  (unless operation-modules-loaded?
+    (set! operation-modules-loaded? #t)
+    (parameterize ([current-namespace (variable-reference->empty-namespace (#%variable-reference))])
+      (for ([m (in-list operation-modules)])
+        (with-handlers ([exn:fail? void]) (dynamic-require m #f))))))
+
+;; registered-operation : canonical -> operation | #f
+(define (registered-operation url)
+  (findf (lambda (o) (equal? (operation-url o) url)) (registered-operations)))
+
+;; named-operations : CapabilityStatement -> (listof canonical)   every operation its server names
+(define (named-operations cs)
+  (define rest (or (server-rest cs) (hasheq)))
+  (define (urls holder)
+    (for/list ([o (in-list (let ([v (hash-ref holder 'operation '())]) (if (list? v) v '())))]
+               #:when (string? (hash-ref o 'definition #f)))
+      (car (string-split (hash-ref o 'definition) "|"))))
+  (remove-duplicates
+   (append (urls rest)
+           (append-map urls (let ([v (hash-ref rest 'resource '())]) (if (list? v) v '()))))))
+
+;; held-operations : type -> (listof (cons name canonical))
+;; for a guide read from what it holds: the registered operations of a type, one a code — where
+;; two definitions share a code (FHIR's `$apply` and a guide's), the one `Type/$code` means
+(define (held-operations type)
+  (define codes
+    (remove-duplicates
+     (for/list ([o (in-list (registered-operations))]
+                #:when (member type (let ([v (hash-ref (operation-definition o) 'resource '())]) (if (list? v) v '()))))
+       (hash-ref (operation-definition o) 'code))))
+  (for*/list ([code (in-list (sort codes string<?))]
+              [o (in-value (with-handlers ([exn:fail? (lambda (_) #f)]) (operation (format "~a/$~a" type code))))]
+              #:when (and o (operation-url o)))
+    (cons code (operation-url o))))
+
 ;; implemented-url? : canonical -> Boolean   is there an implementation to serve under this url?
 (define (implemented-url? url)
   (or (and (member url (map operation-url (registered-operations))) #t)
@@ -390,8 +443,11 @@
 ;; load-ig-examples! : ig-server -> (values loaded rejected)   rejected : (listof (cons file reason))
 (define (load-ig-examples! srv)
   (define-values (_m resources examples0) (read-package (ig-server-tgz srv)))
-  ;; plus the IG's own ValueSets and CodeSystems, so they are readable and expandable by id
-  (define examples (append (filter (lambda (r) (member (hash-ref (cdr r) 'resourceType #f) '("ValueSet" "CodeSystem")))
+  ;; plus the IG's own ValueSets and CodeSystems, so they are readable and expandable by id; and,
+  ;; for a guide served from what it holds, every resource it holds: its Libraries, plans,
+  ;; measures, forms and maps are what its operations are applied to
+  (define held? (ig-plan-derived? (ig-server-plan srv)))
+  (define examples (append (filter (lambda (r) (or held? (member (hash-ref (cdr r) 'resourceType #f) '("ValueSet" "CodeSystem"))))
                                    resources)
                            examples0))
   (define admitted (for/list ([ex (in-list examples)] #:when (loadable? (cdr ex))) (cons (car ex) (strip-jnum (cdr ex)))))
@@ -404,15 +460,23 @@
                         (list (jsexpr->string (cdr ex)) (map path-string (ig-server-sd-packages srv))))
                       #:setup (ig-plan-tower (ig-server-plan srv)))
         (map (lambda (_) '()) admitted)))
+  ;; A guide served from what it holds keeps its own definitions AS PUBLISHED: they are what its
+  ;; operations are applied to, and a published guide's are not all valid by its own profiles
+  ;; (WHO's 41 Measures lack an improvement notation their profile requires; HL7's validator
+  ;; refuses them too). Such a definition is stored and listed, its reason beginning
+  ;; `stored as published: `; an example that is no definition is refused, as ever.
+  (define definitions (and held? (for/hasheq ([r (in-list resources)]) (values (cdr r) #t))))
+  (define (put! js) (fhir-update! (ig-server-store srv) js #:search-params (ig-server-catalog srv)))
+  (define originals (for/hasheq ([ex (in-list examples)] #:when (loadable? (cdr ex))) (values (car ex) (cdr ex))))
   (for/fold ([n 0] [rejected '()] #:result (values n (reverse rejected)))
             ([ex (in-list admitted)] [rows (in-list errors)])
+    (define reason (string-join (for/list ([r (in-list rows)]) (format "~a ~a" (or (caddr r) "") (cadddr r))) "; "))
     (cond
-      [(null? rows)
-       (fhir-update! (ig-server-store srv) (cdr ex) #:search-params (ig-server-catalog srv))
-       (values (add1 n) rejected)]
-      [else
-       (values n (cons (cons (car ex) (string-join (for/list ([r (in-list rows)]) (format "~a ~a" (or (caddr r) "") (cadddr r))) "; "))
-                       rejected))])))
+      [(null? rows) (put! (cdr ex)) (values (add1 n) rejected)]
+      [(and definitions (hash-ref definitions (hash-ref originals (car ex) #f) #f))
+       (put! (cdr ex))
+       (values (add1 n) (cons (cons (car ex) (string-append "stored as published: " reason)) rejected))]
+      [else (values n (cons (cons (car ex) reason) rejected))])))
 
 ;; loadable? : jsexpr -> Boolean   a resource of a type this tower has, with an id to store it under
 (define (loadable? js)

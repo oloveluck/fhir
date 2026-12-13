@@ -26,7 +26,7 @@
          (only-in fhir/result/result ok-or-raise ok? ok-value)
          (only-in "derive.rkt" rc-operation rc-server derive-capability-statement)
          (only-in "runtime.rkt" build-app app? current-app app-repositories repository-read
-                  request request-id request-body request-type current-request-json refused!)
+                  request request-id request-body request-type current-request-json refused! answered-as!)
          (only-in fhir/model/node fhir?))
 
 (provide
@@ -121,6 +121,7 @@
                     (outcome "error" "not-found" (format "~a/~a is not on this server" rtype (request-id req)))
                     (invoke op subject inputs))])))))
       (define node (ok-or-raise (from-json result #:lenient? #t)))
+      (when (hash? result) (answered-as! node result))        ; the wire says what the operation said
       (if (hash-ref refusal-js result #f) (refused! node) node)))
   (for*/list ([level (in-list (operation-levels op))]
               [type (in-list (if (eq? level 'system) '(#f) types))])

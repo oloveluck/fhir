@@ -69,7 +69,9 @@ tools=(
   "fhir|fhir/cli|fhir/r6/types $towers fhir/sd/sd-index fhir/sd/snapshot fhir/mcp/resources fhir/package-fetch fhir/package-set fhir/ig/guide fhir/ig/describe fhir/suggest $workspaces"
   "fhir-validate|fhir/validate-cli|$towers fhir/r6/types"
   "fhir-tx|fhir/tx-cli|$towers fhir/r6/types fhir/capability/operations fhir/terminology/operations fhir/http/server"
-  "fhir-server|fhir/server-cli|$towers fhir/r6/schemas fhir/r6/types fhir/store/ig-params fhir/spec-package fhir/package-set fhir/conformance/validate fhir/sd/sd-index $store"
+  # a server generated from a guide loads the operations it may serve by name (store/ig-server.rkt
+  # `operation-modules`), and the evaluators their expressions ask
+  "fhir-server|fhir/server-cli|$towers fhir/r6/schemas fhir/r6/types fhir/store/ig-params fhir/spec-package fhir/package-set fhir/conformance/validate fhir/sd/sd-index fhir/store/ig-plan fml/operations cql/operations fhir/questionnaire/operations fhir/reasoning/operations fhirpath/expression cql/expression $store"
   "fhir-lsp|fhir/lsp-cli|$towers $languages fml/project"
   "fhir-mcp|fhir/mcp-cli|$towers fhir/r6/types $workspaces $cqlmodels fml/project fml/print $operations"
   # the function server (clients/python's wheel carries this one): the hub's languages and

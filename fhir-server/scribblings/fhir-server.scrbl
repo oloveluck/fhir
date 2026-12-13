@@ -289,8 +289,16 @@ The guide is named by a package that comes with the tools (@tt{hl7.fhir.us.core}
 describe a server are US Core (@tt{hl7.fhir.us.core} is 9.0.0; @tt{hl7.fhir.us.core-8.0.0} and
 @tt{hl7.fhir.us.core-6.1.0}), the International Patient Summary (@tt{hl7.fhir.uv.ips}), mCODE
 (@tt{hl7.fhir.us.mcode-4.0.0}), CQF Measures (@tt{hl7.fhir.us.cqfmeasures-5.0.0}) and CRMI
-(@tt{hl7.fhir.uv.crmi-2.0.0}). A guide's dependencies on other packages are found the same way. A
-package with no server CapabilityStatement cannot be served, and the command says so.
+(@tt{hl7.fhir.uv.crmi-2.0.0}). A guide's dependencies on other packages are found the same way.
+
+A guide that describes no server at all (a guide of rules, forms and measures: WHO's immunization
+guide, CDC's opioid prescribing rules) is served from what it holds: every resource type it has a
+resource of, the types its logic reads and its definitions make, each read, searched and written,
+and the operations for the definitions it holds (@tt{$apply} for its plans, @tt{$evaluate} for
+its libraries, @tt{$evaluate-measure} for its measures, @tt{$populate} and @tt{$extract} for its
+forms). The command says so when it starts. Its own definitions are stored as published, the ones
+that do not validate too, and those are listed. @tt{--capability held} asks for the same reading
+of a guide that does describe a server.
 
 A guide you wrote yourself in FHIR Shorthand works too: give @tt{serve-ig} the guide's directory
 (the folder with its @tt{sushi-config.yaml}) and it compiles and packs it first, printing any

@@ -17,8 +17,20 @@
 ;;;                  whole costs less (a library with twenty retrieves of one type reads them once).
 ;;;                  Measured on the MIMIC-IV demo store (928,935 resources): a patient's 48,554
 ;;;                  Observations are read in 1.3 to 1.6 s, those of one code in 50 to 200 ms.
+;;;
+;;; DEFINITIONS ARE READ ONCE A STATE OF THE STORE. Every request that evaluates a Library, applies
+;;; a plan or reports a measure reads definitions: the Library and each Library it includes (found
+;;; by name among all of them), the value sets, the plan. Read from the store each time, that was
+;;; the whole cost of a request over a guide's content (WHO's immunization guide, 279 Libraries:
+;;; 0.8 s a `$apply`, 1.3 s a `$evaluate`, 98% of it reading and parsing the Libraries), and each
+;;; reading made NEW resources, so nothing kept by a resource's identity (a Library's decoded CQL,
+;;; its parse, its translation) outlived the request. So the resources of a definition type
+;;; (`definition-types`) are kept with the store's stamp — the last history row: every create,
+;;; update and delete adds one — and `all`, and a search by `url` alone, answer from them while the
+;;; stamp is what it was. Data is never kept: a store may hold a hospital's.
 
 (require racket/contract racket/promise racket/string racket/list
+         (only-in db query-value)
          fhir/data-source
          "fhir-sqlite.rkt" "fhir-engine.rkt")
 
@@ -34,7 +46,25 @@
 (define (store->data-source store #:search-params [given default-search-params])
   (define catalog (if (procedure? given) (delay/sync (given)) given))
   (define-syntax-rule (sps) (if (promise? catalog) (force catalog) catalog))
-  (define (all type) (fhir-search store type '() #:search-params (sps)))
+  (define (listed type) (fhir-search store type '() #:search-params (sps)))
+  ;; kept : type -> (cons stamp resources), for the definition types
+  (define kept (make-hash))
+  (define (stamp) (call-with-store-connection store (lambda (c) (query-value c "SELECT coalesce(max(rowid), 0) FROM fhir_history"))))
+  (define (all type)
+    (cond
+      [(member type definition-types)
+       (define now (stamp))
+       (define hit (hash-ref kept type #f))
+       (cond [(and hit (equal? (car hit) now)) (cdr hit)]
+             [else (define rs (listed type))
+                   (hash-set! kept type (cons now rs))
+                   rs])]
+      [else (listed type)]))
+  ;; search : a definition asked by its url alone is found among the kept ones
+  (define (search type params)
+    (if (and (member type definition-types) (pair? params) (null? (cdr params)) (equal? (caar params) "url"))
+        (let ([url (cdar params)]) (filter (lambda (r) (equal? (hash-ref r 'url #f) url)) (all type)))
+        (fhir-search store type params #:search-params (sps))))
   (define (read type id) (fhir-read store type id))
   (define (of-patient type pid)
     (define ref (string-append "Patient/" pid))
@@ -85,9 +115,13 @@
          (> (held type by-patient ref) (coded-threshold))
          (fhir-search store type (list (cons by-patient ref) (cons by-code (string-join (remove-duplicates codes) ",")))
                       #:search-params (sps))))
-  (data-source/coded all read of-patient
-                     (lambda (type params) (fhir-search store type params #:search-params (sps)))
-                     coded))
+  (data-source/coded all read of-patient search coded))
+
+;; definition-types : the types whose resources say what a server computes, not what it holds of
+;; anyone: read by every evaluation, changed seldom, a guide's worth in number
+(define definition-types
+  '("Library" "ValueSet" "CodeSystem" "ConceptMap" "NamingSystem" "PlanDefinition" "ActivityDefinition" "Measure"
+    "Questionnaire" "StructureMap" "StructureDefinition" "OperationDefinition" "SearchParameter"))
 
 (define patient-parameters '("patient" "subject" "beneficiary"))
 ;; plain-code? : a code a search value holds as it stands (no separator or escape of FHIR's search

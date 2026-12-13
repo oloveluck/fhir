@@ -197,6 +197,12 @@
        (let ([given (input in "questionnaire")] [named (hash-ref response 'questionnaire #f)])
          (cond [(and (hash? given) (equal? (hash-ref given 'resourceType #f) "Questionnaire")) given]
                [(not (string? named)) (operation-error "invalid" "$extract: the response names no Questionnaire: give `questionnaire`")]
+               ;; `#id`: the form the response itself contains (an adaptive form's response does)
+               [(and (regexp-match? #rx"^#" named)
+                     (for/first ([c (in-list (let ([cs (hash-ref response 'contained '())]) (if (list? cs) cs '())))]
+                                 #:when (and (hash? c) (equal? (hash-ref c 'resourceType #f) "Questionnaire")
+                                             (equal? (hash-ref c 'id #f) (substring named 1))))
+                       c))]
                [(form-at source named)]
                [else (operation-error "not-found" "$extract: the Questionnaire ~a is not in the data: give `questionnaire`" named)])))
      (define-values (made findings) (extract response form #:resolve (lambda (canonical) (definition-at source canonical))))
@@ -291,4 +297,23 @@
     (check-equal? (born (list '#:context (ref "Patient/p2")) (list '#:data bundle)) (list (hasheq 'valueDate "1970-07-07")))
     (check-exn #rx"names Patient/p1, which is not in the data"
                (lambda () (born (list '#:context (ref "Patient/p1")) (list '#:data bundle))))
-    (check-equal? (born (list '#:context (ref "Patient/p1")) (list '#:data bundle) (list '#:local #t)) (list (hasheq 'valueDate "1980-02-03")))))
+    (check-equal? (born (list '#:context (ref "Patient/p1")) (list '#:data bundle) (list '#:local #t)) (list (hasheq 'valueDate "1980-02-03"))))
+
+  ;; $extract finds a form the response itself contains (`questionnaire: "#id"`, as an adaptive
+  ;; form's response is published); one named by a canonical nobody holds is said, not guessed
+  (test-case "$extract: the response's own contained Questionnaire"
+    (define inner (hasheq 'resourceType "Questionnaire" 'id "inner" 'status "active"
+                          'item (list (hasheq 'linkId "q" 'type "string"))))
+    (define response (hasheq 'resourceType "QuestionnaireResponse" 'status "completed" 'questionnaire "#inner"
+                             'contained (list inner)
+                             'item (list (hasheq 'linkId "q" 'answer (list (hasheq 'valueString "x"))))))
+    (define (words thunk) (with-handlers ([exn:fail? exn-message]) (thunk) "answered"))
+    (define source (resources->data-source '()))
+    ;; found: what is said next is about extraction, not about a form that is missing
+    (check-false (regexp-match? #rx"is not in the data"
+                                (words (lambda () (parameterize ([current-data-source source])
+                                                    (apply-operation "QuestionnaireResponse/$extract" response))))))
+    (check-regexp-match #rx"Questionnaire #other is not in the data"
+                        (words (lambda () (parameterize ([current-data-source source])
+                                            (apply-operation "QuestionnaireResponse/$extract"
+                                                             (hash-set response 'questionnaire "#other"))))))))

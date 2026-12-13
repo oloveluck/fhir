@@ -425,6 +425,41 @@ than rest-hook, events kept across a restart, a scheduler, a `serve-ig` flag for
   patients; every measure reports. Then CPG, CDC's guide and SDC. The number is unmet requirements
   and examples reproduced, as for US Core today.
 
+**As built (2026-12-13).**
+
+| what | where | held to |
+|---|---|---|
+| a guide that states no server, read from what it holds (types, the types its definitions read and make, operations); `--capability held` | fhir-server `store/ig-plan.rkt`, `store/ig-server.rkt` | `tests/held-guide-test.rkt`; four published guides |
+| the operations of phases C to H served by a generated server, by name | `store/ig-server.rkt` `operation-modules` | the same |
+| a held guide's definitions stored as published, the invalid ones listed | `load-ig-examples!` | each cause asked of HL7's validator |
+| a store's definitions kept between requests until a write | `store/data-source.rkt` | `tests/kept-definitions-test.rkt`; 0.8 s -> 5 ms a `$apply` over WHO's guide |
+| an operation's answer on the wire as the operation gave it | `capability/runtime.rkt`, `http/router.rkt` | `tests/answered-json-test.rkt`; the law below |
+| the measurement | fhir-examples `ecosystem/served.rkt`, `served-test.rkt` | every call's answer beside the in-process operation's |
+
+Measured over HTTP, for each guide's own patients (answered 200 of asked; every other answer has a
+named cause):
+
+| guide | stored | populate | extract | plans | activities | measures | Libraries |
+|---|---|---|---|---|---|---|---|
+| WHO immunization | 748 (47 as published though invalid) | 20/20 | 31/33 | 276/276 | 6/6 | 41/41 | 279/279 |
+| CDC opioid rules | 131 (1) | — | — | 13/13 | 4/4 | — | 27/28 |
+| Clinical Practice Guidelines | 572 (2 examples refused) | 10/10 | 3/3 | 76/76 | 100/100 | 4/4 | 20/21 |
+| Structured Data Capture | 201 | 38/38 | 5/8 | — | — | — | 1/1 |
+
+Every answer but one is, fact for fact, the in-process operation's (which phases C to G hold to
+third parties); the one is a query's refusal worded by who was asked. What the walk found that
+was this toolkit's: a request re-read every definition (two orders of magnitude of its time),
+an answer lost on the wire what the server's types do not hold, a validator false positive on
+references inside a Bundle's entry, and `$extract` not finding a form its response contains.
+
+Departures from the plan as written: "every questionnaire populates and extracts as its
+published responses show" is held as answered-and-equal-to-in-process (the content of an
+extraction is phase F's comparison with HL7's engine); the "number of unmet requirements" is
+empty by construction for a guide that states no server, so the gap report lists instead the
+operations the guide itself defines that nothing implements (SDC 4, CPG 1). NOT built: the two
+conventions of section 7, item 3 (an operation a guide defines computed from its logic; a rule
+across records that refuses a write) — they are the owner's to decide and nothing was invented.
+
 ### J. The agent's side (G1)
 
 - The workspace knows the new artifacts: `check`, `run` and `explain` for a plan, a form and a
@@ -498,9 +533,10 @@ J's pilot can run as soon as G exists.
 
 ## 9. Next step
 
-Phases A, B, C, E, F, G and H are done. What F leaves is in `fhir/questionnaire/features` (36 rows
-that say "not"); what G leaves is in its table above and in `fhir/reasoning/features`; what H
+Phases A, B, C, E, F, G, H and I are done. What F leaves is in `fhir/questionnaire/features` (36
+rows that say "not"); what G leaves is in its table above and in `fhir/reasoning/features`; what H
 leaves is in `fhir/reasoning/hook-features`, `fhir/subscriptions/features` and its two "As built"
-sections. Next is I: a published guide served whole (`serve-ig` over what C to H built, measured
-on WHO's immunization guide first). D runs beside them and is the owner's to weigh: its
-"Decision" stands.
+sections; what I leaves is the two conventions of section 7, item 3, which wait on the owner.
+Next is J (the agent's side: the workspace knows plans, forms and measures; `app-guide.md`
+rewritten; experiment I again with the arm "guide only"). D runs beside them and is the owner's
+to weigh: its "Decision" stands.

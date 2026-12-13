@@ -15,6 +15,7 @@
          fhir/subcommands)
 
 ;; raco fhir-server serve-ig <ig|dir> [--db store.db] [--port 8080] [--bearer token] [--no-examples] [--no-validate] [--gaps]
+;; (a guide that states no server, or `--capability held`: served from what it holds — store/ig-plan.rkt)
 ;; Generate a FHIR server FROM an Implementation Guide package (store/ig-server.rkt): the IG's FHIR
 ;; version picks the tower, its server CapabilityStatement the types/interactions/parameters, its
 ;; SearchParameters (over core) the search catalog; writes are validated against claimed profiles.
@@ -75,12 +76,21 @@
                               #:url (format "http://localhost:~a" port)
                               #:capability (opt "--capability" #f) #:offset offset))
   (define gaps (srv-gaps srv))
+  ;; a guide that states no server (or `--capability held`) is served from what it holds: said
+  (define held? ((dynamic-require 'fhir/store/ig-plan 'ig-plan-derived?) (srv-plan srv)))
+  (when held?
+    (eprintf "~a: served from what it holds (~a resource types), not from a server it states~a\n" ig
+             (length ((dynamic-require 'fhir/store/ig-server 'ig-plan-resources) (srv-plan srv)))
+             (if (equal? (opt "--capability" #f) "held") "" ": it states none")))
   (cond
     [(flag? "--gaps")
      (for ([g (in-list gaps)]) (printf "~a\n" (string-join (map (lambda (x) (format "~a" x)) (gap->list g)) "\t")))
      ;; none is said (on stderr: the rows on stdout stay a table): nothing printed read the same as
      ;; nothing run
-     (when (null? gaps) (eprintf "~a: no unmet requirement (every SHALL, SHOULD and MAY of its CapabilityStatement is served)\n" ig))]
+     (when (null? gaps)
+       (if held?
+           (eprintf "~a: nothing it holds is unserved (every operation it defines has an implementation)\n" ig)
+           (eprintf "~a: no unmet requirement (every SHALL, SHOULD and MAY of its CapabilityStatement is served)\n" ig)))]
     [else
      ;; --load <file|dir> (repeatable): Bundles, resources, .cql libraries into the store
      (for ([m (in-list (let loop ([as args]) (cond [(member "--load" as) => (lambda (t) (if (pair? (cdr t)) (cons (cadr t) (loop (cddr t))) '()))] [else '()])))])
@@ -89,9 +99,18 @@
                                  #:tower ((dynamic-require 'fhir/store/ig-server 'ig-plan-tower) (srv-plan srv)))))
        (printf "loaded ~a resource(s) from ~a\n" n m))
      (unless (flag? "--no-examples")
-       (define-values (n rejected) (load-ig-examples! srv))
-       (printf "loaded ~a example(s); ~a rejected by validation\n" n (length rejected))
-       (for ([r (in-list rejected)]) (printf "  ~a: ~a\n" (car r) (cdr r))))
+       (define-values (n listed) (load-ig-examples! srv))
+       ;; a held guide's own definitions are stored as published, valid or not, and listed apart
+       (define (as-published? r) (regexp-match? #rx"^stored as published: " (cdr r)))
+       (define rejected (filter (lambda (r) (not (as-published? r))) listed))
+       (define published (filter as-published? listed))
+       (printf "loaded ~a ~a; ~a rejected by validation\n" n (if held? "resource(s) of the guide" "example(s)") (length rejected))
+       (for ([r (in-list rejected)]) (printf "  ~a: ~a\n" (car r) (cdr r)))
+       (unless (null? published)
+         (printf "~a of the guide's own definitions do not validate and are stored as published:\n" (length published))
+         (for ([r (in-list published)])
+           (define why (substring (cdr r) (string-length "stored as published: ")))
+           (printf "  ~a: ~a\n" (car r) (if (> (string-length why) 160) (string-append (substring why 0 160) "…") why)))))
      (printf "~a IG requirement(s) not met (raco fhir-server serve-ig ~a --gaps); ~a of them SHALL\n"
              (length gaps) ig (length (filter (lambda (g) (equal? (list-ref (gap->list g) 3) "SHALL")) gaps)))
      (define bearer (opt "--bearer" #f))

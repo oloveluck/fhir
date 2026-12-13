@@ -411,13 +411,15 @@
 ;; value of a complex datatype in the resource, found by walking the typed node, held to its type's
 ;; sites (their program run as an index's are), its own type's first, then its children's
 (define (datatype-issues rt node)
-  (append* (for/list ([c (in-list (complex-children node))]) (datatype-below (cdr c) (string-append rt "." (car c)) node))))
+  (append* (for/list ([c (in-list (complex-children node))])
+             (datatype-below (cdr c) (string-append rt "." (car c)) (root-below node (car c) (cdr c))))))
 
 ;; datatype-below : node loc root -> (listof Issue)
 (define (datatype-below n loc root)
   (define i (datatype-site-index (fhir-type n)))
   (append (if i (site-issues i n root loc) '())
-          (append* (for/list ([c (in-list (complex-children n))]) (datatype-below (cdr c) (string-append loc "." (car c)) root)))))
+          (append* (for/list ([c (in-list (complex-children n))])
+                     (datatype-below (cdr c) (string-append loc "." (car c)) (root-below root (car c) (cdr c)))))))
 
 ;; complex-children : node -> (listof (cons step node))   the walker's node-children: the nodes
 ;; directly below a node, by name. Only an element whose type is complex (or any resource) can

@@ -32,6 +32,7 @@
          (only-in fhirpath/eval eval-fhirpath fhirpath-procedure current-unresolved-references)
          (only-in fhirpath/parser/parse parse-fhirpath)
          (only-in fhirpath/error exn:fp? exn:fp-kind)
+         (only-in fhirpath/types fhir-ancestors)
          (only-in fhirpath/parser/ast fp-invoke fp-invoke? fp-invoke-target fp-invoke-name fp-call fp-call? fp-call-target fp-lit? fp-lit-value
                   fp-call-name fp-call-args fp-binop? fp-binop-op fp-binop-lhs fp-binop-rhs fp-unop? fp-unop-operand
                   fp-typeop? fp-typeop-operand fp-index? fp-index-target fp-var?)
@@ -2047,7 +2048,20 @@
         [else (datatype-invariant-issues/walker rt node)]))
 ;; datatype-invariant-issues/walker : type-code node -> (listof Issue)
 (define (datatype-invariant-issues/walker rt node)
-  (if node (append-map (lambda (c) (below (cdr c) (string-append rt "." (car c)) node)) (node-children node)) '()))
+  (if node
+      (append-map (lambda (c) (below (cdr c) (string-append rt "." (car c)) (root-below node (car c) (cdr c)))) (node-children node))
+      '()))
+
+;; root-below : node step node -> node   the resource a constraint on what stands at or below
+;; `child` reads as %resource and %rootResource: a resource that is not contained (a Bundle's
+;; entry, a Parameters' resource) is its own — a `#id` reference inside it names what IT contains
+;; (ref-1), not what the Bundle does; a contained resource and every other value keep the root
+;; they stand in
+(define (root-below root step child)
+  (if (and (not (regexp-match? #rx"^contained(\\[|$)" step))
+           (memq 'Resource (with-handlers ([exn:fail? (lambda (_) '())]) (fhir-ancestors (fhir-type child)))))
+      child
+      root))
 
 ;; below : node loc root -> (listof Issue)   the node's own type's constraints, then its children's
 (define (below n loc root)
@@ -2059,7 +2073,7 @@
       (append-map (lambda (c) (append-map (lambda (f) (check-constraint c f here root)) (focus-items rel n)))
                   (site-constraints st)))
     (datatype-sites (fhir-type n)))
-   (append-map (lambda (c) (below (cdr c) (string-append loc "." (car c)) root)) (node-children n))))
+   (append-map (lambda (c) (below (cdr c) (string-append loc "." (car c)) (root-below root (car c) (cdr c)))) (node-children n))))
 
 ;; node-children : node -> (listof (cons step node))   the nodes directly below a node, each with
 ;; its step from it (`telecom[0]`, `period`), in the order of the names
@@ -2757,7 +2771,7 @@
 ;; (fhir/conformance/ir/run): they call these, so an issue is said in the same words, at the same
 ;; place, by both routes. Not part of the validator's interface.
 (module+ rules
-  (provide current-validate-engine ir-hooks walk walk/walker
+  (provide current-validate-engine ir-hooks walk walk/walker root-below
            issue at-place here current-place current-binding
            resource-id-issues contained-id-issues unknown-element-issues
            cardinality-issues array-shape-issues

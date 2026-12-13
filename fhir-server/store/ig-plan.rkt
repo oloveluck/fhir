@@ -7,6 +7,15 @@
 ;;; interactions, which search parameters and which profiles, and package.json's `dependencies`
 ;;; name the packages the IG builds on. ig-server.rkt builds the server from the plan.
 ;;;
+;;; A guide may state no server at all (WHO's immunization guide and CDC's opioid rules hold
+;;; Libraries, plans, measures and forms and no CapabilityStatement). Such a guide is read as a
+;;; server of WHAT IT HOLDS (`held-capability-statement`): every resource type it has a resource
+;;; of, the types its Libraries read (their published data requirements) and the types its
+;;; definitions make (an ActivityDefinition's kind; a plan's RequestGroup, CarePlan and Goal; a
+;;; form's QuestionnaireResponse; a measure's MeasureReport), each read, searched and written;
+;;; and for each type the operations the guide itself defines and those the caller says it has
+;;; for that type. Nothing in it carries an expectation: the guide asked for none.
+;;;
 ;;; Data definitions
 ;;;   An IgPlan is (ig-plan name version fhir-version tower core-tgz ig-cs resources)
 ;;;     tower     : the module to instantiate for the FHIR version ('fhir/r4/schemas …)
@@ -35,7 +44,9 @@
  (contract-out
   [package-manifest     (-> path-string? (or/c hash? #f))]
   [ig-package-path      (-> string? path?)]
-  [plan-ig-server       (->* (path-string?) ((or/c string? #f)) ig-plan?)]
+  [plan-ig-server       (->* (path-string?) ((or/c string? #f) #:held-operations (-> string? (listof pair?))) ig-plan?)]
+  [ig-plan-derived?     (-> ig-plan? boolean?)]
+  [held-capability-statement (->* ((or/c hash? #f) list? list?) ((-> string? (listof pair?))) hash?)]
   [expectation-of       (-> hash? string?)]
   [server-rest          (-> hash? (or/c hash? #f))]
   [dependency-packages  (-> path-string? (listof path?))]
@@ -86,20 +97,89 @@
          js)))
 
 ;; plan-ig-server : path [capability] -> IgPlan   read the package as the specification of a server
-(define (plan-ig-server tgz [capability #f])
-  (define-values (manifest resources _examples) (read-package tgz))
+(define (plan-ig-server tgz [capability #f] #:held-operations [held-operations (lambda (_) '())])
+  (define-values (manifest resources examples) (read-package tgz))
   (define fv (let ([vs (and manifest (hash-ref manifest 'fhirVersions #f))])
                (cond [(and (list? vs) (pair? vs)) (car vs)]
                      [else (raise-user-error 'fhir "~a: package.json declares no fhirVersions" tgz)])))
   (define-values (tower core-file) (tower-for fv))
-  (define server-cs0 (server-capability-statement resources capability))
-  (unless server-cs0
-    (raise-user-error 'fhir "~a ships no server CapabilityStatement (rest.mode = server)~a" tgz
-                      (if capability (format " with id or url ~a" capability) "")))
-  (define server-cs (with-implied-search server-cs0))
-  (ig-plan (and manifest (hash-ref manifest 'name #f)) (and manifest (hash-ref manifest 'version #f))
-           fv tower (spec-package-path core-file) server-cs
-           (map resource-plan (hash-ref (server-rest server-cs) 'resource '()))))
+  ;; `held` asks for the guide read from what it holds, whatever servers it states
+  (define held? (equal? capability "held"))
+  (define stated (and (not held?) (server-capability-statement resources capability)))
+  (when (and capability (not held?) (not stated))
+    (raise-user-error 'fhir "~a ships no server CapabilityStatement (rest.mode = server) with id or url ~a" tgz capability))
+  (define server-cs
+    (if stated (with-implied-search stated) (held-capability-statement manifest resources examples held-operations)))
+  (define plan
+    (ig-plan (and manifest (hash-ref manifest 'name #f)) (and manifest (hash-ref manifest 'version #f))
+             fv tower (spec-package-path core-file) server-cs
+             (map resource-plan (hash-ref (server-rest server-cs) 'resource '()))))
+  (unless stated (hash-set! derived-plans plan #t))
+  plan)
+
+;; ---- a guide that states no server ------------------------------------------------------------
+;; derived-plans : the plans read from what a guide holds, by identity
+(define derived-plans (make-weak-hasheq))
+(define (ig-plan-derived? plan) (hash-ref derived-plans plan #f))
+
+(define held-interactions '("read" "vread" "search-type" "create" "update" "delete" "history-instance"))
+
+;; made-types : resource -> (listof String)   the types a definition reads or makes when applied
+(define (made-types r)
+  (case (hash-ref r 'resourceType #f)
+    [("Library") (for/list ([d (in-list (jlist (hash-ref r 'dataRequirement '())))] #:when (and (hash? d) (string? (hash-ref d 'type #f))))
+                   (hash-ref d 'type))]
+    [("ActivityDefinition") (let ([k (hash-ref r 'kind #f)]) (if (string? k) (list k) '()))]
+    [("PlanDefinition") '("RequestGroup" "CarePlan" "Goal")]
+    [("Questionnaire") '("QuestionnaireResponse")]
+    [("Measure") '("MeasureReport")]
+    [else '()]))
+
+;; held-capability-statement : manifest resources examples [operations-of] -> CapabilityStatement
+;; resources, examples : (listof (cons file jsexpr));  operations-of : type -> (listof (cons name canonical))
+(define (held-capability-statement manifest resources examples [operations-of (lambda (_) '())])
+  (define all (map cdr (append resources examples)))
+  (define types
+    (sort (remove-duplicates
+           (append (for/list ([r (in-list all)] #:when (string? (hash-ref r 'resourceType #f))) (hash-ref r 'resourceType))
+                   (append-map made-types all)))
+          string<?))
+  (define own                                    ; the guide's own OperationDefinitions
+    (for/list ([r (in-list all)] #:when (and (equal? (hash-ref r 'resourceType #f) "OperationDefinition")
+                                             (string? (hash-ref r 'url #f)) (string? (hash-ref r 'code #f))))
+      r))
+  (define (operations type)
+    (remove-duplicates
+     (append (for/list ([od (in-list own)] #:when (member type (jlist (hash-ref od 'resource '()))))
+               (cons (hash-ref od 'code) (hash-ref od 'url)))
+             (operations-of type))
+     #:key cdr))
+  (define (operation-entries ops) (for/list ([o (in-list ops)]) (hasheq 'name (car o) 'definition (cdr o))))
+  (define name (and manifest (hash-ref manifest 'name #f)))
+  (hasheq 'resourceType "CapabilityStatement"
+          'id "held"
+          'url (format "~a/CapabilityStatement/held"
+                       (let ([c (and manifest (hash-ref manifest 'canonical #f))]) (if (string? c) c "http://example.org")))
+          'name "Held"
+          'status "active"
+          'kind "requirements"
+          'date "2026-12-13"
+          'description (format "What a server of ~a holds: the guide states no server, so this is read from its content."
+                               (or name "this guide"))
+          'fhirVersion (let ([vs (and manifest (hash-ref manifest 'fhirVersions #f))]) (if (pair? vs) (car vs) "4.0.1"))
+          'format '("json")
+          'rest (list
+                 (let ([system (operation-entries
+                                (for/list ([od (in-list own)] #:when (eq? (hash-ref od 'system #f) #t))
+                                  (cons (hash-ref od 'code) (hash-ref od 'url))))]
+                       [base (hasheq 'mode "server"
+                                     'resource (for/list ([t (in-list types)])
+                                                 (let ([ops (operation-entries (operations t))]
+                                                       [r (hasheq 'type t
+                                                                  'interaction (for/list ([c (in-list held-interactions)])
+                                                                                 (hasheq 'code c)))])
+                                                   (if (null? ops) r (hash-set r 'operation ops)))))])
+                   (if (null? system) base (hash-set base 'operation system))))))
 
 ;; resource-plan : rest.resource -> IgResource
 (define (resource-plan res)
@@ -166,6 +246,39 @@
                 '("http://x/P" "http://x/Q"))
   (check-false (server-capability-statement (list (cons "a.json" cs)) "other-id"))
   (check-equal? (server-capability-statement (list (cons "a.json" cs)) #f) cs)
+
+  ;; a guide that states no server: what it holds
+  (let* ([held (held-capability-statement
+                (hasheq 'name "x.guide" 'fhirVersions '("4.0.1"))
+                (list (cons "Library-a.json" (hasheq 'resourceType "Library" 'dataRequirement (list (hasheq 'type "Observation"))))
+                      (cons "PlanDefinition-p.json" (hasheq 'resourceType "PlanDefinition"))
+                      (cons "ActivityDefinition-a.json" (hasheq 'resourceType "ActivityDefinition" 'kind "Task"))
+                      (cons "OperationDefinition-o.json" (hasheq 'resourceType "OperationDefinition" 'url "http://x/od" 'code "score"
+                                                                 'resource '("Library") 'system #t)))
+                (list (cons "Patient-1.json" (hasheq 'resourceType "Patient")))
+                (lambda (type) (if (equal? type "Library") '(("evaluate" . "http://cql/evaluate")) '())))]
+         [rest (server-rest held)]
+         [by-type (for/hash ([r (in-list (hash-ref rest 'resource))]) (values (hash-ref r 'type) r))])
+    (check-equal? (sort (hash-keys by-type) string<?)
+                  '("ActivityDefinition" "CarePlan" "Goal" "Library" "Observation" "OperationDefinition" "Patient"
+                    "PlanDefinition" "RequestGroup" "Task"))
+    (check-equal? (map (lambda (i) (hash-ref i 'code)) (hash-ref (hash-ref by-type "Observation") 'interaction)) held-interactions)
+    (check-equal? (hash-ref (hash-ref by-type "Library") 'operation)
+                  (list (hasheq 'name "score" 'definition "http://x/od") (hasheq 'name "evaluate" 'definition "http://cql/evaluate")))
+    (check-false (hash-has-key? (hash-ref by-type "Patient") 'operation))
+    (check-equal? (hash-ref rest 'operation) (list (hasheq 'name "score" 'definition "http://x/od"))))
+
+  ;; a guide that states a server is read from what it holds when asked: more types than its
+  ;; statement serves, and none of the statement's expectations
+  (let ([us-core (spec-package-path "hl7.fhir.us.core.tgz" #:optional? #t)])
+    (when us-core
+      (define stated (plan-ig-server us-core))
+      (define held (plan-ig-server us-core "held"))
+      (check-false (ig-plan-derived? stated))
+      (check-true (ig-plan-derived? held))
+      (check-true (> (length (ig-plan-resources held)) (length (ig-plan-resources stated))))
+      (check-not-false (member "StructureDefinition" (map ig-resource-type (ig-plan-resources held))))
+      (check-exn #rx"no server CapabilityStatement .* with id or url nothing" (lambda () (plan-ig-server us-core "nothing")))))
 
   ;; a published IG, when fhir-spec has it: US Core's plan
   (define us-core (spec-package-path "hl7.fhir.us.core.tgz" #:optional? #t))
