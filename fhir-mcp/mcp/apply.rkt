@@ -4,12 +4,54 @@
 ;;; FHIR server.
 
 (require json (only-in net/url string->url post-pure-port get-pure-port) (only-in fhir/operation operation) "tools.rkt"
-         "hub.rkt" "data.rkt")
+         (only-in fhir/lang/workspace run-result)
+         (only-in fhir/reasoning/proposals proposed-with-ids)
+         "hub.rkt" "data.rkt" (only-in "results.rkt" result-name))
 
 ;; Contracted in workspace.rkt.
 (provide hub-apply)
 
 (define (hub-apply h ref inputs resource [url #f])
+  (define answer (hub-apply* h ref inputs resource url))
+  (keep-answer! h ref inputs answer)
+  answer)
+
+;; keep-answer! : hub ref inputs answer -> void
+;; The resources an operation answered are kept as a result named by the operation's code
+;; (`result://apply`, `result://extract`), so that what it made can be staged and committed like
+;; a run's (`stage result=apply`): the loop of a plan — apply, look, stage, commit with who
+;; accepted — needs no resource pasted back. What `$apply` proposes comes under ids of its own
+;; (fhir/reasoning/proposals): its answer's ids are the definitions', and a second patient's
+;; proposals would be staged as updates of the first's. An OperationOutcome is no result.
+(define (keep-answer! h ref inputs answer)
+  (define code (let ([m (regexp-match #rx"[$]([A-Za-z0-9-]+)$" ref)]) (and m (cadr m))))
+  (define resources
+    (cond [(not (and code (hash? answer))) '()]
+          [(equal? code "apply") (with-handlers ([exn:fail? (lambda (_) '())]) (proposed-with-ids answer))]
+          [else (answered-resources answer)]))
+  (unless (null? resources)
+    (void (store! h (stored "operation" #f (jsexpr->string inputs)
+                            (let ([n (result-name code)]) (if n (hasheq 'name n 'operation ref) (hasheq 'operation ref)))
+                            (run-result "rows" '("resource") (for/list ([r (in-list resources)]) (hasheq 'resource r))
+                                        (hasheq 'operation ref)))))))
+
+;; answered-resources : answer -> (listof resource)   a Bundle's entries, the resources a
+;; Parameters returns, else the resource itself; never an OperationOutcome
+(define (answered-resources answer)
+  (define (hashes v) (if (list? v) (filter hash? v) '()))
+  (case (hash-ref answer 'resourceType #f)
+    [("OperationOutcome" #f) '()]
+    [("Bundle") (for*/list ([e (in-list (hashes (hash-ref answer 'entry '())))]
+                            [r (in-value (hash-ref e 'resource #f))] #:when (hash? r)
+                            [x (in-list (answered-resources r))])
+                  x)]
+    [("Parameters") (for*/list ([p (in-list (hashes (hash-ref answer 'parameter '())))]
+                                [r (in-value (hash-ref p 'resource #f))] #:when (hash? r)
+                                [x (in-list (answered-resources r))])
+                      x)]
+    [else (list answer)]))
+
+(define (hub-apply* h ref inputs resource url)
   (refresh-unless-settled! h)
   (with-hub h
     (lambda ()

@@ -79,6 +79,13 @@
   (define url (input in "url"))
   (cond
     [(and (hash? given) (equal? (hash-ref given 'resourceType #f) type)) given]
+    ;; named, not given whole (a caller that holds no resource: a shell, a workspace): the
+    ;; definition by its canonical, or by `Type/id`, read where definitions are
+    [(string? given)
+     (or ((definitions source) given)
+         (let ([m (regexp-match #rx"^([A-Za-z]+)/([^/]+)$" given)])
+           (and m (equal? (cadr m) type) ((data-source-read source) type (caddr m))))
+         (operation-error "not-found" "$apply: no ~a ~a is in the data" type given))]
     [(string? url)
      (define version (input in "version"))
      (or ((definitions source) (if (string? version) (format "~a|~a" url version) url))

@@ -222,17 +222,46 @@ named on stderr, and what it defines is not checked.
   write `x.exists() implies …` for a rule about an optional element.
 - A rule about a date against today: `effective.ofType(dateTime) <= now()`.
 
+What is not a rule about one record's shape has a place too, each a resource the guide holds
+(an FSH `Instance` with `Usage: #definition`) and an operation the server then answers:
+
+- Logic over a patient's records (an age, a latest value, "is due"): a `Library` whose content is
+  CQL, asked with `GET /Library/<id>/$evaluate?subject=Patient/<id>`.
+- A decision and what to do about it: a `PlanDefinition` whose actions' conditions name the
+  Library's definitions (`text/cql-identifier`) and whose actions name `ActivityDefinition`s;
+  `GET /PlanDefinition/<id>/$apply?subject=Patient/<id>` answers what it proposes (drafts, each
+  naming its definition). A plan with a `named-event` trigger is also a CDS Hooks service
+  (`GET /cds-services`).
+- A count over everyone: a `Measure` over the Library, `GET /Measure/<id>/$evaluate-measure`.
+- A form: a `Questionnaire`; `$populate` fills it from the records, `$extract` turns its answers
+  into resources, and a `QuestionnaireResponse` is held to its form when written.
+
 `raco fsh check guide` says a misspelt element, an expression that is no FHIRPath and an example
 Instance that breaks the profile, each at its line. Example Instances are the guide's own tests:
 keep a few that conform; one meant to fail goes in a folder of its own, checked with
 `raco fsh check bad --context guide`.
 
+## A guide with no CapabilityStatement
+
+A guide that states no server is served from what it holds: every resource type it has a resource
+of, the types its Libraries read and its definitions make (a plan's RequestGroup, an activity's
+ServiceRequest, a form's QuestionnaireResponse), each read, searched and written, and the
+operations above for the definitions it holds. `serve-ig` says so when it starts. Its definitions
+are stored as written (one that does not validate is listed, and still stored); its example
+Instances are held to validation. What such a server does NOT hold a write to is a profile: that
+takes the statement of "A worked example" (`rest.resource.profile`), so write one as soon as the
+service takes records from outside. `--capability held` asks for this reading of a guide that
+does state a server.
+
 ## What a guide cannot say
 
-These are outside what a profile sees, and the generated server does not do them:
+These are outside what a guide's resources state, and the generated server does not do them:
 
-- a rule about OTHER stored resources (no second active record of a kind for a patient; a value
-  that must not go down from the version before): a profile sees one resource;
-- a computed answer (a score, a flag) as an operation of your own: the server serves the operations
-  it has an implementation for (`$validate`, the terminology operations, `Measure/$evaluate-measure`);
+- a rule about OTHER stored resources that REFUSES a write (no second active record of a kind for
+  a patient; a value that must not go down from the version before): a profile sees one resource,
+  and a plan proposes, it does not refuse;
+- an operation under a name of your own (`$score`) computed from the guide's logic: the server
+  answers the standard operations for the definitions the guide holds (`$evaluate`, `$apply`,
+  `$evaluate-measure`, `$populate`, `$extract`, `$validate`, the terminology operations), and an
+  OperationDefinition of the guide's own with nothing behind it is listed by `--gaps`;
 - references are held on create and update, not on delete, and not inside a transaction Bundle.

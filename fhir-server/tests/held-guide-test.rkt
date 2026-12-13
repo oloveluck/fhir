@@ -125,6 +125,16 @@
     ;; an operation the guide defines and nothing implements is not served
     (check-true (>= (car (asked "GET" "/PlanDefinition/$score")) 400)))
 
+  (test-case "a response written is held to the form it answers"
+    (define (response link)
+      (hasheq 'resourceType "QuestionnaireResponse" 'status "completed"
+              'questionnaire "http://example.org/held/Questionnaire/intake"
+              'item (list (hasheq 'linkId link 'answer (list (hasheq 'valueString "hi"))))))
+    (check-equal? (car (asked "POST" "/QuestionnaireResponse" (response "greeting"))) 201)
+    (define refused (asked "POST" "/QuestionnaireResponse" (response "nothing-of-the-form")))
+    (check-equal? (car refused) 422)
+    (check-regexp-match #rx"nothing-of-the-form" (jsexpr->string (cadr refused))))
+
   (test-case "a definition written again is read at once"
     (define-values (_ lib) (ask "GET" "/Library/Rules"))
     (define changed (hash-set lib 'content (list (hasheq 'contentType "text/cql" 'data (b64 (cql "false"))))))

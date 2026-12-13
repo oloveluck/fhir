@@ -5887,3 +5887,32 @@ to read where the content is.
   guide's own — and its one extra refusal (sdc-2) was its loading a newer SDC than the guide
   declares, which this file already names.
 
+## The agent's side of the loop; where each kind of rule goes (2026-12-13)
+Phase J of `docs/ecosystem-alignment-plan.md`, its first part: what does not wait on a decision.
+- **`apply` keeps what an operation made** (fhir-mcp `mcp/apply.rkt` `keep-answer!`,
+  `answered-resources`): the resources of an operation's answer are a result named by the
+  operation's code (`result://apply`, `result://extract`, `result://populate`), so
+  `stage result=result://apply` and `commit … agent=… reason=…` write what a plan proposed with
+  who accepted it (the Provenance), and nothing is pasted back. What `$apply` proposes is kept
+  under ids of its own (`fhir/reasoning/proposals` `proposed-with-ids`: the answer's ids are the
+  definitions', and a second patient's proposals would be staged as updates of the first's); the
+  answer `apply` prints is unchanged. No tool property was added (the definitions' byte ceiling
+  holds). `tests/plan-loop-test.rkt`; learn/workspace.md, "What an operation made".
+- **`$apply` takes its definition by name** (`fhir/reasoning/operations.rkt` `definition-given`):
+  `planDefinition` / `activityDefinition` given as a canonical or `Type/id` is read where
+  definitions are — a shell and a workspace hold no resource to hand over.
+- **A write to a generated server is validated with the server's own definitions in reach**
+  (fhir-server `store/ig-server.rkt` `write-errors #:data`, single writes and transactions): a
+  QuestionnaireResponse is held to the form it answers when the server holds it (422 naming the
+  item). It was validated with the packages alone, so the form was "not found" and the answers
+  were not checked. Found writing the application guide: the sentence was not true until this.
+- **`store/app-guide.md`** says where each kind of rule goes now: a record's shape (a profile),
+  logic over a patient's records (a Library, `$evaluate`), a decision (a plan, `$apply`, CDS
+  Hooks), a count (a Measure), a form; a guide with no CapabilityStatement (served from what it
+  holds); and what a guide still cannot say (a rule across records that refuses a write; an
+  operation under a name of its own).
+- **Waiting on the owner** (the plan's section 7, item 3, and phase J's measurement): experiment
+  I again with the arm "guide only" needs a guide to state the two things the pilot's developers
+  wrote a program for — a rule across records, an operation of their own — and both need a
+  convention the standard does not give. New languages are decided by that measurement.
+

@@ -471,6 +471,17 @@ across records that refuses a write) — they are the owner's to decide and noth
   FSH instances against a candidate syntax, in tokens and in an agent's errors
   (`dsl-sizes.rkt`, the spec bench). A language is written only where that shows a gain.
 
+**As built, first part (2026-12-13): what does not wait on a decision.** The workspace's side
+of the loop — `apply` keeps what an operation made as a result (`result://apply`), `stage
+result=…`, `commit` with who accepted (fhir-mcp `tests/plan-loop-test.rkt`); `$apply` takes its
+plan by name; a write to a generated server is validated with the server's own definitions in
+reach (a response held to its form); `app-guide.md` says where each kind of rule goes. NOT done:
+`check`, `run` and `explain` of a plan, a form and a measure as workspace verbs of their own (they
+are FSH instances, checked as such, and applied with `apply`); the measurement (experiment I with
+the arm "guide only") and the decision on new languages, which need section 7's item 3 decided
+first — a guide cannot yet state a rule across records or an operation of its own, and those are
+what the pilot's developers wrote a program for.
+
 ## 6. Order and size
 
     A  ->  B  ->  C  ->  E, F, G (independent of one another)  ->  H  ->  I  ->  J
@@ -537,6 +548,6 @@ Phases A, B, C, E, F, G, H and I are done. What F leaves is in `fhir/questionnai
 rows that say "not"); what G leaves is in its table above and in `fhir/reasoning/features`; what H
 leaves is in `fhir/reasoning/hook-features`, `fhir/subscriptions/features` and its two "As built"
 sections; what I leaves is the two conventions of section 7, item 3, which wait on the owner.
-Next is J (the agent's side: the workspace knows plans, forms and measures; `app-guide.md`
-rewritten; experiment I again with the arm "guide only"). D runs beside them and is the owner's
+J is begun (the workspace's side of the loop, `app-guide.md`); its measurement — experiment I
+again with the arm "guide only" — waits on the two conventions of section 7, item 3. D runs beside them and is the owner's
 to weigh: its "Decision" stands.

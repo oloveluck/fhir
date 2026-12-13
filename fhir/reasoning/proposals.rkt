@@ -17,7 +17,8 @@
 (require racket/contract racket/list racket/string)
 (provide (contract-out
           [proposed-resources (-> hash? (listof hash?))]
-          [proposal-transaction (->* (hash?) (#:new-id (-> string?)) hash?)]))
+          [proposal-transaction (->* (hash?) (#:new-id (-> string?)) hash?)]
+          [proposed-with-ids (->* (hash?) (#:new-id (-> string?)) (listof hash?))]))
 
 (define (hashes v) (if (list? v) (filter hash? v) '()))
 
@@ -60,15 +61,32 @@
 (define (proposal-transaction answer #:new-id [new-id random-uuid])
   (define resources (proposed-resources answer))
   (define urns (for/list ([_ (in-list resources)]) (string-append "urn:uuid:" (new-id))))
-  (define names
-    (for/hash ([r (in-list resources)] [urn (in-list urns)] #:when (string? (hash-ref r 'id #f)))
-      (values (format "~a/~a" (hash-ref r 'resourceType) (hash-ref r 'id)) urn)))
   (hasheq 'resourceType "Bundle"
           'type "transaction"
-          'entry (for/list ([r (in-list resources)] [urn (in-list urns)])
+          'entry (for/list ([r (in-list (renamed resources urns))] [urn (in-list urns)])
                    (hasheq 'fullUrl urn
-                           'resource (rewritten (hash-remove r 'id) names)
+                           'resource (hash-remove r 'id)
                            'request (hasheq 'method "POST" 'url (hash-ref r 'resourceType))))))
+
+;; proposed-with-ids : answer [#:new-id (-> String)] -> (listof resource)
+;; the answer's resources, each under an id of its own (where a store is written by id: a
+;; workspace's stage), the references among them following
+(define (proposed-with-ids answer #:new-id [new-id random-uuid])
+  (define resources (proposed-resources answer))
+  (define ids (for/list ([_ (in-list resources)]) (new-id)))
+  (for/list ([r (in-list (renamed resources (for/list ([r (in-list resources)] [id (in-list ids)])
+                                              (format "~a/~a" (hash-ref r 'resourceType) id))))]
+             [id (in-list ids)])
+    (hash-set r 'id id)))
+
+;; renamed : (listof resource) (listof String) -> (listof resource)
+;; each reference from one of the resources to another (`Type/id`) written as that resource's
+;; new name
+(define (renamed resources names)
+  (define table
+    (for/hash ([r (in-list resources)] [name (in-list names)] #:when (string? (hash-ref r 'id #f)))
+      (values (format "~a/~a" (hash-ref r 'resourceType) (hash-ref r 'id)) name)))
+  (for/list ([r (in-list resources)]) (rewritten r table)))
 
 (module+ test
   (require rackunit)
@@ -106,6 +124,13 @@
   (check-equal? (hash-ref (hash-ref (car (hash-ref (hash-ref (first (hash-ref t2 'entry)) 'resource) 'action)) 'resource) 'reference)
                 "urn:uuid:id-4")
   (check-equal? (hash-ref (hash-ref (car (hash-ref care 'activity)) 'reference) 'reference) "urn:uuid:id-3")
+  ;; ids of their own, where a store is written by id
+  (let* ([rs (proposed-with-ids bundle #:new-id ids)]
+         [by-type (for/hash ([r (in-list rs)]) (values (hash-ref r 'resourceType) r))])
+    (check-equal? (map (lambda (r) (hash-ref r 'id)) rs) '("id-6" "id-7"))
+    (check-equal? (hash-ref (hash-ref (car (hash-ref (hash-ref by-type "RequestGroup") 'action)) 'resource) 'reference)
+                  "ServiceRequest/id-7")
+    (check-equal? (hash-ref (hash-ref by-type "ServiceRequest") 'instantiatesCanonical) '("http://example.org/ActivityDefinition/visit")))
   ;; a real uuid
   (check-true (regexp-match? #px"^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
                              (hash-ref (car (hash-ref (proposal-transaction bundle) 'entry)) 'fullUrl))))

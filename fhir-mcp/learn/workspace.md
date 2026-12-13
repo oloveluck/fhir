@@ -566,6 +566,26 @@ A stage warns (without refusing) about a reference to a resource that is neither
 the stage (`subject: Patient/pat-a is neither in the data nor in this stage`): a typo in an id, or
 data that comes in a later stage. A commit answers the `agent` its Provenance names.
 
+## What an operation made: apply, stage, commit
+`apply` keeps the resources an operation answered as a result named by the operation's code:
+`result://apply` after `PlanDefinition/$apply`, `result://extract` after
+`QuestionnaireResponse/$extract`, `result://populate`, `result://evaluate-measure`. So what a plan
+proposed is staged and committed like a run's, with who accepted it and why in the Provenance:
+
+```
+raco fhir-mcp call apply operation='PlanDefinition/$apply' 'inputs:={"planDefinition":"PlanDefinition/after-admission","subject":"Patient/ann"}'
+raco fhir-mcp call stage result=result://apply
+raco fhir-mcp call commit stage=latest reason="accepted the follow-up" agent=Practitioner/dr-ng
+```
+
+A plan is named by `Type/id` or by its canonical (a workspace holds no resource to hand over). The
+answer `apply` prints is the operation's own, whose ids are its definitions' (`ServiceRequest/follow-up`);
+the kept result gives each proposal an id of its own, the references among them following, so a
+second patient's proposals are creates and not updates of the first's. Each proposal still names
+the definition that made it (`instantiatesCanonical`) and is a draft: accepting one for good (an
+order, `active`) is a change of that stored resource (`stage fsh="Instance: ServiceRequest/<id>…"`).
+An operation that refuses keeps no result.
+
 ## The loop
 Write a file, read its problems, fix them at their lines, then run it. When an answer surprises you,
 explain it for one subject before you change anything.
