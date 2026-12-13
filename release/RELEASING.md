@@ -42,7 +42,10 @@ The wheel's test (`clients/python/test_wheel.py`) runs both.
    machinery changes (this folder, `build-tools.sh`, the wheel's builder), and can be started
    by hand (Actions, `wheels`, "Run workflow"). Each wheel is installed into a clean environment
    and the client's tests are run against it with nothing else on the `PATH`. The wheels are
-   the run's artifacts.
+   the run's artifacts. A build installs the packages from nothing, and that install refuses two
+   packages that provide one module path (the packages here share the `fhir` collection); linked
+   packages on a developer's machine never show it, so `fhir/tests/workflow-test.rkt` checks it
+   before a push.
 4. **Tag.** `git tag v0.1.0 && git push origin v0.1.0` builds the same wheels for the tag.
 5. **Publish** (once, to set up):
    - on pypi.org, add a *trusted publisher* for the project `agentfhir`: owner `oloveluck`,
