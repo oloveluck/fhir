@@ -15,7 +15,8 @@
 ;;; itself, "$code", or "Type/$code" when several operations share a code (of those, "Type/$code"
 ;;; is the one that names the fewest resource types — the type's own — and "$code" the one that
 ;;; names the most: FHIR's Measure/$data-requirements beside CRMI's $data-requirements of every
-;;; kind of artifact; two that name equally many are ambiguous). Applying:
+;;; kind of artifact; of two that name equally many FHIR's own is the one, a guide's being named
+;;; by its url; otherwise they are ambiguous). Applying:
 ;;;   (op [subject [parameters]] #:name value …)
 ;;;   subject    — the resource the operation is applied to: the value a pipeline threads
 ;;;   parameters — a Parameters resource, for inputs only known at run time
@@ -211,10 +212,16 @@
     ;; of several, asked of a type the definition most specific to it (the fewest types named);
     ;; asked by code alone the most general (the most); the choice must be one definition's
     (define (reach o) (length (operation-resource-types o)))
+    ;; and of two that name equally many, FHIR's own before a guide's (the same code on the same
+    ;; type: Clinical Practice Guidelines defines an `$apply` of its own beside FHIR's, and is asked
+    ;; for by its url)
+    (define (core? o) (regexp-match? #rx"^http://hl7[.]org/fhir/OperationDefinition/" (operation-url o)))
     (define chosen
       (cond [(or (null? hits) (null? (cdr hits))) hits]
             [else (define best (apply (if type min max) (map reach hits)))
-                  (filter (lambda (o) (= (reach o) best)) hits)]))
+                  (define most (filter (lambda (o) (= (reach o) best)) hits))
+                  (define own (filter core? most))
+                  (if (and (pair? (cdr most)) (pair? own) (null? (cdr own))) own most)]))
     (cond [(null? hits) (operation-error "not-found" "no operation $~a~a is registered" code (if type (format " on ~a" type) ""))]
           [(null? (cdr chosen)) (car chosen)]
           [else (operation-error "multiple-matches" "$~a is ambiguous: ~a — name it as Type/$~a or by url"
@@ -332,6 +339,11 @@
   (register-operation! (needs "other-measure-needs" '("Measure")))
   (check-exn #rx"[$]needs is ambiguous: .*measure-needs.*name it as Type/[$]needs or by url" (lambda () (operation "Measure/$needs")))
   (check-equal? (operation-url (operation "$needs")) "http://example.org/OperationDefinition/artifact-needs")
+  ;; FHIR's own definition before a guide's of the same code on the same type
+  (register-operation! (make-operation (hash-set* od 'code "needs" 'url "http://hl7.org/fhir/OperationDefinition/Measure-needs" 'resource '("Measure"))
+                                       #:subject "resource" (lambda (in _) (hash "message" (list "core")))))
+  (check-equal? (operation-url (operation "Measure/$needs")) "http://hl7.org/fhir/OperationDefinition/Measure-needs")
+  (check-equal? (operation-url (operation "http://example.org/OperationDefinition/measure-needs")) "http://example.org/OperationDefinition/measure-needs")
   ;; a false is a value (it arrived as the parameter object)
   (check-equal? (parameters->inputs (hasheq 'parameter (list (hasheq 'name "header" 'valueBoolean #f) (hasheq 'name "n" 'valueInteger 0))))
                 (hash "header" '(#f) "n" '(0)))

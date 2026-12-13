@@ -44,6 +44,7 @@
          "../canonical.rkt" "../expression.rkt" "../context.rkt" "../operation.rkt"
          "../kernel/extension-definition.rkt" "sdc/extensions.rkt"
          (only-in "../sd/element-index.rkt" type-index child-elements element-index?)
+         "../sd/element-step.rkt"
          (only-in "assemble.rkt" finding finding? finding-severity finding-code finding-text))
 
 (lazy-require [racket/random (crypto-random-bytes)])
@@ -449,81 +450,9 @@
          (substring url (string-length core-prefix))]
         [else #f]))
 
-;; An Element is (element key repeats? types index path): how one step of a path is written —
-;; its JSON key, whether it is a list, the type codes it may take, and where its children are
-;; (an element index and the path they are under)
-(struct element (key repeats? types index path))
-
-;; step-element : element-index path step answer-key [value] -> Element | #f   a step under a path:
-;; a child by its name, a choice by its member's key (`valueQuantity`), by `value[x]` or by its bare
-;; name (`effective`, as the guide's own example writes it: the answer, else the value's shape, says
-;; which member) or by `value[x]:valueQuantity`
-(define (step-element index path step answer-key [value #f])
-  (define children (child-elements index path))
-  (define (named e) (last (string-split (hash-ref e 'path "") ".")))
-  (define (types-of e) (for/list ([t (in-list (listed e 'type))]) (hash-ref t 'code "")))
-  (define (made e key types)
-    (define type (and (pair? types) (car types)))
-    (define below (and type (not (member type '("BackboneElement" "Element"))) (type-index type)))
-    (element (string->symbol key) (not (member (hash-ref e 'max "1") '("0" "1")))
-             types (or below index) (if below type (hash-ref e 'path path))))
-  (define (capital s) (string-append (string-upcase (substring s 0 1)) (substring s 1)))
-  (define sliced (regexp-match #rx"^(.*)\\[x\\]:(.+)$" step))
-  (or
-   ;; a plain child
-   (and (not (regexp-match? #rx"\\[x\\]$" step))
-        (for/first ([e (in-list children)] #:when (equal? (named e) step)) (made e step (types-of e))))
-   ;; value[x]:valueQuantity
-   (and sliced
-        (for/first ([e (in-list children)] #:when (equal? (named e) (string-append (cadr sliced) "[x]")))
-          (define type (for/first ([t (in-list (types-of e))] #:when (equal? (string-append (cadr sliced) (capital t)) (caddr sliced))) t))
-          (made e (caddr sliced) (if type (list type) (types-of e)))))
-   ;; value[x], or the choice's bare name: the member the answer is, else the one the value reads as
-   (let ([base (if (regexp-match? #rx"\\[x\\]$" step) (substring step 0 (- (string-length step) 3)) step)])
-     (for/first ([e (in-list children)] #:when (equal? (named e) (string-append base "[x]")))
-       (define type (or (and answer-key
-                             (for/first ([t (in-list (types-of e))]
-                                         #:when (equal? (string-append "value" (capital t)) (symbol->string answer-key)))
-                               t))
-                        (member-read-as value (types-of e))
-                        (car (append (types-of e) (list "string")))))
-       (made e (string-append base (capital type)) (list type))))
-   ;; valueQuantity
-   (for/first ([e (in-list children)]
-               #:when (regexp-match? #rx"\\[x\\]$" (named e))
-               [base (in-value (let ([n (named e)]) (substring n 0 (- (string-length n) 3))))]
-               #:when (string-prefix? step base)
-               [type (in-value (for/first ([t (in-list (types-of e))] #:when (equal? (string-append base (capital t)) step)) t))]
-               #:when type)
-     (made e step (list type)))))
-
-;; member-read-as : json|#f (listof type-name) -> type-name | #f   the first of a choice's types a
-;; value reads as, by its JSON alone (an expression's value arrives as JSON: a date and time is a
-;; dateTime where the choice takes one, an object with a `reference` a Reference …); #f when none does
-(define (member-read-as v types)
-  (define (text-like rx) (and (string? v) (regexp-match? rx v)))
-  (define (has . keys) (and (hash? v) (for/or ([k (in-list keys)]) (hash-has-key? v k))))
-  (define (reads-as? t)
-    (case t
-      [("boolean") (boolean? v)]
-      [("integer" "positiveInt" "unsignedInt") (exact-integer? v)]
-      [("decimal") (real? v)]
-      [("dateTime") (text-like #px"^[0-9]{4}(-[0-9]{2}(-[0-9]{2}(T[0-9]{2}:[0-9]{2}.*)?)?)?$")]
-      [("instant") (text-like #px"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}.*(Z|[+-][0-9]{2}:[0-9]{2})$")]
-      [("date") (text-like #px"^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$")]
-      [("time") (text-like #px"^[0-9]{2}:[0-9]{2}(:[0-9]{2}.*)?$")]
-      [("Quantity" "Age" "Duration" "Count" "Distance" "SimpleQuantity") (and (has 'value) (not (has 'coding 'reference)))]
-      [("CodeableConcept") (has 'coding 'text)]
-      [("Coding") (and (has 'code) (not (has 'value)))]
-      [("Reference") (has 'reference)]
-      [("Period") (has 'start 'end)]
-      [("Range") (has 'low 'high)]
-      [("Ratio") (has 'numerator 'denominator)]
-      [("Attachment") (has 'contentType 'data 'url)]
-      [else #f]))
-  (and v
-       (or (for/first ([t (in-list types)] #:when (reads-as? t)) t)
-           (and (string? v) (for/first ([t (in-list types)] #:when (member t '("string" "markdown" "uri" "code"))) t)))))
+;; An Element (a step of a definition path: its JSON key, whether it repeats, its types, where its
+;; children are), `step-element` and `member-read-as` are fhir/sd/element-step's: `$apply`'s dynamic
+;; values are written by the same steps.
 
 ;; converted : json answer-key|#f type -> json   a value as an element of a type takes it
 (define (converted v key type)

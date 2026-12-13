@@ -2,9 +2,9 @@
 
 ;;; cli.rkt — `raco fhir <command>`: the foundation's commands.
 ;;;
-;;;   raco fhir regen [r6|r4|r5|sdc|all]      regenerate the type tower(s), or a guide's operations and
-;;;                                           extension catalogue (sdc), from fhir-spec
-;;;   raco fhir check [r6|r4|r5|sdc|all]      verify the committed files match a fresh regen (CI guard)
+;;;   raco fhir regen [r6|r4|r5|sdc|cpg|all]  regenerate the type tower(s), or a guide's operations and
+;;;                                           extension catalogue (sdc, cpg), from fhir-spec
+;;;   raco fhir check [r6|r4|r5|sdc|cpg|all]  verify the committed files match a fresh regen (CI guard)
 ;;;   raco fhir roundtrip <file.json> [Type] [--fhir-version v]   parse FHIR JSON to a typed node and
 ;;;                                           re-serialize (by R6's types unless a version is asked for)
 ;;;   raco fhir roundtrip-tck [r4|r5|r6]      round-trip the whole core corpus
@@ -29,7 +29,7 @@
                   fhir-version-choices fhir-version-list)
          fhir/subcommands)
 
-;; A target is a tower (r6, r4, r5: gen-target) or a guide (sdc: guide-target, codegen/guide.rkt —
+;; A target is a tower (r6, r4, r5: gen-target) or a guide (sdc, cpg: guide-target, codegen/guide.rkt —
 ;; a guide's operations and extension catalogue, generated from its package).
 (define (targets-of arg)
   (cond [(or (not arg) (equal? arg "all")) (list target-r6 target-r4 target-r5)]
@@ -249,8 +249,8 @@
                  (exit 2)])]))
 
 (define usages
-  '(("regen"         "raco fhir regen [r6|r4|r5|sdc|all]   regenerate the type tower(s), or a guide's modules, from fhir-spec")
-    ("check"         "raco fhir check [r6|r4|r5|sdc|all]   committed generated files match a fresh regen")
+  '(("regen"         "raco fhir regen [r6|r4|r5|sdc|cpg|all]   regenerate the type tower(s), or a guide's modules, from fhir-spec")
+    ("check"         "raco fhir check [r6|r4|r5|sdc|cpg|all]   committed generated files match a fresh regen")
     ("roundtrip"     "raco fhir roundtrip <file.json> [Type] [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4]   (R6's types unless said)")
     ("roundtrip-tck" "raco fhir roundtrip-tck [r4|r5|r6]")
     ("snapshot"      "raco fhir snapshot <sd.json> [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4]   (the definition's own fhirVersion unless said)")

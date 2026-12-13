@@ -5611,3 +5611,70 @@ guide's page is "Form Data Extraction" (hl7.org `/fhir/uv/sdc/en/extraction.html
   its third measurement values with no `definitionExtract` to start a resource (the map and
   template versions of the same form extract it): a published example is read as content to be
   handled, and what it leaves out is warned of, not guessed.
+
+## Behaviour: `ActivityDefinition/$apply` and `PlanDefinition/$apply` (2026-12-13)
+Phase G of `docs/ecosystem-alignment-plan.md`. The steps are FHIR R4's ("Applying an
+ActivityDefinition", "Applying a PlanDefinition": read from hl7.org); the definitions and extensions
+are generated; fhir-examples' CLAUDE.md has the cases and the test.
+- **Generated** (`raco fhir regen cpg`, `raco fhir check cpg`; `codegen/guide.rkt` `target-cpg`):
+  `fhir/reasoning/cpg/` from Clinical Practice Guidelines 2.0.0 (`fhir-spec/inputs/`): its two
+  `apply` definitions and `$summary`, the 28 extensions it defines, two its profiles use, and three
+  of FHIR's own that applying writes (`cqf-messages`, `resource-pertainsToGoal`,
+  `request-doNotPerform`). `fhir/reasoning/features` is the coverage table (36 rows: 5 done, 31
+  not), held as SDC's is — the struct and the laws both tables share are now
+  `fhir/kernel/feature-table` (`table-problems`: every way a table and the code disagree).
+- **`fhir/reasoning/apply`** (`apply-activity`, `apply-plan`, `care-plan`, `bundle`; a Setting is the
+  subject, encounter, practitioner, organization, the evaluation Context, a resolver and a
+  transformer). An activity: the resource of its `kind`, about the subject, a draft, linked to the
+  definition; the structural elements carried to the elements the TYPE has for them — found by the
+  type's own `workflow` mapping to the Request pattern (`request-element`: a Task's subject is
+  `for`, a MedicationRequest's code its `medication[x]`), else by name; the `transform`; each
+  dynamic value written at its path (`fhir/sd/element-step` `write-at`, the path walker `$extract`
+  uses too), read in the definition's Libraries through the Expression seam. A plan: a
+  RequestGroup whose actions are the plan's applicable ones (the elements a plan's action and a
+  group's action share by name and type, found from the two definitions, not listed), each
+  activity applied as an OPTION of the group, a nested plan as its own group, a form referenced;
+  start and stop conditions carried; the plan's goal definitions as Goals. Two shapes of one
+  result: R4's (a CarePlan that contains the group, the goals and the requests) and CPG's (a
+  Bundle). What cannot be computed is a finding and the rest goes on; a condition that cannot be
+  asked leaves its action out, and the answer says so.
+- **`fhir/reasoning/operations`**: FHIR R4's two `$apply` on the core definitions and CPG's two on
+  the generated ones (a plan: a Bundle a subject), the findings as a contained OperationOutcome
+  named by `cqf-messages`. `fhir/operation`: of two definitions of one code that name equally
+  many types, FHIR's own answers `Type/$code` and a guide's is named by its url. Loaded by name
+  where operations are (fhir-mcp, `capability/op-ref.rkt`, `build-tools.sh`).
+- **The prototype's answer** (the plan asked): `$apply` IS a composition — conditions and values
+  through the seam, values written by definition paths, the action tree copied. No new IR form.
+- **Held** (fhir-examples `ecosystem/apply.rkt`, 538 cases over CPG's, CDC's and WHO's plans; the
+  reference engine's answers committed before the operations existed). As first measured, unread:
+  no case the same; where both answered, 19,225 facts the same, 3,636 stated only here, 14,253
+  only there. After reading: where both sides decide which actions apply (170 activity cases, 324
+  of the 368 plan cases in each shape), every difference is under one of eleven classes that name
+  what the reference engine does and what FHIR says (it writes `active` where FHIR says draft;
+  copies the definition's extensions onto the request; carries applicability conditions; gives a
+  request its definition's id, so two requests of one definition are one; leaves the activity's
+  intent where a group's member is an option; invents `order` for an activity with no intent). The
+  other 44 plan cases are CPG's, whose conditions the reference engine cannot ask (it does not
+  find CPG's Libraries): there CPG's OWN scenarios are the truth — its Library says which
+  scenario proposes, and this toolkit proposes for that one and not the others.
+- **What reading it found that was this toolkit's**, each with a test: a plan's goals were not
+  made; a prohibition (`doNotPerform`) on a request type with no element for it (a Task) was
+  dropped — it is FHIR's modifier extension now; an element with no place on the request type
+  was dropped without a word (it is said); **a patient's Tasks were not among their data in an
+  in-memory data source** (`fhir/data-source` `patient-elements` lacked `for`, which Task's
+  `patient` search parameter reads: a store answered them, a Bundle or directory did not — every
+  CQL `[Task]` over one was empty); and a CQL run-time error crossed the Expression seam as a
+  value that is no exception, so it escaped every handler (cql's CLAUDE.md).
+- **Left to the owner** (the plan's section 7): CPG's examples write an activity's `product` as a
+  ServiceRequest's code, where FHIR maps the activity's `code` (CPG's: the activity TYPE); both
+  engines follow FHIR, and the product is said to have no place. And a condition that cannot be
+  asked: left out with a message here, listed as unknown by the reference.
+- Not done: `cqf-expression` on an element of the definition is carried, not evaluated; selection
+  and grouping behaviours are carried, not acted on (FHIR: "may require input from a user");
+  `relatedAction` offsets; R5's RequestOrchestration; the operation's endpoints and prefetch
+  (refused by name).
+- Method: (1) the reference could not evaluate 40 of 79 CPG plans, and setting two answers beside
+  each other there would have "classed" a real defect away: an outcome for "not decided on that
+  side" kept those cases out, and the guide's own scenarios found the Task defect; (2) compare
+  extensions by url, not by place, and never ids; (3) a class no fact falls under is removed (the
+  test holds that every class is used).

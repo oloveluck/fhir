@@ -1,14 +1,16 @@
 #lang racket/base
 
 ;;; guide-codegen-test.rkt — the modules generated from a guide's package (codegen/guide.rkt:
-;;; questionnaire/sdc/ from Structured Data Capture 4.0.0) are what a fresh generation gives, and
-;;; say what the package says.
+;;; questionnaire/sdc/ from Structured Data Capture 4.0.0, reasoning/cpg/ from Clinical Practice
+;;; Guidelines 2.0.0) are what a fresh generation gives, and say what the package says.
 
 (module+ test
   (require rackunit racket/list
            fhir/spec-package fhir/codegen/guide fhir/kernel/extension-definition
            fhir/questionnaire/sdc/extensions
-           (only-in fhir/questionnaire/sdc/operations operation-definitions populate-definition))
+           (only-in fhir/questionnaire/sdc/operations operation-definitions populate-definition)
+           (prefix-in cpg: fhir/reasoning/cpg/extensions)
+           (prefix-in cpg: fhir/reasoning/cpg/operations))
   (cond
     [(not (spec-package-path "hl7.fhir.uv.sdc-4.0.0.tgz" #:optional? #t))
      (printf "guide-codegen-test: the SDC package is not installed (fhir-spec): skipped\n")]
@@ -36,4 +38,18 @@
      (test-case "the operations are the package's"
        (check-equal? (sort (map (lambda (od) (hash-ref od 'code)) operation-definitions) string<?)
                      '("assemble" "extract" "next-question" "populate" "populatehtml" "populatelink" "process-response"))
-       (check-equal? (hash-ref populate-definition 'url) "http://hl7.org/fhir/uv/sdc/OperationDefinition/Questionnaire-populate"))]))
+       (check-equal? (hash-ref populate-definition 'url) "http://hl7.org/fhir/uv/sdc/OperationDefinition/Questionnaire-populate"))])
+  (cond
+    [(not (spec-package-path "inputs/hl7.fhir.uv.cpg-2.0.0.tgz" #:optional? #t))
+     (printf "guide-codegen-test: the CPG package is not installed (fhir-spec): skipped\n")]
+    [else
+     (test-case "CPG: the committed files are a fresh generation; its two `apply` definitions are told apart by id"
+       (check-equal? (check-guide target-cpg) '())
+       (check-equal? (sort (map (lambda (od) (hash-ref od 'id)) cpg:operation-definitions) string<?)
+                     '("cpg-activitydefinition-apply" "cpg-common-patient-summary" "cpg-plandefinition-apply"))
+       (check-equal? (hash-ref cpg:cpg-plandefinition-apply-definition 'url)
+                     "http://hl7.org/fhir/uv/cpg/OperationDefinition/cpg-plandefinition-apply")
+       ;; the guide's own extensions, and FHIR's that applying writes
+       (check-equal? (count (lambda (d) (equal? (extension-definition-package d) "hl7.fhir.uv.cpg")) cpg:extension-definitions) 28)
+       (check-equal? (extension-definition-types cpg:ext:resource-pertainsToGoal) '("Reference"))
+       (check-equal? (extension-definition-types cpg:ext:request-doNotPerform) '("boolean")))]))

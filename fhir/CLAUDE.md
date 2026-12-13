@@ -58,7 +58,10 @@ a row for every extension and operation the package gives (the root CLAUDE.md, "
 from the guide's package"). A target names the packages the guide is built on (`bases`), the
 extensions the code reads beyond what profiles use (`also`: generation fails when no base defines
 one) and the command its banner tells a reader to run (`check`); a language's package may hold
-targets of its own (cql's `target.rkt`).
+targets of its own (cql's `target.rkt`). Clinical Practice Guidelines is the second target here
+(`reasoning/cpg/`, `raco fhir regen cpg`: the hand-written behaviour is `reasoning/apply.rkt` and
+`operations.rkt`, the table `reasoning/features.rkt`); `kernel/feature-table.rkt` is the struct
+and the laws the coverage tables share.
 
 **OperationDefinitions generate too**: `load-package` also collects the package's
 `OperationDefinition-*.json` (sorted by (code, id)), and any package that ships them gets a generated

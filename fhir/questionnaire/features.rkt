@@ -14,24 +14,14 @@
 ;;; A newer package regenerated (`raco fhir regen sdc`) fails here until a row says what is done
 ;;; with what is new.
 ;;;
-;;; A Feature is (feature kind name use state where note)
-;;;   kind  : 'extension | 'operation
-;;;   name  : the extension's name (the last step of its url) | the operation's code
-;;;   use   : what it is for — 'population 'calculation 'behaviour 'scoring 'extraction 'assembly
-;;;           'shown (how a form is laid out and shown) 'adaptive 'other
-;;;   state : 'yes | 'partly | 'no | 'shown (nothing here shows a form: not in the plan)
-;;;           | 'carried (the code names it for what the guide says of it in ANOTHER step — assembly
-;;;             checks it, or moves it — and what it means for a form is not done)
-;;;   where : (list collection file definition) | #f   the definition to read
-;;;   note  : what is and is not done, in a line; "" when the state says it
+;;; A Feature (kernel/feature-table.rkt) here has, as its use: 'population 'calculation 'behaviour
+;;; 'scoring 'extraction 'assembly 'shown (how a form is laid out and shown) 'adaptive 'other.
 
-(require racket/contract racket/list racket/string)
+(require racket/contract racket/list "../kernel/feature-table.rkt")
 
 (provide (struct-out feature)
          (contract-out [features (listof feature?)]
                        [feature-named (-> symbol? string? (or/c feature? #f))]))
-
-(struct feature (kind name use state where note) #:transparent)
 
 (define populate '("fhir" "questionnaire/populate.rkt"))
 (define operations '("fhir" "questionnaire/operations.rkt"))
@@ -40,13 +30,6 @@
 (define response '("fhir" "conformance/questionnaire-response.rkt"))
 (define weight '("fhirpath" "weight.rkt"))
 (define (at file definition) (append file (list definition)))
-
-(define (rows kind use state . names+)
-  ;; each entry a name, or (name where note)
-  (for/list ([n (in-list names+)])
-    (if (string? n)
-        (feature kind n use state #f "")
-        (feature kind (car n) use state (cadr n) (caddr n)))))
 
 (define features
   (append
@@ -149,60 +132,13 @@
 (define (feature-named kind name)
   (findf (lambda (f) (and (eq? (feature-kind f) kind) (equal? (feature-name f) name))) features))
 
-(module+ main
-  (for ([f (in-list features)])
-    (printf "~a ~a  ~a  ~a~a~a\n"
-            (if (eq? (feature-kind f) 'operation) "$" " ")
-            (string-append (feature-name f) (make-string (max 1 (- 52 (string-length (feature-name f)))) #\space))
-            (string-append (symbol->string (feature-use f)) (make-string (max 1 (- 12 (string-length (symbol->string (feature-use f))))) #\space))
-            (string-append (symbol->string (feature-state f)) (make-string (max 1 (- 7 (string-length (symbol->string (feature-state f))))) #\space))
-            (if (feature-where f) (format "~a ~a" (cadr (feature-where f)) (caddr (feature-where f))) "")
-            (if (string=? (feature-note f) "") "" (string-append "  — " (feature-note f)))))
-  (define (count-of state) (count (lambda (f) (eq? (feature-state f) state)) features))
-  (printf "\n~a features: ~a done, ~a in part, ~a carried by another step, ~a not, ~a about showing a form\n"
-          (length features) (count-of 'yes) (count-of 'partly) (count-of 'carried) (count-of 'no) (count-of 'shown)))
+(module+ main (print-features features "about showing a form"))
 
 (module+ test
-  (require rackunit racket/file racket/port
-           "sdc/extensions.rkt" "sdc/operations.rkt" "../kernel/extension-definition.rkt")
-  (define (names kind) (sort (for/list ([f (in-list features)] #:when (eq? (feature-kind f) kind)) (feature-name f)) string<?))
-
-  (test-case "a row for each extension the package gives, and for nothing else"
-    (check-equal? (names 'extension) (sort (map extension-definition-name extension-definitions) string<?))
-    (check-false (check-duplicates (names 'extension))))
-
-  (test-case "a row for each operation the package defines, and for nothing else"
-    (check-equal? (names 'operation) (sort (map (lambda (od) (hash-ref od 'code)) operation-definitions) string<?))
-    (check-false (check-duplicates (names 'operation))))
-
-  ;; file-of : where -> path | #f   (a package that is not installed: nothing to hold the row to)
-  (define (file-of where)
-    (with-handlers ([exn:fail? (lambda (_) #f)])
-      (let ([p (collection-file-path (cadr where) (car where))]) (and (file-exists? p) p))))
-
-  (test-case "a row that says something is done names a definition its file has; one that says nothing is done names none"
-    (for ([f (in-list features)])
-      (case (feature-state f)
-        [(yes partly carried)
-         (check-not-false (feature-where f) (feature-name f))
-         (define file (file-of (feature-where f)))
-         (when file
-           (check-true (regexp-match? (regexp (string-append "[(]define [(]?" (regexp-quote (caddr (feature-where f))) "[ )\n]"))
-                                      (file->string file))
-                       (format "~a: ~a defines no ~a" (feature-name f) (cadr (feature-where f)) (caddr (feature-where f)))))]
-        [else (check-false (feature-where f) (feature-name f))])))
-
-  (test-case "the extensions the hand-written code names are the rows that say something is done"
-    ;; `ext:<name>` in the files the rows point to, against the rows
-    (define files (remove-duplicates (filter values (for/list ([f (in-list features)] #:when (feature-where f)) (file-of (feature-where f))))))
-    (define named
-      (remove-duplicates
-       (for*/list ([file (in-list files)]
-                   [m (in-list (regexp-match* #px"ext:([A-Za-z0-9.-]+)" (file->string file) #:match-select cadr))])
-         m)))
-    (define done (for/list ([f (in-list features)] #:when (and (eq? (feature-kind f) 'extension) (memq (feature-state f) '(yes partly carried)))) (feature-name f)))
-    (for ([n (in-list named)])
-      (check-not-false (member n done) (format "~a is named in the code and its row does not say it is done" n)))
-    (when (= (length files) 6)   ; every package the rows point into is installed
-      (for ([n (in-list done)])
-        (check-not-false (member n named) (format "~a's row says it is done and no code names it" n))))))
+  (require rackunit "sdc/extensions.rkt" "sdc/operations.rkt" "../kernel/extension-definition.rkt")
+  ;; the table and the code agree, both ways (kernel/feature-table.rkt says what that means)
+  (check-equal? (table-problems features
+                                (map extension-definition-name extension-definitions)
+                                (map (lambda (od) (hash-ref od 'code)) operation-definitions)
+                                6)
+                '()))

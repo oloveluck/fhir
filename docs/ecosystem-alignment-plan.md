@@ -340,6 +340,22 @@ is the hand-written part, and the coverage table is the index between the two.
 - **Held to:** CPG (38 plans, 50 activities, 97 patients, with the Tasks and MedicationRequests its
   worked examples produce), CDC's 13 rules, WHO's 138, the reference engine.
 
+**As built (2026-12-13).**
+
+| | |
+|---|---|
+| What the guide's package states | generated (`raco fhir regen cpg`): CPG's two `apply` definitions and `$summary`, its 28 extensions, two its profiles use, and three of FHIR's own that applying writes. `fhir/reasoning/features`: 36 rows — 5 done, 31 not |
+| An activity applied | the request of its `kind`: each structural element at the element the TYPE has for it, read from the type's own mapping to FHIR's Request pattern; the `transform`; the dynamic values written at their paths, each read through the seam |
+| A plan applied | the applicable actions (conditions through the seam), each activity an option of the group, nested plans, goals; as R4 writes the result (a CarePlan) and as CPG's operation returns it (a Bundle) |
+| The prototype's answer | a composition: no seventh IR program form |
+| Beside the reference engine | 538 cases over CPG's, CDC's and WHO's plans, its answers committed first. As first measured, unread: 19,225 facts the same, 3,636 only here, 14,253 only there, no case the same. After reading: on the 170 activity cases and the 324 plan cases both sides decide, every difference under one of eleven classes that name what the engine does and what FHIR says |
+| Where the reference cannot decide | 44 of CPG's 79 plan cases (it does not find CPG's Libraries). There CPG's own scenarios are the truth: its Library says which scenario proposes, and the plan proposes for that one and not the others |
+| Beside CPG's 63 worked examples | written by hand at a later moment of each request's life: 456 facts the same, every other under one of six classes |
+| What reading it found that was ours | five things: goals not made; a prohibition dropped on a Task; an element with no place dropped in silence; a patient's Tasks missing from in-memory data (so every CQL `[Task]` over a Bundle was empty); a CQL run-time error escaping every handler |
+
+Not done: `cqf-expression` inside a definition's element; acting on selection behaviours;
+`relatedAction` offsets; R5's RequestOrchestration; the operation's endpoints and prefetch.
+
 ### H. Events and decision support
 
 - Triggers as content has them: `named-event` and `periodic`. And the store's own: a commit.
@@ -418,6 +434,15 @@ J's pilot can run as soon as G exists.
    events, its library in `context Immunization`, its Measure stating no subject type. Proposed:
    the library's context is the measure's subject type when the Measure states none.
 
+8. **An activity's `product` on a request with no product** (from phase G). CPG's definitions give
+   the activity's TYPE as `code` (`order-service`) and the service as `product`; its worked
+   examples write the product as the ServiceRequest's code. FHIR maps the activity's code to the
+   request's. Both engines follow FHIR; here the product is said to have no place. Following CPG's
+   examples would be a rule for CPG's profiles alone.
+9. **A condition that cannot be asked** (from phase G): the action is left out and the answer says
+   why. The reference engine lists the action with its condition marked unknown and makes nothing
+   for it.
+
 ## 8. Not in this plan
 
 - Authorization (SMART App Launch).
@@ -428,7 +453,7 @@ J's pilot can run as soon as G exists.
 
 ## 9. Next step
 
-Phases A, B, C, E and F are done (F: a response held to its form, `$populate`, `$assemble`,
-`$extract`; what it leaves is in its table and in `fhir/questionnaire/features`: 36 rows that say
-"not", `answerExpression` and `candidateExpression` among them). Next is G (`$apply`). D runs
-beside them and is the owner's to weigh: its "Decision" stands.
+Phases A, B, C, E, F and G are done. What F leaves is in `fhir/questionnaire/features` (36 rows that
+say "not"); what G leaves is in its table above and in `fhir/reasoning/features`. Next is H (events
+and decision support: triggers, CDS Hooks as `$apply` with the hook's prefetch as the data,
+subscriptions). D runs beside them and is the owner's to weigh: its "Decision" stands.

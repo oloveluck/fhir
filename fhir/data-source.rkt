@@ -63,7 +63,9 @@
       (list r)))
 
 ;; patient-reference-of : resource -> (listof "Patient/id")   the patient references it carries
-(define patient-elements '(patient subject beneficiary individual))
+;; (`for`: a Task's patient — FHIR's `patient` search parameter of Task reads it, so a store
+;; answers a patient's Tasks, and this must too)
+(define patient-elements '(patient subject beneficiary individual for))
 (define (patient-reference-of r)
   (for*/list ([k (in-list patient-elements)]
               [v (in-value (hash-ref r k #f))] #:when v
@@ -135,6 +137,10 @@
   (check-equal? ((data-source-read ds) "Patient" "p1") p)
   (check-equal? ((data-source-of-patient ds) "Observation" "p1") (list o))
   (check-equal? ((data-source-of-patient ds) "Patient" "p1") (list p))
+  (let* ([t (hasheq 'resourceType "Task" 'id "t1" 'for (hasheq 'reference "Patient/p1"))]
+         [other (hasheq 'resourceType "Task" 'id "t2" 'for (hasheq 'reference "Patient/p2"))]
+         [tasks (resources->data-source (list t other))])
+    (check-equal? ((data-source-of-patient tasks) "Task" "p1") (list t)))
   (check-false (data-source-search ds))
   ;; data given over data held: the given resource of a type and id stands for the held one
   (define o1* (hasheq 'resourceType "Observation" 'id "o1" 'status "amended" 'subject (hasheq 'reference "Patient/p1")))

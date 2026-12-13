@@ -44,6 +44,7 @@
  (struct-out guide-target)
  (contract-out
   [target-sdc guide-target?]
+  [target-cpg guide-target?]
   [guide-target-for (-> symbol? (or/c guide-target? #f))]
   [guide-targets (listof guide-target?)]
   ;; guide-files : GuideTarget -> (listof (relpath . content))   pure: nothing is written
@@ -67,7 +68,25 @@
                 '("http://hl7.org/fhir/StructureDefinition/ordinalValue")
                 "raco fhir check"))
 
-(define guide-targets (list target-sdc))
+;; Clinical Practice Guidelines: its `$apply` operations, and the extensions it defines or its
+;; profiles of PlanDefinition and ActivityDefinition use (fhir/reasoning/)
+(define target-cpg
+  (guide-target 'cpg
+                (lambda () (spec-package-path "inputs/hl7.fhir.uv.cpg-2.0.0.tgz")) "hl7.fhir.uv.cpg"
+                (list (cons (lambda () (spec-package-path "hl7.fhir.r4.core.tgz")) "hl7.fhir.r4.core")
+                      (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
+                            "hl7.fhir.uv.extensions.r4"))
+                '("reasoning" "cpg") "fhir"
+                '("PlanDefinition" "ActivityDefinition")
+                ;; on a result: what applying a definition could not compute; the goals a
+                ;; group of requests pertains to (a RequestGroup has no element for them);
+                '("http://hl7.org/fhir/StructureDefinition/cqf-messages"
+                  "http://hl7.org/fhir/StructureDefinition/resource-pertainsToGoal"
+                  ;; a prohibition, on a request type that has no element for one
+                  "http://hl7.org/fhir/StructureDefinition/request-doNotPerform")
+                "raco fhir check"))
+
+(define guide-targets (list target-sdc target-cpg))
 (define (guide-target-for id) (findf (lambda (t) (eq? (guide-target-id t) id)) guide-targets))
 
 ;; ---- reading the packages ---------------------------------------------------------------------------

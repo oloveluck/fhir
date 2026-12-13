@@ -20,7 +20,9 @@
       ("$evaluate" . "cql/operations") ("$cql" . "cql/operations")
       ("$populate" . "fhir/questionnaire/operations")
       ("$assemble" . "fhir/questionnaire/operations")
-      ("$extract" . "fhir/questionnaire/operations"))))
+      ("$extract" . "fhir/questionnaire/operations")
+      ("$apply-activity" . "fhir/reasoning/operations") ("$apply-plan" . "fhir/reasoning/operations")
+      ("$cpg-apply-activity" . "fhir/reasoning/operations") ("$cpg-apply-plan" . "fhir/reasoning/operations"))))
 
 (define-syntax (op-ref stx)
   (syntax-case stx ()
