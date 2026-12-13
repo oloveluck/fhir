@@ -65,10 +65,12 @@
 ;; generation fails otherwise.
 ;; `serving?`: the guide states a server (CapabilityStatements of kind `requirements`, its
 ;; SearchParameters) that code here builds; they are generated as data (`serving.rkt`).
-(struct guide-target* (id package package-name bases out-root collection profiled also check codes serving?) #:transparent)
+;; `profiles?`: the guide's profiles are generated as data (`profiles.rkt`: each one's canonical
+;; and the values it fixes) though it profiles no Parameters — a guide that does always gets them.
+(struct guide-target* (id package package-name bases out-root collection profiled also check codes serving? profiles?) #:transparent)
 (define (guide-target id package package-name bases out-root collection profiled also check
-                      #:codes [codes '()] #:serving? [serving? #f])
-  (guide-target* id package package-name bases out-root collection profiled also check codes serving?))
+                      #:codes [codes '()] #:serving? [serving? #f] #:profiles? [profiles? #f])
+  (guide-target* id package package-name bases out-root collection profiled also check codes serving? profiles?))
 (define guide-target-serving? guide-target*-serving?)
 (define guide-target? guide-target*?)
 (define guide-target-id guide-target*-id)
@@ -311,7 +313,7 @@
                                        (format "~a#~a" (guide-target-package-name t) (or version "?"))))))
          '())
      ;; a guide that profiles Parameters says what such a resource holds: its profiles as data
-     (if (member "Parameters" (or (guide-target-profiled t) '()))
+     (if (or (guide-target*-profiles? t) (member "Parameters" (or (guide-target-profiled t) '())))
          (list (cons (append root '("profiles.rkt"))
                      (profiles-source guide-sds (format "~a#~a" (guide-target-package-name t) (or version "?")))))
          '()))))

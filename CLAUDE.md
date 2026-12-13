@@ -6062,3 +6062,20 @@ Bundle type, its topics, and never reading the guide's own server statement or s
   for that; `fhir/tests/workflow-test.rkt` now holds that no two packages of this repository
   provide one module path.
 
+## SQL on FHIR's queries: SQL, compiled to the guide's Libraries (2026-12-13)
+The owner: "I want to extend the sof language more so data scientists don't even need to worry
+about creating view definitions resources", and then, of a first cut that added `CREATE QUERY` to
+the `.sof` language: "I want to compile it, not run it. I want to help close the mental gap
+between writing a sql query in sql and in FHIR." So a query is SQL, in a `.sql` file, and FHIR's
+resources are its tables (`FROM fhir.Patient p`, `p.birthDate`); `raco sql-on-fhir compile
+q.sql` writes the SQL on FHIR guide's SQLQuery (or SQLView, for `CREATE VIEW name AS …`) and a
+ViewDefinition for each resource table, runs nothing, and nobody writes a ViewDefinition.
+sql-on-fhir's CLAUDE.md ("Queries, SQL views, and resources as tables") and LANGUAGE.md section 11
+have it. Here:
+- **`fhir/codegen/guide` takes `#:profiles? #t`**: a guide's profiles are generated as data
+  (`profiles.rkt`: `profile:<id>`, `fixed:<id>`) though it profiles no Parameters. sql-on-fhir's
+  target uses it (`profile:SQLQuery`, `fixed:SQLView`: the Library type each fixes).
+- Not done, named: a fhir-mcp workspace's `.sql` files are still its own SQL over its views (a
+  table named by the file); they do not go through sql-on-fhir's `script.rkt`, so `fhir.<Type>`
+  is no table there yet.
+
