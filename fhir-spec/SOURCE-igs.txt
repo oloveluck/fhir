@@ -59,3 +59,7 @@ inputs/ — packages that are CODEGEN INPUTS only (FHIR 4.0.1, CC0-1.0, from
       Clinical Practice Guidelines 2.0.0: fhir/reasoning/cpg/ is generated from it (its two
       `$apply` definitions and `$summary`, the extensions its profiles of PlanDefinition and
       ActivityDefinition use, and three of FHIR's own that applying a definition writes)
+  inputs/hl7.fhir.uv.subscriptions-backport.r4-1.1.0.tgz sha1 ca5e4f4c87857597931eefa9e20d6f0b6de6e44a
+      Subscriptions R5 Backport 1.1.0, the package for R4: fhir/subscriptions/backport/ is generated
+      from it (its `$status`, `$events` and `$get-ws-binding-token` definitions, and the extensions
+      an R4 Subscription carries what R5 has elements for)

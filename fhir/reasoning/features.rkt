@@ -18,6 +18,7 @@
 
 (define apply-file '("fhir" "reasoning/apply.rkt"))
 (define operations '("fhir" "reasoning/operations.rkt"))
+(define hooks-file '("fhir" "reasoning/hooks.rkt"))
 (define (at file definition) (append file (list definition)))
 
 (define features
@@ -27,6 +28,10 @@
          (list "cqf-messages" (at operations "with-messages") "what could not be computed, as an OperationOutcome the result contains")
          (list "resource-pertainsToGoal" (at apply-file "with-goals") "in CPG's Bundle, a plan's group names the Goals made from its goal definitions")
          (list "request-doNotPerform" (at apply-file "applied-activity") "a prohibition on a request type with no element for one (a Task)"))
+   ;; ---- a hook call's inputs (reasoning/hooks.rkt) ---------------------------------------------------
+   (rows 'extension 'hooks 'yes
+         (list "cqf-cqlType" (at hooks-file "library-parameters") "a Library's parameter given the hook's resources: a list, whatever their number")
+         (list "cqf-isEmptyList" (at hooks-file "library-parameters") "the same parameter when the hook brings no such resource: a list of none"))
    (rows 'extension 'apply 'no
          "cpg-enabled"          ; a definition switched off is applied as any other
          "cpg-partOf"           ; which plan or pathway a definition is part of

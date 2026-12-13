@@ -5678,3 +5678,58 @@ are generated; fhir-examples' CLAUDE.md has the cases and the test.
   side" kept those cases out, and the guide's own scenarios found the Task defect; (2) compare
   extensions by url, not by place, and never ids; (3) a class no fact falls under is removed (the
   test holds that every class is used).
+
+## Decision support: CDS Hooks served from plans (2026-12-13)
+Phase H of `docs/ecosystem-alignment-plan.md`, first part. The owner asked again whether the
+specification is implemented by hand; the answer is the rule this section follows: what a
+published artifact carries is generated, what only prose says is written by hand over the
+generated names, and a coverage table has a row for everything generated.
+- **CDS Hooks is in no package as data** (hl7.fhir.uv.cds-hooks holds a code system and three value
+  sets): it is prose with regular tables. So the TABLES are read (`fhir/codegen/hooks-spec.rkt`;
+  `raco fhir regen cds-hooks`, `raco fhir check cds-hooks`, both under `all`): the specification's
+  Markdown source is vendored (`fhir-spec/inputs/cds-hooks/`, SOURCE.txt: cds-hooks/docs at a
+  named commit, CC BY 4.0) and `fhir/reasoning/hooks/spec.rkt` is GENERATED — a `wire-object` for
+  each of the 13 objects (the fields, their optionality and JSON kind, the object a Type links
+  to) and a `hook-definition` for each of the 12 hooks (its context fields; which may stand in a
+  prefetch template). `fhir/kernel/hook-definition.rkt` is the structs and the one question asked
+  of them (`wire-problems`, `context-problems`). `fhir/tests/hooks-spec-test.rkt` holds the
+  generated tables to the specification's OWN JSON examples: all 25 context examples but five of
+  three early pages (a field under another name; a list where the table has a Bundle), all 8
+  whole documents but three shorter than their own table — each named.
+- **`fhir/reasoning/hooks.rkt`** (by hand: FHIR R4's "CDS on FHIR" page is the mapping).
+  `discovery`: a service for each plan with a named-event trigger (id the plan's, prefetch
+  templates from what its Libraries retrieve, where the hook's table says patientId may stand in
+  one). `hook-call plan request [resolve]`: the request held to its table and its hook's context
+  (400), the patient to be in the request or held by the service (412: not "no card"), then
+  CPG's `$apply` — subject, encounter and practitioner from the context; `data` every resource
+  the request brings (prefetch, an order-sign's draft orders), read before the service's own;
+  `parameters` each Library `in` parameter of a resource type given the context's resources of
+  that type as a list (CDC's `ContextPrescriptions`: no name is known here, the published
+  `Library.parameter` says it) — and `cards` of the RequestGroup: summary the title, detail the
+  description, indicator the priority, source and links the documentation (else the plan's),
+  suggestions the nested actions with the requests they name. The response is held to its
+  generated table before it is answered. FHIR's table has no row for links and names no
+  priority-to-indicator mapping: those two are this module's reading, said in its header.
+  `reasoning/hook-features.rkt` is the coverage table (12 hooks: 3 called by published content,
+  9 served by their context; 13 objects: 1 done, 7 in part, 5 not).
+- **Over HTTP** (fhir-server `http/cds-hooks.rkt`, asked first by `http/server.rkt`'s `answer`):
+  `GET /cds-services`, `POST /cds-services/{id}`, for an app that holds a `'cds-services` handler
+  in its metadata; a server generated from a guide does (`store/ig-server.rkt`), over the plans
+  its store holds at each request. 200, 400, 404, 412.
+- **The Subscriptions backport's package is the third guide target** (`raco fhir regen backport`:
+  `fhir/subscriptions/backport/`, its three operations and seven extensions). Nothing is built
+  on it yet.
+- **Held** (fhir-examples' `ecosystem/hooks.rkt`): CDC's 38 published hook requests are all
+  requests by the generated tables and all answered (one 412); the decision is the expected one
+  on 24 of 36 (22 as first measured), the 12 others each read and classed, none this toolkit's.
+  It found a defect of the CQL engine older than this work (a dose written `doseQuantity` read
+  as null). And the expected cards' wording is of earlier rules: 0 of 17 summaries occur in the
+  published content.
+- Not done: the client's FHIR server (`fhirServer`, `fhirAuthorization`), feedback, system
+  actions, SMART links; subscriptions; periodic triggers and the loop (phase H's second part).
+- Method: (1) `raco fhir regen <guide>` needs the output folder to exist (`mkdir` it once);
+  (2) a test of `$apply` in a process that has no FHIR definitions in context carries nothing
+  from a plan's action to the group's (which elements they share is read from the definitions):
+  set `current-sd-packages` in the test; (3) I printed whole files into the session several
+  times: cap every command's output.
+

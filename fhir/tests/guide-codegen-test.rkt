@@ -10,7 +10,9 @@
            fhir/questionnaire/sdc/extensions
            (only-in fhir/questionnaire/sdc/operations operation-definitions populate-definition)
            (prefix-in cpg: fhir/reasoning/cpg/extensions)
-           (prefix-in cpg: fhir/reasoning/cpg/operations))
+           (prefix-in cpg: fhir/reasoning/cpg/operations)
+           (prefix-in backport: fhir/subscriptions/backport/extensions)
+           (prefix-in backport: fhir/subscriptions/backport/operations))
   (cond
     [(not (spec-package-path "hl7.fhir.uv.sdc-4.0.0.tgz" #:optional? #t))
      (printf "guide-codegen-test: the SDC package is not installed (fhir-spec): skipped\n")]
@@ -52,4 +54,15 @@
        ;; the guide's own extensions, and FHIR's that applying writes
        (check-equal? (count (lambda (d) (equal? (extension-definition-package d) "hl7.fhir.uv.cpg")) cpg:extension-definitions) 28)
        (check-equal? (extension-definition-types cpg:ext:resource-pertainsToGoal) '("Reference"))
-       (check-equal? (extension-definition-types cpg:ext:request-doNotPerform) '("boolean")))]))
+       (check-equal? (extension-definition-types cpg:ext:request-doNotPerform) '("boolean")))])
+  (cond
+    [(not (spec-package-path "inputs/hl7.fhir.uv.subscriptions-backport.r4-1.1.0.tgz" #:optional? #t))
+     (printf "guide-codegen-test: the Subscriptions backport package is not installed (fhir-spec): skipped\n")]
+    [else
+     (test-case "the Subscriptions backport (R4): the committed files are a fresh generation"
+       (check-equal? (check-guide target-backport) '())
+       (check-equal? (sort (map (lambda (od) (hash-ref od 'code)) backport:operation-definitions) string<?)
+                     '("events" "get-ws-binding-token" "status"))
+       (check-equal? (sort (map extension-definition-name backport:extension-definitions) string<?)
+                     '("backport-channel-type" "backport-filter-criteria" "backport-heartbeat-period" "backport-max-count"
+                       "backport-payload-content" "backport-timeout" "capabilitystatement-subscriptiontopic-canonical")))]))

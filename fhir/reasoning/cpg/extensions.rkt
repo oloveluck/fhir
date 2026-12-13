@@ -34,6 +34,8 @@
          ext:cpg-responseImage
          ext:cpg-summaryDefinitionFor
          ext:cpg-summaryFor
+         ext:cqf-cqlType
+         ext:cqf-isEmptyList
          ext:cqf-messages
          ext:cqf-qualityOfEvidence
          ext:cqf-strengthOfRecommendation
@@ -235,6 +237,20 @@
                         (list)
                         '("Composition")
                         "hl7.fhir.uv.cpg"))
+(define ext:cqf-cqlType
+  (extension-definition "cqf-cqlType"
+                        "http://hl7.org/fhir/StructureDefinition/cqf-cqlType"
+                        '("string")
+                        (list)
+                        '("ParameterDefinition" "Parameters.parameter" "Parameters.parameter.part")
+                        "hl7.fhir.uv.extensions.r4"))
+(define ext:cqf-isEmptyList
+  (extension-definition "cqf-isEmptyList"
+                        "http://hl7.org/fhir/StructureDefinition/cqf-isEmptyList"
+                        '("boolean")
+                        (list)
+                        '("Parameters.parameter.value" "Parameters.parameter.part.value")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:cqf-messages
   (extension-definition "cqf-messages"
                         "http://hl7.org/fhir/StructureDefinition/cqf-messages"
@@ -300,6 +316,8 @@
    ext:cpg-responseImage
    ext:cpg-summaryDefinitionFor
    ext:cpg-summaryFor
+   ext:cqf-cqlType
+   ext:cqf-isEmptyList
    ext:cqf-messages
    ext:cqf-qualityOfEvidence
    ext:cqf-strengthOfRecommendation

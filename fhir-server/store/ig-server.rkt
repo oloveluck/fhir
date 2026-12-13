@@ -45,6 +45,7 @@
          (only-in fhir/serialize/read-json strip-jnum)
          (only-in fhir/result/result ok-or-raise)
          (only-in fhir/model/registry type-registered?)
+         (only-in fhir/http/cds-hooks cds-services-handler)
          (only-in fhir/capability/runtime make-repository build-app repository-read repository-vread
                   repository-create repository-update repository-delete repository-search
                   repository-history)
@@ -304,7 +305,9 @@
                #:transaction (lambda (bundle-js)
                                (validated-bundle bundle-js validate? sd-packages held
                                                  (lambda (b) (process-bundle! store b #:search-params catalog
-                                                                              #:tower (ig-plan-tower plan)))))))
+                                                                              #:tower (ig-plan-tower plan)))))
+               ;; CDS Hooks over the plans the store holds (http/cds-hooks): /cds-services
+               #:metadata (hash 'cds-services (cds-services-handler data sd-packages))))
   (ig-server plan app gaps catalog sd-packages store validate? tgz held))
 
 (define (ig-server-put! srv js0)

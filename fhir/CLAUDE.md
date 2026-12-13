@@ -61,7 +61,12 @@ one) and the command its banner tells a reader to run (`check`); a language's pa
 targets of its own (cql's `target.rkt`). Clinical Practice Guidelines is the second target here
 (`reasoning/cpg/`, `raco fhir regen cpg`: the hand-written behaviour is `reasoning/apply.rkt` and
 `operations.rkt`, the table `reasoning/features.rkt`); `kernel/feature-table.rkt` is the struct
-and the laws the coverage tables share.
+and the laws the coverage tables share. The Subscriptions backport (R4) is the third
+(`subscriptions/backport/`, `raco fhir regen backport`). And one thing that is in NO package is
+generated the same way from what its specification does publish: CDS Hooks, from the tables of
+its Markdown source (`codegen/hooks-spec.rkt`, `raco fhir regen cds-hooks` ->
+`reasoning/hooks/spec.rkt`; `kernel/hook-definition.rkt`; the behaviour over it is
+`reasoning/hooks.rkt`, the table `reasoning/hook-features.rkt`).
 
 **OperationDefinitions generate too**: `load-package` also collects the package's
 `OperationDefinition-*.json` (sorted by (code, id)), and any package that ships them gets a generated

@@ -13,9 +13,10 @@
          racket/contract
          (only-in json jsexpr->string bytes->jsexpr)
          (only-in fhir/serialize/fhir-json fhir-json->string)
-         (only-in fhir/capability/runtime app? current-search-strict?)
+         (only-in fhir/capability/runtime app? app-metadata current-search-strict?)
          (only-in "router.rkt" handle/raw parse-query)
          (only-in "conditional.rkt" resource-version version-headers not-modified? match-failure)
+         (only-in "cds-hooks.rkt" cds-path)
          (only-in "conditional-writes.rkt" conditional-step answered? answered-status answered-js
                   rewritten? rewritten-method rewritten-path rewritten-body))
 
@@ -93,8 +94,14 @@
 ;; write it is.
 (define (answer app method target headers body)
   (define-values (path query) (split-target target))
-  (define step (conditional-step app method path query headers body))
+  (define cds (and (cds-path path) (hash-ref (app-metadata app) 'cds-services #f)))
+  (define step (and (not cds) (conditional-step app method path query headers body)))
   (cond
+    ;; CDS Hooks (http/cds-hooks): an app that holds plans answers discovery and hook calls; the
+    ;; answer is CDS Hooks JSON, no FHIR resource
+    [cds
+     (define-values (status js) (cds method (cds-path path) body))
+     (response status (json-bytes js) "application/json" '())]
     [(answered? step)
      (define js (answered-js step))
      (define v (and (= (answered-status step) 200) (resource-version js)))

@@ -1,0 +1,18 @@
+CDS Hooks: the specification and the hooks it publishes, as their Markdown source.
+
+Source:   https://github.com/cds-hooks/docs
+Commit:   c66c8b601e498451c82c00f9509ee4c15030a701 (2026-11-12)
+Licence:  Creative Commons Attribution 4.0 International (the repository's README: "All Markdown
+          content in this repository"), (c) HL7 and the CDS Hooks contributors
+Fetched:  2026-12-13, by a shallow clone (cds-hooks.org and cds-hooks.hl7.org are not reachable
+          from a session; the repository is what those sites are built from)
+
+  specification.md   docs/specification/current.md — the "Current (draft)" build: the continuous
+                     release after CDS Hooks 2.0
+  hooks/*.md         docs/hooks/*.md, each hook's page (template.md left out: it defines no hook)
+
+Nothing is edited. fhir/reasoning/hooks/spec.rkt is GENERATED from the tables of these files
+(`raco fhir regen cds-hooks`; fhir/codegen/hooks-spec.rkt): the fields of each object the
+specification defines, and each hook's context. CDS Hooks is published as prose with tables and
+is in no FHIR package as data (hl7.fhir.uv.cds-hooks 3.0.0-ballot holds a code system and three
+value sets), so the tables are the nearest thing to a definition there is.

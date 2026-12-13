@@ -2,9 +2,9 @@
 
 ;;; cli.rkt — `raco fhir <command>`: the foundation's commands.
 ;;;
-;;;   raco fhir regen [r6|r4|r5|sdc|cpg|all]  regenerate the type tower(s), or a guide's operations and
+;;;   raco fhir regen [r6|r4|r5|sdc|cpg|backport|cds-hooks|all]  regenerate the type tower(s), or a guide's operations and
 ;;;                                           extension catalogue (sdc, cpg), from fhir-spec
-;;;   raco fhir check [r6|r4|r5|sdc|cpg|all]  verify the committed files match a fresh regen (CI guard)
+;;;   raco fhir check [r6|r4|r5|sdc|cpg|backport|cds-hooks|all]  verify the committed files match a fresh regen (CI guard)
 ;;;   raco fhir roundtrip <file.json> [Type] [--fhir-version v]   parse FHIR JSON to a typed node and
 ;;;                                           re-serialize (by R6's types unless a version is asked for)
 ;;;   raco fhir roundtrip-tck [r4|r5|r6]      round-trip the whole core corpus
@@ -22,6 +22,7 @@
          fhir/codegen/check
          fhir/codegen/target
          fhir/codegen/guide
+         fhir/codegen/hooks-spec
          fhir/result/result
          fhir/serialize/from-json
          fhir/serialize/to-json
@@ -34,7 +35,11 @@
 (define (targets-of arg)
   (cond [(or (not arg) (equal? arg "all")) (list target-r6 target-r4 target-r5)]
         [(guide-target-for (string->symbol arg)) '()]
+        [(equal? arg "cds-hooks") '()]
         [else (list (target-for (string->symbol arg)))]))
+;; CDS Hooks is in no package: its objects and hooks are generated from the specification's own
+;; tables (codegen/hooks-spec.rkt)
+(define (hooks-spec? arg) (or (not arg) (member arg '("all" "cds-hooks"))))
 (define (guides-of arg)
   (cond [(or (not arg) (equal? arg "all")) guide-targets]
         [(guide-target-for (string->symbol arg)) => list]
@@ -42,13 +47,15 @@
 
 (define (cmd-regen arg)
   (for ([t (in-list (targets-of arg))]) (generate-tower t))
-  (for ([g (in-list (guides-of arg))]) (generate-guide g)))
+  (for ([g (in-list (guides-of arg))]) (generate-guide g))
+  (when (hooks-spec? arg) (generate-hooks-spec)))
 
 (define (cmd-check arg)
   ;; the towers regenerate in parallel, one place per target (fhir/parallel), each named by its id
   (define drift
     (append (append* (parallel-map '(fhir/codegen/check check-tower/id) (map gen-target-id (targets-of arg))))
-            (append-map check-guide (guides-of arg))))
+            (append-map check-guide (guides-of arg))
+            (if (hooks-spec? arg) (check-hooks-spec) '())))
   (cond
     [(null? drift) (printf "check: generated tree is up to date.\n")]
     [else
@@ -249,8 +256,8 @@
                  (exit 2)])]))
 
 (define usages
-  '(("regen"         "raco fhir regen [r6|r4|r5|sdc|cpg|all]   regenerate the type tower(s), or a guide's modules, from fhir-spec")
-    ("check"         "raco fhir check [r6|r4|r5|sdc|cpg|all]   committed generated files match a fresh regen")
+  '(("regen"         "raco fhir regen [r6|r4|r5|sdc|cpg|backport|cds-hooks|all]   regenerate the type tower(s), or a guide's modules, from fhir-spec")
+    ("check"         "raco fhir check [r6|r4|r5|sdc|cpg|backport|cds-hooks|all]   committed generated files match a fresh regen")
     ("roundtrip"     "raco fhir roundtrip <file.json> [Type] [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4]   (R6's types unless said)")
     ("roundtrip-tck" "raco fhir roundtrip-tck [r4|r5|r6]")
     ("snapshot"      "raco fhir snapshot <sd.json> [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4]   (the definition's own fhirVersion unless said)")

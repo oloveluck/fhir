@@ -368,6 +368,30 @@ Not done: `cqf-expression` inside a definition's element; acting on selection be
 - **Held to:** the backport's 14 notification Bundles, CDC's rules through their hooks, the CDS
   Hooks specification's examples.
 
+**As built, first part (2026-12-13): CDS Hooks.**
+
+| what | where | held to |
+|---|---|---|
+| the objects on the wire and each hook's context, GENERATED from the specification's tables | `fhir/codegen/hooks-spec.rkt` -> `fhir/reasoning/hooks/spec.rkt` (13 objects, 12 hooks) | the specification's own JSON examples: 25 contexts (5 named), 8 documents (3 named) |
+| discovery, a hook call as `$apply`, the RequestGroup as cards | `fhir/reasoning/hooks.rkt` | FHIR R4's "CDS on FHIR" tables; CDC's 38 published requests |
+| `/cds-services` | fhir-server `http/cds-hooks.rkt`; a server generated from a guide serves it | its test, through the HTTP layer |
+| the Subscriptions backport's operations and extensions, generated | `fhir/subscriptions/backport/` | a fresh generation |
+
+CDC's rules through their hooks: all 38 requests are requests by the generated tables and are
+answered (one 412: a patient nobody holds). The decision — a card or none — is the expected one
+on 22 of 36 as first measured and 24 after reading; each of the 12 others has a cause checked
+against the published material (7: the record is not in the request and was on the authors'
+server; 2: the request is not what its page describes; 2: the page excludes by a rule the
+published Library lacks; 1: the response contradicts its page), none this toolkit's. One defect
+found was the CQL engine's: a dose written `doseQuantity` read as null. The expected cards'
+words are not held: 0 of 17 summaries occur in the published plans (they are of the 2016
+rules). The reference engine has no CDS Hooks (its jar lacks them).
+
+Departures from the plan as written: `hl7.fhir.uv.cds-hooks-library` holds nothing to read
+(a code system, value sets); the specification's examples are held as examples of the
+generated TABLES, there being no implementation at hand to ask. Still to do in H: subscriptions
+(a commit notifies; the backport's 14 notification Bundles), periodic triggers, the loop.
+
 ### I. A guide compiled to an application (G2)
 
 - `serve-ig` serves what phases C to H built, for the definitions the guide holds, and its gap

@@ -45,6 +45,7 @@
  (contract-out
   [target-sdc guide-target?]
   [target-cpg guide-target?]
+  [target-backport guide-target?]
   [guide-target-for (-> symbol? (or/c guide-target? #f))]
   [guide-targets (listof guide-target?)]
   ;; guide-files : GuideTarget -> (listof (relpath . content))   pure: nothing is written
@@ -83,10 +84,29 @@
                 '("http://hl7.org/fhir/StructureDefinition/cqf-messages"
                   "http://hl7.org/fhir/StructureDefinition/resource-pertainsToGoal"
                   ;; a prohibition, on a request type that has no element for one
-                  "http://hl7.org/fhir/StructureDefinition/request-doNotPerform")
+                  "http://hl7.org/fhir/StructureDefinition/request-doNotPerform"
+                  ;; a Library's parameter given with a call (a hook's draft orders): that it is
+                  ;; a list, whatever the number of values given, and a list of none
+                  "http://hl7.org/fhir/StructureDefinition/cqf-cqlType"
+                  "http://hl7.org/fhir/StructureDefinition/cqf-isEmptyList")
                 "raco fhir check"))
 
-(define guide-targets (list target-sdc target-cpg))
+;; The Subscriptions backport for R4: its three operations (`$status`, `$events`,
+;; `$get-ws-binding-token`) and the extensions an R4 Subscription carries what R5 has elements for
+;; (fhir/subscriptions/)
+(define target-backport
+  (guide-target 'backport
+                (lambda () (spec-package-path "inputs/hl7.fhir.uv.subscriptions-backport.r4-1.1.0.tgz"))
+                "hl7.fhir.uv.subscriptions-backport.r4"
+                (list (cons (lambda () (spec-package-path "hl7.fhir.r4.core.tgz")) "hl7.fhir.r4.core")
+                      (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
+                            "hl7.fhir.uv.extensions.r4"))
+                '("subscriptions" "backport") "fhir"
+                '("Subscription" "Bundle" "Parameters" "CapabilityStatement")
+                '()
+                "raco fhir check"))
+
+(define guide-targets (list target-sdc target-cpg target-backport))
 (define (guide-target-for id) (findf (lambda (t) (eq? (guide-target-id t) id)) guide-targets))
 
 ;; ---- reading the packages ---------------------------------------------------------------------------
