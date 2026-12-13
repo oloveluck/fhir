@@ -12,7 +12,9 @@
            (prefix-in cpg: fhir/reasoning/cpg/extensions)
            (prefix-in cpg: fhir/reasoning/cpg/operations)
            (prefix-in backport: fhir/subscriptions/backport/extensions)
-           (prefix-in backport: fhir/subscriptions/backport/operations))
+           (prefix-in backport: fhir/subscriptions/backport/operations)
+           (prefix-in backport: fhir/subscriptions/backport/profiles)
+           fhir/kernel/parameters-profile)
   (cond
     [(not (spec-package-path "hl7.fhir.uv.sdc-4.0.0.tgz" #:optional? #t))
      (printf "guide-codegen-test: the SDC package is not installed (fhir-spec): skipped\n")]
@@ -65,4 +67,12 @@
                      '("events" "get-ws-binding-token" "status"))
        (check-equal? (sort (map extension-definition-name backport:extension-definitions) string<?)
                      '("backport-channel-type" "backport-filter-criteria" "backport-heartbeat-period" "backport-max-count"
-                       "backport-payload-content" "backport-timeout" "capabilitystatement-subscriptiontopic-canonical")))]))
+                       "backport-payload-content" "backport-timeout" "capabilitystatement-subscriptiontopic-canonical"))
+       ;; the guide's profile of Parameters (a notification's status), as data
+       (check-equal? (map profiled-parameter-name (parameters-profile-parameters backport:params:backport-subscription-status-r4))
+                     '("subscription" "topic" "status" "type" "events-since-subscription-start" "notification-event" "error"))
+       (check-equal? (map profiled-parameter-name
+                          (profiled-parameter-parts
+                           (findf (lambda (q) (equal? (profiled-parameter-name q) "notification-event"))
+                                  (parameters-profile-parameters backport:params:backport-subscription-status-r4))))
+                     '("event-number" "timestamp" "focus" "additional-context")))]))

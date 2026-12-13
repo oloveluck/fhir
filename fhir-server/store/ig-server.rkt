@@ -46,6 +46,8 @@
          (only-in fhir/result/result ok-or-raise)
          (only-in fhir/model/registry type-registered?)
          (only-in fhir/http/cds-hooks cds-services-handler)
+         (only-in fhir/store/subscriptions make-subscriptions subscriptions-written! subscription-operations bundle-written!)
+         (only-in fhir/operation operation-definition)
          (only-in fhir/capability/runtime make-repository build-app repository-read repository-vread
                   repository-create repository-update repository-delete repository-search
                   repository-history)
@@ -70,7 +72,7 @@
  (contract-out
   [make-ig-server   (->* (fhir-store? path-string?)
                            (#:validate? boolean? #:url (or/c string? #f) #:capability (or/c string? #f)
-                            #:offset (or/c exact-integer? #f))
+                            #:offset (or/c exact-integer? #f) #:topics list? #:send-notification (or/c #f procedure?))
                            ig-server?)]
   ;; validate + upsert one resource by its id (the loader's path: ids and references preserved)
   [ig-server-put!   (-> ig-server? hash? (or/c 'ok any/c))]
@@ -219,8 +221,8 @@
                        [else (cons (if (pair? rest) (car rest) (hasheq)) (loop (cdr es) (cdr fs) (add1 i) (if (pair? rest) (cdr rest) '())))])))]))
 
 ;; a repository restricted to the IG's interactions, validating writes when asked
-(define (ig-repository store type catalog allowed validate? sd-packages [held held-to-nothing] [holds? #f])
-  (define base (store-repository store type catalog))
+(define (ig-repository store type catalog allowed validate? sd-packages [held held-to-nothing] [holds? #f] [record #f])
+  (define base (store-repository store type catalog record))
   (define (allowed? code) (member code allowed))
   (define (checked write)
     (lambda args
@@ -248,7 +250,7 @@
                            (h id params)))))))
 
 (define (make-ig-server store tgz #:validate? [validate? #t] #:url [url #f] #:capability [cs-choice #f]
-                        #:offset [offset 0])
+                        #:offset [offset 0] #:topics [topics '()] #:send-notification [send #f])
   (define plan (plan-ig-server tgz cs-choice))
   (dynamic-require (ig-plan-tower plan) #f)                       ; register the IG's FHIR version
   (define core (ig-plan-core-tgz plan))
@@ -279,24 +281,36 @@
   (define (holds? type id) (or (not (member type served-types)) (and (fhir-read store type id) #t)))
   (define served-ops                       ; (url . operation) for the IG's ODs with an implementation
     (for*/list ([(u od) (in-hash ods)] [op (in-value (implementation-of u ods))] #:when op) (cons u op)))
+  ;; with topics, the store notifies (store/subscriptions): a write is an event of the topic-based
+  ;; Subscriptions it meets, and the backport guide's `$status` and `$events` are served
+  (define subs
+    (and (pair? topics)
+         (if send
+             (make-subscriptions store #:topics topics #:base (or url "http://localhost") #:catalog catalog #:send send)
+             (make-subscriptions store #:topics topics #:base (or url "http://localhost") #:catalog catalog))))
+  (define written (and subs (lambda (action type id) (subscriptions-written! subs type id action))))
+  (define subscription-ops (if subs (subscription-operations subs) '()))
   (define app
     (build-app #:capability capability
                #:operation-definitions
-               (for/list ([u+op (in-list served-ops)])
-                 (ok-or-raise (from-json (strip-jnum (hash-ref ods (car u+op))) #:lenient? #t)))
+               (append
+                (for/list ([u+op (in-list served-ops)])
+                  (ok-or-raise (from-json (strip-jnum (hash-ref ods (car u+op))) #:lenient? #t)))
+                (for/list ([op (in-list subscription-ops)])
+                  (ok-or-raise (from-json (strip-jnum (operation-definition op)) #:lenient? #t))))
                #:repositories
                (for/list ([r (in-list served)])
                  (define allowed (filter (lambda (c) (member c supported-interactions)) (map car (ig-resource-interactions r))))
                  (cons (string->symbol (ig-resource-type r))
                        (ig-repository store (string->symbol (ig-resource-type r)) catalog allowed validate? sd-packages
-                                      held (and (enforces-references? plan (ig-resource-type r)) holds?))))
+                                      held (and (enforces-references? plan (ig-resource-type r)) holds?) written)))
                #:operations
                ;; every implemented operation at the levels and on the types its definition declares;
                ;; it reads instance subjects from the store and runs with the store as data source
                (append*
-                (for/list ([u+op (in-list served-ops)])
+                (for/list ([op (in-list (append (map cdr served-ops) subscription-ops))])
                   (operation->entries
-                   (cdr u+op)
+                   op
                    #:read (lambda (type id) (fhir-read store type id))
                    #:around (lambda (thunk)
                               (parameterize ([current-data-source data] [current-sd-packages sd-packages]
@@ -304,8 +318,11 @@
                                 (thunk))))))
                #:transaction (lambda (bundle-js)
                                (validated-bundle bundle-js validate? sd-packages held
-                                                 (lambda (b) (process-bundle! store b #:search-params catalog
-                                                                              #:tower (ig-plan-tower plan)))))
+                                                 (lambda (b)
+                                                   (define response (process-bundle! store b #:search-params catalog
+                                                                                     #:tower (ig-plan-tower plan)))
+                                                   (when (and subs (hash? response)) (bundle-written! subs b response))
+                                                   response)))
                ;; CDS Hooks over the plans the store holds (http/cds-hooks): /cds-services
                #:metadata (hash 'cds-services (cds-services-handler data sd-packages))))
   (ig-server plan app gaps catalog sd-packages store validate? tgz held))

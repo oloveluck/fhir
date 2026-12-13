@@ -207,7 +207,72 @@
          (list (cons (append root '("operations.rkt"))
                      (operations-source (map (lambda (od) (hash-remove od 'text)) ods))))
          '())
-     (list (cons (append root '("extensions.rkt")) (extensions-source entries provenance))))))
+     (list (cons (append root '("extensions.rkt")) (extensions-source entries provenance)))
+     ;; a guide that profiles Parameters says what such a resource holds: its profiles as data
+     (if (member "Parameters" (or (guide-target-profiled t) '()))
+         (list (cons (append root '("profiles.rkt"))
+                     (profiles-source guide-sds (format "~a#~a" (guide-target-package-name t) (or version "?")))))
+         '()))))
+
+;; ---- profiles of resources, and of Parameters -----------------------------------------------------------
+;; parameters-of : StructureDefinition -> (listof Param)   a profile of Parameters read as data: each
+;; slice of `parameter` that fixes its name — (list name min max types parts), parts the same of its
+;; slices of `part`
+(define (parameters-of sd)
+  (define es (elements sd))
+  (define (by-id i) (findf (lambda (e) (equal? (hash-ref e 'id #f) i)) es))
+  (define (slices-under prefix kind)
+    (define rx (regexp (string-append "^" (regexp-quote prefix) "[.]" kind ":[^.]+$")))
+    (filter (lambda (e) (regexp-match? rx (hash-ref e 'id ""))) es))
+  (define (param e)
+    (define i (hash-ref e 'id))
+    (define name-element (by-id (string-append i ".name")))
+    (define name (and name-element (or (hash-ref name-element 'fixedString #f) (hash-ref name-element 'patternString #f))))
+    (and (string? name)
+         (list name (hash-ref e 'min 0) (hash-ref e 'max "*")
+               (value-types es (string-append i ".value[x]"))
+               (filter values (map param (slices-under i "part"))))))
+  (filter values (map param (slices-under "Parameters" "parameter"))))
+
+;; profiles-source : (listof StructureDefinition) provenance -> module text
+(define (profiles-source sds provenance)
+  (define profiles
+    (filter (lambda (sd) (and (equal? (hash-ref sd 'kind #f) "resource") (equal? (hash-ref sd 'derivation #f) "constraint")))
+            sds))
+  (define (id sd) (last (string-split (hash-ref sd 'url) "/")))
+  (define of-parameters (filter (lambda (sd) (equal? (hash-ref sd 'type #f) "Parameters")) profiles))
+  (define (param-text p indent)
+    (define-values (name low high types parts) (apply values p))
+    (string-append
+     indent "(profiled-parameter " (format "~s ~s ~s " name low high) (if (eq? types 'any) "'any" (format "'~s" types))
+     (if (null? parts)
+         " (list))"
+         (string-append "\n" indent "  (list\n"
+                        (string-join (for/list ([q (in-list parts)]) (param-text q (string-append indent "   "))) "\n")
+                        "))"))))
+  (string-append
+   "#lang racket/base\n" (banner) "\n"
+   ";; " provenance ".\n"
+   ";; The canonical of each profile of a resource the guide defines (`profile:<id>`), and each of its\n"
+   ";; profiles of Parameters as data (`params:<id>`): the parameters it names, each with its\n"
+   ";; cardinality, the types its value takes and its parts.\n"
+   "(require fhir/kernel/parameters-profile)\n"
+   "(provide\n"
+   (string-join (append (for/list ([sd (in-list profiles)]) (string-append "         profile:" (id sd)))
+                        (for/list ([sd (in-list of-parameters)]) (string-append "         params:" (id sd))))
+                "\n")
+   ")\n"
+   (apply string-append
+          (for/list ([sd (in-list profiles)])
+            (format "(define profile:~a ~s)\n" (id sd) (hash-ref sd 'url))))
+   (apply string-append
+          (for/list ([sd (in-list of-parameters)])
+            (string-append
+             "(define params:" (id sd) "\n"
+             "  (parameters-profile " (format "~s ~s" (id sd) (hash-ref sd 'url)) "\n"
+             "    (list\n"
+             (string-join (for/list ([q (in-list (parameters-of sd))]) (param-text q "     ")) "\n")
+             ")))\n")))))
 
 ;; extensions-source : (listof Entry) provenance -> module text
 (define (extensions-source entries provenance)

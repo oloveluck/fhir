@@ -58,6 +58,7 @@
          "../kernel/hook-definition.rkt"
          (only-in "hooks/spec.rkt" wire-objects hook-definitions)
          (only-in "cpg/extensions.rkt" ext:cqf-cqlType ext:cqf-isEmptyList)
+         (only-in "triggers.rkt" named-events)
          (only-in "operations.rkt" $cpg-apply-plan))
 
 (provide
@@ -91,13 +92,8 @@
 (define (hashes v) (if (list? v) (filter hash? v) '()))
 
 ;; ---- discovery ----------------------------------------------------------------------------------------
-(define (plan-hooks plan)
-  (define (of action)
-    (append (for/list ([t (in-list (hashes (hash-ref action 'trigger '())))]
-                       #:when (and (equal? (hash-ref t 'type #f) "named-event") (string? (hash-ref t 'name #f))))
-              (hash-ref t 'name))
-            (append-map of (hashes (hash-ref action 'action '())))))
-  (remove-duplicates (append-map of (hashes (hash-ref plan 'action '())))))
+;; plan-hooks : PlanDefinition -> (listof String)   its named events (reasoning/triggers reads them)
+(define (plan-hooks plan) (named-events plan))
 
 (define (hook-named name) (findf (lambda (h) (equal? (hook-definition-name h) name)) hook-definitions))
 

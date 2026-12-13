@@ -27,7 +27,8 @@
 (provide
  (contract-out
   ;; a capability `repository` for one resource type, backed by the store
-  [store-repository (-> fhir-store? symbol? hash? any/c)]
+  ;; (the optional last argument is told each committed write: action type id)
+  [store-repository (->* (fhir-store? symbol? hash?) ((or/c #f procedure?)) any/c)]
   ;; the full servable app: CapabilityStatement + repositories, search params from the package(s).
   ;; #:audit? #t records an AuditEvent per write (and a Provenance per create/update) INTO the
   ;; store itself — add AuditEvent/Provenance to #:types to serve and search them over REST.

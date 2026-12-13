@@ -392,6 +392,27 @@ Departures from the plan as written: `hl7.fhir.uv.cds-hooks-library` holds nothi
 generated TABLES, there being no implementation at hand to ask. Still to do in H: subscriptions
 (a commit notifies; the backport's 14 notification Bundles), periodic triggers, the loop.
 
+**As built, second part (2026-12-13): subscriptions, triggers, the loop.**
+
+| what | where | held to |
+|---|---|---|
+| the backport's profiles, generated: canonicals, and its Parameters profile (a notification's status) as data | `fhir/codegen/guide.rkt` -> `fhir/subscriptions/backport/profiles.rkt`; `fhir/kernel/parameters-profile.rkt` | a fresh generation |
+| a Subscription read, a notification built | `fhir/subscriptions/notification.rkt` | the guide's seven R4 notification Bundles: 6 of 7 fact for fact as first measured, 7 of 7 after additional context; valid against the guide's profiles |
+| a commit notifies; `$status`, `$events` | fhir-server `store/subscriptions.rkt`; `make-ig-server #:topics` | its tests, through a generated server's router |
+| triggers as data; is a periodic one due | `fhir/reasoning/triggers.rkt` | CDC's 15 named events (each a hook of the specification), CPG's 9 periodic triggers (each decided) |
+| what a plan proposed as a transaction | `fhir/reasoning/proposals.rkt` | its tests |
+| the loop | fhir-server `tests/loop-test.rkt` | commit, event, `$apply`, proposals stored with ids of their own, one accepted with a Provenance; a periodic plan applied when due |
+
+Departures from the plan as written. The "14 notification Bundles" are seven for R4 and the same
+seven for R4B; the R4B ones use R4B's SubscriptionStatus resource, which this toolkit (R4B read as
+R4) does not have, so seven are held. R4 has no SubscriptionTopic resource: a server's topics are
+given to it as data (url, resource types, interactions). The loop is not a framework: which plan
+answers which topic, for whom a periodic plan is applied, and what accepting does to a request are
+the application's, because no published content says them — the toolkit gives the parts (the
+event, the trigger's verdict, `$apply`, the transaction, the Provenance a write leaves) and a test
+that runs them end to end. Not done: retries and queues, heartbeats and batching, other channels
+than rest-hook, events kept across a restart, a scheduler, a `serve-ig` flag for topics.
+
 ### I. A guide compiled to an application (G2)
 
 - `serve-ig` serves what phases C to H built, for the definitions the guide holds, and its gap
@@ -477,7 +498,9 @@ J's pilot can run as soon as G exists.
 
 ## 9. Next step
 
-Phases A, B, C, E, F and G are done. What F leaves is in `fhir/questionnaire/features` (36 rows that
-say "not"); what G leaves is in its table above and in `fhir/reasoning/features`. Next is H (events
-and decision support: triggers, CDS Hooks as `$apply` with the hook's prefetch as the data,
-subscriptions). D runs beside them and is the owner's to weigh: its "Decision" stands.
+Phases A, B, C, E, F, G and H are done. What F leaves is in `fhir/questionnaire/features` (36 rows
+that say "not"); what G leaves is in its table above and in `fhir/reasoning/features`; what H
+leaves is in `fhir/reasoning/hook-features`, `fhir/subscriptions/features` and its two "As built"
+sections. Next is I: a published guide served whole (`serve-ig` over what C to H built, measured
+on WHO's immunization guide first). D runs beside them and is the owner's to weigh: its
+"Decision" stands.

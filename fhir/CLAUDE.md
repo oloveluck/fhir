@@ -62,11 +62,16 @@ targets of its own (cql's `target.rkt`). Clinical Practice Guidelines is the sec
 (`reasoning/cpg/`, `raco fhir regen cpg`: the hand-written behaviour is `reasoning/apply.rkt` and
 `operations.rkt`, the table `reasoning/features.rkt`); `kernel/feature-table.rkt` is the struct
 and the laws the coverage tables share. The Subscriptions backport (R4) is the third
-(`subscriptions/backport/`, `raco fhir regen backport`). And one thing that is in NO package is
+(`subscriptions/backport/`, `raco fhir regen backport`); it profiles `Parameters`, so it also gets
+a `profiles.rkt` (each profile's canonical, and each Parameters profile as data:
+`kernel/parameters-profile.rkt`), over which `subscriptions/notification.rkt` builds a
+notification, with `subscriptions/features.rkt` its table. And one thing that is in NO package is
 generated the same way from what its specification does publish: CDS Hooks, from the tables of
 its Markdown source (`codegen/hooks-spec.rkt`, `raco fhir regen cds-hooks` ->
 `reasoning/hooks/spec.rkt`; `kernel/hook-definition.rkt`; the behaviour over it is
-`reasoning/hooks.rkt`, the table `reasoning/hook-features.rkt`).
+`reasoning/hooks.rkt`, the table `reasoning/hook-features.rkt`). A plan's triggers are read in one
+place (`reasoning/triggers.rkt`: named events, periodic ones and whether one is due), and
+`reasoning/proposals.rkt` turns what `$apply` answered into a transaction a store can keep.
 
 **OperationDefinitions generate too**: `load-package` also collects the package's
 `OperationDefinition-*.json` (sorted by (code, id)), and any package that ships them gets a generated

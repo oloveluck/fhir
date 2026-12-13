@@ -5733,3 +5733,74 @@ generated names, and a coverage table has a row for everything generated.
   set `current-sd-packages` in the test; (3) I printed whole files into the session several
   times: cap every command's output.
 
+## Events: a store that notifies, triggers, and the loop (2026-12-13)
+Phase H of `docs/ecosystem-alignment-plan.md`, second part. The same rule as its first part: what
+the guide's package carries is generated, and the behaviour is written by hand over the generated
+names; a coverage table has a row for everything generated.
+- **A guide's profiles of Parameters generate too** (`codegen/guide.rkt` `parameters-of`,
+  `profiles-source`): a target whose guide profiles `Parameters` gets a `profiles.rkt` — each
+  profile's canonical (`profile:<id>`) and each Parameters profile as data (`params:<id>`: a
+  `parameters-profile` of `profiled-parameter`s, name, cardinality, the types its value may take,
+  its parts; `fhir/kernel/parameters-profile`, with `parameter-entry`, `parameter-entry/parts`,
+  `parameter-values`, `profile-problems`). The Subscriptions backport's is
+  `fhir/subscriptions/backport/profiles.rkt`: a notification's status is built by the names and
+  types its profile gives, and no parameter name is typed in the code.
+- **`fhir/subscriptions/notification.rkt`** (by hand: the guide's pages "Notifications" and
+  "Payloads"). A `subscribed` is a backport Subscription read by the generated extension
+  definitions (topic, filters, channel, endpoint, headers, payload content, heartbeat, timeout,
+  max count); an `event` its number, time, focus, interaction and additional context.
+  `notification s kind #:base #:timestamp [#:events …]` is the Bundle (type `history`; the status
+  Parameters first, its request a GET of `…/Subscription/<id>/$status`; then, by the payload
+  content, nothing, each focus's url alone, or each resource with the request that made it).
+  `subscriptions/features.rkt` is the coverage table (10 rows: 4 done, 3 carried, 3 not).
+- **A commit notifies** (fhir-server `store/subscriptions.rkt`). `make-subscriptions store
+  #:topics #:base [#:send #:catalog #:now]`; a Topic is `(topic url types interactions)` — R4 has
+  no SubscriptionTopic resource, so a server's topics are given, as the guide says an R4 server
+  defines its own. `subscriptions-written! subs type id action`, called after a committed write:
+  a Subscription written as `requested` is sent a handshake and becomes `active` (or `error`: the
+  topic is not one of the server's, the channel is not rest-hook, the endpoint did not answer
+  2xx); any other write is an event for each active Subscription whose topic covers it and whose
+  filters it meets (a filter is a search, asked of the store for that one resource), sent as an
+  event notification. `subscription-operations` are the guide's `$status` and `$events` on the
+  GENERATED definitions. `store-repository` takes a `record` procedure called after each
+  committed write; `make-ig-server … #:topics #:send-notification` wires it, single writes and
+  transactions alike (`bundle-written!`), and serves the two operations.
+  `tests/subscriptions-test.rkt`, `tests/subscriptions-ig-test.rkt` (a guide written in FSH,
+  packed, served with a topic: handshake, a POST and a transaction notified, the operations over
+  the router).
+- **Held to the guide's own examples** (fhir-examples `ecosystem/subscriptions.rkt`): its seven R4
+  notification Bundles, the scenario read off each and built again — six of seven fact for fact
+  as first measured, seven after additional context was built; what is built is valid against
+  the guide's two profiles by this toolkit's validator.
+- **Triggers as data** (`fhir/reasoning/triggers.rkt`): `plan-triggers` (every trigger of a plan
+  with where its action stands), `named-events` (reasoning/hooks.rkt asks it), `periodic-triggers`,
+  `interval-seconds` (a plain repetition: `frequency` times a `period` of a unit) and `due? trigger
+  last now` — #t, #f, or 'unknown for a timing that says more (bounds, days of the week, times of
+  day, a count). Published content: 15 named events (CDC), 9 periodic (CPG), every one of those
+  once a day, so none is unknown (fhir-examples `ecosystem/triggers-test.rkt`). Nothing here runs
+  anything: a clock is the application's.
+- **What a plan proposed, kept** (`fhir/reasoning/proposals.rkt`): `$apply` answers resources
+  whose ids are their definitions', so a second patient's proposals would be written over the
+  first's. `proposal-transaction` is the answer (CPG's Bundle, a Parameters of them, or R4's
+  CarePlan with what it contains) as a FHIR transaction: each resource a create under a
+  `urn:uuid`, references among them following.
+- **The loop, from those parts** (fhir-server `tests/loop-test.rkt`): a commit is a topic's event;
+  its handler applies a plan for the event's patient over the store; the proposals are stored as
+  a transaction (drafts, each naming the definition that made it, the group pointing at its
+  request); one is accepted by a write that makes it an order, with a Provenance of who accepted
+  and the plan it derives from; a second admission's proposal is its own; a plan with a periodic
+  trigger is applied when `due?` says so and not before.
+- **Not done, named**: a notification is sent in the writing request's own thread, once, with no
+  retry and no queue; heartbeats, the timeout and `max-count` batching are read and not acted on
+  (carried); events and their numbers live in the process (a restart starts at 1: `$events`
+  answers what this process saw); websocket, email and message channels; `$get-ws-binding-token`;
+  topics are not advertised in the CapabilityStatement; `raco fhir-server serve-ig` has no flag
+  for topics (they are a Racket argument); the R4B notification examples (R4B's own
+  SubscriptionStatus resource, which this toolkit reads as R4 and so lacks); a scheduler; and in
+  the agent workspace an `apply`'s answer is not kept as a result, so it cannot be staged by
+  name (phase J).
+- Method: (1) the handler of a notification runs inside `sent?`, which reads any failure as "not
+  delivered" — a handler's own bug is silent there, so run a handler by hand before believing
+  an empty store; (2) CPG's `$apply` answers a Parameters of Bundles (one a subject), R4's a
+  CarePlan: read an answer through `proposed-resources`, not by its top-level keys.
+
