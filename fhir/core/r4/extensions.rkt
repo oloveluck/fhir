@@ -11,6 +11,7 @@
          ext:elementdefinition-bindingName
          ext:maxValue
          ext:minValue
+         ext:obligation
          ext:structuredefinition-explicit-type-name
          ext:structuredefinition-standards-status
          ext:structuredefinition-type-characteristics
@@ -52,6 +53,23 @@
                         (list)
                         '("Questionnaire.item")
                         "hl7.fhir.r4.core"))
+(define ext:obligation
+  (extension-definition "obligation"
+                        "http://hl7.org/fhir/StructureDefinition/obligation"
+                        '()
+                        (list
+                         (extension-part "name" '("string") 0 "1")
+                         (extension-part "code" '("code") 1 "*")
+                         (extension-part "elementId" '("string") 0 "*")
+                         (extension-part "actor" '("canonical") 0 "*")
+                         (extension-part "documentation" '("markdown") 0 "1")
+                         (extension-part "usage" '("UsageContext") 0 "*")
+                         (extension-part "filter" '("string") 0 "1")
+                         (extension-part "filterDocumentation" '("string") 0 "1")
+                         (extension-part "applicable-number" '("positiveInt") 0 "1")
+                         (extension-part "process" '("canonical" "uri") 0 "*"))
+                        '("ElementDefinition" "StructureDefinition" "ElementDefinition.type")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:structuredefinition-explicit-type-name
   (extension-definition "structuredefinition-explicit-type-name"
                         "http://hl7.org/fhir/StructureDefinition/structuredefinition-explicit-type-name"
@@ -103,6 +121,7 @@
    ext:elementdefinition-bindingName
    ext:maxValue
    ext:minValue
+   ext:obligation
    ext:structuredefinition-explicit-type-name
    ext:structuredefinition-standards-status
    ext:structuredefinition-type-characteristics

@@ -35,4 +35,6 @@
           ("0" . "a _count of nothing, a search parameter's value")
           ("value" . "the prefix of a value[x] key"))
         #:sets r5:code-sets)
-  (held "store/bundle.rkt" '() #:sets r4:code-sets))
+  (held "store/bundle.rkt" '() #:sets r4:code-sets)
+  ;; what a guide says that the generated server does not enforce
+  (held "store/scaffold.rkt" `(("none" . ,message)) #:sets r4:code-sets))

@@ -261,7 +261,10 @@
                          ;; an element's standards status and a type's characteristics (FSH's flags
                          ;; and `Characteristics:`)
                          "http://hl7.org/fhir/ValueSet/standards-status"
-                         "http://hl7.org/fhir/ValueSet/type-characteristics-code"))
+                         "http://hl7.org/fhir/ValueSet/type-characteristics-code"
+                         ;; SHALL, SHOULD, MAY: a requirement's conformance (a guide's scaffold
+                         ;; reads it from a server statement's expectations and from its prose)
+                         "http://hl7.org/fhir/ValueSet/conformance-expectation"))
                '("http://hl7.org/fhir/StructureDefinition/elementdefinition-bestpractice"
                  "http://hl7.org/fhir/StructureDefinition/minValue"
                  "http://hl7.org/fhir/StructureDefinition/maxValue"
@@ -273,7 +276,9 @@
                  "http://hl7.org/fhir/StructureDefinition/structuredefinition-explicit-type-name"
                  "http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status"
                  ;; the extensions package's (a guide's pins, as CRMI writes them)
-                 "http://hl7.org/fhir/StructureDefinition/cqf-expansionParameters")
+                 "http://hl7.org/fhir/StructureDefinition/cqf-expansionParameters"
+                 ;; an actor's obligation on an element (a guide's scaffold lists them)
+                 "http://hl7.org/fhir/StructureDefinition/obligation")
                (list (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
                            "hl7.fhir.uv.extensions.r4"))))
 (define target-core-r5

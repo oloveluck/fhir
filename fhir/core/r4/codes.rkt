@@ -15,6 +15,7 @@
          codes:concept-map-equivalence code:concept-map-equivalence
          codes:concept-properties code:concept-properties
          codes:concept-subsumption-outcome code:concept-subsumption-outcome
+         codes:conformance-expectation code:conformance-expectation
          codes:constraint-severity code:constraint-severity
          codes:contact-point-system code:contact-point-system
          codes:discriminator-type code:discriminator-type
@@ -168,6 +169,13 @@
   ("http://hl7.org/fhir/concept-subsumption-outcome" "subsumes" "Subsumes")
   ("http://hl7.org/fhir/concept-subsumption-outcome" "subsumed-by" "Subsumed-By")
   ("http://hl7.org/fhir/concept-subsumption-outcome" "not-subsumed" "Not-Subsumed"))
+(define-code-set conformance-expectation
+  "http://hl7.org/fhir/ValueSet/conformance-expectation"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://terminology.hl7.org/CodeSystem/conformance-expectation" "SHALL" "SHALL")
+  ("http://terminology.hl7.org/CodeSystem/conformance-expectation" "SHOULD" "SHOULD")
+  ("http://terminology.hl7.org/CodeSystem/conformance-expectation" "MAY" "MAY")
+  ("http://terminology.hl7.org/CodeSystem/conformance-expectation" "SHOULD-NOT" "SHOULD-NOT"))
 (define-code-set constraint-severity
   "http://hl7.org/fhir/ValueSet/constraint-severity"
   "hl7.fhir.r4.core#4.0.1"
@@ -549,6 +557,7 @@
    codes:concept-map-equivalence
    codes:concept-properties
    codes:concept-subsumption-outcome
+   codes:conformance-expectation
    codes:constraint-severity
    codes:contact-point-system
    codes:discriminator-type

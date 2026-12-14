@@ -400,3 +400,9 @@ These are outside what a guide's resources state, or what the generated server d
   workflow extension;
 - an operation whose outputs are no values of a Library's definitions (it is listed by `--gaps`);
 - references are held on create and update, not on delete, and not inside a transaction Bundle.
+
+`raco fhir-server scaffold <guide> [--out dir]` lists, for any guide, what it says that the
+generated server does not enforce: requirements of its server statement not run, operations with
+no logic, obligations, the SHALL and SHOULD sentences of its statement and profiles, and
+constraints the validator evaluates only in part. Each is quoted with where it stands
+(`<dir>/gaps.json`): the list a program, or a coding agent, works through.

@@ -6231,3 +6231,30 @@ refuse an ordinary client's write, and in these use cases those are a third of t
 decide anything. Not changed: the owner chose to measure as it stands. Closing it would need a
 construct that applies a definition's constraints to every write of a type, which no published
 package has (the spec-driven rule forbids inventing one); that is the owner's decision.
+
+## What a guide says that its server does not enforce: `scaffold` (2026-12-14)
+The owner, after the guide-only measurement and a survey of how FHIR and its servers place
+business rules (the specification: "Business rules are made outside the specification"; servers:
+code hooks, with HAPI's unique SearchParameters and Medplum's `writeConstraint` the only
+declarative ones): a tool that compiles ANY published guide to a server plus an explicit list of
+what that server does not enforce, for a coding agent to fill and check. Step 1, read-only:
+`raco fhir-server scaffold <guide> [--capability id] [--out dir] [--json]` (server-cli.rkt
+`cmd-scaffold`; fhir-server `store/scaffold.rkt` `guide-gaps`, `gaps-summary`). A Gap is a
+statement quoted with where it stands, its conformance, whose obligation the guide says it is,
+and what the server does with it, of six kinds: a requirement of the server statement not run
+(ig-capability's gaps), an OperationDefinition of the guide nothing implements, an `obligation`
+extension on a profile's element, a SHALL/SHOULD sentence of the server statement or a profile's
+text, a constraint the validator evaluates not at all or only in part (no FHIRPath; a function
+FHIRPath lacks; `memberOf()`; `resolve()`, which finds only what is inside the resource), a
+Requirements resource (not read yet: R4 guides carry it as a Basic). It interprets no prose.
+Measured: US Core 8.0.0, every requirement of its statement served, 346 prose sentences (304
+SHALL), one constraint in part (provenance-1); IPS 2.0.1, 580 obligations for its Consumer and
+Creator actors, `$summary` not implemented, one prose sentence; SDC 4.0.0, 36 (three
+operations with no logic). No package carries its guide's narrative pages (the page text is only
+on the website and in the source repository): read pages is a later step. The obligation
+extension and conformance-expectation are now in the generated core R4 catalogue
+(`fhir/core/r4/extensions`, `codes`), and `kernel/extension-definition.rkt` has `part-values`
+(a part that repeats); with SHALL a generated code now, fsh's `check.rkt` names it so.
+`fhir-server/tests/scaffold-test.rkt` holds the counts above as floors. Next, named: stubs (a
+CQL define per rule-shaped gap, typed by the guide-derived model), `check` (filled, unfilled,
+failing), and whether a third party's test kit (Inferno for US Core) can be run here.

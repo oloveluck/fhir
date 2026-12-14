@@ -7,7 +7,7 @@
 ;;; typed by hand, and a guide that drops or retypes an extension breaks the build or the reading.
 
 (provide (struct-out extension-definition) (struct-out extension-part)
-         extensions-of extension-values extension-value part-value
+         extensions-of extension-values extension-value part-value part-values
          extension-json extension-json/parts (struct-out of-type))
 
 ;; name     : string   the last step of its url ("sdc-questionnaire-initialExpression")
@@ -54,13 +54,20 @@
 ;; part-value : extension-json ExtensionDefinition part-name -> value | #f   a complex extension's
 ;; part, by the name and types its definition gives it
 (define (part-value e def name)
+  (define vs (part-values e def name))
+  (and (pair? vs) (car vs)))
+
+;; part-values : extension-json ExtensionDefinition part-name -> (listof value)   every value of a
+;; part that may repeat (an obligation's actors), in order
+(define (part-values e def name)
   (define part (for/first ([p (in-list (extension-definition-parts def))] #:when (equal? (extension-part-name p) name)) p))
   (unless part
     (raise-arguments-error 'part-value "the extension has no such part" "extension" (extension-definition-name def) "part" name))
   (define subs (let ([es (hash-ref e 'extension '())]) (if (list? es) es '())))
-  (for/or ([s (in-list subs)])
-    (and (hash? s) (equal? (hash-ref s 'url #f) name)
-         (let ([b (value-under s (extension-part-types part))]) (and b (unbox b))))))
+  (for*/list ([s (in-list subs)]
+              #:when (and (hash? s) (equal? (hash-ref s 'url #f) name))
+              [b (in-value (value-under s (extension-part-types part)))] #:when b)
+    (unbox b)))
 
 ;; ---- writing by definition ------------------------------------------------------------------------
 ;; value-key : types who [type] -> Symbol   the `value[x]` key: the definition's one type, or the

@@ -9,7 +9,7 @@
 
 (require racket/list (only-in racket/os getpid)
          (only-in json jsexpr->string write-json read-json)
-         (only-in racket/file make-temporary-file)
+         (only-in racket/file make-temporary-file make-directory*)
          (only-in racket/string string-join)
          (only-in fhir/release release-of release-types release-core load-release-types! fhir-version-list)
          fhir/subcommands)
@@ -384,8 +384,58 @@
   (for ([row (in-list (rows-result-rows r))])
     (displayln (string-join (for/list ([v (in-vector row)]) (cell v)) ","))))
 
+;; raco fhir-server scaffold <ig|guide dir> [--capability id] [--out dir] [--json]
+;; what the guide says that the server generated from it does not enforce (store/scaffold.rkt):
+;; the requirements of its server statement not run, its operations with no logic, its
+;; obligations, the SHALL/SHOULD sentences of its statement and profiles, the constraints the
+;; validator cannot evaluate. A summary on stdout; --out writes <dir>/gaps.json; --json prints it.
+(define (cmd-scaffold args)
+  (define (opt name default) (let ([m (member name args)]) (if (and m (pair? (cdr m))) (cadr m) default)))
+  (define ig (car args))
+  (define package (guide-package ig))
+  (define ig-package-path (dynamic-require 'fhir/store/ig-server 'ig-package-path))
+  (define tgz (ig-package-path package))
+  (let ([note ((dynamic-require 'fhir/package-set 'missing-dependencies-note) tgz)])
+    (when note (eprintf "note: ~a\n" note)))
+  (define db (path->string (make-temporary-file "fhir-scaffold-~a.db")))
+  (define store ((dynamic-require 'fhir/store/fhir-sqlite 'open-fhir-store) db))
+  (define srv
+    (with-handlers ([exn:fail:user? (lambda (e) (eprintf "scaffold: ~a\n" (exn-message e)) (exit 2))])
+      ((dynamic-require 'fhir/store/ig-server 'make-ig-server) store tgz #:validate? #f
+                                                               #:capability (opt "--capability" #f))))
+  (define plan ((dynamic-require 'fhir/store/ig-server 'ig-server-plan) srv))
+  (define cs ((dynamic-require 'fhir/store/ig-plan 'ig-plan-ig-cs) plan))
+  (define held? ((dynamic-require 'fhir/store/ig-plan 'ig-plan-derived?) plan))
+  (define-values (_m resources _e) ((dynamic-require 'fhir/package 'read-package) tgz))
+  (define implemented
+    (for/hash ([o (in-list ((dynamic-require 'fhir/operation 'registered-operations)))])
+      (values ((dynamic-require 'fhir/operation 'operation-url) o) #t)))
+  (define gaps ((dynamic-require 'fhir/store/scaffold 'guide-gaps)
+                resources (and (not held?) cs) ((dynamic-require 'fhir/store/ig-server 'ig-server-gaps) srv)
+                (lambda (url) (hash-ref implemented url #f))))
+  (define as-json (dynamic-require 'fhir/store/scaffold 'gap->jsexpr))
+  (define document (hasheq 'guide (format "~a@~a" ((dynamic-require 'fhir/store/ig-plan 'ig-plan-name) plan)
+                                          ((dynamic-require 'fhir/store/ig-plan 'ig-plan-version) plan))
+                           'gaps (map as-json gaps)))
+  (for ([f (in-list (list db (string-append db "-wal") (string-append db "-shm")))])
+    (when (file-exists? f) (delete-file f)))
+  (cond
+    [(member "--json" args) (write-json document) (newline)]
+    [else
+     (printf "~a: ~a~a\n" ig (if held? "served from what it holds (it states no server)" "served from its server statement")
+             (if held? "" (format " ~a" (hash-ref cs 'url ""))))
+     (display ((dynamic-require 'fhir/store/scaffold 'gaps-summary) gaps))])
+  (define out (opt "--out" #f))
+  (when out
+    (make-directory* out)
+    (define file (build-path out "gaps.json"))
+    (call-with-output-file file #:exists 'truncate
+      (lambda (o) (write-json document o) (newline o)))
+    (unless (member "--json" args) (printf "wrote ~a\n" (path->string file)))))
+
 (define usages
   '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--capability id] [--topic SubscriptionTopic.json]… [--operation $code|url]… [--load file|dir]… [--tz-offset ±hh:mm] [--no-examples] [--no-validate] [--gaps]")
+    ("scaffold"         "raco fhir-server scaffold <ig|guide dir> [--capability id] [--out dir] [--json]   (what the guide says that the server generated from it does not enforce: a summary; --out writes <dir>/gaps.json)")
     ("check"            "raco fhir-server check <app.rkt>   the app's declarations compiled: one line per resource and operation, or its mistakes (exit 1)")
     ("serve"            "raco fhir-server serve <app.rkt> [port | --port n] [--store fhir.db] [--log]   (port 0: a free one, printed; --store: resources declared without a repository kept in that SQLite store, over the module's own #:store; --log: one line per request on stderr)")
     ("load"             "raco fhir-server load <store.db> <file|dir> [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4] [--validate [--package <name|file.tgz>]…]   (Bundles, resources, .cql libraries; indexed for search in that FHIR version, 4.0.1 unless said; --validate: every resource held to its type and the profiles it claims first, and nothing loaded when one has an error)")
@@ -399,6 +449,7 @@
   (run-subcommands
    "fhir-server" usages
    (hash "serve-ig" (lambda (as) (need as 0 "serve-ig") (cmd-serve-ig as))
+         "scaffold" (lambda (as) (need as 0 "scaffold") (cmd-scaffold as))
          "check" (lambda (as) (need as 0 "check") (require-files! "fhir-server" usages "check" (list (arg as 0))) (cmd-check (arg as 0)))
          "serve" (lambda (as) (need as 0 "serve") (require-files! "fhir-server" usages "serve" (list (arg as 0)))
                    (define store (let ([m (member "--store" as)]) (and m (pair? (cdr m)) (cadr m))))
