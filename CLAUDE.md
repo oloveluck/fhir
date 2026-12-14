@@ -6216,3 +6216,18 @@ codes are a core package's, so the core packages are targets now.
 - **Not generated, said**: the IG Publisher's `ig-parameter` extension and `ig-parameters` code
   system (fsh `ig.rkt`) are the tools package's (`hl7.fhir.uv.tools`), which is not vendored;
   they stay text, listed in fsh's test with that reason.
+
+## A guide alone, measured (2026-12-14)
+The measurement this file named as owed (fhir-examples' experiment I with the arm "guide only";
+its RESULTS.md, "I again: the guide only"). Small FHIR services built by an agent from
+requirements, either as a guide served by `serve-ig` and nothing else, or by hand in Python,
+judged by hidden HTTP scenarios through two changes. On what a guide can state the two are level
+(95.4% against 95.8%); the generated server never answered a request wrongly. Overall the guide is
+11.5 points behind (85.1% against 96.6%), at 4.3 times the input tokens, and its whole deficit is
+one gap of the standard as this toolkit reads it: `targetConstraint` acts only on a record that
+NAMES the definition it instantiates, may stand on no profile, and sees no version before — so a
+rule across records ("no second dose of a vaccine", "a reported result is only corrected") cannot
+refuse an ordinary client's write, and in these use cases those are a third of the rules that
+decide anything. Not changed: the owner chose to measure as it stands. Closing it would need a
+construct that applies a definition's constraints to every write of a type, which no published
+package has (the spec-driven rule forbids inventing one); that is the owner's decision.
