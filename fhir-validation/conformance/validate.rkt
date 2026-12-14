@@ -22,6 +22,13 @@
                   make-element-index index-elements index-root child-elements slices-of
                   index-by-id type-index extension-index opaque-type?)
          (only-in fhir/model/leaf listify)
+         ;; FHIR's own codes and extensions, generated from the core package (codegen/guide.rkt)
+         (only-in fhir/core/r4/codes code:issue-severity code:issue-type code:binding-strength
+                  code:codesystem-content-mode code:constraint-severity code:discriminator-type
+                  code:expression-language code:extension-context-type code:resource-slicing-rules
+                  code:structure-definition-kind code:type-derivation-rule)
+         (only-in fhir/core/r4/extensions ext:elementdefinition-bestpractice)
+         (only-in fhir/kernel/extension-definition extension-value)
          (only-in fhir/model/binding binding-expansion binding-expansion-codes)
          (only-in fhir/sd/snapshot generate-snapshot shipped-snapshot)
          (only-in fhir/serialize/from-json from-json)
@@ -111,7 +118,7 @@
 (define (write-errors/rows item)
   (parameterize ([current-sd-packages (cadr item)])
     (for/list ([i (in-list (validate-issues (string->jsexpr (car item))))]
-               #:when (member (issue-severity i) '("error" "fatal")))
+               #:when (member (issue-severity i) (list (code:issue-severity "error") (code:issue-severity "fatal"))))
       (list (issue-severity i) (issue-code i) (issue-path i) (issue-msg i)))))
 
 ;; ---- entry -----------------------------------------------------------------------------------
@@ -130,10 +137,10 @@
   ;; loses the precision the FHIR decimal regex is about). Per-check helpers strip where needed.
   (define dup-issues
     (for/list ([p (in-list dups)])
-      (issue "error" "invalid" p (format "duplicate JSON property '~a'" p))))
+      (issue (code:issue-severity "error") (code:issue-type "invalid") p (format "duplicate JSON property '~a'" p))))
   (define rt (and (hash? json) (hash-ref json 'resourceType #f)))
   (cond
-    [(not (string? rt)) (append dup-issues (list (issue "error" "structure" #f "resource has no resourceType")))]
+    [(not (string? rt)) (append dup-issues (list (issue (code:issue-severity "error") (code:issue-type "structure") #f "resource has no resourceType")))]
     [else
      ;; targets: the base type (cached index) + any resolvable meta.profile + supplied profiles
      (define indexes (target-indexes rt json profiles))
@@ -141,7 +148,7 @@
        ;; a resourceType the packages do not define, while they define the types (an index is
        ;; there): decided, not undecidable — `Observaton` would otherwise pass as clean
        [(and (null? indexes) (unknown-resource-type? rt))
-        (append dup-issues (list (issue "error" "structure" rt
+        (append dup-issues (list (issue (code:issue-severity "error") (code:issue-type "structure") rt
                                         (format "`~a` is not a resource type~a" rt
                                                 (did-you-mean rt (map symbol->string (all-types)))))))]
        [(null? indexes) dup-issues]                   ; unresolvable -> fail-open (dups still real)
@@ -187,7 +194,7 @@
   (cond
     [(not (string? canonical)) '()]
     [(not q)
-     (list (list "warning" "not-found" "QuestionnaireResponse.questionnaire"
+     (list (list (code:issue-severity "warning") (code:issue-type "not-found") "QuestionnaireResponse.questionnaire"
                  (format "questionnaire ~a is not at hand: the answers were not held to it" canonical)))]
     [else
      (questionnaire-response-findings
@@ -208,7 +215,7 @@
   (lambda (e)
     (define text (hash-ref e 'expression #f))
     (cond
-      [(not (and (equal? (hash-ref e 'language #f) "text/fhirpath") (string? text) (force node))) 'unknown]
+      [(not (and (equal? (hash-ref e 'language #f) (code:expression-language "text/fhirpath")) (string? text) (force node))) 'unknown]
       [else
        (with-handlers ([exn:fail? (lambda (_) 'unknown)])
          (define run (ready (parse-fhirpath text) 'lenient))
@@ -272,7 +279,7 @@
           [else #f]))
   (for*/list ([(p i) (in-parallel (claimed-profiles json) (in-naturals))]
               [reason (in-value (why p))] #:when reason)
-    (issue "warning" "not-found" (format "~a.meta.profile[~a]" rt i)
+    (issue (code:issue-severity "warning") (code:issue-type "not-found") (format "~a.meta.profile[~a]" rt i)
            (format "the resource claims profile `~a`, but ~a: it was not checked against that profile" p reason))))
 
 ;; a target's element index: its shipped snapshot, else one generated from its differential.
@@ -369,7 +376,7 @@
 (define (resource-id-issues path obj)
   (define id (hash-ref obj 'id #f))
   (if (and (string? id) (not (regexp-match? id-rx id)))
-      (list (issue "error" "invalid" (string-append path ".id") (format "invalid resource id '~a'" id)))
+      (list (issue (code:issue-severity "error") (code:issue-type "invalid") (string-append path ".id") (format "invalid resource id '~a'" id)))
       '()))
 
 ;; every contained resource must have an id, and those ids must be UNIQUE within the container
@@ -385,7 +392,7 @@
             [(hash-ref seen id #f) (values seen (cons id out))]
             [else (values (hash-set seen id #t) out)])))
   (for/list ([id (in-list (remove-duplicates dups))])
-    (issue "error" "invalid" (string-append path ".contained")
+    (issue (code:issue-severity "error") (code:issue-type "invalid") (string-append path ".contained")
            (format "duplicate contained resource id '~a'" id))))
 
 ;; child-issues : Index path ElementDef jsexpr tx -> (listof Issue)   one child element of `obj`: its
@@ -432,7 +439,7 @@
   (append
    ;; an empty JSON array is never valid — the property should be absent if it has no values
    (for/list ([k (in-list matched)] #:when (null? (hash-ref obj k)))
-     (issue "error" "structure" (child-loc path leaf) "array cannot be empty"))
+     (issue (code:issue-severity "error") (code:issue-type "structure") (child-loc path leaf) "array cannot be empty"))
    (append-map (lambda (k) (array-shape-issues ce (child-loc path leaf) k (hash-ref obj k))) matched)
    (cardinality-issues ce path leaf present)
    (append-map (lambda (k)
@@ -469,10 +476,10 @@
     [(not (string? base-max)) '()]
     ;; (a list of several is over the element's maximum, which the cardinality check says)
     [(and (list? v) (pair? v) (null? (cdr v)) (equal? base-max "1"))
-     (list (issue "error" "structure" loc
+     (list (issue (code:issue-severity "error") (code:issue-type "structure") loc
                   (format "`~a` holds one value, but a list of one was given: write the value without the brackets" k)))]
     [(and (not (list? v)) repeats?)
-     (list (issue "error" "structure" loc
+     (list (issue (code:issue-severity "error") (code:issue-type "structure") loc
                   (format "`~a` may repeat, so its values are written as a list: write [ … ] around the value" k)))]
     [else '()]))
 
@@ -535,7 +542,7 @@
      (if (list? v)
          (append* (for/list ([x (in-list v)] [i (in-naturals)])
                     (if (and (eq? x 'null) (valueless? i))
-                        (list (issue "error" "structure" loc
+                        (list (issue (code:issue-severity "error") (code:issue-type "structure") loc
                                      (format "entry ~a of `~a` is null and `~a` has no value at that position: an entry holds a value or extensions"
                                              i u-key name)))
                         (one x i))))
@@ -546,7 +553,7 @@
 (define (element-content-issues loc x tx)
   (append
    (for/list ([k (in-list (hash-keys x))] #:unless (memq k '(id extension)))
-     (issue "error" "structure" (child-loc loc (symbol->string k))
+     (issue (code:issue-severity "error") (code:issue-type "structure") (child-loc loc (symbol->string k))
             (format "element '~a' is not defined at ~a" k loc)))
    (let ([e (hash-ref x 'extension '())])
      (if (list? e)
@@ -588,7 +595,7 @@
 ;; has a value, children or extensions (a fact about the JSON, whatever the definition says)
 (define (empty-object-issues loc v)
   (if (and (hash? v) (zero? (hash-count v)))
-      (list (issue "error" "structure" loc "an object must have some content: `{}` holds nothing (leave the element out)"))
+      (list (issue (code:issue-severity "error") (code:issue-type "structure") loc "an object must have some content: `{}` holds nothing (leave the element out)"))
       '()))
 
 ;; unknown-code-issues : type-code loc value -> (listof Issue)
@@ -612,7 +619,7 @@
              (let ([version (hash-ref v 'version #f)]) (if (string? version) (r system version) (r system))))))
   (cond
     [(not (and (hash? cs) (equal? (hash-ref cs 'resourceType #f) "CodeSystem")
-               (equal? (hash-ref cs 'content #f) "complete") (pair? (hash-ref cs 'concept '()))))
+               (equal? (hash-ref cs 'content #f) (code:codesystem-content-mode "complete")) (pair? (hash-ref cs 'concept '()))))
      '()]
     [(find-concept cs code) '()]
     [(undecided-binding? code system cs) '()]
@@ -621,7 +628,7 @@
           (for/or ([k (in-hash-keys (csix-by-code (cs-index cs)))]) (and (string? k) (string-ci=? k code))))
      '()]
     [else
-     (list (issue "error" "code-invalid" (string-append loc ".code")
+     (list (issue (code:issue-severity "error") (code:issue-type "code-invalid") (string-append loc ".code")
                   (format "`~a` is not a code of ~a~a" code system
                           (did-you-mean code (filter string? (hash-keys (csix-by-code (cs-index cs))))))))]))
 
@@ -682,7 +689,7 @@
           (not (ucum-valid? (hash-ref v 'code))))
      (define code (hash-ref v 'code))
      ;; a warning: published examples write `m^2` (mCODE), and the never-over-report gate holds
-     (list (issue "warning" "code-invalid" (string-append loc ".code")
+     (list (issue (code:issue-severity "warning") (code:issue-type "code-invalid") (string-append loc ".code")
                   (format "`~a` is not a UCUM unit~a" code (ucum-suggestion code))))]
     [else '()]))
 ;; recurse into a complex value (of concrete type `tc`): nested resource | backbone | datatype jump
@@ -806,22 +813,22 @@
   (define contexts (let ([c (hash-ref sd 'context '())]) (if (list? c) c '())))
   (define expressions
     (for/list ([c (in-list contexts)])
-      (and (hash? c) (equal? (hash-ref c 'type #f) "element") (hash-ref c 'expression #f))))
+      (and (hash? c) (equal? (hash-ref c 'type #f) (code:extension-context-type "element")) (hash-ref c 'expression #f))))
   (define (plain p) (regexp-replace* #rx"\\[x\\]" (regexp-replace* #rx":[^.]+" p "") ""))
   (cond
     [(or (null? contexts) (not (andmap string? expressions))) '()]
     [(not (and (resource-rooted? holder) (andmap resource-rooted? expressions))) '()]
     [(member (plain holder) (map plain expressions)) '()]
     [else
-     (list (issue "error" "invalid" loc
+     (list (issue (code:issue-severity "error") (code:issue-type "invalid") loc
                   (format "the extension ~a is not allowed here, on ~a: its definition allows it on ~a"
                           (hash-ref sd 'url "") holder (string-join expressions ", "))))]))
 
 ;; resource-rooted? : path -> boolean   the path begins at a concrete resource type
 (define (resource-rooted? path)
   (define sd (with-handlers ([exn:fail? (lambda (_) #f)]) (resolve-sd-raw (car (string-split path ".")))))
-  (and (hash? sd) (equal? (hash-ref sd 'kind #f) "resource") (not (eq? (hash-ref sd 'abstract #f) #t))
-       (not (equal? (hash-ref sd 'derivation #f) "constraint"))))
+  (and (hash? sd) (equal? (hash-ref sd 'kind #f) (code:structure-definition-kind "resource")) (not (eq? (hash-ref sd 'abstract #f) #t))
+       (not (equal? (hash-ref sd 'derivation #f) (code:type-derivation-rule "constraint")))))
 
 ;; extension-constraint-issues : Index -> (listof Issue)   the constraints an extension's own
 ;; definition states (`Extension: SalineBolus` with `* valueQuantity.value obeys ext-saline`),
@@ -871,9 +878,9 @@
   (define value? (for/or ([k (in-hash-keys v)]) (regexp-match? #px"^_?value[A-Z]" (symbol->string k))))
   (define nested? (pair? (let ([e (hash-ref v 'extension #f)]) (if (list? e) e '()))))
   (cond [(and value? nested?)
-         (list (issue "error" "invariant" loc "an extension has a value or extensions, not both (ext-1)"))]
+         (list (issue (code:issue-severity "error") (code:issue-type "invariant") loc "an extension has a value or extensions, not both (ext-1)"))]
         [(or value? nested? (zero? (hash-count v))) '()]
-        [else (list (issue "error" "invariant" loc "an extension has a value or extensions: this one has neither (ext-1)"))]))
+        [else (list (issue (code:issue-severity "error") (code:issue-type "invariant") loc "an extension has a value or extensions: this one has neither (ext-1)"))]))
 
 ;; ---- rule functions --------------------------------------------------------------------------
 ;; cardinality-issues : ElementDef path leaf count -> (listof Issue)   fewer than the element's
@@ -884,10 +891,10 @@
   (define maxv (cdr b))
   (cond
     [(< count minv)
-     (list (issue "error" "required" (child-loc path leaf)
+     (list (issue (code:issue-severity "error") (code:issue-type "required") (child-loc path leaf)
                   (format "minimum required = ~a, but found ~a" minv count)))]
     [(and maxv (> count maxv))
-     (list (issue "error" "structure" (child-loc path leaf)
+     (list (issue (code:issue-severity "error") (code:issue-type "structure") (child-loc path leaf)
                   (format "maximum allowed = ~a, but found ~a" (hash-ref ce 'max) count)))]
     [else '()]))
 
@@ -902,7 +909,7 @@
                           (hash-ref (car known) k #f)
                           ;; a disallowed choice variant (allowed-key? #f) is NOT known -> flagged here
                           (for/or ([ce (in-list (cdr known))]) (allowed-key? (elem-leaf ce path) ce k))))
-    (issue "error" "structure" (string-append path "." (symbol->string k))
+    (issue (code:issue-severity "error") (code:issue-type "structure") (string-append path "." (symbol->string k))
            (format "element '~a' is not defined at ~a~a" k path
                    (did-you-mean (symbol->string k)
                                  (for/list ([ce (in-list children)]) (regexp-replace #rx"\\[x\\]$" (elem-leaf ce path) "")))))))
@@ -927,10 +934,10 @@
 (define (fixed-pattern-issues* ce loc v)
   (append
    (cond [(choice-value ce "fixed") => (lambda (fx) (if (equal? (prune fx) (prune v)) '()
-                                                        (list (issue "error" "value" loc (format "value does not match fixed value ~a" (compact fx))))))]
+                                                        (list (issue (code:issue-severity "error") (code:issue-type "value") loc (format "value does not match fixed value ~a" (compact fx))))))]
          [else '()])
    (cond [(choice-value ce "pattern") => (lambda (pt) (if (json-contains? (prune pt) (prune v)) '()
-                                                         (list (issue "error" "value" loc (format "value does not match required pattern ~a" (compact pt))))))]
+                                                         (list (issue (code:issue-severity "error") (code:issue-type "value") loc (format "value does not match required pattern ~a" (compact pt))))))]
          [else '()])))
 
 ;; ---- minValue[x], maxValue[x] ---------------------------------------------------------------
@@ -955,7 +962,7 @@
 (define (bound-issue limit v loc side words)
   (define order (and limit (compared v limit)))
   (if (eq? order side)
-      (list (issue "error" "value" loc (format "value ~a is ~a value of ~a" (compact v) words (compact limit))))
+      (list (issue (code:issue-severity "error") (code:issue-type "value") loc (format "value ~a is ~a value of ~a" (compact v) words (compact limit))))
       '()))
 
 ;; compared : jsexpr jsexpr -> '< | '= | '> | #f   a value against a limit. Decided for two
@@ -1008,7 +1015,7 @@
           [(string? v) 'string] [else 'other]))
   (if (or (eq? actual 'other) (eq? actual expected))
       '()
-      (list (issue "error" "invalid" loc
+      (list (issue (code:issue-severity "error") (code:issue-type "invalid") loc
                    (format "~a must be a JSON ~a, not a ~a" tc expected actual)))))
 
 ;; primitive-issues : type-code|#f loc value -> (listof Issue)   a scalar primitive value: its JSON
@@ -1038,7 +1045,7 @@
   (cond [(and (equal? tc "canonical") (string? v) (list? ids)
               (regexp-match? #rx"^#." v)
               (not (member (car (string-split (substring v 1) "|")) ids)))
-         (list (issue "error" "invalid" loc
+         (list (issue (code:issue-severity "error") (code:issue-type "invalid") loc
                       (format "`~a` names a resource contained in this one, and none contained here has the id `~a`~a"
                               v (substring v 1) (did-you-mean (substring v 1) ids))))]
         [else '()]))
@@ -1059,13 +1066,13 @@
            [(let ([r (with-handlers ([exn:fail? (lambda (_) (err #f))]) (ctor input))]) (and (not (ok? r))))
             (define why (and (member tc '("date" "dateTime" "instant")) (string? input)
                              (calendar-problem input)))
-            (list (issue "error" "invalid" loc
+            (list (issue (code:issue-severity "error") (code:issue-type "invalid") loc
                          (if why
                              (format "'~a' is not a valid ~a (~a)" input tc why)
                              (format "'~a' is not a valid ~a" input tc))))]
            ;; a canonical reference must not end in '|' (a version separator with no version)
            [(and (equal? tc "canonical") (string? input) (regexp-match? #rx"[|]$" input))
-            (list (issue "error" "invalid" loc "canonical URL cannot end in '|'"))]
+            (list (issue (code:issue-severity "error") (code:issue-type "invalid") loc "canonical URL cannot end in '|'"))]
            [else '()])]))
 
 ;; primitive-constructor : type-code -> constructor|#f   by code string (interned once per code;
@@ -1089,7 +1096,7 @@
 (define (binding-issues ce loc v tx)
   (define b (hash-ref ce 'binding #f))
   (cond
-    [(or (not (bindings-decided?)) (not (hash? b)) (not (equal? (hash-ref b 'strength #f) "required"))) '()]
+    [(or (not (bindings-decided?)) (not (hash? b)) (not (equal? (hash-ref b 'strength #f) (code:binding-strength "required")))) '()]
     [else
      ;; the binding valueSet often carries a |version suffix; resolve against the canonical
      (define vs (let ([u (hash-ref b 'valueSet #f)]) (and (string? u) (canonical-url u))))
@@ -1099,12 +1106,12 @@
        ;; a CodeableConcept that holds no code (its text alone, or codings without one): the
        ;; binding asks for a code from the value set, and there is none to be one
        [(and (null? (filter cdr codes)) (equal? (single-type-code ce) "CodeableConcept") (hash? v))
-        (list (issue "error" "code-invalid" loc
+        (list (issue (code:issue-severity "error") (code:issue-type "code-invalid") loc
                      (format "no code given, and a code from the required value set ~a is needed (a CodeableConcept's text is not one)" vs)))]
        [(null? codes) '()]
        [(for/and ([c (in-list codes)]) (eq? (member? tx vs (cdr c) (car c)) 'no))
         ;; the code found, quoted (`femme`): the message named the value set, never the value
-        (list (issue "error" "code-invalid" loc (format "code ~a not in required value set ~a~a"
+        (list (issue (code:issue-severity "error") (code:issue-type "code-invalid") loc (format "code ~a not in required value set ~a~a"
                                                         (string-join (map (lambda (c) (format "`~a`" (cdr c))) codes) ", ")
                                                         vs (if (for/and ([c (in-list codes)]) (eq? (car c) 'none))
                                                                " (a coding that names no system is in no value set: give its system)"
@@ -1196,7 +1203,7 @@
                                      (if first-such (list first-such) '())))]
                       [beside (in-value (pinned-beside idx (car sp) discs))] #:when beside)
             (define name (hash-ref (car sp) 'sliceName))
-            (issue "error" "invalid" (child-loc path leaf)
+            (issue (code:issue-severity "error") (code:issue-type "invalid") (child-loc path leaf)
                    (format "the slicing of `~a` cannot be evaluated: slice '~a' gives a value at `~a`, ~a its discriminator `~a`, and none on `~a` itself. ~a"
                            leaf name (cdr beside) (if (below? beside) "below" "above") (car beside) (car beside)
                            (if (below? beside)
@@ -1218,24 +1225,24 @@
             (append
              ;; too few even if every undecided entry were one
              (if (< (+ n open) minv)
-                 (list (issue "error" "required" (child-loc path leaf)
+                 (list (issue (code:issue-severity "error") (code:issue-type "required") (child-loc path leaf)
                               (format "slice '~a' requires ~a, found ~a" (hash-ref sl 'sliceName) minv n)))
                  '())
              (if (and (integer? maxv) (> n maxv))
-                 (list (issue "error" "structure" (child-loc path leaf)
+                 (list (issue (code:issue-severity "error") (code:issue-type "structure") (child-loc path leaf)
                               (format "slice '~a' allows ~a, found ~a" (hash-ref sl 'sliceName) maxv n)))
                  '()))]))
        pinned)
       ;; a CLOSED slicing holds no entry outside its slices: one that is certainly of none of
       ;; them (every slice decidable, and the entry no member of any) is an error
-      (if (and (equal? (hash-ref (hash-ref ce 'slicing (hasheq)) 'rules #f) "closed")
+      (if (and (equal? (hash-ref (hash-ref ce 'slicing (hasheq)) 'rules #f) (code:resource-slicing-rules "closed"))
                (for/and ([sp (in-list pinned)]) (cdr sp)))
           (for/list ([entry (in-list entries)]
                      #:when (hash? (car entry))
                      #:when (for/and ([sp (in-list pinned)]) (eq? (slice-membership (cdr sp) (car entry) tx) 'no)))
             (placed (child-loc path leaf) (cdr entry)
                     (lambda ()
-                      (issue "error" "structure" (child-loc path leaf)
+                      (issue (code:issue-severity "error") (code:issue-type "structure") (child-loc path leaf)
                              (format "this entry is of none of the slices of `~a` (~a), and the slicing is closed"
                                      leaf (string-join (map (lambda (sp) (hash-ref (car sp) 'sliceName "?")) pinned) ", "))))))
           '())
@@ -1320,7 +1327,7 @@
   (define (constrains? ce)
     (or (choice-value ce "fixed") (choice-value ce "pattern")
         (let ([b (hash-ref ce 'binding #f)])
-          (and (hash? b) (member (hash-ref b 'strength #f) '("required" "extensible")) #t))
+          (and (hash? b) (member (hash-ref b 'strength #f) (list (code:binding-strength "required") (code:binding-strength "extensible"))) #t))
         (for/or ([t (in-list (hash-ref ce 'type '()))])
           (and (hash? t) (pair? (hash-ref t 'profile '()))))))
   (and (string? id)
@@ -1360,7 +1367,7 @@
       (for/list ([i (in-list (cardinality-issues ce loc leaf (for/sum ([k (in-list matched)]) (length (instances-of (hash-ref inst k))))))])
         (struct-copy issue-info i [msg (format "~a (slice '~a')" (issue-msg i) name)]))
       (for/list ([k (in-list stray)])
-        (issue "error" "structure" here
+        (issue (code:issue-severity "error") (code:issue-type "structure") here
                (format "~a is not allowed in slice '~a' (~a: ~a)" k name leaf (string-join (elem-type-codes ce) " | "))))
       ;; the slices this element has INSIDE the slice (`…coding.extension:medicationClass` under a
       ;; typed choice's slice): their minima and maxima, and what each says of its entries. The
@@ -1457,9 +1464,9 @@
        (let ([paths (for/list ([d (in-list ds)])
                       (define p (and (hash? d) (hash-ref d 'path #f)))
                       (and (string? p)
-                           (cond [(member (hash-ref d 'type #f) '("value" "pattern")) p]
-                                 [(equal? (hash-ref d 'type #f) "profile") (by-profile p)]
-                                 [(equal? (hash-ref d 'type #f) "type") (by-type p)]
+                           (cond [(member (hash-ref d 'type #f) (list (code:discriminator-type "value") (code:discriminator-type "pattern"))) p]
+                                 [(equal? (hash-ref d 'type #f) (code:discriminator-type "profile")) (by-profile p)]
+                                 [(equal? (hash-ref d 'type #f) (code:discriminator-type "type")) (by-type p)]
                                  [else #f])))])
          (and (andmap values paths) paths))))
 
@@ -1487,8 +1494,8 @@
                     (define sd (and (string? tc) (or (equal? tc "Extension") (not (opaque-type? tc)))
                                     (resolve-sd-raw (canonical-url (car ps)))))
                     (and (hash? sd) (equal? (hash-ref sd 'type #f) tc)
-                         (equal? (hash-ref sd 'kind #f) "complex-type")
-                         (equal? (hash-ref sd 'derivation #f) "constraint")
+                         (equal? (hash-ref sd 'kind #f) (code:structure-definition-kind "complex-type"))
+                         (equal? (hash-ref sd 'derivation #f) (code:type-derivation-rule "constraint"))
                          ;; an Extension's definition is read where the extension is walked, by
                          ;; its url; a PROFILE of an extension (its url is another definition's:
                          ;; CH Core's place of birth is a profile of FHIR's patient-birthPlace)
@@ -1650,7 +1657,7 @@
 ;; required-value-set : ElementDef -> url | #f   the value set an element's codes are REQUIRED from
 (define (required-value-set ce)
   (define b (hash-ref ce 'binding #f))
-  (and (hash? b) (equal? (hash-ref b 'strength #f) "required")
+  (and (hash? b) (equal? (hash-ref b 'strength #f) (code:binding-strength "required"))
        (let ([u (hash-ref b 'valueSet #f)]) (and (string? u) (canonical-url u)))))
 
 ;; does the instance match EVERY pinned discriminator? fixed -> equality, pattern -> subset (both
@@ -1838,7 +1845,7 @@
                                          [else at]))])))
 
 ;; error? : Issue -> boolean
-(define (error? i) (and (member (issue-severity i) '("error" "fatal")) #t))
+(define (error? i) (and (member (issue-severity i) (list (code:issue-severity "error") (code:issue-severity "fatal"))) #t))
 
 ;; conforms : jsexpr url tx [#:contained? boolean] -> Verdict
 ;; does a resource in the instance meet a profile (or, named by a type's own canonical, is it of
@@ -1864,11 +1871,11 @@
   (define rt (hash-ref resource 'resourceType #f))
   (define sd (resolve-sd-raw url))
   (cond
-    [(not (and (hash? sd) (equal? (hash-ref sd 'kind #f) "resource"))) (cons 'unknown #f)]
+    [(not (and (hash? sd) (equal? (hash-ref sd 'kind #f) (code:structure-definition-kind "resource")))) (cons 'unknown #f)]
     [(member (hash-ref sd 'type #f) abstract-resource-types) (cons 'yes #f)]
     [(not (equal? (hash-ref sd 'type #f) rt)) (cons 'no (format "it is a ~a" rt))]
     ;; the type itself (`Reference(Device)`): what the walk already holds the resource to
-    [(equal? (hash-ref sd 'derivation #f) "specialization") (cons 'yes #f)]
+    [(equal? (hash-ref sd 'derivation #f) (code:type-derivation-rule "specialization")) (cons 'yes #f)]
     [else
      (define idx (idx-of sd))
      (cond [(not idx) (cons 'unknown #f)]
@@ -1911,7 +1918,7 @@
           (or (for/first ([v (in-list verdicts)] #:when (and (cdr v) (not (regexp-match? #rx"^it is a " (cdr v))))) (cdr v))
               (for/first ([v (in-list verdicts)] #:when (cdr v)) (cdr v))
               ""))
-        (list (issue "error" "structure" loc
+        (list (issue (code:issue-severity "error") (code:issue-type "structure") loc
                      (format "`~a` is ~a and meets none of what this reference takes (~a): ~a"
                              ref (if contained? "contained here" "an entry of this Bundle")
                              (string-join (map url-leaf profiles) ", ") reason)))])]))
@@ -1923,7 +1930,7 @@
              (lambda ()
                (define sd (and (regexp-match? #px"^[A-Z][A-Za-z]+$" code) (not (member code abstract-resource-types))
                                (with-handlers ([exn:fail? (lambda (_) #f)]) (resolve-sd-raw code))))
-               (and (hash? sd) (equal? (hash-ref sd 'kind #f) "resource") (not (eq? (hash-ref sd 'abstract #f) #t))))))
+               (and (hash? sd) (equal? (hash-ref sd 'kind #f) (code:structure-definition-kind "resource")) (not (eq? (hash-ref sd 'abstract #f) #t))))))
 
 ;; url-leaf : url -> string   a canonical's last step
 (define (url-leaf u) (regexp-replace #rx"^.*/" u ""))
@@ -1939,10 +1946,10 @@
     [else
      (define sd (resolve-sd-raw (canonical-url url)))
      (cond
-       [(not (and (hash? sd) (equal? (hash-ref sd 'kind #f) "complex-type"))) 'unknown]
+       [(not (and (hash? sd) (equal? (hash-ref sd 'kind #f) (code:structure-definition-kind "complex-type")))) 'unknown]
        [(equal? (hash-ref sd 'type #f) "Extension")
         (if (equal? (hash-ref v 'url #f) (hash-ref sd 'url #f)) 'yes 'no)]
-       [(equal? (hash-ref sd 'derivation #f) "specialization") 'unknown]
+       [(equal? (hash-ref sd 'derivation #f) (code:type-derivation-rule "specialization")) 'unknown]
        [else
         (define pidx (idx-of sd))
         (define root (and pidx (index-root pidx)))
@@ -2101,7 +2108,7 @@
              (lambda ()
                (define type (symbol->string type-name))
                (define sd (and (not (opaque-type? type)) (resolve-sd-raw type)))
-               (and (hash? sd) (equal? (hash-ref sd 'kind #f) "complex-type") (type-index type)))))
+               (and (hash? sd) (equal? (hash-ref sd 'kind #f) (code:structure-definition-kind "complex-type")) (type-index type)))))
 
 ;; the universal base invariants (Element/DomainResource/Extension) — structural, ubiquitous, and
 ;; sensitive to exact children()/hasValue() semantics. Our structural checks approximate them; skip
@@ -2139,7 +2146,7 @@
                             (hash "resource" (list root) "rootResource" (list root) "context" (list focus))))))
      (define result (evaluated))
      (define (said severity why evidence)
-       (list (issue severity "invariant" path
+       (list (issue severity (code:issue-type "invariant") path
                     (format "~a: ~a~a~a~a" (cplan-key p) (cplan-human p) evidence why
                             (if (cplan-best-practice? p) " (a best practice rule: reported as a warning)" "")))))
      ;; A constraint is met when its expression answers true (or any one value that is no
@@ -2171,7 +2178,7 @@
             (cond [(not guide?) '()]
                   [(unevaluated-while-running? result)
                    (said (cplan-severity p) (format " (the expression failed when evaluated, which counts as not met: ~a)" (unevaluated-why result)) "")]
-                  [else (said "warning" (format " (not checked: the expression could not be evaluated: ~a)" (unevaluated-why result)) "")])]
+                  [else (said (code:issue-severity "warning") (format " (not checked: the expression could not be evaluated: ~a)" (unevaluated-why result)) "")])]
            [(and (or (equal? result (list #f)) (and guide? (null? result)))
                  (not (rests-on-unresolved? expr evaluated)))
             (if (null? result)
@@ -2198,12 +2205,10 @@
 ;; as HL7's validator reports it unless told otherwise. SDC's sdcqr-2, which US Core's
 ;; QuestionnaireResponse profile carries at severity error, is one.
 (define (constraint-severity c)
-  (if (or (equal? (hash-ref c 'severity #f) "warning") (best-practice? c)) "warning" "error"))
-(define best-practice-url "http://hl7.org/fhir/StructureDefinition/elementdefinition-bestpractice")
+  (if (or (equal? (hash-ref c 'severity #f) (code:constraint-severity "warning")) (best-practice? c)) (code:issue-severity "warning") (code:issue-severity "error")))
 ;; best-practice? : constraint -> boolean
 (define (best-practice? c)
-  (for/or ([x (in-list (let ([e (hash-ref c 'extension '())]) (if (list? e) e '())))])
-    (and (hash? x) (equal? (hash-ref x 'url #f) best-practice-url) (eq? (hash-ref x 'valueBoolean #f) #t))))
+  (eq? (extension-value c ext:elementdefinition-bestpractice) #t))
 
 ;; rests-on-unresolved? : string (-> any) -> boolean   does the expression call resolve(), and did
 ;; evaluating it (again, `evaluate`) look for a reference it could not find?
@@ -2665,7 +2670,7 @@
    (from-json
     (hasheq 'resourceType "OperationOutcome"
             'issue (if (null? issues)
-                       (list (hasheq 'severity "information" 'code "informational"
+                       (list (hasheq 'severity (code:issue-severity "information") 'code (code:issue-type "informational")
                                      'details (hasheq 'text "All OK")))
                        (for/list ([i (in-list issues)])
                          (drop-false (hasheq 'severity (issue-severity i) 'code (issue-code i)

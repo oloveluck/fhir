@@ -238,7 +238,11 @@
     "http://hl7.org/fhir/ValueSet/map-input-mode"
     "http://hl7.org/fhir/ValueSet/map-model-mode"
     "http://hl7.org/fhir/ValueSet/expression-language"
-    "http://hl7.org/fhir/concept-properties"))
+    "http://hl7.org/fhir/ValueSet/concept-subsumption-outcome"
+    "http://hl7.org/fhir/ValueSet/contact-point-system"
+    "http://hl7.org/fhir/concept-properties"
+    ;; every RESTful interaction (an audit's subtype names any of them, `operation` among them)
+    "http://hl7.org/fhir/restful-interaction"))
 (define (core-target id file name version-dir sets also [bases '()])
   (guide-target id (lambda () (spec-package-path file)) name bases (list "core" version-dir) "fhir" #f also
                 "raco fhir check" #:codes sets #:named-only? #t))
@@ -250,7 +254,14 @@
                          "http://hl7.org/fhir/ValueSet/concept-map-equivalence"
                          "http://hl7.org/fhir/ValueSet/audit-event-type"
                          "http://hl7.org/fhir/ValueSet/provenance-activity-type"
-                         "http://hl7.org/fhir/ValueSet/provenance-agent-type"))
+                         "http://hl7.org/fhir/ValueSet/provenance-agent-type"
+                         "http://hl7.org/fhir/ValueSet/provenance-entity-role"
+                         ;; an Identifier's type (the mapping language's id(); its code system is R4 core's)
+                         "http://hl7.org/fhir/ValueSet/identifier-type"
+                         ;; an element's standards status and a type's characteristics (FSH's flags
+                         ;; and `Characteristics:`)
+                         "http://hl7.org/fhir/ValueSet/standards-status"
+                         "http://hl7.org/fhir/ValueSet/type-characteristics-code"))
                '("http://hl7.org/fhir/StructureDefinition/elementdefinition-bestpractice"
                  "http://hl7.org/fhir/StructureDefinition/minValue"
                  "http://hl7.org/fhir/StructureDefinition/maxValue"
@@ -266,7 +277,11 @@
                (list (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
                            "hl7.fhir.uv.extensions.r4"))))
 (define target-core-r5
-  (core-target 'core-r5 "hl7.fhir.r5.core.tgz" "hl7.fhir.r5.core" "r5" core-sets '()))
+  (core-target 'core-r5 "hl7.fhir.r5.core.tgz" "hl7.fhir.r5.core" "r5"
+               (append core-sets
+                       ;; R5's: how a concept map's target relates to its source (R4's equivalence)
+                       '("http://hl7.org/fhir/ValueSet/concept-map-relationship"))
+               '()))
 
 (define guide-targets (list target-sdc target-cpg target-backport target-core-r4 target-core-r5))
 (define (guide-target-for id) (findf (lambda (t) (eq? (guide-target-id t) id)) guide-targets))

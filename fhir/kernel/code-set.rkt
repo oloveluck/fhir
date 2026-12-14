@@ -30,6 +30,8 @@
           [code-of? (-> code-set? any/c boolean?)]
           ;; code-system-of : CodeSet code -> string | #f   the code system that defines the code
           [code-system-of (-> code-set? string? (or/c string? #f))]
+          ;; code-set-systems : CodeSet -> (listof string)   the code systems its codes are of, in order
+          [code-set-systems (-> code-set? (listof string?))]
           ;; coding-of : CodeSet code -> Coding   {system, code, display}; a code the set lacks is an error
           [coding-of (-> code-set? string? hash?)]
           ;; concept-of : CodeSet code -> CodeableConcept   of that one coding
@@ -43,6 +45,9 @@
 (define (coded s code) (findf (lambda (c) (equal? (vector-ref c 1) code)) (code-set-codeds s)))
 (define (code-of? s x) (and (string? x) (coded s x) #t))
 (define (code-system-of s code) (let ([c (coded s code)]) (and c (vector-ref c 0))))
+(define (code-set-systems s)
+  (for/fold ([seen '()] #:result (reverse seen)) ([c (in-list (code-set-codeds s))])
+    (if (member (vector-ref c 0) seen) seen (cons (vector-ref c 0) seen))))
 
 (define (checked-code s x)
   (if (code-of? s x)
@@ -110,6 +115,7 @@
   (check-equal? (concept-of codes:sample "b") (hasheq 'coding (list (hasheq 'system "http://example.org/cs" 'code "b"))))
   (check-equal? (code-system-of codes:sample "a") "http://example.org/cs")
   (check-false (code-system-of codes:sample "z"))
+  (check-equal? (code-set-systems codes:sample) '("http://example.org/cs"))
   ;; a computed code is checked when it runs
   (define (given x) (code:sample x))
   (check-equal? (given "b") "b")

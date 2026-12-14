@@ -11,6 +11,7 @@
 ;;; ConceptMaps, then `current-sd-packages` (indexed once per package list). Results are FHIR JSON.
 
 (require (only-in fhir/canonical canonical-url)
+         (only-in fhir/core/r5/codes code:publication-status code:operation-parameter-use)   ; generated from the core package
          racket/contract racket/list (only-in fhir/registry registered-resources registry-generation)
          (only-in fhir/r5/operations expand-definition ValueSet-validate-code-definition
                   CodeSystem-validate-code-definition lookup-definition translate-definition
@@ -233,7 +234,7 @@
                                                                                 'relationship rel))))))
                       '())))
      (drop-false
-      (hasheq 'resourceType "ConceptMap" 'name name 'status "active" 'version (input in "version")
+      (hasheq 'resourceType "ConceptMap" 'name name 'status (code:publication-status "active") 'version (input in "version")
               'group (and (positive? (hash-count by-system))
                           (for/list ([(sys els) (in-hash by-system)])
                             (hasheq 'source sys 'target sys 'element els))))))))
@@ -253,7 +254,7 @@
 (define $translate
   (make-operation
    (hash-update translate-definition 'parameter
-                (lambda (ps) (append ps (list (hasheq 'name "code" 'use "in" 'min 0 'max "1" 'type "code")))))
+                (lambda (ps) (append ps (list (hasheq 'name "code" 'use (code:operation-parameter-use "in") 'min 0 'max "1" 'type "code")))))
    (lambda (in subject)
      (define cm (or subject (input in "conceptMap")))
      (define system (or (input in "system") (input in "sourceSystem")

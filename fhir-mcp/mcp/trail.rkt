@@ -15,6 +15,14 @@
 ;;; An Agent is a string: "claude-code 2.0.1 via fhir-mcp".
 
 (require racket/contract racket/string racket/list json file/sha1 net/base64
+         ;; FHIR's own codes, generated from the core packages (fhir/codegen/guide.rkt): R4's, and
+         ;; R5's for what changed (an AuditEvent's outcome; R6's is R5's)
+         (only-in fhir/kernel/code-set code-system-of coding-of)
+         (only-in fhir/core/r4/codes codes:provenance-activity-type code:provenance-activity-type
+                  codes:provenance-agent-type code:provenance-agent-type code:provenance-entity-role
+                  codes:restful-interaction code:restful-interaction codes:audit-event-type code:audit-event-type
+                  code:audit-event-outcome code:audit-event-action code:document-reference-status)
+         (prefix-in r5: (only-in fhir/core/r5/codes codes:audit-event-outcome code:audit-event-outcome))
          (only-in "views.rkt" sha1-system source-line-url))
 
 (provide
@@ -54,7 +62,7 @@
 (define (source-document src)
   (define text (hash-ref src 'text #f))
   (and (string? text)
-       (hasheq 'resourceType "DocumentReference" 'id "source" 'status "current"
+       (hasheq 'resourceType "DocumentReference" 'id "source" 'status (code:document-reference-status "current")
                'description (source-label src)
                'content (list (hasheq 'attachment
                                       (hasheq 'contentType (hash-ref content-types (hash-ref src 'language (hash-ref src 'kind "fsh")) "text/plain")
@@ -81,8 +89,12 @@
 (define (activity targets)
   (define actions (remove-duplicates (map cadr targets)))
   (and (= 1 (length actions))
-       (hasheq 'coding (list (hasheq 'system "http://terminology.hl7.org/CodeSystem/v3-DataOperation"
-                                     'code (if (eq? (car actions) 'create) "CREATE" "UPDATE"))))))
+       (hasheq 'coding (list (coded codes:provenance-activity-type
+                                    (if (eq? (car actions) 'create) (code:provenance-activity-type "CREATE")
+                                        (code:provenance-activity-type "UPDATE")))))))
+
+;; coded : CodeSet code -> Coding   the system and code, as the generated set has them (no display)
+(define (coded set code) (hasheq 'system (code-system-of set code) 'code code))
 
 ;; agent-who : string -> Reference   who wrote: a reference when the agent is one (`Practitioner/dr-ng`,
 ;; `Device/intake-kiosk` — an audit can follow it), else a display (`intake desk`)
@@ -109,13 +121,13 @@
   (for/fold ([p (hasheq 'resourceType "Provenance"
                         'target (for/list ([t (in-list targets)]) (target-reference t))
                         'recorded now
-                        'agent (list (hasheq 'type (hasheq 'coding (list (hasheq 'system "http://terminology.hl7.org/CodeSystem/provenance-participant-type" 'code "author")))
+                        'agent (list (hasheq 'type (hasheq 'coding (list (coded codes:provenance-agent-type (code:provenance-agent-type "author"))))
                                              'who (agent-who agent))))])
             ([kv (in-list (list (cons 'contained (and doc (list doc)))
                                 (cons 'activity act)
                                 (reason-element v reason)
                                 (cons 'entity (and (not (equal? (hash-ref src 'kind "resources") "resources"))
-                                                   (list (hasheq 'role "source" 'what what))))))]
+                                                   (list (hasheq 'role (code:provenance-entity-role "source") 'what what))))))]
             #:when (cdr kv))
     (hash-set p (car kv) (cdr kv))))
 
@@ -142,26 +154,31 @@
 (define (r4? v) (regexp-match? #rx"^4[.]" v))
 (define (r6? v) (regexp-match? #rx"^6[.]" v))
 (define (audit-event v action subtype outcome-ok? outcome-text agent now entities)
-  (define interaction (hasheq 'coding (list (hasheq 'system "http://hl7.org/fhir/restful-interaction" 'code subtype))))
+  (define interaction (hasheq 'coding (list (coded codes:restful-interaction subtype))))
+  (define rest-type (coding-of codes:audit-event-type (code:audit-event-type "rest")))
+  ;; R4's outcome codes are 0 (success) and 8 (serious failure); from R5 on the outcome is coded by
+  ;; issue severity (R5's and R6's value set `audit-event-outcome`, preferred)
   (define base
     (if (r4? v)
         (hasheq 'resourceType "AuditEvent"
-                'type (hasheq 'system "http://terminology.hl7.org/CodeSystem/audit-event-type" 'code "rest" 'display "RESTful Operation")
-                'subtype (list (hasheq 'system "http://hl7.org/fhir/restful-interaction" 'code subtype))
+                'type rest-type
+                'subtype (list (coded codes:restful-interaction subtype))
                 'action action 'recorded now
-                'outcome (if outcome-ok? "0" "8")
+                'outcome (if outcome-ok? (code:audit-event-outcome "0") (code:audit-event-outcome "8"))
                 'agent (list (hasheq 'who (agent-who agent) 'requestor #t))
                 'source (hasheq 'observer (hasheq 'display "fhir-mcp"))
                 'entity entities)
         (let ([event (hasheq 'resourceType "AuditEvent"
                              'action action 'recorded now
-                             'outcome (hasheq 'code (hasheq 'system "http://terminology.hl7.org/CodeSystem/audit-event-outcome" 'code (if outcome-ok? "0" "8")))
+                             'outcome (hasheq 'code (coded r5:codes:audit-event-outcome
+                                                           (if outcome-ok? (r5:code:audit-event-outcome "success")
+                                                               (r5:code:audit-event-outcome "error"))))
                              'agent (list (hasheq 'who (agent-who agent) 'requestor #t))
                              'source (hasheq 'observer (hasheq 'display "fhir-mcp"))
                              'entity entities)])
           (if (r6? v)
               (hash-set* event
-                         'type (hasheq 'coding (list (hasheq 'system "http://terminology.hl7.org/CodeSystem/audit-event-type" 'code "rest" 'display "RESTful Operation")))
+                         'type (hasheq 'coding (list rest-type))
                          'subtype (list interaction))
               (hash-set event 'code interaction)))))
   ;; why it failed: R4's outcomeDesc; from R5 on, a detail of the outcome
@@ -170,12 +187,15 @@
         [else (hash-update base 'outcome (lambda (o) (hash-set o 'detail (list (hasheq 'text outcome-text)))))]))
 
 (define (commit-audit v targets agent now)
-  (audit-event v (if (andmap (lambda (t) (eq? (cadr t) 'create)) targets) "C" "U") "transaction" #t #f agent now
+  (audit-event v (if (andmap (lambda (t) (eq? (cadr t) 'create)) targets) (code:audit-event-action "C") (code:audit-event-action "U"))
+               (code:restful-interaction "transaction") #t #f agent now
                (for/list ([t (in-list targets)]) (hasheq 'what (hasheq 'reference (car t))))))
 
 (define (execution-audit v what src outcome agent now)
   (define text (hash-ref src 'text #f))
-  (audit-event v "E" (if (equal? (hash-ref src 'language #f) "search") "search-type" "operation") (eq? outcome #t)
+  (audit-event v (code:audit-event-action "E")
+               (if (equal? (hash-ref src 'language #f) "search") (code:restful-interaction "search-type") (code:restful-interaction "operation"))
+               (eq? outcome #t)
                (and (string? outcome) outcome) agent now
                (list (for/fold ([e (hasheq 'what (hasheq 'display (format "~a: ~a~a" what (source-label src) (let ([h (source-sha1 src)]) (if h (string-append " sha1:" h) "")))))])
                                ([kv (in-list (list (cons 'query (and (string? text) (base64 (string->bytes/utf-8 text))))))]

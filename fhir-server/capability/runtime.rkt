@@ -10,6 +10,12 @@
 ;;; a request is plain data, so an HTTP front end can be attached later without touching this core.
 
 (require racket/contract
+         ;; FHIR's own codes, generated from the core package (fhir/codegen/guide.rkt): a capability
+         ;; app is R6, whose sets these are unchanged from R5's
+         (only-in fhir/core/r5/codes code:issue-severity code:issue-type code:http-verb code:bundle-type
+                  code:operation-parameter-use code:binding-strength code:search-entry-mode)
+         (only-in fhir/core/r4/extensions ext:minValue ext:maxValue)
+         (only-in fhir/kernel/extension-definition extension-definition-url)
          racket/match (only-in racket/set for/set set-member?)
          (only-in net/uri-codec uri-unreserved-encode)
          racket/list (only-in racket/string string-join string-append*) (only-in net/uri-codec uri-decode)
@@ -298,7 +304,7 @@
        [(and (memq (request-kind req) '(create update)) (checked-references-app? a)
              (unheld-references a req))
         => (lambda (missing)
-             (operation-outcome "error" "processing"
+             (operation-outcome (code:issue-severity "error") (code:issue-type "processing")
                                 (format "~a refers to ~a, which this server does not hold (#:references \"checked\"): nothing was written; create ~a first"
                                         (request-type req) (string-join missing ", ") (if (= 1 (length missing)) "it" "them"))))]
        [else (parameterize ([current-search-strict? (or (current-search-strict?) (strict-search-app? a))])
@@ -379,22 +385,22 @@
                   ;; a resource that was here and was deleted is Gone (410), not Not Found: its
                   ;; versions remain to be read (https://hl7.org/fhir/http.html#read)
                   (if (deleted? repo (request-id req))
-                      (operation-outcome "error" "deleted"
+                      (operation-outcome (code:issue-severity "error") (code:issue-type "deleted")
                                          (format "~a/~a was deleted; its versions remain at ~a/~a/_history"
                                                  (request-type req) (request-id req) (request-type req) (request-id req)))
-                      (operation-outcome "error" "not-found" "resource not found")))]
+                      (operation-outcome (code:issue-severity "error") (code:issue-type "not-found") "resource not found")))]
     [(vread)  (match (fn (request-id req) (request-vid req))
                 [(? deleted-version? d)
                  ;; the version a delete made is Gone (https://hl7.org/fhir/http.html#vread)
-                 (operation-outcome "error" "deleted"
+                 (operation-outcome (code:issue-severity "error") (code:issue-type "deleted")
                                     (format "~a/~a was deleted at version ~a; the versions before it remain"
                                             (request-type req) (request-id req) (deleted-version-version-id d)))]
-                [#f (operation-outcome "error" "not-found" "version not found")]
+                [#f (operation-outcome (code:issue-severity "error") (code:issue-type "not-found") "version not found")]
                 [node node])]
     [(create) (fn (request-body req))]
     [(update) (fn (request-id req) (request-body req))]
     [(delete) (begin (fn (request-id req))
-                     (operation-outcome "information" "informational" "deleted"))]
+                     (operation-outcome (code:issue-severity "information") (code:issue-type "informational") "deleted"))]
     [(search)
      ;; `_summary=count` asks for the number of matches alone: the search with a page of none
      ;; (https://hl7.org/fhir/search.html#_summary; `_count=0` is the same request)
@@ -427,14 +433,14 @@
      (define read (car fn)) (define update (cdr fn))
      (define cur (read (request-id req)))
      (cond
-       [(not cur) (operation-outcome "error" "not-found" "resource not found")]
+       [(not cur) (operation-outcome (code:issue-severity "error") (code:issue-type "not-found") "resource not found")]
        [else
-        (with-handlers ([exn:fail:json-patch? (lambda (e) (operation-outcome "error" "processing" (exn-message e)))])
+        (with-handlers ([exn:fail:json-patch? (lambda (e) (operation-outcome (code:issue-severity "error") (code:issue-type "processing") (exn-message e)))])
           (define patched (apply-json-patch (node->jsexpr cur) (request-body req)))
           (define node (from-json (hash-set patched 'id (request-id req)) #:lenient? #t))
           (if (ok? node)
               (update (request-id req) (ok-value node))
-              (operation-outcome "error" "processing" "the patched resource is not valid FHIR")))])]
+              (operation-outcome (code:issue-severity "error") (code:issue-type "processing") "the patched resource is not valid FHIR")))])]
     [(history-instance history-type)
      ;; a history closure answers #f for a level it does not support
      (define vs (fn (and (eq? kind 'history-instance) (request-id req)) (stringify-params (request-params req))))
@@ -462,7 +468,7 @@
         [(deleted-version? n)
          (define t (deleted-version-type n)) (define id (deleted-version-id n))
          (hasheq 'fullUrl (format "~a/~a" t id)
-                 'request (hasheq 'method "DELETE" 'url (format "~a/~a" t id))
+                 'request (hasheq 'method (code:http-verb "DELETE") 'url (format "~a/~a" t id))
                  'response (hasheq 'status "204 No Content"
                                    'etag (format "W/\"~a\"" (deleted-version-version-id n))
                                    'lastModified (deleted-version-last-updated n)))]
@@ -475,13 +481,13 @@
                             (set-member? after-delete (list t id (or (string->number vid) 0)))))
          (hasheq 'fullUrl (format "~a/~a" t id)
                  'resource js
-                 'request (hasheq 'method (if first? "POST" "PUT") 'url (if first? t (format "~a/~a" t id)))
+                 'request (hasheq 'method (if first? (code:http-verb "POST") (code:http-verb "PUT")) 'url (if first? t (format "~a/~a" t id)))
                  'response (drop-false-hash
                             (hasheq 'status (if first? "201 Created" "200 OK")
                                     'etag (format "W/\"~a\"" vid)
                                     'lastModified (hash-ref meta 'lastUpdated #f))))])))
   (ok-or-raise
-   (from-json (hasheq 'resourceType "Bundle" 'type "history" 'total (length entries) 'entry entries))))
+   (from-json (hasheq 'resourceType "Bundle" 'type (code:bundle-type "history") 'total (length entries) 'entry entries))))
 
 (define (drop-false-hash h) (for/hasheq ([(k v) (in-hash h)] #:when v) (values k v)))
 
@@ -547,7 +553,7 @@
           [else
         (when (and (fhir? r) (eq? (fhir-type r) 'OperationOutcome) (operation-handler-op-def h)
                    (returns-outcome? (operation-handler-op-def h))
-                   (not (member (outcome-code r) '("exception" "not-found")))
+                   (not (member (outcome-code r) (list (code:issue-type "exception") (code:issue-type "not-found"))))
                    (not (hash-ref refusals r #f)))
           (hash-set! results r #t))
         r])])]))
@@ -564,7 +570,7 @@
 (define (output-problems od r)
   ;; read from the definition's JSON (its min is an integer leaf)
   (define outs (for/list ([p (in-list (hash-ref (node->jsexpr od) 'parameter '()))]
-                          #:when (equal? (hash-ref p 'use #f) "out"))
+                          #:when (equal? (hash-ref p 'use #f) (code:operation-parameter-use "out")))
                  p))
   (define (name-of p) (hash-ref p 'name ""))
   (define (type-of p) (hash-ref p 'type #f))
@@ -618,7 +624,7 @@
 ;; every input typed, and every one that is not of its type said (a value that is not keeps its text)
 (define (typed-inputs/problems od in)
   (define types (for/hash ([p (in-list (navigate (list od) 'parameter))]
-                           #:when (equal? (leaf->string (single (navigate (list p) 'use))) "in"))
+                           #:when (equal? (leaf->string (single (navigate (list p) 'use))) (code:operation-parameter-use "in")))
                   (values (leaf->string (single (navigate (list p) 'name)))
                           (let ([t (single (navigate (list p) 'type))]) (and t (leaf->string t))))))
   (define problems '())
@@ -658,7 +664,7 @@
 (define (key-problems od body)
   (define types
     (for/hash ([p (in-list (hash-ref (node->jsexpr od) 'parameter '()))]
-               #:when (and (equal? (hash-ref p 'use #f) "in") (string? (hash-ref p 'type #f))
+               #:when (and (equal? (hash-ref p 'use #f) (code:operation-parameter-use "in")) (string? (hash-ref p 'type #f))
                            (not (member (hash-ref p 'type) '("Any" "Element" "DataType" "Type")))))
       (values (hash-ref p 'name "") (hash-ref p 'type))))
   (define given (if (fhir? body) (hash-ref (node->jsexpr body) 'parameter '()) '()))
@@ -702,11 +708,11 @@
 
 ;; range-problems : OperationDefinition typed-inputs -> (listof problem-string)   a number outside
 ;; the range its parameter declares (`#:min`/`#:max`, the core minValue/maxValue extensions)
-(define min-url "http://hl7.org/fhir/StructureDefinition/minValue")
-(define max-url "http://hl7.org/fhir/StructureDefinition/maxValue")
+(define min-url (extension-definition-url ext:minValue))
+(define max-url (extension-definition-url ext:maxValue))
 (define (range-problems od in)
   (for*/list ([p (in-list (navigate (list od) 'parameter))]
-              #:when (equal? (leaf->string (single (navigate (list p) 'use))) "in")
+              #:when (equal? (leaf->string (single (navigate (list p) 'use))) (code:operation-parameter-use "in"))
               [name (in-value (leaf->string (single (navigate (list p) 'name))))]
               [bound (in-list (param-bounds p))]
               [v (in-list (hash-ref in name '()))]
@@ -778,7 +784,7 @@
 ;; many, outside a required binding
 (define (input-problems op-def in)
   (define ins (for/list ([p (in-list (navigate (list op-def) 'parameter))]
-                         #:when (equal? (leaf->string (single (navigate (list p) 'use))) "in"))
+                         #:when (equal? (leaf->string (single (navigate (list p) 'use))) (code:operation-parameter-use "in")))
                 p))
   (define names (map (lambda (p) (leaf->string (single (navigate (list p) 'name)))) ins))
   ;; an input the definition does not name is refused, as an unknown keyword is in-process (a
@@ -838,7 +844,7 @@
 (define (answered-json n) (hash-ref answers n #f))
 (define (returns-outcome? od)
   (for/or ([p (in-list (navigate (list od) 'parameter))])
-    (and (equal? (leaf->string (single (navigate (list p) 'use))) "out")
+    (and (equal? (leaf->string (single (navigate (list p) 'use))) (code:operation-parameter-use "out"))
          (equal? (leaf->string (single (navigate (list p) 'name))) "return")
          (let ([t (single (navigate (list p) 'type))]) (and t (equal? (leaf->string t) "OperationOutcome"))))))
 
@@ -850,7 +856,7 @@
   (define b (single (navigate (list p) 'binding)))
   (define strength (and b (leaf->string (single (navigate (list b) 'strength)))))
   (define vs (and b (let ([v (single (navigate (list b) 'valueSet))]) (and v (leaf->string v)))))
-  (define codes (and vs (equal? strength "required") (value-set-codes vs)))
+  (define codes (and vs (equal? strength (code:binding-strength "required")) (value-set-codes vs)))
   (and codes
        (for/or ([v (in-list (hash-ref in name '()))])
          (define code (let ([t (raw-text v)]) (and (string? t) t)))
@@ -942,14 +948,14 @@
     (if (null? ignored) '()
         (list (hasheq 'resource (hasheq 'resourceType "OperationOutcome"
                                         'issue (for/list ([n (in-list ignored)])
-                                                 (hasheq 'severity "warning" 'code "not-supported"
+                                                 (hasheq 'severity (code:issue-severity "warning") 'code (code:issue-type "not-supported")
                                                          'diagnostics (format "search parameter `~a` is not supported here: it was ignored" n))))
-                      'search (hasheq 'mode "outcome")))))
+                      'search (hasheq 'mode (code:search-entry-mode "outcome"))))))
   (ok-or-raise
    (from-json
     ;; `link` and `entry` only when there are some: an empty array is not FHIR JSON
     ;; (https://hl7.org/fhir/json.html#null) — a search that matched nothing answered `"entry":[]`
-    (for/fold ([bundle (hasheq 'resourceType "Bundle" 'type "searchset"
+    (for/fold ([bundle (hasheq 'resourceType "Bundle" 'type (code:bundle-type "searchset")
                                ;; every match, not this page's (https://hl7.org/fhir/bundle-definitions.html#Bundle.total)
                                'total total)])
               ([key (in-list '(link entry))]
@@ -957,8 +963,8 @@
                ;; the outcome first: what the search left out is read before its matches (it came after
                ;; thousands of them, where a client reading a page's start never saw it)
                [items (in-list (list links (append outcome
-                                                   (for/list ([n (in-list matches)]) (entry n "match"))
-                                                   (for/list ([n (in-list includes)]) (entry n "include")))))]
+                                                   (for/list ([n (in-list matches)]) (entry n (code:search-entry-mode "match")))
+                                                   (for/list ([n (in-list includes)]) (entry n (code:search-entry-mode "include"))))))]
                #:when (pair? items))
       (hash-set bundle key items)))))
 
@@ -975,11 +981,11 @@
    (from-json (hasheq 'resourceType "OperationOutcome"
                       'issue (for/list ([p (in-list problems)])
                                (define name (let ([m (regexp-match #rx"^parameter '([^']+)'" p)]) (and m (cadr m))))
-                               (define i (hasheq 'severity "error" 'code "invalid" 'diagnostics p))
+                               (define i (hasheq 'severity (code:issue-severity "error") 'code (code:issue-type "invalid") 'diagnostics p))
                                (if name (hash-set i 'expression (list name)) i))))))
-(define (operation-outcome-not-supported msg) (operation-outcome "error" "not-supported" msg))
-(define (operation-outcome-invalid msg)       (operation-outcome "error" "invalid" msg))
-(define (operation-outcome-exception msg)     (operation-outcome "error" "exception" msg))
+(define (operation-outcome-not-supported msg) (operation-outcome (code:issue-severity "error") (code:issue-type "not-supported") msg))
+(define (operation-outcome-invalid msg)       (operation-outcome (code:issue-severity "error") (code:issue-type "invalid") msg))
+(define (operation-outcome-exception msg)     (operation-outcome (code:issue-severity "error") (code:issue-type "exception") msg))
 
 ;; ---- request records ------------------------------------------------------------------------
 

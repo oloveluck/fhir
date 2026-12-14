@@ -14,7 +14,9 @@
 ;;;   VERSION matters: a compose.include may pin a CodeSystem version, and validation of a versioned
 ;;;   Coding must compare against it. (Represented as a vector; only the accessors read it.)
 
-(require racket/contract racket/list racket/string racket/promise
+(require (only-in fhir/core/r5/codes code:concept-properties code:codesystem-content-mode)   ; generated from the core package
+         racket/match
+         racket/contract racket/list racket/string racket/promise
          json
          (only-in fhir/package-store package-entries package-entry-kind package-entry-url entry-bytes)
          (only-in fhir/serialize/fast-json fast-bytes->jsexpr)
@@ -180,11 +182,11 @@
 (define (inactive-concept? cs code)
   (define c (find-concept cs code))
   (and c (for/or ([p (in-list (jlist c 'property))])
-           (case (jref p 'code)
+           (match (jref p 'code)
              ;; a deprecated code is still one to use (it is on its way out, not out)
-             [("status") (member (jref p 'valueCode) '("retired" "inactive"))]
-             [("inactive") (eq? (jref p 'valueBoolean) #t)]
-             [else #f]))
+             [(code:concept-properties "status") (member (jref p 'valueCode) '("retired" "inactive"))]
+             [(code:concept-properties "inactive") (eq? (jref p 'valueBoolean) #t)]
+             [_ #f]))
        #t))
 
 ;; flatten a CodeSystem concept tree (concepts may nest via `concept`).
@@ -203,7 +205,7 @@
 
 ;; only a CodeSystem that claims to enumerate every code can prove a code does NOT exist
 (define (complete-codesystem? cs)
-  (and (member (jref cs 'content) '("complete" "supplement")) #t))
+  (and (member (jref cs 'content) (list (code:codesystem-content-mode "complete") (code:codesystem-content-mode "supplement"))) #t))
 
 ;; packages->resolver : (listof tgz) -> resolver   each package indexed lazily, first match wins
 ;; one lazily built index per package file, shared by every resolver over it

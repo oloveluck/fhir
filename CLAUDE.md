@@ -5992,12 +5992,8 @@ Bundle type, its topics, and never reading the guide's own server statement or s
   `resource-rules.rkt`): an item's types, a response's statuses and the issue codes are the SDC
   target's code sets, and `questionnaire-derivationType` is a generated definition (the SDC
   target's `also`: 100 extensions now). `fhir-validation/tests/validation-spec-driven-test.rkt`.
-  NOT swept, measured with the same scanner (literals that coincide with a published code; some
-  are codes, some are not): `conformance/validate.rkt` (the validator proper: issue codes and
-  FHIR's own element names at hundreds of sites), fhir-server `capability/runtime.rkt` (21),
-  `store/bundle.rkt` (9), `http/cds-hooks.rkt` (5), fhir-mcp `mcp/trail.rkt` (6), and the
-  language repositories other than cql. They implement FHIR's core pages, not a guide; the same
-  move applies (a `#:codes` list on a target of the core package) and is the next sweep.
+  The modules that implement FHIR's core pages rather than a guide were swept on 2026-12-14
+  ("The spec-driven sweep, over the core", at the end).
 - **Coverage tables hold the new kinds** (`kernel/feature-table.rkt` `#:more`): a row for every
   generated code set, profile, server statement and search parameter, both ways.
   `racket -l fhir/subscriptions/features` prints 35 rows (28 done, 2 carried, 5 not). An
@@ -6175,3 +6171,48 @@ type is read with one index look-up a key and no `_` test (`from-json.rkt` `plai
 other object as before, `any-fields`). A whole read 10.9 -> 7.9 µs, index extraction 32 -> 30
 µs, validation level; held to the generated per-type reader on 28,829 cases. The generated
 reader is still 1.86x on whole reads alone, and not recommended.
+
+## The spec-driven sweep, over the core (2026-12-14)
+The owner, of the next steps: "Do the reader clean-up and the spec-driven sweep." What the
+2026-12-13 sweep left were the modules that implement FHIR's CORE pages (the validator, the
+capability runtime, Bundles, the trail, terminology) and the language repositories but cql. Their
+codes are a core package's, so the core packages are targets now.
+- **`core-r4` and `core-r5`** (`codegen/guide.rkt` `core-target`, `#:named-only? #t`;
+  `raco fhir regen core-r4`, `raco fhir check core-r4 core-r5`, both under `all`): only the value
+  sets a target names are generated (a CodeSystem url names the whole system), and only the
+  extensions it names. `fhir/core/r4/codes.rkt` (41 sets: issue types and severities, Bundle and
+  HTTP codes, publication status, binding strength, StructureDefinition kind and derivation,
+  discriminator types, slicing rules, extension context types, constraint severity, content
+  modes, filter operators, capability and interaction codes, audit and provenance codes, the six
+  mapping-language sets, expression languages, subsumption outcomes, concept properties, contact
+  point systems, and R4's own: ConceptMap equivalence, identifier type, standards status, type
+  characteristics) and `fhir/core/r4/extensions.rkt` (eleven core extensions the code writes or
+  reads: best practice, minValue/maxValue, a value set's supplement, expansion parameter and
+  unclosed mark, the StructureDefinition annotations, `cqf-expansionParameters`); the extensions
+  package for R4 is a base, since several of those are defined there. `fhir/core/r5/codes.rkt`
+  (34 sets, ConceptMap relationship among them). No coverage table: these targets generate what
+  the code names, not a guide's whole content.
+- **What was rewritten**, each module now naming codes as `(code:<set> "x")` (a form and a match
+  pattern; `case` over codes became `match`), extensions by `ext:<name>`, and a set's codes by
+  `code-set-codes` where a list was typed: fhir-validation's `conformance/validate.rkt`; fhir-server's
+  `capability/runtime.rkt`, `store/bundle.rkt`, `http/cds-hooks.rkt`; fhir-mcp's `mcp/trail.rkt`;
+  fhir-tx's `service.rkt`, `index.rkt`, `operations.rkt`; fhirpath's `functions.rkt`,
+  `expression.rkt`, `weight.rkt`; vcl's `compile.rkt`, `workspace.rkt`; fml's `structuremap.rkt`,
+  `transform.rkt`, `check.rkt`, `workspace.rkt`; fsh's `sd.rkt`, `compile.rkt`, `decompile.rkt`,
+  `instance.rkt`, `terminology.rkt`, `ig.rkt`, `check.rkt`, `ig-workspace.rkt`, `lint.rkt`. A
+  language's own words (its lexer, parser, printer, editor support) are the language's and are
+  not held; where a language's word is also a FHIR code (FSH's filter operators) the code set is
+  read and the language's spelling added (`descendant-of`).
+- **Tests that hold it**, one a package, each listing its exceptions by name with a reason (an
+  element's name, a column of a table, a key of `sushi-config.yaml`, a version's digits):
+  `fhir-validation/tests/validation-spec-driven-test.rkt`, `fhir-server/tests/server-spec-driven-test.rkt`,
+  `fhir-mcp/tests/mcp-spec-driven-test.rkt`, `fhir-tx/terminology/tests/tx-spec-driven-test.rkt`,
+  and `tests/spec-driven-test.rkt` in fhirpath, vcl, fml and fsh. The scanner
+  (`kernel/spec-driven.rkt`) reads a prefixed form (`r4:code:…`) as a code form;
+  `kernel/code-set.rkt` gained `code-set-systems` (an identifier's type system, read from the set).
+- **One answer changed, on purpose**: an R5 or R6 workspace's AuditEvent wrote R4's outcome codes
+  (`0`, `8`); R5's `outcome.code` is bound to issue severity, so it is `success` / `error` there
+  (fhir-mcp `mcp/trail.rkt`). R4 keeps `0` and `8`.
+- **Not generated, said**: the IG Publisher's `ig-parameter` extension and `ig-parameters` code
+  system (fsh `ig.rkt`) are the tools package's (`hl7.fhir.uv.tools`), which is not vendored;
+  they stay text, listed in fsh's test with that reason.

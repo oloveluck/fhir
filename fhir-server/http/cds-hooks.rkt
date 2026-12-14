@@ -12,7 +12,8 @@
 ;;; An app offers the endpoints by holding a Handler under 'cds-services in its metadata
 ;;; (http/server asks there): Handler = method (listof path-segment) body -> (values status JSON).
 
-(require racket/contract racket/list racket/string json
+(require (only-in fhir/core/r4/codes code:issue-severity code:issue-type)   ; FHIR's own codes, generated from the core package
+         racket/contract racket/list racket/string json
          fhir/data-source fhir/canonical
          (only-in fhir/sd/sd-index current-sd-packages)
          fhir/reasoning/hooks)
@@ -30,7 +31,7 @@
 
 (define (problem status text)
   (values status (hasheq 'resourceType "OperationOutcome"
-                         'issue (list (hasheq 'severity "error" 'code (if (= status 404) "not-found" "invalid") 'diagnostics text)))))
+                         'issue (list (hasheq 'severity (code:issue-severity "error") 'code (if (= status 404) (code:issue-type "not-found") (code:issue-type "invalid")) 'diagnostics text)))))
 
 (define (cds-services-handler data [packages #f])
   (define (stored type) (with-handlers ([exn:fail? (lambda (_) '())]) ((data-source-all data) type)))

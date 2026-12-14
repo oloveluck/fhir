@@ -19,7 +19,8 @@
 ;;; request entry (in request order) with response.status ("200 OK"/"201 Created"/"404 …"), the
 ;;; created/updated resource's location, and — on batch errors — an OperationOutcome.
 
-(require racket/contract racket/list racket/string racket/match
+(require (only-in fhir/core/r4/codes code:http-verb code:bundle-type code:issue-severity code:issue-type)   ; FHIR's own codes, generated from the core package
+         racket/contract racket/list racket/string racket/match
          json
          (only-in fhir/parallel parallel-map)
          "fhir-sqlite.rkt" "fhir-engine.rkt")
@@ -55,7 +56,7 @@
   (define entries*
     (for/list ([e (in-list entries)])
       (match e
-        [(entry i full "POST" _ res)
+        [(entry i full (code:http-verb "POST") _ res)
          #:when (hash? res)
          (define rtype (hash-ref res 'resourceType "?"))
          (define id (or (hash-ref res 'id #f) (fresh-bundle-id)))
@@ -81,22 +82,22 @@
 ;; ---- application -------------------------------------------------------------
 ;; the spec's processing order within a transaction: DELETE, POST, PUT (reads are not supported
 ;; inside store bundles — they'd be non-deterministic mid-transaction)
-(define (method-rank m) (match m ["DELETE" 0] ["POST" 1] ["PUT" 2] [_ 3]))
+(define (method-rank m) (match m [(code:http-verb "DELETE") 0] [(code:http-verb "POST") 1] [(code:http-verb "PUT") 2] [_ 3]))
 
 ;; apply one entry on an open connection -> a response-entry jsexpr (raises on failure); `rows`
 ;; are the entry's index rows when a bulk load extracted them ahead (else the engine extracts)
 (define (apply-entry! c e sps [rows #f])
   (match e
-    [(entry _ _ "POST" _ (? hash? res))
+    [(entry _ _ (code:http-verb "POST") _ (? hash? res))
      (define-values (rtype id vid) (create-in! c res sps #:rows rows))
      (hasheq 'response (hasheq 'status "201 Created"
                                'location (format "~a/~a/_history/~a" rtype id vid)))]
-    [(entry _ _ "PUT" url (? hash? res))
+    [(entry _ _ (code:http-verb "PUT") url (? hash? res))
      (define-values (rtype id) (parse-type/id url))
      (define vid (update-in! c (written-resource e) sps #:rows rows))
      (hasheq 'response (hasheq 'status (if (= vid 1) "201 Created" "200 OK")      ; a PUT that creates is a 201
                                'location (format "~a/~a/_history/~a" rtype id vid)))]
-    [(entry _ _ "DELETE" url _)
+    [(entry _ _ (code:http-verb "DELETE") url _)
      (define-values (rtype id) (parse-type/id url))
      (delete-in! c rtype id)
      (hasheq 'response (hasheq 'status "204 No Content"))]
@@ -112,8 +113,8 @@
 ;; type and id from the url)
 (define (written-resource e)
   (match e
-    [(entry _ _ "POST" _ (? hash? res)) res]
-    [(entry _ _ "PUT" url (? hash? res)) (let-values ([(rtype id) (parse-type/id url)]) (hash-set* res 'resourceType rtype 'id id))]
+    [(entry _ _ (code:http-verb "POST") _ (? hash? res)) res]
+    [(entry _ _ (code:http-verb "PUT") url (? hash? res)) (let-values ([(rtype id) (parse-type/id url)]) (hash-set* res 'resourceType rtype 'id id))]
     [_ #f]))
 
 ;; index-ahead : (listof Entry) catalog module-path|#f -> (vectorof (or rows #f)), by entry index
@@ -138,7 +139,7 @@
 ;; ---- the two bundle kinds ----------------------------------------------------
 (define (process-bundle! store bundle #:search-params [sps default-search-params] #:tower [tower #f])
   (define ty (hash-ref bundle 'type #f))
-  (unless (member ty '("transaction" "batch"))
+  (unless (member ty (list (code:bundle-type "transaction") (code:bundle-type "batch")))
     (error 'process-bundle! "bundle type must be transaction or batch, got ~a" ty))
   (define-values (entries urn->ref) (assign-ids (bundle-entries bundle)))
   (define resolved
@@ -149,14 +150,14 @@
   (define rows (index-ahead resolved sps tower))
   (define (apply! c e) (apply-entry! c e sps (vector-ref rows (entry-index e))))
   (cond
-    [(equal? ty "transaction")
+    [(equal? ty (code:bundle-type "transaction"))
      ;; ONE store transaction: any raise rolls back every entry
      (define responses (make-vector (length resolved) #f))
      (call-with-store-transaction store
        (lambda (c)
          (for ([e (in-list ordered)])
            (vector-set! responses (entry-index e) (apply! c e)))))
-     (response-bundle "transaction-response" (vector->list responses))]
+     (response-bundle (code:bundle-type "transaction-response") (vector->list responses))]
     [else
      ;; batch: each entry its OWN transaction; failures become error response entries
      (define responses (make-vector (length resolved) #f))
@@ -166,12 +167,12 @@
         (with-handlers ([exn:fail? (lambda (x) (error-entry (exn-message x)))])
           (call-with-store-transaction store
             (lambda (c) (apply! c e))))))
-     (response-bundle "batch-response" (vector->list responses))]))
+     (response-bundle (code:bundle-type "batch-response") (vector->list responses))]))
 
 (define (error-entry msg)
   (hasheq 'response (hasheq 'status "400 Bad Request"
                             'outcome (hasheq 'resourceType "OperationOutcome"
-                                             'issue (list (hasheq 'severity "error" 'code "processing"
+                                             'issue (list (hasheq 'severity (code:issue-severity "error") 'code (code:issue-type "processing")
                                                                   'diagnostics msg))))))
 
 (define (response-bundle ty entries)
@@ -183,15 +184,15 @@
 (define (load-bundle! store bundle #:search-params [sps default-search-params] #:tower [tower #f])
   (define ty (hash-ref bundle 'type #f))
   (define b
-    (if (member ty '("transaction" "batch"))
+    (if (member ty (list (code:bundle-type "transaction") (code:bundle-type "batch")))
         bundle
         ;; collection/searchset/document -> synthesize a batch of POSTs from the entry resources
-        (hasheq 'resourceType "Bundle" 'type "batch"
+        (hasheq 'resourceType "Bundle" 'type (code:bundle-type "batch")
                 'entry (for/list ([e (in-list (hash-ref bundle 'entry '()))]
                                   #:when (hash? (hash-ref e 'resource #f)))
                          (hasheq 'fullUrl (hash-ref e 'fullUrl "")
                                  'resource (hash-ref e 'resource)
-                                 'request (hasheq 'method "POST"
+                                 'request (hasheq 'method (code:http-verb "POST")
                                                   'url (hash-ref (hash-ref e 'resource) 'resourceType "")))))))
   (define resp (process-bundle! store b #:search-params sps #:tower tower))
   (define created (for/sum ([e (in-list (hash-ref resp 'entry '()))]

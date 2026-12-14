@@ -19,7 +19,15 @@
 ;;; tree and the Member of an expansion — are index.rkt's; this module is the operations over them.
 
 (require (only-in fhir/spec-package spec-package-path) (only-in fhir/serialize/jsexpr-util jref jlist))
-(require json racket/contract
+(require json racket/contract racket/match
+         ;; FHIR's own codes and extensions, generated from the core packages (fhir/codegen/guide.rkt):
+         ;; R5's sets, which hold R4's codes and R5's filter operators and concept map relationships
+         (only-in fhir/core/r5/codes code:issue-type code:filter-operator code:codesystem-content-mode
+                  code:publication-status code:capability-statement-kind code:concept-subsumption-outcome
+                  code:concept-map-relationship codes:concept-properties code:concept-properties)
+         (only-in fhir/core/r4/extensions ext:valueset-supplement ext:valueset-expansion-parameter ext:valueset-unclosed)
+         (only-in fhir/kernel/extension-definition extension-definition-url extension-json)
+         (only-in fhir/kernel/code-set code-system-of)
          (only-in net/uri-codec uri-decode)
          (only-in vcl/compile vcl->compose)
          racket/list
@@ -123,7 +131,7 @@
       fallback))
 
 ;; the supplements a value set requires: its valueset-supplement extensions, as canonicals
-(define supplement-extension "http://hl7.org/fhir/StructureDefinition/valueset-supplement")
+(define supplement-extension (extension-definition-url ext:valueset-supplement))
 (define (required-supplements vs)
   (for/list ([e (in-list (jlist vs 'extension))]
              #:when (equal? (jref e 'url) supplement-extension)
@@ -134,12 +142,12 @@
 (define (supplements-here resource urls)
   (for/list ([u (in-list urls)]
              #:when (or (and (string? u) (resource u))
-                        (refused #f 'supplement "not-found" "Required supplement not found: ~a" u)))
+                        (refused #f 'supplement (code:issue-type "not-found") "Required supplement not found: ~a" u)))
     u))
 
 ;; a value an expansion parameter stated in the definition (compose.extension
 ;; valueset-expansion-parameter, parts `name` and `value`), else `default`
-(define expansion-parameter-extension "http://hl7.org/fhir/StructureDefinition/valueset-expansion-parameter")
+(define expansion-parameter-extension (extension-definition-url ext:valueset-expansion-parameter))
 (define (expansion-parameter compose name [default #f])
   (or (for/or ([e (in-list (jlist compose 'extension))]
                #:when (equal? (jref e 'url) expansion-parameter-extension))
@@ -187,7 +195,7 @@
   (define vs (or (resource url vs-version) (implicit-vcl-valueset url)))
   (if vs
       (valueset-members resource vs url policy visited)
-      (refused '() (if (null? visited) 'valueset 'import) "not-found"
+      (refused '() (if (null? visited) 'valueset 'import) (code:issue-type "not-found")
                "A definition for the value set '~a' could not be found"
                (if vs-version (format "~a|~a" url vs-version) url))))
 
@@ -197,7 +205,7 @@
   (cond
     ;; a value set that includes itself, however indirectly
     [(member url visited)
-     (refused '() 'circular "processing" "The value set '~a' includes itself" url)]
+     (refused '() 'circular (code:issue-type "processing") "The value set '~a' includes itself" url)]
     [else
      (supplements-here resource (required-supplements vs))
      (define compose (jref vs 'compose))
@@ -378,11 +386,11 @@
   (define cs (and (string? system) (resource system pinned)))
   (when (and cs checked (not forced)
              (not (equal? (jref cs 'version) checked)) (not (version-matches? (jref cs 'version) checked)))
-    (refused (void) 'version-check "exception"
+    (refused (void) 'version-check (code:issue-type "exception")
              "The version '~a' is not allowed for system '~a': required to be '~a' by a version-check parameter"
              (jref cs 'version) system checked))
   (for ([f (in-list filters)] #:unless (string? (jref f 'value)))
-    (refused (void) 'filter "invalid" "The system ~a filter with property = ~a, op = ~a has no value"
+    (refused (void) 'filter (code:issue-type "invalid") "The system ~a filter with property = ~a, op = ~a has no value"
              system (jref f 'property) (jref f 'op)))
   ;; a WILDCARD pin ("1.x.x") means the ValueSet accepts any matching version, so the pattern —
   ;; not the one concrete version we happened to resolve — is what a Coding is checked against
@@ -390,7 +398,7 @@
   (cond
     ;; a pinned version that does not resolve contributes nothing
     [(and pinned (not cs))
-     (refused '() 'system-version "not-found"
+     (refused '() 'system-version (code:issue-type "not-found")
               "A definition for CodeSystem '~a' version '~a' could not be found, so the value set cannot be expanded"
               system pinned)]
     [(pair? concepts)
@@ -428,23 +436,23 @@
   (define op (jref f 'op))
   (define val (or (jref f 'value) ""))
   (define code (jref concept 'code))
-  (case op
-    [("is-a")          (or (equal? code val) (descendant-of? cs code val))]
-    [("descendent-of") (descendant-of? cs code val)]
-    [("is-not-a")      (not (or (equal? code val) (descendant-of? cs code val)))]
-    [("child-of")      (child-of? cs code val)]
-    [("generalizes")   (or (equal? code val) (descendant-of? cs val code))]
-    [("descendent-leaf") (and (descendant-of? cs code val) (leaf-concept? cs code))]
-    [("regex")         (let ([v (concept-value cs concept prop)]
+  (match op
+    [(code:filter-operator "is-a")          (or (equal? code val) (descendant-of? cs code val))]
+    [(code:filter-operator "descendent-of") (descendant-of? cs code val)]
+    [(code:filter-operator "is-not-a")      (not (or (equal? code val) (descendant-of? cs code val)))]
+    [(code:filter-operator "child-of")      (child-of? cs code val)]
+    [(code:filter-operator "generalizes")   (or (equal? code val) (descendant-of? cs val code))]
+    [(code:filter-operator "descendent-leaf") (and (descendant-of? cs code val) (leaf-concept? cs code))]
+    [(code:filter-operator "regex")         (let ([v (concept-value cs concept prop)]
                              [rx (compile-filter-regex val)])
                          (and v rx (bounded-match? rx v)))]
-    [("=")             (equal? (concept-value cs concept prop) val)]
-    [("in")            (and (member (concept-value cs concept prop) (string-split val ",")) #t)]
-    [("not-in")        (not (member (concept-value cs concept prop) (string-split val ",")))]
-    [("exists")        (if (equal? val "false")
+    [(code:filter-operator "=")             (equal? (concept-value cs concept prop) val)]
+    [(code:filter-operator "in")            (and (member (concept-value cs concept prop) (string-split val ",")) #t)]
+    [(code:filter-operator "not-in")        (not (member (concept-value cs concept prop) (string-split val ",")))]
+    [(code:filter-operator "exists")        (if (equal? val "false")
                            (not (concept-value cs concept prop))
                            (and (concept-value cs concept prop) #t))]
-    [else #f]))
+    [_ #f]))
 
 ;; FHIR filter regexes are Java-flavoured. Racket's pregexp does NOT accept the whitespace escapes
 ;; inside a character class (the suite's `[^ \t\r\n\f]{4}[0-9]` is rejected outright), so
@@ -526,7 +534,7 @@
 
 ;; the standard marker of an expansion that is not every code of the value set
 (define unclosed-extension
-  (hasheq 'url "http://hl7.org/fhir/StructureDefinition/valueset-unclosed" 'valueBoolean #t))
+  (extension-json ext:valueset-unclosed #t))
 
 (define (tx-expand resource url [vs-version #f] [params (hash)] [policy no-version-policy])
   (define (p name [d #f]) (hash-ref params name d))
@@ -544,7 +552,7 @@
   ;; as `too-costly-threshold`); a page of one is asked for with `count`
   (let ([most (p "too-costly-threshold")])
     (when (and (exact-integer? most) (> total most) (not (exact-integer? (p "count"))))
-      (refused (void) 'too-costly "too-costly"
+      (refused (void) 'too-costly (code:issue-type "too-costly")
                "The value set '~a' expands to ~a codes, more than the ~a this server expands at once: ask for a page with count"
                url total most)))
   (define offset (let ([o (p "offset")]) (if (exact-integer? o) (max 0 o) 0)))
@@ -960,7 +968,7 @@
      (answer #f 'error? #t 'message (format "Unknown code '~a' in the CodeSystem '~a'" code system))]
     ;; a FRAGMENT does not list every code: of a value set that takes the system whole, a code the
     ;; fragment lacks cannot be called invalid
-    [(and cs (not concept) (equal? (jref cs 'content) "fragment") (member system (asked-whole-systems a)))
+    [(and cs (not concept) (equal? (jref cs 'content) (code:codesystem-content-mode "fragment")) (member system (asked-whole-systems a)))
      (answer #t 'member? #t
              'message (format "Unknown Code '~a' in the CodeSystem '~a' version '~a' - note that the code system is labeled as a fragment, so the code may be valid in some other fragment"
                               code system (jref cs 'version)))]
@@ -968,11 +976,13 @@
 
 ;; a concept the code system marks as not for selection (the notSelectable property, by its
 ;; code or by its uri)
-(define not-selectable-uri "http://hl7.org/fhir/concept-properties#notSelectable")
+(define not-selectable-uri
+  (string-append (code-system-of codes:concept-properties (code:concept-properties "notSelectable"))
+                 "#" (code:concept-properties "notSelectable")))
 (define (abstract-concept? cs code)
   (define concept (and cs (find-concept cs code)))
   (define names
-    (cons "notSelectable"
+    (cons (code:concept-properties "notSelectable")
           (for/list ([p (in-list (if cs (jlist cs 'property) '()))]
                      #:when (equal? (jref p 'uri) not-selectable-uri))
             (jref p 'code))))
@@ -994,7 +1004,7 @@
         '()))
   (for ([t (in-list tags)]
         #:unless (regexp-match? #px"^([A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*|\\*)$" t))
-    (refused (void) 'language "processing" "Invalid displayLanguage: '~a'" t))
+    (refused (void) 'language (code:issue-type "processing") "Invalid displayLanguage: '~a'" t))
   (and (pair? tags) (not (member "*" tags)) tags))
 ;; is a display written in `language` acceptable where `wanted` are asked for? (en serves en-AU
 ;; and the reverse; a display that states no language serves any)
@@ -1050,7 +1060,7 @@
 ;; this cannot decide, and takes nothing
 (define (ucum-passes? code filters)
   (for/and ([f (in-list filters)])
-    (and (equal? (jref f 'property) "canonical") (equal? (jref f 'op) "=")
+    (and (equal? (jref f 'property) "canonical") (equal? (jref f 'op) (code:filter-operator "="))
          (string? (jref f 'value))
          (ucum-commensurable? code (jref f 'value)))))
 
@@ -1066,9 +1076,9 @@
   (define concept (and cs (find-concept cs code)))
   ;; nothing to look up is said, where the caller is told (FHIR's $lookup answers an error for
   ;; both); elsewhere the answer is the empty Parameters it was
-  (cond [(not cs) (refused (void) 'system "not-found"
+  (cond [(not cs) (refused (void) 'system (code:issue-type "not-found")
                            "The code system ~a is not here (no package in context defines it)" system)]
-        [(not concept) (refused (void) 'code "not-found" "Unknown code '~a' in the CodeSystem '~a'" code system)])
+        [(not concept) (refused (void) 'code (code:issue-type "not-found") "Unknown code '~a' in the CodeSystem '~a'" code system)])
   (define-values (sup-designations sup-properties) (supplement-parts resource supplements code))
   (define designations (append (if concept (jlist concept 'designation) '()) sup-designations))
   (define properties (append (if concept (jlist concept 'property) '()) sup-properties))
@@ -1111,11 +1121,11 @@
 ;; (ConceptMapRelationship: equivalent, source-is-broader-than-target, source-is-narrower-than-target);
 ;; unknown codes raise
 (define (closure-relation resource system a b [version #f])
-  (case (subsumption resource system a b version)
-    [("equivalent") "equivalent"]
-    [("subsumes") "source-is-broader-than-target"]
-    [("subsumed-by") "source-is-narrower-than-target"]
-    [else #f]))
+  (match (subsumption resource system a b version)
+    [(code:concept-subsumption-outcome "equivalent") (code:concept-map-relationship "equivalent")]
+    [(code:concept-subsumption-outcome "subsumes") (code:concept-map-relationship "source-is-broader-than-target")]
+    [(code:concept-subsumption-outcome "subsumed-by") (code:concept-map-relationship "source-is-narrower-than-target")]
+    [_ #f]))
 
 ;; subsumption : resolver system codeA codeB [version] -> "equivalent" | "subsumes" | "subsumed-by"
 ;; | "not-subsumed" (the $subsumes outcome codes); an unknown system or code raises
@@ -1124,10 +1134,10 @@
   (unless cs (error 'subsumes "unknown code system ~a" system))
   (for ([c (in-list (list a b))])
     (unless (find-concept cs c) (error 'subsumes "unknown code ~a in ~a" c system)))
-  (cond [(equal? a b) "equivalent"]
-        [(descendant-of? cs b a) "subsumes"]
-        [(descendant-of? cs a b) "subsumed-by"]
-        [else "not-subsumed"]))
+  (cond [(equal? a b) (code:concept-subsumption-outcome "equivalent")]
+        [(descendant-of? cs b a) (code:concept-subsumption-outcome "subsumes")]
+        [(descendant-of? cs a b) (code:concept-subsumption-outcome "subsumed-by")]
+        [else (code:concept-subsumption-outcome "not-subsumed")]))
 
 ;; https://hl7.org/fhir/codesystem-operation-subsumes.html
 (define (tx-subsumes resource system a b [version #f])
@@ -1165,15 +1175,15 @@
   (drop-false
    (hasheq 'resourceType "TerminologyCapabilities"
            'url url
-           'status "active"
-           'kind "instance"
+           'status (code:publication-status "active")
+           'kind (code:capability-statement-kind "instance")
            'date (format "~a-~a-~a" (date-year d) (p2 (date-month d)) (p2 (date-day d)))
            'codeSystem
            (for/list ([(u css) (in-hash by-url)])
              (define versions (filter values (map (lambda (cs) (jref cs 'version)) css)))
              (drop-false
               (hasheq 'uri u
-                      'content (or (jref (car css) 'content) "not-present")
+                      'content (or (jref (car css) 'content) (code:codesystem-content-mode "not-present"))
                       'version (and (pair? versions)
                                     (for/list ([v (in-list versions)] [i (in-naturals)])
                                       (hasheq 'code v 'isDefault (= i 0)))))))
@@ -1206,7 +1216,7 @@
     (cond
       [(not cs) (hasheq 'ok #f 'message (format "Unknown code system '~a'" sys))]
       ;; a supplement adds to another code system's codes: it is no system a code can be in
-      [(equal? (jref cs 'content) "supplement")
+      [(equal? (jref cs 'content) (code:codesystem-content-mode "supplement"))
        (hasheq 'ok #f 'code c 'system sys
                'message (format "CodeSystem ~a is a supplement, so can't be used as a value in Coding.system" sys))]
       [(not concept) (hasheq 'ok #f 'code c 'system sys

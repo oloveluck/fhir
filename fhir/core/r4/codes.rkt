@@ -14,13 +14,16 @@
          codes:codesystem-content-mode code:codesystem-content-mode
          codes:concept-map-equivalence code:concept-map-equivalence
          codes:concept-properties code:concept-properties
+         codes:concept-subsumption-outcome code:concept-subsumption-outcome
          codes:constraint-severity code:constraint-severity
+         codes:contact-point-system code:contact-point-system
          codes:discriminator-type code:discriminator-type
          codes:document-reference-status code:document-reference-status
          codes:expression-language code:expression-language
          codes:extension-context-type code:extension-context-type
          codes:filter-operator code:filter-operator
          codes:http-verb code:http-verb
+         codes:identifier-type code:identifier-type
          codes:issue-severity code:issue-severity
          codes:issue-type code:issue-type
          codes:map-group-type-mode code:map-group-type-mode
@@ -32,11 +35,15 @@
          codes:operation-parameter-use code:operation-parameter-use
          codes:provenance-activity-type code:provenance-activity-type
          codes:provenance-agent-type code:provenance-agent-type
+         codes:provenance-entity-role code:provenance-entity-role
          codes:publication-status code:publication-status
          codes:resource-slicing-rules code:resource-slicing-rules
+         codes:restful-interaction code:restful-interaction
          codes:search-entry-mode code:search-entry-mode
+         codes:standards-status code:standards-status
          codes:structure-definition-kind code:structure-definition-kind
          codes:system-restful-interaction code:system-restful-interaction
+         codes:type-characteristics-code code:type-characteristics-code
          codes:type-derivation-rule code:type-derivation-rule
          codes:type-restful-interaction code:type-restful-interaction)
 (define-code-set audit-event-action
@@ -154,11 +161,28 @@
   ("http://hl7.org/fhir/concept-properties" "notSelectable" "Not Selectable")
   ("http://hl7.org/fhir/concept-properties" "parent" "Parent")
   ("http://hl7.org/fhir/concept-properties" "child" "Child"))
+(define-code-set concept-subsumption-outcome
+  "http://hl7.org/fhir/ValueSet/concept-subsumption-outcome"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://hl7.org/fhir/concept-subsumption-outcome" "equivalent" "Equivalent")
+  ("http://hl7.org/fhir/concept-subsumption-outcome" "subsumes" "Subsumes")
+  ("http://hl7.org/fhir/concept-subsumption-outcome" "subsumed-by" "Subsumed-By")
+  ("http://hl7.org/fhir/concept-subsumption-outcome" "not-subsumed" "Not-Subsumed"))
 (define-code-set constraint-severity
   "http://hl7.org/fhir/ValueSet/constraint-severity"
   "hl7.fhir.r4.core#4.0.1"
   ("http://hl7.org/fhir/constraint-severity" "error" "Error")
   ("http://hl7.org/fhir/constraint-severity" "warning" "Warning"))
+(define-code-set contact-point-system
+  "http://hl7.org/fhir/ValueSet/contact-point-system"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://hl7.org/fhir/contact-point-system" "phone" "Phone")
+  ("http://hl7.org/fhir/contact-point-system" "fax" "Fax")
+  ("http://hl7.org/fhir/contact-point-system" "email" "Email")
+  ("http://hl7.org/fhir/contact-point-system" "pager" "Pager")
+  ("http://hl7.org/fhir/contact-point-system" "url" "URL")
+  ("http://hl7.org/fhir/contact-point-system" "sms" "SMS")
+  ("http://hl7.org/fhir/contact-point-system" "other" "Other"))
 (define-code-set discriminator-type
   "http://hl7.org/fhir/ValueSet/discriminator-type"
   "hl7.fhir.r4.core#4.0.1"
@@ -206,6 +230,27 @@
   ("http://hl7.org/fhir/http-verb" "PUT" "PUT")
   ("http://hl7.org/fhir/http-verb" "DELETE" "DELETE")
   ("http://hl7.org/fhir/http-verb" "PATCH" "PATCH"))
+(define-code-set identifier-type
+  "http://hl7.org/fhir/ValueSet/identifier-type"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "DL" "Driver's license number")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "PPN" "Passport number")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "BRN" "Breed Registry Number")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "MR" "Medical record number")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "MCN" "Microchip Number")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "EN" "Employer number")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "TAX" "Tax ID number")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "NIIP" "National Insurance Payor Identifier (Payor)")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "PRN" "Provider number")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "MD" "Medical License number")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "DR" "Donor Registration Number")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "ACSN" "Accession ID")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "UDI" "Universal Device Identifier")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "SNO" "Serial Number")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "SB" "Social Beneficiary Identifier")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "PLAC" "Placer Identifier")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "FILL" "Filler Identifier")
+  ("http://terminology.hl7.org/CodeSystem/v2-0203" "JHN" "Jurisdictional health number (Canada)"))
 (define-code-set issue-severity
   "http://hl7.org/fhir/ValueSet/issue-severity"
   "hl7.fhir.r4.core#4.0.1"
@@ -393,6 +438,14 @@
   ("http://terminology.hl7.org/CodeSystem/provenance-participant-type" "custodian" "Custodian")
   ("http://terminology.hl7.org/CodeSystem/provenance-participant-type" "assembler" "Assembler")
   ("http://terminology.hl7.org/CodeSystem/provenance-participant-type" "composer" "Composer"))
+(define-code-set provenance-entity-role
+  "http://hl7.org/fhir/ValueSet/provenance-entity-role"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://hl7.org/fhir/provenance-entity-role" "derivation" "Derivation")
+  ("http://hl7.org/fhir/provenance-entity-role" "revision" "Revision")
+  ("http://hl7.org/fhir/provenance-entity-role" "quotation" "Quotation")
+  ("http://hl7.org/fhir/provenance-entity-role" "source" "Source")
+  ("http://hl7.org/fhir/provenance-entity-role" "removal" "Removal"))
 (define-code-set publication-status
   "http://hl7.org/fhir/ValueSet/publication-status"
   "hl7.fhir.r4.core#4.0.1"
@@ -406,12 +459,41 @@
   ("http://hl7.org/fhir/resource-slicing-rules" "closed" "Closed")
   ("http://hl7.org/fhir/resource-slicing-rules" "open" "Open")
   ("http://hl7.org/fhir/resource-slicing-rules" "openAtEnd" "Open at End"))
+(define-code-set restful-interaction
+  "http://hl7.org/fhir/restful-interaction"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://hl7.org/fhir/restful-interaction" "read" "read")
+  ("http://hl7.org/fhir/restful-interaction" "vread" "vread")
+  ("http://hl7.org/fhir/restful-interaction" "update" "update")
+  ("http://hl7.org/fhir/restful-interaction" "patch" "patch")
+  ("http://hl7.org/fhir/restful-interaction" "delete" "delete")
+  ("http://hl7.org/fhir/restful-interaction" "history" "history")
+  ("http://hl7.org/fhir/restful-interaction" "history-instance" "history-instance")
+  ("http://hl7.org/fhir/restful-interaction" "history-type" "history-type")
+  ("http://hl7.org/fhir/restful-interaction" "history-system" "history-system")
+  ("http://hl7.org/fhir/restful-interaction" "create" "create")
+  ("http://hl7.org/fhir/restful-interaction" "search" "search")
+  ("http://hl7.org/fhir/restful-interaction" "search-type" "search-type")
+  ("http://hl7.org/fhir/restful-interaction" "search-system" "search-system")
+  ("http://hl7.org/fhir/restful-interaction" "capabilities" "capabilities")
+  ("http://hl7.org/fhir/restful-interaction" "transaction" "transaction")
+  ("http://hl7.org/fhir/restful-interaction" "batch" "batch")
+  ("http://hl7.org/fhir/restful-interaction" "operation" "operation"))
 (define-code-set search-entry-mode
   "http://hl7.org/fhir/ValueSet/search-entry-mode"
   "hl7.fhir.r4.core#4.0.1"
   ("http://hl7.org/fhir/search-entry-mode" "match" "Match")
   ("http://hl7.org/fhir/search-entry-mode" "include" "Include")
   ("http://hl7.org/fhir/search-entry-mode" "outcome" "Outcome"))
+(define-code-set standards-status
+  "http://hl7.org/fhir/ValueSet/standards-status"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://terminology.hl7.org/CodeSystem/standards-status" "draft" "Draft")
+  ("http://terminology.hl7.org/CodeSystem/standards-status" "normative" "Normative")
+  ("http://terminology.hl7.org/CodeSystem/standards-status" "trial-use" "Trial-Use")
+  ("http://terminology.hl7.org/CodeSystem/standards-status" "informative" "Informative")
+  ("http://terminology.hl7.org/CodeSystem/standards-status" "deprecated" "Deprecated")
+  ("http://terminology.hl7.org/CodeSystem/standards-status" "external" "External"))
 (define-code-set structure-definition-kind
   "http://hl7.org/fhir/ValueSet/structure-definition-kind"
   "hl7.fhir.r4.core#4.0.1"
@@ -426,6 +508,18 @@
   ("http://hl7.org/fhir/restful-interaction" "batch" "batch")
   ("http://hl7.org/fhir/restful-interaction" "search-system" "search-system")
   ("http://hl7.org/fhir/restful-interaction" "history-system" "history-system"))
+(define-code-set type-characteristics-code
+  "http://hl7.org/fhir/ValueSet/type-characteristics-code"
+  "hl7.fhir.uv.extensions.r4#5.3.0-ballot-tc1"
+  ("http://hl7.org/fhir/type-characteristics-code" "has-target" "Has Target")
+  ("http://hl7.org/fhir/type-characteristics-code" "has-range" "Has Range")
+  ("http://hl7.org/fhir/type-characteristics-code" "is-continuous" "Is Continuous")
+  ("http://hl7.org/fhir/type-characteristics-code" "has-length" "Has Length")
+  ("http://hl7.org/fhir/type-characteristics-code" "has-size" "Has Size")
+  ("http://hl7.org/fhir/type-characteristics-code" "can-bind" "Can Bind")
+  ("http://hl7.org/fhir/type-characteristics-code" "has-units" "Has Units")
+  ("http://hl7.org/fhir/type-characteristics-code" "do-translations" "Do Translations")
+  ("http://hl7.org/fhir/type-characteristics-code" "can-be-target" "Can Be Target"))
 (define-code-set type-derivation-rule
   "http://hl7.org/fhir/ValueSet/type-derivation-rule"
   "hl7.fhir.r4.core#4.0.1"
@@ -454,13 +548,16 @@
    codes:codesystem-content-mode
    codes:concept-map-equivalence
    codes:concept-properties
+   codes:concept-subsumption-outcome
    codes:constraint-severity
+   codes:contact-point-system
    codes:discriminator-type
    codes:document-reference-status
    codes:expression-language
    codes:extension-context-type
    codes:filter-operator
    codes:http-verb
+   codes:identifier-type
    codes:issue-severity
    codes:issue-type
    codes:map-group-type-mode
@@ -472,10 +569,14 @@
    codes:operation-parameter-use
    codes:provenance-activity-type
    codes:provenance-agent-type
+   codes:provenance-entity-role
    codes:publication-status
    codes:resource-slicing-rules
+   codes:restful-interaction
    codes:search-entry-mode
+   codes:standards-status
    codes:structure-definition-kind
    codes:system-restful-interaction
+   codes:type-characteristics-code
    codes:type-derivation-rule
    codes:type-restful-interaction))

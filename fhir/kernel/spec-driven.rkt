@@ -46,7 +46,8 @@
     (cond
       [(string? x) (set! plain (cons x plain))]
       [(and (pair? x) (eq? (car x) 'module+)) (void)]
-      [(and (pair? x) (symbol? (car x)) (regexp-match? #rx"^code:" (symbol->string (car x)))) (void)]
+      ;; a code form, also under a prefix (`(prefix-in r5: …)` makes `r5:code:<set>`)
+      [(and (pair? x) (symbol? (car x)) (regexp-match? #rx"(^|:)code:" (symbol->string (car x)))) (void)]
       ;; an issue's code: the first text among the maker's arguments, when only names and quoted
       ;; symbols stand before it (a code that is computed is read as any other expression)
       [(and (pair? x) (memq (car x) makers) (list? x))

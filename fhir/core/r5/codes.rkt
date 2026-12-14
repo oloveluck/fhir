@@ -11,8 +11,11 @@
          codes:bundle-type code:bundle-type
          codes:capability-statement-kind code:capability-statement-kind
          codes:codesystem-content-mode code:codesystem-content-mode
+         codes:concept-map-relationship code:concept-map-relationship
          codes:concept-properties code:concept-properties
+         codes:concept-subsumption-outcome code:concept-subsumption-outcome
          codes:constraint-severity code:constraint-severity
+         codes:contact-point-system code:contact-point-system
          codes:discriminator-type code:discriminator-type
          codes:document-reference-status code:document-reference-status
          codes:expression-language code:expression-language
@@ -30,6 +33,7 @@
          codes:operation-parameter-use code:operation-parameter-use
          codes:publication-status code:publication-status
          codes:resource-slicing-rules code:resource-slicing-rules
+         codes:restful-interaction code:restful-interaction
          codes:search-entry-mode code:search-entry-mode
          codes:structure-definition-kind code:structure-definition-kind
          codes:system-restful-interaction code:system-restful-interaction
@@ -85,6 +89,14 @@
   ("http://hl7.org/fhir/codesystem-content-mode" "fragment" "Fragment")
   ("http://hl7.org/fhir/codesystem-content-mode" "complete" "Complete")
   ("http://hl7.org/fhir/codesystem-content-mode" "supplement" "Supplement"))
+(define-code-set concept-map-relationship
+  "http://hl7.org/fhir/ValueSet/concept-map-relationship"
+  "hl7.fhir.r5.core#5.0.0"
+  ("http://hl7.org/fhir/concept-map-relationship" "related-to" "Related To")
+  ("http://hl7.org/fhir/concept-map-relationship" "equivalent" "Equivalent")
+  ("http://hl7.org/fhir/concept-map-relationship" "source-is-narrower-than-target" "Source Is Narrower Than Target")
+  ("http://hl7.org/fhir/concept-map-relationship" "source-is-broader-than-target" "Source Is Broader Than Target")
+  ("http://hl7.org/fhir/concept-map-relationship" "not-related-to" "Not Related To"))
 (define-code-set concept-properties
   "http://hl7.org/fhir/concept-properties"
   "hl7.fhir.r5.core#5.0.0"
@@ -101,11 +113,28 @@
   ("http://hl7.org/fhir/concept-properties" "synonym" "Synonym")
   ("http://hl7.org/fhir/concept-properties" "comment" "Comment")
   ("http://hl7.org/fhir/concept-properties" "itemWeight" "itemWeight"))
+(define-code-set concept-subsumption-outcome
+  "http://hl7.org/fhir/ValueSet/concept-subsumption-outcome"
+  "hl7.fhir.r5.core#5.0.0"
+  ("http://hl7.org/fhir/concept-subsumption-outcome" "equivalent" "Equivalent")
+  ("http://hl7.org/fhir/concept-subsumption-outcome" "subsumes" "Subsumes")
+  ("http://hl7.org/fhir/concept-subsumption-outcome" "subsumed-by" "Subsumed-By")
+  ("http://hl7.org/fhir/concept-subsumption-outcome" "not-subsumed" "Not-Subsumed"))
 (define-code-set constraint-severity
   "http://hl7.org/fhir/ValueSet/constraint-severity"
   "hl7.fhir.r5.core#5.0.0"
   ("http://hl7.org/fhir/constraint-severity" "error" "Error")
   ("http://hl7.org/fhir/constraint-severity" "warning" "Warning"))
+(define-code-set contact-point-system
+  "http://hl7.org/fhir/ValueSet/contact-point-system"
+  "hl7.fhir.r5.core#5.0.0"
+  ("http://hl7.org/fhir/contact-point-system" "phone" "Phone")
+  ("http://hl7.org/fhir/contact-point-system" "fax" "Fax")
+  ("http://hl7.org/fhir/contact-point-system" "email" "Email")
+  ("http://hl7.org/fhir/contact-point-system" "pager" "Pager")
+  ("http://hl7.org/fhir/contact-point-system" "url" "URL")
+  ("http://hl7.org/fhir/contact-point-system" "sms" "SMS")
+  ("http://hl7.org/fhir/contact-point-system" "other" "Other"))
 (define-code-set discriminator-type
   "http://hl7.org/fhir/ValueSet/discriminator-type"
   "hl7.fhir.r5.core#5.0.0"
@@ -272,6 +301,27 @@
   ("http://hl7.org/fhir/resource-slicing-rules" "closed" "Closed")
   ("http://hl7.org/fhir/resource-slicing-rules" "open" "Open")
   ("http://hl7.org/fhir/resource-slicing-rules" "openAtEnd" "Open at End"))
+(define-code-set restful-interaction
+  "http://hl7.org/fhir/restful-interaction"
+  "hl7.fhir.r5.core#5.0.0"
+  ("http://hl7.org/fhir/restful-interaction" "read" "read")
+  ("http://hl7.org/fhir/restful-interaction" "vread" "vread")
+  ("http://hl7.org/fhir/restful-interaction" "update" "update")
+  ("http://hl7.org/fhir/restful-interaction" "patch" "patch")
+  ("http://hl7.org/fhir/restful-interaction" "delete" "delete")
+  ("http://hl7.org/fhir/restful-interaction" "history" "history")
+  ("http://hl7.org/fhir/restful-interaction" "history-instance" "history-instance")
+  ("http://hl7.org/fhir/restful-interaction" "history-type" "history-type")
+  ("http://hl7.org/fhir/restful-interaction" "history-system" "history-system")
+  ("http://hl7.org/fhir/restful-interaction" "create" "create")
+  ("http://hl7.org/fhir/restful-interaction" "search" "search")
+  ("http://hl7.org/fhir/restful-interaction" "search-type" "search-type")
+  ("http://hl7.org/fhir/restful-interaction" "search-system" "search-system")
+  ("http://hl7.org/fhir/restful-interaction" "search-compartment" "search-compartment")
+  ("http://hl7.org/fhir/restful-interaction" "capabilities" "capabilities")
+  ("http://hl7.org/fhir/restful-interaction" "transaction" "transaction")
+  ("http://hl7.org/fhir/restful-interaction" "batch" "batch")
+  ("http://hl7.org/fhir/restful-interaction" "operation" "operation"))
 (define-code-set search-entry-mode
   "http://hl7.org/fhir/ValueSet/search-entry-mode"
   "hl7.fhir.r5.core#5.0.0"
@@ -317,8 +367,11 @@
    codes:bundle-type
    codes:capability-statement-kind
    codes:codesystem-content-mode
+   codes:concept-map-relationship
    codes:concept-properties
+   codes:concept-subsumption-outcome
    codes:constraint-severity
+   codes:contact-point-system
    codes:discriminator-type
    codes:document-reference-status
    codes:expression-language
@@ -336,6 +389,7 @@
    codes:operation-parameter-use
    codes:publication-status
    codes:resource-slicing-rules
+   codes:restful-interaction
    codes:search-entry-mode
    codes:structure-definition-kind
    codes:system-restful-interaction
