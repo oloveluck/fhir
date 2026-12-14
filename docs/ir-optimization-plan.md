@@ -519,3 +519,54 @@ designing". But the gain is narrow, and the owner should weigh it:
 - **Cheaper than a generator.** The contract wrappers inside the read (about 18% of W-read, 6% of
   W-validate) and `underscore-base`'s per-key test can be taken out of the hand-written code.
   That is the next thing worth doing here.
+
+## 9. The reader cleaned, before a generator (2026-12-14; stated before any timing)
+
+Section 8 found that a whole read loses most of what a generated reader saves to three things in
+the hand-written reader (`fhir/fhir/serialize/from-json.rkt`), not to its design. This step takes
+them out, changes no answer, and is measured the way section 8 was.
+
+**What the profile of W-read showed** (section 8's run):
+- `result-traverse`'s contract: about 11–14%. Called once per list field through
+  `fhir/result/result`'s keyword contract, which also checks each element as a result.
+- The date and time parsers' contracts: about 5–7%. `define-fhir-primitive #:parse` is given
+  `parse-t-date`, `parse-t-time`, `parse-t-datetime` and `parse-fhir-instant` through
+  `temporal.rkt`'s contracts.
+- The `_` test: about 10%. `underscore-map` and the main loop each look every key up in a table,
+  twice per key per object.
+
+**The changes.**
+1. `fhir/result/result` gets an `unchecked` submodule (the family's pattern); the reader takes
+   `result-traverse` from it.
+2. `temporal.rkt` gets an `unchecked` submodule; `primitives.rkt` gives its four parsers to
+   `define-fhir-primitive` from there. The exported parsers keep their contracts.
+3. One look-up per key: a type's field index also holds each field's `_name` key, so one look-up
+   says field, `_` partner of a field, or neither; the table of `_` partners is made in that pass,
+   and only for an object that has one; only a key the index lacks gets the string test (a `_` key
+   of no element, a lone `_`), so those read as they do now. The same in the field-at-a-time
+   Reader and the strict `parse-node`.
+
+Not changed: `fhir-fields`'s own contract (the node module's interface); the primitives' lexical
+checks (work the generated reader did too); what is read or recorded as dropped.
+
+**Correctness.** `docs/per-type/compare.rkt` (the generated reader as an independent oracle: all
+28,829 cases the same nodes and drops); `fhir/tests/lazy-read-test.rkt`; from-json's own test
+(`lenient-fields` held to `lenient-fields/pairs`); the JSON reader's test; the round-trip suites
+(R4, R5, R6); a test that the exported `from-json`, `parse-t-datetime` and `result-traverse` still
+refuse a bad argument and blame the caller. Two slips planted one at a time and restored (a `_`
+partner given to the wrong field; a `_` key dropped): each must fail. Then every package's suite
+after `raco setup` of the dependents, every floor where it was.
+
+**Measurement.** The material of section 8. Workloads: W-parse (a control: unchanged), W-read
+(every node), the lazy four-field read; and the users of a read: index extraction
+(`fhir-server/bench/index-bench.rkt`), validation (`fhir-validation/tests/ir-bench.rkt`) and
+`raco fhir roundtrip-tck r5`. Arms: before is a `git archive` copy of this commit loaded through
+`PLTCOLLECTS`, after the working tree. CPU time outside collection, the least of the rounds, the
+arms alternated, nothing else running.
+
+**Predictions.** W-read from about 10.7 µs to 7.5–8 µs; the lazy four-field read about level;
+index extraction and validation a few percent faster; W-parse unchanged.
+
+**Decision rule.** Kept when W-read reaches 8 µs or less and no workload is slower. Under a 10%
+gain on W-read, reported as it is and nothing else changed. Either way the generated reader's
+remaining advantage on whole reads is written down here.
