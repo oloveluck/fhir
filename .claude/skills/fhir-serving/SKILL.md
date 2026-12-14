@@ -85,9 +85,9 @@ params are data (FHIRPath per type), reindexed inside the same write transaction
 ```sh
 raco fhir-server serve-ig hl7.fhir.us.core --port 8080     # loads the IG's examples (validated) and serves
 raco fhir-server serve-ig hl7.fhir.us.core --gaps          # the IG requirements this server does not meet
-raco fhir-server scaffold hl7.fhir.uv.ips --out ips/       # everything the guide says that the server does not enforce: ips/gaps.json
-raco fhir-server scaffold hl7.fhir.uv.ips --check ips/     # each gap filled (ips/rules/*.cql), open, declined or failing
-raco fhir-server serve-ig hl7.fhir.uv.ips --fills ips/     # served with the fills: filled rules refuse writes
+raco fhir-server build hl7.fhir.uv.ips --list              # what the guide says in English that the generated server does not enforce
+raco fhir-server build guide/ -o app/ --agent '<command>'  # the whole guide compiled, its English by a coding agent, checked (app/build.lock)
+raco fhir-server serve app/ --port 8080                    # a build served: its rules refuse writes, its code answers operations
 raco fhir-server serve-ig path/to/package.tgz --db store.db --no-examples
 raco fhir-server serve-ig guide/ --port 0 --no-examples    # a guide's FSH directory: compiled, packed, served
 raco fhir-server serve-ig guide/ --operation '$sql-run' --operation '$sql-export'   # also SQL on FHIR's queries over the store (raco sql-on-fhir run q.sql --server <url>)

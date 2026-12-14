@@ -401,19 +401,24 @@ These are outside what a guide's resources state, or what the generated server d
 - an operation whose outputs are no values of a Library's definitions (it is listed by `--gaps`);
 - references are held on create and update, not on delete, and not inside a transaction Bundle.
 
-`raco fhir-server scaffold <guide> [--out dir]` lists, for any guide, what it says that the
-generated server does not enforce: requirements of its server statement not run, operations with
-no logic, obligations, the SHALL and SHOULD sentences of its statement and profiles, and
-constraints the validator evaluates only in part. Each is quoted with where it stands
-(`<dir>/gaps.json`): the list a program, or a coding agent, works through. `--out` also writes a
-place to fill each gap that logic can fill: `<dir>/rules/<Type>Rules.cql`, a CQL Library with a
-define per gap, named by its id and `null` until filled (true accepts a write of that type, false
-refuses it with the gap's words; `target` is the record written, `previous` the version held), and
-`<dir>/operations/<Code>Operation.cql`, a define for each output of an operation with no logic. A
-gap that is not this server's is declined in `<dir>/declined.json` with the reason; tests go in
-`<dir>/tests/*.json` (`{"gap", "write", "previous", "data", "expect": "accept" | "refuse"}`).
-`raco fhir-server scaffold <guide> --check <dir>` says of each gap whether it is filled, open,
-declined or failing (a rule that does not run, refuses one of the guide's own examples, or answers
-a test otherwise; exit 1), and `raco fhir-server serve-ig <guide> --fills <dir>` serves the guide
-with its fills: each filled rule holds every create and update of its type, each filled operation
-is served as its definition's logic.
+## The whole guide compiled: `build`
+
+A guide says more in English than its profiles and its statement do: what a server or a record
+SHALL or SHOULD do. `raco fhir-server build <guide> -o <dir> --agent '<command>'` compiles that
+too. The formal parts are compiled as above; each statement in English that the generated server
+does not enforce goes to a coding agent, one resource type (or operation) at a time. The agent is
+any command that reads a prompt on standard input and edits files in its working directory, the
+build directory. It writes rules (Racket, Python or CQL, each asked of every create and update of
+its type: accept, refuse with a message, or decide nothing), code for operations with no logic,
+and tests, or declines a statement with a reason. `<dir>/README.md` says how each is written.
+
+The compiler then checks the code: each file loads, no rule refuses or raises on one of the
+guide's own examples, each test answers as it expects, and each statement is implemented or
+declined. What fails goes back to the agent (`--rounds`, 3 by default), and a failure that
+remains fails the build (exit 1). `<dir>/build.lock` records, for each statement, its words, where
+it stands and the code that implements it. A unit whose statements have not changed and whose
+code still passes is not given to the agent again, so an unchanged guide builds again quickly, to
+the same lock, and without `--agent` a build only checks. `raco fhir-server build <guide> --list`
+prints the statements; `raco fhir-server serve <dir>` serves the guide with the code it was built
+with: each rule holds every write of its type (422, the statement's words and its id), and each
+operation is answered by its code.

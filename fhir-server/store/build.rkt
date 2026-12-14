@@ -1,0 +1,730 @@
+#lang racket/base
+
+;;; build.rkt — a FHIR server compiled from an implementation guide, all of it.
+;;;
+;;; A guide is StructureDefinitions, OperationDefinitions, a server statement and terminology,
+;;; which ig-server.rkt compiles to a server, and English: what its profiles and statement say a
+;;; server or a record SHALL or SHOULD do beyond what those parts state. This module compiles the
+;;; English too. Its passes:
+;;;   1. read the guide: its package, the server generated from it, and every statement in English
+;;;      the generated server does not enforce (scaffold.rkt finds and quotes them);
+;;;   2. the formal parts are compiled by ig-server.rkt (at `serve`);
+;;;   3. the statements are compiled by a coding agent: for each unit (a resource type, an
+;;;      operation, the guide as a whole) a command the caller names is given a prompt and writes
+;;;      code into the build directory — Racket, Python or CQL — with tests, or declines a statement
+;;;      with a reason;
+;;;   4. the code is checked as a compiler checks a program: each file loads, no rule refuses or
+;;;      raises on one of the guide's own examples, each test answers as it expects, and each
+;;;      statement is implemented or declined; what fails goes back to the agent, round by round;
+;;;   5. `serve` links it: the generated server, each rule holding every write of its type, each
+;;;      operation answered by its code.
+;;; A build is kept in its directory with a lock (build.lock): for each statement, its words, where
+;;; it stands, the code that implements it and what the check said; for each unit, a hash of its
+;;; statements. A unit whose statements have not changed and whose code passes is not given to the
+;;; agent again, so a second build of an unchanged guide is deterministic and quick.
+;;;
+;;; Data definitions
+;;;   A Statement is (statement id unit text where conformance)
+;;;     id   : "s" + 8 hex digits of the SHA-1 of where and text (stable while the words are)
+;;;     unit : a resource type | "$<code>" (an operation) | "guide"
+;;;     where: "<Type>/<id> [path] [field]"   conformance : SHALL | SHOULD | ... | #f
+;;;   A Guide is (guide ref tgz core-tgz name version fhir-version resources examples statements
+;;;                     unserved)
+;;;     unserved : (listof string)   requirements of the server statement the generated server does
+;;;                not run (said, not compiled: they are the server's, not code's)
+;;;     elsewhere : (listof actor)   an actor named by each obligation that is another actor's (a
+;;;                document's creator, a consumer): said, not compiled
+;;;   A Code is (code file lang kind type op satisfies problem run library)
+;;;     lang : 'racket | 'python | 'cql;  kind : 'rule | 'operation
+;;;     type : a rule's resource type;  op : an operation's code (a CQL operation: its file's stem)
+;;;     satisfies : (listof statement-id);  problem : string | #f (it does not load)
+;;;     run : a Racket rule's `check` or operation's `run`, else #f;  library : a CQL Library | #f
+;;;   A Verdict is 'accept | 'undecided | (list 'refuse message-or-#f) | (list 'error message)
+;;;   A State is (state statement status by detail)
+;;;     status : 'implemented 'declined 'open 'failing;  by : (listof file);  detail : string | #f
+;;;   A Build is (build dir codes declined tests libraries texts)   what serving and checking read
+
+(require racket/contract racket/list racket/string racket/file racket/path racket/port json file/sha1
+         fhir/package fhir/data-source fhir/expression fhir/context fhir/operation
+         fhir/kernel/extension-definition
+         (only-in fhir/sd/sd-index current-sd-packages)
+         (only-in fhir/reasoning/cpg/extensions ext:cqf-library)
+         (only-in fhir/reasoning/constraints subject-of)
+         (only-in fhir/core/r4/codes code:operation-parameter-use)
+         (only-in cql/library library-resource)
+         fhir/store/rule-kit
+         "python-rules.rkt" "scaffold.rkt" "ig-plan.rkt"
+         (only-in "fhir-sqlite.rkt" open-fhir-store)
+         (only-in "ig-server.rkt" make-ig-server ig-server-gaps ig-server-plan))
+
+(struct statement (id unit text where conformance) #:transparent)
+(struct guide (ref tgz core-tgz name version fhir-version resources examples statements unserved elsewhere) #:transparent)
+(struct code (file lang kind type op satisfies problem run library) #:transparent)
+(struct state (statement status by detail) #:transparent)
+(struct build (dir codes declined tests libraries texts) #:transparent)
+
+(provide
+ (struct-out statement) (struct-out guide) (struct-out state) (struct-out build) (struct-out code)
+ (contract-out
+  [read-guide (->* (path-string?) (#:capability (or/c string? #f) #:ref (or/c string? #f)) guide?)]
+  [build-guide! (->* (guide? path-string?)
+                     (#:capability (or/c string? #f) #:agent (or/c string? #f) #:rounds exact-positive-integer?
+                      #:timeout (and/c real? positive?) #:say (-> string? any))
+                     (values (listof state?) (listof string?)))]
+  [open-build (-> path-string? build?)]
+  [check-build (-> build? guide? (listof state?))]
+  [loose-problems (-> build? guide? (listof string?))]
+  [build-lock (-> path-string? hash?)]
+  [build-refusals (-> build? hash? (or/c hash? #f) data-source? (listof string?))]
+  [build-operations (-> build? (listof hash?) (listof operation?))]
+  [elsewhere-note (-> guide? string?)]
+  [build-summary (->* (guide? (listof state?)) ((listof string?)) string?)]
+  [state->jsexpr (-> state? hash?)]
+  [statement->jsexpr (-> statement? hash?)]
+  [build-readme string?]))
+
+(define use:out (code:operation-parameter-use "out"))
+
+;; ---- pass 1: the guide --------------------------------------------------------------------------
+
+;; read-guide : package-file -> Guide   (the server generated from it is made in a store of its
+;; own and removed: what is kept is what it does not run)
+(define (read-guide tgz #:capability [capability #f] #:ref [ref #f])
+  (define db (path->string (make-temporary-file "fhir-build-~a.db")))
+  (define srv (make-ig-server (open-fhir-store db) tgz #:validate? #f #:capability capability))
+  (define unserved (ig-server-gaps srv))
+  (define plan (ig-server-plan srv))
+  (for ([f (in-list (list db (string-append db "-wal") (string-append db "-shm")))])
+    (when (file-exists? f) (delete-file f)))
+  (define-values (_m resources examples) (read-package tgz))
+  (define held? (ig-plan-derived? plan))
+  (define implemented (for/hash ([o (in-list (registered-operations))]) (values (operation-url o) #t)))
+  (define gaps (guide-gaps resources (and (not held?) (ig-plan-ig-cs plan)) unserved (lambda (u) (hash-ref implemented u #f))))
+  ;; every operation the guide defines that nothing implements is compiled, whether or not the
+  ;; server statement names it; a requirement of the statement that such an operation be served is
+  ;; then met by the code, and not said
+  (define ops (for/list ([r (in-list (map cdr resources))]
+                         #:when (equal? (hash-ref r 'resourceType #f) "OperationDefinition")
+                         #:unless (hash-ref implemented (hash-ref r 'url "") #f))
+                r))
+  (define op-codes (map (lambda (od) (hash-ref od 'code "")) ops))
+  (guide (or ref (path->string tgz)) tgz (ig-plan-core-tgz plan) (ig-plan-name plan) (ig-plan-version plan)
+         (ig-plan-fhir-version plan) (map cdr resources) (map cdr examples)
+         (remove-duplicates (append (map operation-statement ops) (filter-map gap->statement gaps)) #:key statement-id)
+         (for/list ([g (in-list gaps)]
+                    #:when (eq? (guide-gap-kind g) 'capability)
+                    #:unless (let ([m (regexp-match #rx"^[A-Za-z*]+ operation ([A-Za-z0-9_-]+):" (guide-gap-text g))])
+                               (and m (member (cadr m) op-codes))))
+           (guide-gap-text g))
+         (for/list ([g (in-list gaps)] #:when (and (eq? (guide-gap-kind g) 'obligation) (not (gap->statement g))))
+           (guide-gap-actor g))))
+
+;; operation-statement : OperationDefinition -> Statement   the operation, to be answered by code
+(define (operation-statement od)
+  (define where (format "OperationDefinition/~a" (hash-ref od 'id "?")))
+  (define text (format "$~a: ~a" (hash-ref od 'code "?") (or (hash-ref od 'description #f) (hash-ref od 'title #f) "")))
+  (statement (statement-id-of where text) (string-append "$" (hash-ref od 'code "?")) text where #f))
+
+;; statement-id-of : where text -> string
+(define (statement-id-of where text)
+  (string-append "s" (substring (sha1 (open-input-string (string-append where "\n" text))) 0 8)))
+
+;; gap->statement : Gap -> Statement | #f   what code can enforce: a sentence, an obligation of
+;; the server (or of no one named), a constraint the validator cannot evaluate; not a requirement of
+;; the server statement (the server's own), an operation (operation-statement makes those) or a
+;; Requirements resource (its statements are not read)
+(define (gap->statement g)
+  (define src (guide-gap-source g))
+  (define kind (guide-gap-kind g))
+  (define actor (guide-gap-actor g))
+  (and (memq kind '(prose constraint obligation))
+       (or (not (eq? kind 'obligation)) (not actor) (regexp-match? #rx"(?i:server)" actor))
+       (let* ([where (string-join (filter string? (list (hash-ref src 'artifact "?") (hash-ref src 'path #f) (hash-ref src 'field #f))) " ")]
+              [text (guide-gap-text g)]
+              [unit (if (string? (hash-ref src 'type #f)) (hash-ref src 'type) "guide")])
+         (statement (statement-id-of where text) unit text where (guide-gap-conformance g)))))
+
+(define (statement->jsexpr s)
+  (for/fold ([h (hasheq 'id (statement-id s) 'unit (statement-unit s) 'text (statement-text s) 'where (statement-where s))])
+            ([k (in-list '(conformance))] [v (in-list (list (statement-conformance s)))] #:when v)
+    (hash-set h k v)))
+
+;; ---- what the directory holds -------------------------------------------------------------------
+
+(define build-readme #<<README
+# A FHIR server built from its implementation guide
+
+`raco fhir-server build <guide> -o <this directory>` compiled the guide's profiles, operations,
+terminology and server statement to a server, and gave the statements the guide makes in English,
+which those parts do not enforce, to a coding agent, one resource type (or operation) at a time.
+This directory is what the agent wrote and what the compiler checked; `raco fhir-server serve
+<this directory>` serves the guide with it. `build.lock` says, for each statement, the code that
+implements it.
+
+## Rules: `rules/`
+
+A rule is asked of every create and update of one resource type. It is given the record being
+written (FHIR JSON), the version the server held (none on a create) and the server's records as
+they would stand with the write made. It answers: accept, refuse (with a message), or undecided.
+A file names the statements it implements by their ids (`build.lock`, or the prompt the agent was
+given); one file may implement several.
+
+Racket (`rules/<name>.rkt`):
+
+```racket
+#lang racket/base
+(require fhir/store/rule-kit)
+(provide type satisfies check)
+(define type "Patient")
+(define satisfies '("s1a2b3c4d"))
+;; check : target previous records -> #t | #f | message | 'undecided
+(define (check target previous records)
+  (or (hash-has-key? target 'birthDate) "A patient SHALL have a birth date."))
+```
+
+Python (`rules/<name>.py`):
+
+```python
+TYPE = "Immunization"
+SATISFIES = ["s5e6f7a8b"]
+
+def check(target, previous, records):
+    """True accepts, False or a message refuses, None decides nothing."""
+    same = [r for r in records.of_patient("Immunization", target["patient"]["reference"])
+            if r["id"] != target.get("id") and r.get("status") == "completed"]
+    return "a second completed dose" if same and target.get("status") == "completed" else True
+```
+
+`records` reads the server's records: `all(type)`, `read(type, id)`, `of_patient(type, patient)`
+in Python; `records-all`, `records-read`, `records-of-patient` in Racket (fhir/store/rule-kit).
+
+CQL (`rules/<Type>Rules.cql`): a Library with parameters `target` and `previous` of that type and
+a define named by each statement id it implements; true accepts, false refuses, null decides
+nothing. A define after `context Unfiltered` reads every record, one in `context Patient` the
+written record's patient's.
+
+## Operations: `operations/`
+
+An operation the guide defines with no logic is answered by code. Racket provides `operation`
+(its code, without `$`), `satisfies` and `run`; Python has `OPERATION`, `SATISFIES` and `run`:
+`run(inputs, subject, records)` is given the `in` parameters (a dict of name to a list of values)
+and the resource it is called on (or None), and answers a dict of its `out` parameters. CQL:
+`operations/<Code>Operation.cql`, a define for each `out` parameter.
+
+## Tests: `tests/*.json`
+
+A test, or a list of them. For a rule: `{"statement": id, "write": resource, "previous": resource,
+"data": [resource...], "expect": "accept" | "refuse"}`. For an operation: `{"statement": id,
+"operation": code, "inputs": {name: [value...]}, "subject": resource, "data": [resource...],
+"expect": {name: value}}`. `previous` and `data` may be left out.
+
+## Declined: `declined.json`
+
+`{"<statement id>": "why this server does not enforce it"}`: a statement about a client, a
+document, or something no write shows.
+
+## What the compiler checks
+
+Each file loads; no rule refuses or raises on one of the guide's own examples (in
+`.build/guide/example/`); each test answers as it expects; each statement is implemented by some
+file or declined. The guide's resources are in `.build/guide/`.
+
+README
+  )
+
+;; read-json-file : path default -> jsexpr
+(define (read-json-file p default)
+  (if (file-exists? p) (with-handlers ([exn:fail? (lambda (_) default)]) (call-with-input-file p read-json)) default))
+
+;; files-in : dir (listof extension) -> (listof path)
+(define (files-in d exts)
+  (if (directory-exists? d)
+      (sort (for/list ([f (in-list (directory-list d #:build? #t))]
+                       #:when (file-exists? f)
+                       #:when (member (path-get-extension* f) exts))
+              f)
+            string<? #:key path->string)
+      '()))
+(define (path-get-extension* f)
+  (let ([m (regexp-match #rx"[.]([a-z]+)$" (path->string f))]) (and m (cadr m))))
+
+(define-namespace-anchor anchor)
+
+;; racket-code : file kind -> Code   the module loaded in a namespace of its own (a file the agent
+;; has changed is read again), sharing this process's rule kit
+(define (racket-code f kind)
+  (with-handlers ([exn:fail? (lambda (e) (code f 'racket kind #f #f '() (first-line (exn-message e)) #f #f))])
+    (define ns (make-base-namespace))
+    (namespace-attach-module (namespace-anchor->namespace anchor) 'fhir/store/rule-kit ns)
+    (define (get name) (parameterize ([current-namespace ns]) (dynamic-require (path->complete-path f) name (lambda () #f))))
+    (define satisfies (get 'satisfies))
+    (define-values (type op run)
+      (if (eq? kind 'rule) (values (get 'type) #f (get 'check)) (values #f (get 'operation) (get 'run))))
+    (define problem
+      (cond [(not (and (list? satisfies) (andmap string? satisfies))) "provides no `satisfies`: a list of statement ids"]
+            [(and (eq? kind 'rule) (not (string? type))) "provides no `type`: the resource type its writes are of"]
+            [(and (eq? kind 'operation) (not (string? op))) "provides no `operation`: its code"]
+            [(not (procedure? run)) (format "provides no `~a` procedure" (if (eq? kind 'rule) "check" "run"))]
+            [else #f]))
+    (code f 'racket kind type op (if (list? satisfies) satisfies '()) problem run #f)))
+
+;; python-code : file kind -> Code
+(define (python-code f kind)
+  (define d (python-describe f))
+  (define (bad why) (code f 'python kind #f #f '() why #f #f))
+  (cond
+    [(eq? (car d) 'error) (bad (cadr d))]
+    [else
+     (define h (cadr d))
+     (define satisfies (hash-ref h 'satisfies '()))
+     (define type (hash-ref h 'type #f))
+     (define op (hash-ref h 'operation #f))
+     (cond [(and (eq? kind 'rule) (not (string? type))) (bad "has no TYPE: the resource type its writes are of")]
+           [(and (eq? kind 'operation) (not (string? op))) (bad "has no OPERATION: its code")]
+           [else (code f 'python kind (and (string? type) type) (and (string? op) op) satisfies #f #f #f)])]))
+
+;; cql-code : file kind ids -> Code   a rules Library implements the defines named by a statement id
+;; that are not `null`; an operations Library is named <Code>Operation
+(define (cql-code f kind ids)
+  (define text (file->string f))
+  (define lib (with-handlers ([exn:fail? (lambda (_) #f)]) (library-resource text #:library-base library-base)))
+  (define stem (let ([m (regexp-match #rx"^(.*)(Rules|Operation)[.]cql$" (path->string (file-name-from-path f)))]) (and m (cadr m))))
+  (define names (defined-names text))
+  (cond
+    [(not lib) (code f 'cql kind #f #f '() "is no CQL library (it has no `library` declaration)" #f #f)]
+    [(not stem) (code f 'cql kind #f #f '() (format "is named <Type>Rules.cql or <Code>Operation.cql") #f lib)]
+    [(eq? kind 'rule)
+     (code f 'cql 'rule stem #f (filter (lambda (n) (and (member n ids) (not (open-define? text n)))) names) #f #f lib)]
+    [else (code f 'cql 'operation #f stem '() #f #f lib)]))
+
+(define library-base "http://localhost/build")
+(define (first-line s) (car (string-split (string-append s "\n") "\n")))
+
+;; defined-names : cql-text -> (listof string)
+(define (defined-names text)
+  (map cadr (regexp-match* #px"(?m:^define\\s+\"([^\"]+)\"\\s*:)" text #:match-select values)))
+;; open-define? : cql-text name -> boolean   still `null`
+(define (open-define? text name)
+  (regexp-match? (pregexp (format "(?m:^define\\s+\"~a\"\\s*:\\s*null\\s*$)" (regexp-quote name))) text))
+;; unfiltered-define? : cql-text name -> boolean   the last `context` before it is Unfiltered
+(define (unfiltered-define? text name)
+  (define at (regexp-match-positions (pregexp (format "(?m:^define\\s+\"~a\"\\s*:)" (regexp-quote name))) text))
+  (define contexts (regexp-match-positions* #px"(?m:^context\\s+([A-Za-z]+))" text #:match-select values))
+  (define before (filter (lambda (m) (and at (< (caar m) (caar at)))) contexts))
+  (and (pair? before) (let ([m (cadr (last before))]) (equal? (substring text (car m) (cdr m)) "Unfiltered"))))
+
+;; open-build : dir -> Build
+(define (open-build dir)
+  (define lock (build-lock dir))
+  (define ids (map symbol->string (hash-keys (hash-ref lock 'statements (hasheq)))))
+  (define texts (for/hash ([(k v) (in-hash (hash-ref lock 'statements (hasheq)))]) (values (symbol->string k) (hash-ref v 'text ""))))
+  (define (codes-in sub kind)
+    (for/list ([f (in-list (files-in (build-path dir sub) '("rkt" "py" "cql")))])
+      (case (path-get-extension* f)
+        [("rkt") (racket-code f kind)]
+        [("py") (python-code f kind)]
+        [else (cql-code f kind ids)])))
+  (define codes (append (codes-in "rules" 'rule) (codes-in "operations" 'operation)))
+  (define tests
+    (for*/list ([f (in-list (files-in (build-path dir "tests") '("json")))]
+                [t (in-value (read-json-file f '()))]
+                [t (in-list (if (list? t) t (list t)))] #:when (hash? t))
+      t))
+  (build dir codes
+         (for/hash ([(k v) (in-hash (read-json-file (build-path dir "declined.json") (hasheq)))]) (values (symbol->string k) v))
+         tests (filter values (map code-library codes)) texts))
+
+;; build-lock : dir -> jsexpr
+(define (build-lock dir) (read-json-file (build-path dir "build.lock") (hasheq)))
+
+;; ---- asking code --------------------------------------------------------------------------------
+
+;; normal : any -> Verdict   what code answered, read as a verdict
+(define (normal v)
+  (cond [(or (eq? v #t) (eq? v 'accept)) 'accept]
+        [(eq? v #f) '(refuse #f)]
+        [(string? v) (list 'refuse v)]
+        [else 'undecided]))
+
+;; rule-verdict : Build Code statement-id target previous data -> Verdict
+;; the rule asked of `data` as it would stand with `target` written
+(define (rule-verdict b c id target previous data)
+  (define written (if (string? (hash-ref target 'id #f)) target (hash-set target 'id "being-written")))
+  (define with-target (layered-data-source (resources->data-source (list written)) data))
+  (define (failed e) (list 'error (first-line (exn-message e))))
+  (case (code-lang c)
+    [(racket) (with-handlers ([exn:fail? failed]) (normal ((code-run c) written previous (records-of with-target))))]
+    [(python) (let ([a (python-check (code-file c) written previous (records-of with-target))])
+                (if (eq? (car a) 'error) a (normal (cadr a))))]
+    [(cql) (cql-verdict b c id written previous with-target)]))
+
+;; cql-verdict : Build Code define target previous data -> Verdict
+(define (cql-verdict b c id written previous with-target)
+  (define parameters
+    ((dynamic-require 'cql/fhir-values 'parameters->values)
+     (hasheq 'resourceType "Parameters"
+             'parameter (append (list (hasheq 'name "target" 'resource written))
+                                (if previous (list (hasheq 'name "previous" 'resource previous)) '())))))
+  (define unfiltered? (unfiltered-define? (file->string (code-file c)) id))
+  (define ctx (make-context #:subject (if unfiltered? #f (subject-of written)) #:data with-target
+                            #:content (layered-data-source (resources->data-source (build-libraries b)) with-target)
+                            #:parameters parameters))
+  (define url (hash-ref (code-library c) 'url))
+  (with-handlers ([exn:fail? (lambda (e) (list 'error (first-line (exn-message e))))])
+    (define v (run-expression (prepare-expression (hasheq 'language "text/cql-identifier" 'expression id 'reference url)
+                                                  (scope (list url) (code-type c)) ctx)
+                              ctx))
+    (normal (if (or (eq? v #t) (eq? v #f)) v 'undecided))))
+
+;; build-refusals : Build target previous data -> (listof message)
+;; the rules of the target's type that refuse it, each with the statement it enforces
+(define (build-refusals b target previous data)
+  (define type (hash-ref target 'resourceType #f))
+  (for*/list ([c (in-list (build-codes b))]
+              #:when (and (eq? (code-kind c) 'rule) (not (code-problem c)) (equal? (code-type c) type))
+              [ids (in-value (filter (lambda (id) (not (hash-has-key? (build-declined b) id))) (code-satisfies c)))]
+              #:when (pair? ids)
+              [id (in-list (if (eq? (code-lang c) 'cql) ids (list (car ids))))]
+              [v (in-value (rule-verdict b c id target previous data))]
+              #:when (and (pair? v) (eq? (car v) 'refuse)))
+    (format "~a (~a)" (or (cadr v) (hash-ref (build-texts b) id id)) id)))
+
+;; code-outputs : Code inputs subject data -> (or/c hash (list 'error message))   an operation's
+;; `run` asked: inputs (hash name -> (listof value)), the answer (hash name -> (listof value))
+(define (code-outputs c inputs subject data)
+  (define in (for/hasheq ([(k v) (in-hash inputs)]) (values (if (string? k) (string->symbol k) k) v)))
+  (define answered
+    (case (code-lang c)
+      [(racket) (with-handlers ([exn:fail? (lambda (e) (list 'error (first-line (exn-message e))))])
+                  (list 'ok ((code-run c) in subject (records-of data))))]
+      [(python) (python-run (code-file c) in subject (records-of data))]
+      [else (list 'error "a CQL operation is answered by its Library")]))
+  (cond [(eq? (car answered) 'error) answered]
+        [(hash? (cadr answered))
+         (for/hash ([(k v) (in-hash (cadr answered))])
+           (values (if (symbol? k) (symbol->string k) k) (if (list? v) v (list v))))]
+        [else (list 'error (format "run answered ~e: answer a hash of the out parameters" (cadr answered)))]))
+
+;; build-operations : Build OperationDefinitions -> (listof operation)
+;; each operation of the guide that some code answers: Racket or Python as a procedure; CQL as the
+;; definition's logic (cqf-library: its Library must be in the server's store)
+(define (build-operations b ods)
+  (for*/list ([od (in-list ods)]
+              [c (in-value (findf (lambda (c) (and (eq? (code-kind c) 'operation) (not (code-problem c))
+                                                   (op-matches? c (hash-ref od 'code ""))))
+                                  (build-codes b)))]
+              #:when c)
+    (case (code-lang c)
+      [(cql) ((dynamic-require 'fhir/reasoning/defined-operation 'defined-operation)
+              (hash-set od 'extension (append (let ([e (hash-ref od 'extension '())]) (if (list? e) e '()))
+                                              (list (extension-json ext:cqf-library (hash-ref (code-library c) 'url))))))]
+      [else
+       (make-operation od #:subject #f
+                       (lambda (inputs subject)
+                         (define out (code-outputs c inputs subject (current-data-source)))
+                         (when (and (pair? out) (eq? (car out) 'error)) (error 'operation "$~a: ~a" (hash-ref od 'code) (cadr out)))
+                         (if (= 1 (hash-count out))
+                             (let ([v (car (hash-values out))])
+                               (if (and (equal? (car (hash-keys out)) "return") (= 1 (length v))) (car v) out))
+                             out)))])))
+
+;; op-matches? : Code code -> boolean
+(define (op-matches? c op)
+  (if (eq? (code-lang c) 'cql) (equal? (code-op c) (capitalized op)) (equal? (code-op c) op)))
+
+;; capitalized : string -> string   "dose-count" -> "DoseCount"
+(define (capitalized s)
+  (string-append* (for/list ([p (in-list (regexp-split #rx"[-_]" s))] #:unless (equal? p ""))
+                    (string-append (string-upcase (substring p 0 1)) (substring p 1)))))
+
+;; ---- pass 4: the check --------------------------------------------------------------------------
+
+;; check-build : Build Guide -> (listof State)   one for each of the guide's statements
+(define (check-build b g)
+  (parameterize ([current-sd-packages (list (guide-tgz g) (guide-core-tgz g))])
+    (check-build* b g)))
+
+(define (check-build* b g)
+  (define examples (guide-examples g))
+  (define example-data (resources->data-source examples))
+  (define ids (map statement-id (guide-statements g)))
+  ;; problems : hash statement-id -> (listof (cons file detail))   what each covering file failed
+  (define problems (make-hash))
+  (define covering (make-hash))
+  (define (fail! id c why) (hash-update! problems id (lambda (l) (append l (list (cons (code-file c) why)))) '()))
+  (define (covers! id c) (hash-update! covering id (lambda (l) (remove-duplicates (append l (list (code-file c))))) '()))
+  (define (tests-for id) (filter (lambda (t) (equal? (hash-ref t 'statement #f) id)) (build-tests b)))
+  (for ([c (in-list (build-codes b))])
+    (define claimed (if (and (eq? (code-kind c) 'operation) (eq? (code-lang c) 'cql))
+                        (for/list ([s (in-list (guide-statements g))]
+                                   #:when (and (string-prefix? (statement-unit s) "$")
+                                               (op-matches? c (substring (statement-unit s) 1))))
+                          (statement-id s))
+                        (code-satisfies c)))
+    (for ([id (in-list claimed)]) (covers! id c))
+    (cond
+      [(code-problem c) (for ([id (in-list claimed)]) (fail! id c (format "does not load: ~a" (code-problem c))))]
+      [(eq? (code-kind c) 'rule)
+       (for ([id (in-list claimed)] #:when (member id ids))
+         (define why (rule-problem b c id examples example-data (tests-for id)))
+         (when why (fail! id c why)))]
+      [else
+       (define why (operation-problem b c claimed))
+       (when why (for ([id (in-list claimed)]) (fail! id c why)))]))
+  (for/list ([s (in-list (guide-statements g))])
+    (define id (statement-id s))
+    (define by (map (lambda (f) (path->string (find-relative-path (simple-form-path (build-dir b)) (simple-form-path f))))
+                    (hash-ref covering id '())))
+    (cond
+      [(hash-has-key? (build-declined b) id) (state s 'declined '() (format "~a" (hash-ref (build-declined b) id)))]
+      [(pair? (hash-ref problems id '()))
+       (define p (car (hash-ref problems id)))
+       (state s 'failing by (format "~a: ~a" (path->string (file-name-from-path (car p))) (cdr p)))]
+      [(pair? by) (state s 'implemented by (let ([n (length (tests-for id))]) (format "~a test~a" n (if (= n 1) "" "s"))))]
+      [else (state s 'open '() #f)])))
+
+;; loose-problems : Build Guide -> (listof string)   a file of code that does not load and claims no
+;; statement of the guide (the statements' own failures are their states)
+(define (loose-problems b g)
+  (define ids (map statement-id (guide-statements g)))
+  (for/list ([c (in-list (build-codes b))]
+             #:when (code-problem c)
+             #:unless (ormap (lambda (id) (member id ids)) (code-satisfies c)))
+    (format "~a: does not load: ~a" (path->string (find-relative-path (simple-form-path (build-dir b)) (simple-form-path (code-file c))))
+            (code-problem c))))
+
+;; rule-problem : Build Code id examples data tests -> string | #f
+(define (rule-problem b c id examples data tests)
+  (define mine (filter (lambda (e) (equal? (hash-ref e 'resourceType #f) (code-type c))) examples))
+  (or
+   ;; a CQL define that does not translate raises when it is first asked
+   (and (eq? (code-lang c) 'cql)
+        (let ([v (rule-verdict b c id (hasheq 'resourceType (code-type c) 'id "bare") #f (resources->data-source '()))])
+          (and (pair? v) (eq? (car v) 'error) (format "does not run: ~a" (cadr v)))))
+   (for/or ([e (in-list mine)])
+     (define v (rule-verdict b c id e #f data))
+     (and (pair? v)
+          (format (if (eq? (car v) 'error) "raises on the guide's example ~a/~a: ~a" "refuses the guide's own example ~a/~a~a")
+                  (code-type c) (hash-ref e 'id "?")
+                  (if (eq? (car v) 'error) (cadr v) (if (cadr v) (format " (~a)" (cadr v)) "")))))
+   (for/or ([t (in-list tests)])
+     (define w (hash-ref t 'write #f))
+     (cond
+       [(not (hash? w)) "a test has no `write`"]
+       [(not (equal? (hash-ref w 'resourceType #f) (code-type c))) #f]
+       [else
+        (define v (rule-verdict b c id w (hash-ref t 'previous #f) (resources->data-source (hash-ref t 'data '()))))
+        (define got (cond [(eq? v 'accept) "accept"] [(and (pair? v) (eq? (car v) 'refuse)) "refuse"]
+                          [(pair? v) (format "an error: ~a" (cadr v))] [else "undecided"]))
+        (and (not (equal? got (hash-ref t 'expect "accept")))
+             (format "a test of ~a/~a expects ~a, got ~a" (hash-ref w 'resourceType) (hash-ref w 'id "?") (hash-ref t 'expect "accept") got))]))))
+
+;; operation-problem : Build Code ids -> string | #f   a CQL Library translates; each test of the
+;; operation answers what it expects
+(define (operation-problem b c ids)
+  (cond
+    [(eq? (code-lang c) 'cql)
+     (define url (hash-ref (code-library c) 'url))
+     (define ctx (make-context #:content (resources->data-source (build-libraries b)) #:data (resources->data-source '())))
+     (for/or ([n (in-list (defined-names (file->string (code-file c))))])
+       (with-handlers ([exn:fail? (lambda (e) (format "does not translate: ~a" (first-line (exn-message e))))])
+         (prepare-expression (hasheq 'language "text/cql-identifier" 'expression n 'reference url) (scope (list url) #f) ctx)
+         #f))]
+    [else
+     (for/or ([t (in-list (build-tests b))] #:when (and (member (hash-ref t 'statement #f) ids) (hash-has-key? t 'operation)))
+       (define inputs (for/hash ([(k v) (in-hash (hash-ref t 'inputs (hasheq)))]) (values (symbol->string k) (if (list? v) v (list v)))))
+       (define out (code-outputs c inputs (hash-ref t 'subject #f) (resources->data-source (hash-ref t 'data '()))))
+       (cond
+         [(and (pair? out) (eq? (car out) 'error)) (format "a test raises: ~a" (cadr out))]
+         [else
+          (for/or ([(k v) (in-hash (hash-ref t 'expect (hasheq)))])
+            (define got (hash-ref out (symbol->string k) #f))
+            (and (not (equal? got (if (list? v) v (list v))))
+                 (format "a test expects ~a = ~a, got ~a" k (jsexpr->string v) (if got (jsexpr->string got) "nothing"))))]))]))
+
+;; ---- pass 3: the agent --------------------------------------------------------------------------
+
+;; unit-file-name : unit -> string
+(define (unit-file-name u) (regexp-replace* #rx"[^A-Za-z0-9-]" (if (string-prefix? u "$") (string-append "op-" (substring u 1)) u) "_"))
+
+;; unit-hash : (listof Statement) -> string
+(define (unit-hash ss) (sha1 (open-input-string (string-join (sort (map statement-id ss) string<?) " "))))
+
+;; unit-subject : unit -> string
+(define (unit-subject u)
+  (cond [(string-prefix? u "$") (format "the operation ~a" u)]
+        [(equal? u "guide") "the server as a whole (they name no one resource type)"]
+        [else (format "a ~a" u)]))
+
+;; prompt : Guide unit (listof Statement) (listof State) (listof string) dir round -> string
+(define (prompt g u ss states loose dir round)
+  (define here (for*/list ([sub (in-list '("rules" "operations" "tests"))]
+                           [f (in-list (files-in (build-path dir sub) '("rkt" "py" "cql" "json")))])
+                 (format "~a/~a" sub (file-name-from-path f))))
+  ;; what the check said: what failed, from the start (code already here may fail); what is open,
+  ;; after a round
+  (define wrong (filter (lambda (st) (or (eq? (state-status st) 'failing) (and (> round 1) (eq? (state-status st) 'open)))) states))
+  (string-append
+   (format "# Build ~a ~a: ~a\n\n" (guide-name g) (guide-version g) u)
+   "You are the code-writing pass of a compiler that builds a FHIR server from an implementation\n"
+   (format "guide, ~a ~a (FHIR ~a). The compiler has generated the server from the guide's profiles,\n" (guide-name g) (guide-version g) (guide-fhir-version g))
+   "terminology, operations and server statement. The statements below are what the guide says in\n"
+   (format "English about ~a that the generated server does not enforce. Write code in this directory\n" (unit-subject u))
+   "that enforces each one, with tests, or decline it with a reason.\n\n"
+   "README.md here says how code is written (Racket, Python or CQL), what a test is, how to decline,\n"
+   "and what the compiler checks. Read it first. The guide's resources are in .build/guide/ and its\n"
+   "examples in .build/guide/example/.\n"
+   (if (null? here) "" (format "Code already here: ~a.\n" (string-join here ", ")))
+   "\n## Statements\n\n"
+   (string-append* (for/list ([s (in-list ss)])
+                     (format "- `~a` (~a) ~a:\n  ~a\n" (statement-id s) (or (statement-conformance s) "—") (statement-where s)
+                             (regexp-replace* #px"\\s+" (statement-text s) " "))))
+   (if (or (pair? wrong) (pair? loose))
+       (string-append "\n## What the check said of the code here\n\n"
+                      (string-append* (for/list ([st (in-list wrong)])
+                                        (format "- `~a`: ~a\n" (statement-id (state-statement st))
+                                                (if (eq? (state-status st) 'open) "neither implemented nor declined" (state-detail st)))))
+                      (string-append* (for/list ([l (in-list loose)]) (format "- ~a\n" l))))
+       "")
+   "\nWhen you finish, the compiler checks every file: it loads; no rule refuses or raises on one of\n"
+   "the guide's examples; every test answers as it expects; every statement above is implemented by\n"
+   "some file's `satisfies` or declined in declined.json.\n"))
+
+;; run-agent! : command dir prompt-file log-file seconds -> exit-code | 'timeout
+(define (run-agent! cmd dir prompt-file log-file seconds)
+  (call-with-output-file log-file #:exists 'truncate
+    (lambda (log)
+      (call-with-input-file prompt-file
+        (lambda (in)
+          (define-values (p _o _i _e)
+            (parameterize ([current-directory dir] [subprocess-group-enabled #t])
+              (subprocess log in log "/bin/sh" "-c" cmd)))
+          (cond [(sync/timeout seconds p) (subprocess-status p)]
+                [else (subprocess-kill p #t) 'timeout]))))))
+
+;; ---- the build ----------------------------------------------------------------------------------
+
+;; build-guide! : Guide dir -> (listof State)
+(define (build-guide! g dir #:capability [capability #f] #:agent [agent #f] #:rounds [rounds 3] #:timeout [seconds 1800]
+                      #:say [say (lambda (s) (displayln s))])
+  (make-directory* dir)
+  (make-directory* (build-path dir ".build" "guide" "example"))
+  (display-to-file build-readme (build-path dir "README.md") #:exists 'truncate)
+  (for ([r (in-list (guide-resources g))] #:when (hash-ref r 'id #f))
+    (write-file (build-path dir ".build" "guide" (format "~a-~a.json" (hash-ref r 'resourceType "?") (hash-ref r 'id))) r))
+  (for ([r (in-list (guide-examples g))] #:when (hash-ref r 'id #f))
+    (write-file (build-path dir ".build" "guide" "example" (format "~a-~a.json" (hash-ref r 'resourceType "?") (hash-ref r 'id))) r))
+  (unless (file-exists? (build-path dir "declined.json")) (display-to-file "{}\n" (build-path dir "declined.json")))
+  ;; the guide's copy is made again at every build; the prompts and the agent's logs are kept
+  (unless (file-exists? (build-path dir ".gitignore")) (display-to-file ".build/guide/\n" (build-path dir ".gitignore")))
+  (define lock (build-lock dir))
+  (define old-units (hash-ref lock 'units (hasheq)))
+  (define units (group-by statement-unit (guide-statements g)))
+  (define (check-now) (check-build (open-build/statements dir g) g))
+  (define (loose-now) (loose-problems (open-build/statements dir g) g))
+  (define new-units
+    (for/fold ([acc (hasheq)]) ([ss (in-list (sort units string<? #:key (lambda (ss) (statement-unit (car ss)))))])
+      (define u (statement-unit (car ss)))
+      (define h (unit-hash ss))
+      (define (of-unit states) (filter (lambda (st) (member (state-statement st) ss)) states))
+      (define before (of-unit (check-now)))
+      (define old (hash-ref old-units (string->symbol u) #f))
+      (define failing? (lambda (sts) (ormap (lambda (st) (eq? (state-status st) 'failing)) sts)))
+      (define n (length ss))
+      (cond
+        [(and old (equal? (hash-ref old 'hash #f) h) (not (failing? before)))
+         (say (format "~a: ~a statement~a, up to date" u n (if (= n 1) "" "s")))
+         (hash-set acc (string->symbol u) old)]
+        [(not agent)
+         (say (format "~a: ~a statement~a, ~a (no --agent)" u n (if (= n 1) "" "s")
+                      (cond [(failing? before) "its code fails the check"] [old "changed since it was compiled"] [else "not compiled"])))
+         (if old (hash-set acc (string->symbol u) old) acc)]
+        [else
+         (define-values (states used)
+           (let loop ([round 1] [states before])
+             (define prompt-file (build-path dir ".build" (format "~a.prompt.md" (unit-file-name u))))
+             (display-to-file (prompt g u ss states (loose-now) dir round) prompt-file #:exists 'truncate)
+             (define exit (run-agent! agent dir prompt-file (build-path dir ".build" (format "~a.log" (unit-file-name u))) seconds))
+             (define after (of-unit (check-now)))
+             (define done? (and (andmap (lambda (st) (memq (state-status st) '(implemented declined))) after) (null? (loose-now))))
+             (say (format "~a: ~a statement~a, agent round ~a~a: ~a" u n (if (= n 1) "" "s") round
+                          (if (eq? exit 'timeout) " (timed out)" (if (equal? exit 0) "" (format " (exit ~a)" exit)))
+                          (counts after)))
+             (if (or done? (>= round rounds)) (values after round) (loop (add1 round) after))))
+         (hash-set acc (string->symbol u) (hasheq 'hash h 'agent agent 'rounds used))])))
+  (define states (check-now))
+  (write-file (build-path dir "build.lock")
+              (hasheq 'guide (guide-ref g) 'capability (or capability (json-null))
+                      'name (guide-name g) 'version (guide-version g) 'fhirVersion (guide-fhir-version g)
+                      'units new-units
+                      'statements (for/hasheq ([st (in-list states)])
+                                    (values (string->symbol (statement-id (state-statement st)))
+                                            (state->jsexpr st #:id? #f)))))
+  (values states (loose-now)))
+
+;; open-build/statements : dir Guide -> Build   with the guide's statements' words (a lock may not
+;; be there yet)
+(define (open-build/statements dir g)
+  (struct-copy build (open-build dir)
+               [texts (for/hash ([s (in-list (guide-statements g))]) (values (statement-id s) (statement-text s)))]
+               [codes (let ([ids (map statement-id (guide-statements g))])
+                        (for/list ([c (in-list (build-codes (open-build dir)))])
+                          (if (and (eq? (code-lang c) 'cql) (eq? (code-kind c) 'rule))
+                              (cql-code (code-file c) 'rule ids)
+                              c)))]))
+
+;; counts : (listof State) -> string
+(define (counts states)
+  (string-join (for/list ([st (in-list '(implemented declined open failing))]
+                          #:when (positive? (count (lambda (s) (eq? (state-status s) st)) states)))
+                 (format "~a ~a" (count (lambda (s) (eq? (state-status s) st)) states) st))
+               ", "))
+
+(define (state->jsexpr st #:id? [id? #t])
+  (define s (state-statement st))
+  (define h (for/fold ([h (hasheq 'text (statement-text s) 'where (statement-where s) 'unit (statement-unit s)
+                                  'status (symbol->string (state-status st)) 'by (state-by st))])
+                      ([k (in-list '(conformance detail))] [v (in-list (list (statement-conformance s) (state-detail st)))] #:when v)
+              (hash-set h k v)))
+  (if id? (hash-set h 'id (statement-id s)) h))
+
+;; build-summary : Guide (listof State) -> string   as a compiler reports: what is wrong, then a count
+(define (build-summary g states [loose '()])
+  (define (short t) (let ([t (regexp-replace* #px"\\s+" t " ")]) (if (> (string-length t) 90) (string-append (substring t 0 87) "...") t)))
+  (string-append
+   (string-append* (for/list ([st (in-list states)] #:when (eq? (state-status st) 'failing))
+                     (format "error: ~a: \"~a\" (~a): ~a\n" (statement-where (state-statement st)) (short (statement-text (state-statement st)))
+                             (statement-id (state-statement st)) (state-detail st))))
+   (string-append* (for/list ([l (in-list loose)]) (format "error: ~a\n" l)))
+   (string-append* (for/list ([st (in-list states)] #:when (eq? (state-status st) 'open))
+                     (format "warning: ~a: \"~a\" (~a): not implemented\n" (statement-where (state-statement st)) (short (statement-text (state-statement st)))
+                             (statement-id (state-statement st)))))
+   (string-append* (for/list ([u (in-list (guide-unserved g))]) (format "warning: the server statement asks what the server does not run: ~a\n" u)))
+   (elsewhere-note g)
+   (format "~a ~a: ~a statement~a: ~a\n" (guide-name g) (guide-version g) (length states) (if (= 1 (length states)) "" "s")
+           (if (null? states) "nothing to compile" (counts states)))))
+
+;; elsewhere-note : Guide -> string   the obligations of other actors, counted
+(define (elsewhere-note g)
+  (define actors (guide-elsewhere g))
+  (if (null? actors) ""
+      (format "note: ~a obligation~a of other actors (~a) are not a server's to enforce, and not compiled\n"
+              (length actors) (if (= 1 (length actors)) "" "s")
+              (string-join (sort (remove-duplicates (map (lambda (a) (car (string-split a " ("))) actors)) string<?) "; "))))
+
+;; write-file : path jsexpr -> void   JSON with its keys in order, a level to a line (diffs read)
+(define (write-file p j) (display-to-file (string-append (pretty-json j "") "\n") p #:exists 'truncate))
+
+;; pretty-json : jsexpr indent -> string
+(define (pretty-json j in)
+  (define in2 (string-append in "  "))
+  (cond
+    [(and (hash? j) (positive? (hash-count j)))
+     (string-append "{\n"
+                    (string-join (for/list ([k (in-list (sort (hash-keys j) string<? #:key (lambda (k) (format "~a" k))))])
+                                   (string-append in2 (jsexpr->string (format "~a" k)) ": " (pretty-json (hash-ref j k) in2)))
+                                 ",\n")
+                    "\n" in "}")]
+    [(and (list? j) (pair? j) (ormap (lambda (x) (or (hash? x) (list? x))) j))
+     (string-append "[\n" (string-join (for/list ([x (in-list j)]) (string-append in2 (pretty-json x in2))) ",\n") "\n" in "]")]
+    [else (jsexpr->string j)]))

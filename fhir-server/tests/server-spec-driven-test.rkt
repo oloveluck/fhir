@@ -38,9 +38,11 @@
   (held "store/bundle.rkt" '() #:sets r4:code-sets)
   ;; what a guide says that the generated server does not enforce
   (held "store/scaffold.rkt" `(("none" . ,message)) #:sets r4:code-sets)
-  ;; the gaps filled, checked and enforced
-  (held "store/fills.rkt"
-        (let ([kind "a kind of gap (store/scaffold.rkt's words)"])
-          `(("constraint" . ,kind) ("operation" . ,kind) ("capability" . ,kind)
-            ("target" . "the name of a rule's parameter: the record being written")))
-        #:sets r4:code-sets))
+  ;; a server compiled from the whole guide: the code its English was compiled to, checked and run
+  (held "store/build.rkt"
+        `(("target" . "the name of a CQL rule's parameter: the record being written")
+          ("previous" . "the name of a CQL rule's parameter: the version held")
+          ("example" . "the folder the guide's examples are copied to, as a package keeps them"))
+        #:sets r4:code-sets)
+  (held "store/rule-kit.rkt" '() #:sets r4:code-sets)
+  (held "store/python-rules.rkt" '(("read" . "a request of the Python worker's protocol: one record read")) #:sets r4:code-sets))

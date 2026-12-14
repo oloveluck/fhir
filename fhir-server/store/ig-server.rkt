@@ -88,7 +88,7 @@
                             ;; operations: registered operations to serve beside what the guide's
                             ;; statement names (a code `$sql-run`, `Type/$code`, or a canonical)
                             #:operations (listof string?)
-                            ;; rules: the server's own business rules (store/fills.rkt), asked of
+                            ;; rules: the server's own business rules (store/build.rkt), asked of
                             ;; every create and update: resource previous data -> refusals' words
                             #:rules (or/c #f (-> hash? (or/c hash? #f) any/c (listof string?))))
                            ig-server?)]
@@ -152,7 +152,7 @@
    (parameterize ([current-sd-packages sd-packages]) (rule-errors js data rules))))
 
 ;; A Rules is (resource previous DataSource -> (listof string)): the server's own business rules
-;; (a fills directory's: store/fills.rkt), each refusal as the words it is refused with; `previous`
+;; (a build's: store/build.rkt), each refusal as the words it is refused with; `previous`
 ;; is the version the server holds, #f on a create.
 ;; rule-errors : jsexpr DataSource|#f Rules|#f -> (listof issue)
 (define (rule-errors js data rules)

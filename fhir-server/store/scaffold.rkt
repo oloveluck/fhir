@@ -1,6 +1,8 @@
 #lang racket/base
 
 ;;; scaffold.rkt — what a guide says that the server generated from it does not enforce.
+;;; (The first pass of `raco fhir-server build`, store/build.rkt, which compiles these statements
+;;; to code; the words "gap" and "kind" are this module's, not the build's.)
 ;;;
 ;;; A server generated from a guide (ig-server.rkt) enforces the guide's formal parts: its
 ;;; profiles, their constraints, the interactions and searches its server statement names. A

@@ -6232,49 +6232,55 @@ decide anything. Not changed: the owner chose to measure as it stands. Closing i
 construct that applies a definition's constraints to every write of a type, which no published
 package has (the spec-driven rule forbids inventing one); that is the owner's decision.
 
-## What a guide says that its server does not enforce: `scaffold` (2026-12-14)
+## A server compiled from the whole guide: `build` (2026-12-14)
 The owner, after the guide-only measurement and a survey of how FHIR and its servers place
 business rules (the specification: "Business rules are made outside the specification"; servers:
 code hooks, with HAPI's unique SearchParameters and Medplum's `writeConstraint` the only
-declarative ones): a tool that compiles ANY published guide to a server plus an explicit list of
-what that server does not enforce, for a coding agent to fill and check. Step 1, read-only:
-`raco fhir-server scaffold <guide> [--capability id] [--out dir] [--json]` (server-cli.rkt
-`cmd-scaffold`; fhir-server `store/scaffold.rkt` `guide-gaps`, `gaps-summary`). A Gap is a
-statement quoted with where it stands, its conformance, whose obligation the guide says it is,
-and what the server does with it, of six kinds: a requirement of the server statement not run
-(ig-capability's gaps), an OperationDefinition of the guide nothing implements, an `obligation`
-extension on a profile's element, a SHALL/SHOULD sentence of the server statement or a profile's
-text, a constraint the validator evaluates not at all or only in part (no FHIRPath; a function
-FHIRPath lacks; `memberOf()`; `resolve()`, which finds only what is inside the resource), a
-Requirements resource (not read yet: R4 guides carry it as a Basic). It interprets no prose.
-Measured: US Core 8.0.0, every requirement of its statement served, 346 prose sentences (304
-SHALL), one constraint in part (provenance-1); IPS 2.0.1, 580 obligations for its Consumer and
-Creator actors, `$summary` not implemented, one prose sentence; SDC 4.0.0, 36 (three
-operations with no logic). No package carries its guide's narrative pages (the page text is only
-on the website and in the source repository): read pages is a later step. The obligation
-extension and conformance-expectation are now in the generated core R4 catalogue
-(`fhir/core/r4/extensions`, `codes`), and `kernel/extension-definition.rkt` has `part-values`
-(a part that repeats); with SHALL a generated code now, fsh's `check.rkt` names it so.
-`fhir-server/tests/scaffold-test.rkt` holds the counts above as floors.
-**The fills** (the same day; fhir-server `store/fills.rkt`, `tests/fills-test.rkt`). `scaffold
---out <dir>` also writes a place to fill each gap logic can fill, never replacing what is there: a
-CQL Library per resource type (`rules/<Type>Rules.cql`: a define per prose or constraint gap of
-that type, named by the gap's id, `null` until filled; parameters `target` and `previous`; true
-accepts, false refuses with the gap's words, null decides nothing) and per operation with no logic
-(`operations/<Code>Operation.cql`: a define per `out` parameter), and `declined.json`. `scaffold
---check <dir>`: each gap filled, open, declined, or failing — a rule that does not run, refuses
-one of the guide's own examples (the free oracle against a fill that says too much), or answers a
-test of `tests/*.json` otherwise (exit 1). `serve-ig <guide> --fills <dir>`: `make-ig-server
-#:rules` holds every create and update (single, in a transaction or batch) to the filled rules of
-its type, asked of the store as it would stand with the write made and with the version held as
-`previous` (422, `business-rule`, the gap's words and id); a filled operation is served as its
-OperationDefinition's logic (`cqf-library` added in memory; `defined-operation`), its Library put
-in the store. Rules are asked through the Expression seam; a define after `context Unfiltered` is
-asked with no subject, so it reads every record (the CQL engine links a library over one set of
-records, so a subject would scope it: cql's notes). Tried on IPS: its one prose rule (a
-Patient's name SHALL be provided) filled, held to IPS's three published Patients and two tests,
-one gap declined; IPS's own server statement allows no Patient write (405), so the server side is
-held by `fills-test.rkt`'s guide: a pupil without a birth date and a second completed dose of one
-vaccine are refused (422), another vaccine is stored. What a gap is FOR is still the agent's to read: the tool never
-interprets prose. Next, named: the guide-derived CQL model for the stubs (they use FHIR's base
-types now), whether Inferno can be run here, an agent's run over a real guide's gaps.
+declarative ones), then: "The spec is made from structure definitions operation definitions
+capabilities and also English descriptions of semantics and behavior. A coding agent can handle the
+non deterministic part. It should feel like a standard compiled program, just might take a while to
+start the first time to write all the code and test it." Racket or Python for the code, CQL where it
+reads well; an agent session per resource type, the cache per statement.
+- **`raco fhir-server build <guide> -o <dir> [--capability id] [--agent '<command>'] [--rounds 3]
+  [--timeout 1800] [--json]`, `build <guide> --list`, `serve <dir>`** (server-cli.rkt `cmd-build`,
+  `cmd-serve-build`; fhir-server `store/build.rkt`). Passes: (1) read the guide (`read-guide`: the
+  package, the server generated from it, and every statement in English it does not enforce —
+  `store/scaffold.rkt`'s finding and quoting, which interprets no prose — plus every operation the
+  guide defines that nothing implements); (2) the formal parts are ig-server.rkt's; (3) a coding
+  agent writes code for each unit (a resource type, `$code`, or `guide`): any command, run in the
+  build directory with the prompt on standard input (`.build/<unit>.prompt.md`, its output in
+  `.build/<unit>.log`); (4) the check: each file loads; no rule refuses or raises on one of the
+  guide's examples; each test answers as it expects; each statement implemented or declined;
+  what fails goes back to the agent round by round; (5) `serve <dir>` is `serve-ig` with the
+  guide the lock names and `--built <dir>`.
+- A Statement's id is `s` + 8 hex of the SHA-1 of where it stands and its words: stable while the
+  words are. `build.lock` (keys in order, a level to a line) holds each statement's words, place,
+  status and the files that implement it, and each unit's hash; a unit whose hash is the lock's
+  and whose code passes is not given to the agent again, so an unchanged guide builds to the same
+  lock in two seconds, and without `--agent` a build only checks. A hand edit is kept while it
+  passes. `README.md` in the build directory is the contract (`build-readme`).
+- **The code**: `rules/*.rkt` (`type satisfies check`; `check : target previous records -> #t | #f
+  | message | 'undecided`), `rules/*.py` (`TYPE SATISFIES check`), `rules/<Type>Rules.cql` (a
+  define per statement id, parameters `target`/`previous`; a define after `context Unfiltered` is
+  asked with no subject); `operations/*.rkt|py` (`operation satisfies run`: inputs as name -> list,
+  the subject, records -> the out parameters), `operations/<Code>Operation.cql` (served through
+  `cqf-library`); `tests/*.json`; `declined.json`. Records are read through `fhir/store/rule-kit`
+  (`records-all`, `records-read`, `records-of-patient`) as they would stand with the write made;
+  Python's through one worker process (`store/python-rules.rkt`, `store/rule-worker.py`: JSON
+  lines, a read answered mid-call, `-I -B`, a file reloaded when it changes, errors at the file's
+  line). Racket rules are loaded in a namespace of their own with the rule kit attached.
+- What is not compiled is said: requirements of the server statement the server does not run, and
+  obligations of other actors (IPS: 580 obligations of its Creator and Consumer, said in one note;
+  its English for a server is one sentence and `$summary`). US Core 8: 347 statements in 30 units;
+  built with a stand-in agent in 8 s, checked again without one in 4 s.
+- `tests/build-test.rkt` (a school guide in FSH; `tests/build-agent.rkt`, a deterministic stand-in
+  agent writing Racket, Python and CQL, careless in its first round): a failure given back and
+  fixed, a rebuild to the same lock without the agent, a changed sentence sending only its unit
+  to the agent, a hand edit failing the build at its statement, a file that does not load, and
+  the linked server refusing what the code refuses (422 with the statement's words and id) and
+  answering `$dose-count` from Racket. `tests/build-list-test.rkt`: US Core and IPS listed.
+  `store/fills.rkt` and `scaffold --out/--check`, `serve-ig --fills` (the same day, CQL stubs per
+  gap) are gone: the build replaces them.
+- Not done, named: a real agent's run over a published guide (it costs money: asked first); the
+  guide-derived CQL model for rules; rules of the `guide` unit about one type are written by the
+  agent with that type, which nothing checks against the statement.
