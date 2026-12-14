@@ -1,0 +1,111 @@
+#lang racket/base
+;;; GENERATED — DO NOT EDIT (verified by raco fhir check).
+;; hl7.fhir.r4.core#4.0.1 (and hl7.fhir.uv.extensions.r4#5.3.0-ballot-tc1 for the extensions of theirs that the code written over it use).
+;; An `extension-definition` for each extension the guide defines or its profiles use: its
+;; name, url, the types its value takes, its parts (name types min max), where it may stand,
+;; and the package it was read from (#f: a dependency that was not read; only the url is known).
+(require fhir/kernel/extension-definition)
+(provide extension-definitions
+         ext:cqf-expansionParameters
+         ext:elementdefinition-bestpractice
+         ext:elementdefinition-bindingName
+         ext:maxValue
+         ext:minValue
+         ext:structuredefinition-explicit-type-name
+         ext:structuredefinition-standards-status
+         ext:structuredefinition-type-characteristics
+         ext:valueset-expansion-parameter
+         ext:valueset-supplement
+         ext:valueset-unclosed)
+(define ext:cqf-expansionParameters
+  (extension-definition "cqf-expansionParameters"
+                        "http://hl7.org/fhir/StructureDefinition/cqf-expansionParameters"
+                        '("Reference")
+                        (list)
+                        '("Library" "ImplementationGuide")
+                        "hl7.fhir.uv.extensions.r4"))
+(define ext:elementdefinition-bestpractice
+  (extension-definition "elementdefinition-bestpractice"
+                        "http://hl7.org/fhir/StructureDefinition/elementdefinition-bestpractice"
+                        '("CodeableConcept" "boolean")
+                        (list)
+                        '("ElementDefinition.constraint")
+                        "hl7.fhir.r4.core"))
+(define ext:elementdefinition-bindingName
+  (extension-definition "elementdefinition-bindingName"
+                        "http://hl7.org/fhir/StructureDefinition/elementdefinition-bindingName"
+                        '("string")
+                        (list)
+                        '("ElementDefinition.binding")
+                        "hl7.fhir.r4.core"))
+(define ext:maxValue
+  (extension-definition "maxValue"
+                        "http://hl7.org/fhir/StructureDefinition/maxValue"
+                        '("date" "dateTime" "decimal" "instant" "integer" "time")
+                        (list)
+                        '("Questionnaire.item")
+                        "hl7.fhir.r4.core"))
+(define ext:minValue
+  (extension-definition "minValue"
+                        "http://hl7.org/fhir/StructureDefinition/minValue"
+                        '("date" "dateTime" "decimal" "integer" "time")
+                        (list)
+                        '("Questionnaire.item")
+                        "hl7.fhir.r4.core"))
+(define ext:structuredefinition-explicit-type-name
+  (extension-definition "structuredefinition-explicit-type-name"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-explicit-type-name"
+                        '("string")
+                        (list)
+                        '("ElementDefinition")
+                        "hl7.fhir.r4.core"))
+(define ext:structuredefinition-standards-status
+  (extension-definition "structuredefinition-standards-status"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status"
+                        '("code")
+                        (list)
+                        '("Element")
+                        "hl7.fhir.r4.core"))
+(define ext:structuredefinition-type-characteristics
+  (extension-definition "structuredefinition-type-characteristics"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-type-characteristics"
+                        '("code")
+                        (list)
+                        '("StructureDefinition")
+                        "hl7.fhir.uv.extensions.r4"))
+(define ext:valueset-expansion-parameter
+  (extension-definition "valueset-expansion-parameter"
+                        "http://hl7.org/fhir/StructureDefinition/valueset-expansion-parameter"
+                        '()
+                        (list
+                         (extension-part "name" '("code") 1 "1")
+                         (extension-part "value" '("string") 1 "1"))
+                        '("ValueSet.compose")
+                        "hl7.fhir.uv.extensions.r4"))
+(define ext:valueset-supplement
+  (extension-definition "valueset-supplement"
+                        "http://hl7.org/fhir/StructureDefinition/valueset-supplement"
+                        '("canonical")
+                        (list)
+                        '("ValueSet")
+                        "hl7.fhir.r4.core"))
+(define ext:valueset-unclosed
+  (extension-definition "valueset-unclosed"
+                        "http://hl7.org/fhir/StructureDefinition/valueset-unclosed"
+                        '("boolean")
+                        (list)
+                        '("ValueSet.expansion")
+                        "hl7.fhir.r4.core"))
+(define extension-definitions
+  (list
+   ext:cqf-expansionParameters
+   ext:elementdefinition-bestpractice
+   ext:elementdefinition-bindingName
+   ext:maxValue
+   ext:minValue
+   ext:structuredefinition-explicit-type-name
+   ext:structuredefinition-standards-status
+   ext:structuredefinition-type-characteristics
+   ext:valueset-expansion-parameter
+   ext:valueset-supplement
+   ext:valueset-unclosed))

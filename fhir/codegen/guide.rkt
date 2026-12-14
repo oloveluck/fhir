@@ -32,6 +32,10 @@
 ;;;   codes     : value sets whose codes the code names, beyond the guide's own (see the struct)
 ;;;   check     : the command that holds the committed files to a fresh generation, as the
 ;;;               generated files' first line names it ("raco fhir check")
+;;;   named-only? : #t for a package that is no guide of the code's own (a core package): only
+;;;               the extensions it names (`also`) and the code sets it names (`codes`) are
+;;;               generated — not every value set and extension the package defines, nor its
+;;;               operations. A `codes` entry may then be a CodeSystem's url: the set of its codes.
 ;;; A target of another package (a language's own guide) is made there, with this struct.
 ;;; Deterministic: the files are a function of the packages (names sorted, data by `~s`), and
 ;;; `check-guide` byte-compares them with the committed ones.
@@ -67,10 +71,13 @@
 ;; SearchParameters) that code here builds; they are generated as data (`serving.rkt`).
 ;; `profiles?`: the guide's profiles are generated as data (`profiles.rkt`: each one's canonical
 ;; and the values it fixes) though it profiles no Parameters — a guide that does always gets them.
-(struct guide-target* (id package package-name bases out-root collection profiled also check codes serving? profiles?) #:transparent)
+(struct guide-target* (id package package-name bases out-root collection profiled also check codes serving? profiles?
+                       named-only?) #:transparent)
 (define (guide-target id package package-name bases out-root collection profiled also check
-                      #:codes [codes '()] #:serving? [serving? #f] #:profiles? [profiles? #f])
-  (guide-target* id package package-name bases out-root collection profiled also check codes serving? profiles?))
+                      #:codes [codes '()] #:serving? [serving? #f] #:profiles? [profiles? #f]
+                      #:named-only? [named-only? #f])
+  (guide-target* id package package-name bases out-root collection profiled also check codes serving? profiles?
+                 named-only?))
 (define guide-target-serving? guide-target*-serving?)
 (define guide-target? guide-target*?)
 (define guide-target-id guide-target*-id)
@@ -196,7 +203,72 @@
                           "http://hl7.org/fhir/ValueSet/conformance-expectation"
                           "http://hl7.org/fhir/ValueSet/publication-status")))
 
-(define guide-targets (list target-sdc target-cpg target-backport))
+;; The core packages, for the code written over FHIR itself rather than over a guide (the
+;; validator, the server, the store, the trail, the terminology service, the languages): the code
+;; sets it writes codes of and the core extensions it reads or writes, named here once. Two
+;; targets, one a release: a code set's codes (and the system they are of) differ between releases
+;; for some sets, and a module writes the release it means (`fhir/core/r4/codes`, `.../r5/codes`).
+(define core-sets
+  '("http://hl7.org/fhir/ValueSet/issue-type"
+    "http://hl7.org/fhir/ValueSet/issue-severity"
+    "http://hl7.org/fhir/ValueSet/http-verb"
+    "http://hl7.org/fhir/ValueSet/bundle-type"
+    "http://hl7.org/fhir/ValueSet/search-entry-mode"
+    "http://hl7.org/fhir/ValueSet/publication-status"
+    "http://hl7.org/fhir/ValueSet/binding-strength"
+    "http://hl7.org/fhir/ValueSet/structure-definition-kind"
+    "http://hl7.org/fhir/ValueSet/type-derivation-rule"
+    "http://hl7.org/fhir/ValueSet/discriminator-type"
+    "http://hl7.org/fhir/ValueSet/resource-slicing-rules"
+    "http://hl7.org/fhir/ValueSet/extension-context-type"
+    "http://hl7.org/fhir/ValueSet/constraint-severity"
+    "http://hl7.org/fhir/ValueSet/codesystem-content-mode"
+    "http://hl7.org/fhir/ValueSet/filter-operator"
+    "http://hl7.org/fhir/ValueSet/capability-statement-kind"
+    "http://hl7.org/fhir/ValueSet/type-restful-interaction"
+    "http://hl7.org/fhir/ValueSet/system-restful-interaction"
+    "http://hl7.org/fhir/ValueSet/operation-parameter-use"
+    "http://hl7.org/fhir/ValueSet/audit-event-action"
+    "http://hl7.org/fhir/ValueSet/audit-event-outcome"
+    "http://hl7.org/fhir/ValueSet/document-reference-status"
+    "http://hl7.org/fhir/ValueSet/map-transform"
+    "http://hl7.org/fhir/ValueSet/map-source-list-mode"
+    "http://hl7.org/fhir/ValueSet/map-target-list-mode"
+    "http://hl7.org/fhir/ValueSet/map-group-type-mode"
+    "http://hl7.org/fhir/ValueSet/map-input-mode"
+    "http://hl7.org/fhir/ValueSet/map-model-mode"
+    "http://hl7.org/fhir/ValueSet/expression-language"
+    "http://hl7.org/fhir/concept-properties"))
+(define (core-target id file name version-dir sets also [bases '()])
+  (guide-target id (lambda () (spec-package-path file)) name bases (list "core" version-dir) "fhir" #f also
+                "raco fhir check" #:codes sets #:named-only? #t))
+(define target-core-r4
+  (core-target 'core-r4 "hl7.fhir.r4.core.tgz" "hl7.fhir.r4.core" "r4"
+               (append core-sets
+                       '(;; R4's: a concept map's equivalence (the mapping language reads R4 maps),
+                         ;; an audit event's type and a provenance's activity and agent
+                         "http://hl7.org/fhir/ValueSet/concept-map-equivalence"
+                         "http://hl7.org/fhir/ValueSet/audit-event-type"
+                         "http://hl7.org/fhir/ValueSet/provenance-activity-type"
+                         "http://hl7.org/fhir/ValueSet/provenance-agent-type"))
+               '("http://hl7.org/fhir/StructureDefinition/elementdefinition-bestpractice"
+                 "http://hl7.org/fhir/StructureDefinition/minValue"
+                 "http://hl7.org/fhir/StructureDefinition/maxValue"
+                 "http://hl7.org/fhir/StructureDefinition/valueset-supplement"
+                 "http://hl7.org/fhir/StructureDefinition/valueset-expansion-parameter"
+                 "http://hl7.org/fhir/StructureDefinition/valueset-unclosed"
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-type-characteristics"
+                 "http://hl7.org/fhir/StructureDefinition/elementdefinition-bindingName"
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-explicit-type-name"
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status"
+                 ;; the extensions package's (a guide's pins, as CRMI writes them)
+                 "http://hl7.org/fhir/StructureDefinition/cqf-expansionParameters")
+               (list (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
+                           "hl7.fhir.uv.extensions.r4"))))
+(define target-core-r5
+  (core-target 'core-r5 "hl7.fhir.r5.core.tgz" "hl7.fhir.r5.core" "r5" core-sets '()))
+
+(define guide-targets (list target-sdc target-cpg target-backport target-core-r4 target-core-r5))
 (define (guide-target-for id) (findf (lambda (t) (eq? (guide-target-id t) id)) guide-targets))
 
 ;; ---- reading the packages ---------------------------------------------------------------------------
@@ -261,12 +333,17 @@
 (define (guide-files t)
   (parameterize ([check-command (guide-target-check t)])
     (define-values (version guide-sds) (definitions-of ((guide-target-package t)) #rx"StructureDefinition-"))
-    (define-values (_v ods) (definitions-of ((guide-target-package t)) #rx"OperationDefinition-"))
-    (define own (filter extension-definition? guide-sds))
+    (define named-only? (guide-target*-named-only? t))
+    (define-values (_v ods)
+      (if named-only? (values #f '()) (definitions-of ((guide-target-package t)) #rx"OperationDefinition-")))
+    (define own (filter (lambda (sd) (and (extension-definition? sd)
+                                          (or (not named-only?) (member (hash-ref sd 'url) (guide-target-also t)))))
+                        guide-sds))
     (define own-urls (map (lambda (sd) (hash-ref sd 'url)) own))
     (define outside
       (filter (lambda (u) (not (member u own-urls)))
-              (remove-duplicates (append (used-urls guide-sds (guide-target-profiled t)) (guide-target-also t)))))
+              (remove-duplicates (append (if named-only? '() (used-urls guide-sds (guide-target-profiled t)))
+                                         (guide-target-also t)))))
     ;; each base: its name, version and extension definitions by url
     (define bases
       (for/list ([b (in-list (guide-target-bases t))])
@@ -287,9 +364,10 @@
       (format "~a#~a (and ~a for the extensions of theirs that ~a use)"
               (guide-target-package-name t) (or version "?")
               (string-join (for/list ([b (in-list bases)]) (format "~a#~a" (car b) (or (cadr b) "?"))) ", ")
-              (if (guide-target-profiled t)
-                  (format "the guide's profiles of ~a" (string-join (guide-target-profiled t) " and "))
-                  "the guide's profiles")))
+              (cond [(guide-target*-named-only? t) "the code written over it"]
+                    [(guide-target-profiled t)
+                     (format "the guide's profiles of ~a" (string-join (guide-target-profiled t) " and "))]
+                    [else "the guide's profiles"])))
     (define root (guide-target-out-root t))
     (append
      ;; without the publisher's generated narrative (`text`: the same facts again, as HTML)
@@ -297,7 +375,9 @@
          (list (cons (append root '("operations.rkt"))
                      (operations-source (map (lambda (od) (hash-remove od 'text)) ods))))
          '())
-     (list (cons (append root '("extensions.rkt")) (extensions-source entries provenance)))
+     (if (or (pair? entries) (not named-only?))
+         (list (cons (append root '("extensions.rkt")) (extensions-source entries provenance)))
+         '())
      ;; the codes its value sets list, and those of the value sets the code names beyond them
      (let ([sets (code-sets t version guide-sds)])
        (if (pair? sets)
@@ -378,9 +458,17 @@
                 #:when (and (hash? b) (equal? (hash-ref b 'strength #f) "required") (string? (hash-ref b 'valueSet #f))))
       (car (string-split (hash-ref b 'valueSet) "|"))))
   (define named (guide-target-codes t))
+  ;; a code system named among `codes` (a target of named sets only): the set of all its codes
+  (define (whole-system url)
+    (and (guide-target*-named-only? t)
+         (for/or ([s (in-list sources)])
+           (let ([cs (hash-ref (caddr s) url #f)])
+             (and cs (cons (car s) (hasheq 'compose (hasheq 'include (list (hasheq 'system url))))))))))
   (define sets
-    (for*/list ([url (in-list (remove-duplicates (append (hash-keys own-vss) bound named)))]
-                [found (in-value (resolved url))]
+    (for*/list ([url (in-list (remove-duplicates (if (guide-target*-named-only? t)
+                                                     named
+                                                     (append (hash-keys own-vss) bound named))))]
+                [found (in-value (or (resolved url) (whole-system url)))]
                 [codeds (in-value (and found (expansion (cdr found) code-system)))]
                 #:when (or codeds
                            (and (member url named)
