@@ -570,3 +570,31 @@ index extraction and validation a few percent faster; W-parse unchanged.
 **Decision rule.** Kept when W-read reaches 8 µs or less and no workload is slower. Under a 10%
 gain on W-read, reported as it is and nothing else changed. Either way the generated reader's
 remaining advantage on whole reads is written down here.
+
+**As measured** (2026-12-14; three rounds, the arms alternated, nothing else running; least of
+the rounds unless said; the "before" arm is 863ea8a's `serialize/from-json.rkt`,
+`serialize/read-json.rkt`, `result/result.rkt` and `primitives/` loaded through `PLTCOLLECTS`):
+
+| workload | before | after |
+|---|---|---|
+| W-parse (control) | 5.2 µs | 5.1 µs |
+| W-read, every node | 10.9 µs | 7.9 µs (1.38x) |
+| lazy, four fields | 2.01 µs | 1.89 µs |
+| index extraction (US Core's 230 examples) | 32.2 µs | 29.6 µs |
+| validation, US Core (IR route / walker) | 407 / 727 µs | 394 / 718 µs |
+| validation, IPS (IR route / walker) | 3,386 / 5,295 µs | 3,432 / 5,273 µs |
+| `raco fhir roundtrip-tck r5` (wall) | 3.14 s | 3.02 s |
+
+- **Kept, by the rule stated:** W-read is 7.9 µs, under 8, and no workload is slower (validation
+  is level within the rounds' spread).
+- **Correctness:** in every round of both arms the generated reader and today's give the same
+  nodes and drops on all 28,829 cases, and the lazy reads agree on all 1,297,305 (field, case)
+  pairs. The planted slips failed: a key the index lacks skipped (8,480 cases differ), a `_`
+  partner dropped in the strict path (30 of the lazy-read test's checks). The family's suites
+  pass (two stale compiled files and one stale test aside, each read and fixed).
+- **What a generator would still buy:** the generated reader, measured in the same runs, takes
+  4.25 µs, so 1.86x on whole reads (it was 2.2x), and nothing on lazy reads. Not recommended:
+  the rest of the gap is per-key dispatch through a table and a Result per value, which a
+  second implementation per type per release would remove for the narrow case of whole reads.
+- **Named, not done:** the field index is found per node in a weak mutable table (a lock taken
+  per node, a few percent of a whole read).

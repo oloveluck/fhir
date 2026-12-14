@@ -6166,3 +6166,12 @@ exactly, on 28,829 MIMIC and US Core Observations and changed copies.
 By the stated rule reading is "worth designing", but only whole reads gain: serialisation, the
 round trip, the validator's datatype walk. Cheaper and first: the contract wrappers inside a read
 (about 18% of a whole read) and `underscore-base`'s per-key test, in the hand-written reader.
+
+## The reader cleaned (2026-12-14; `docs/ir-optimization-plan.md` section 9)
+The cheaper step section 8 named, measured as stated before it ran. Inside a read,
+`result-traverse` and the date and time parsers are called without their contracts (their
+`unchecked` submodules; the exports keep them), and an object whose keys are all fields of its
+type is read with one index look-up a key and no `_` test (`from-json.rkt` `plain-fields`; any
+other object as before, `any-fields`). A whole read 10.9 -> 7.9 µs, index extraction 32 -> 30
+µs, validation level; held to the generated per-type reader on 28,829 cases. The generated
+reader is still 1.86x on whole reads alone, and not recommended.
