@@ -38,7 +38,7 @@ against the project's own profiles and positions each problem in the FSH.
 |---|---|---|
 | `raco fhirpath --tck r5\|r4` | HL7 FHIRPath | 1044/1044 (R5), 932/934 (R4) |
 | `raco fhirpath --ucum-tck` | UCUM functional tests | 573/573 |
-| `raco cql --tck` | cqframework/cql-tests | 1820/1823 |
+| `raco cql --tck` | cqframework/cql-tests | 1817/1823 |
 | `raco fml --tck` | fhir-test-cases structure-mapping | 6/6 exec, 15/15 parse |
 | `raco fhir-tx tck` | hl7.fhir.uv.tx-ecosystem | 601/601 |
 | `raco fhir roundtrip-tck r5\|r4` | HL7 examples + core packages | R5 2968+77, R4 4581+72 |

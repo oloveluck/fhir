@@ -693,7 +693,7 @@ why), driven by an execution harness, and gated by a floor that only rises:
 | suite | source | harness | current |
 |---|---|---|---|
 | FHIRPath | HL7 R4/R5 XML suites | `raco fhirpath --tck r5\|r4` | 1044/1044, 932/934 |
-| CQL | cqframework/cql-tests | `raco cql --tck` | 1820/1823 |
+| CQL | cqframework/cql-tests | `raco cql --tck` | 1817/1823 (the specification's seconds rule; 1820 by the suite's, `CQL_SUBSECOND=distinct`) |
 | FML | fhir-test-cases r5/structure-mapping | `raco fml --tck` | 6/6 exec, 15/15 parse |
 | **FML corpus 2** | **ahdis/matchbox's maps + the FHIR mapping-language tutorial (13 steps over logical models); FHIR/interversion R3/R4 maps parsed in CI** | `raco fml --tck` (fml repo, `tests/matchbox-harness.rkt`) | **43/43 parse, 17/17 run, tutorial 37/37** (2 stale result files set aside with evidence); interversion 332/332 parse |
 | **FML StructureMap form** | **every corpus map through its StructureMap and back; the tutorial run from the emitted resources by canonical; our StructureMap vs matchbox's rule by rule** | `raco fml --tck` | **58/58 round trip; 37/37 from our resources** (29/37 from the reference's, several predate their .map); **21/31 rules equal** |
@@ -6139,3 +6139,15 @@ cql is 3 times the Java engine. cql's TESTING.md, "Performance", has the tables.
 
 Found on the way and fixed in cql: `$evaluate-measure` asked one patient at a time rebuilt every
 value set's member table and re-prepared the Library at each call (55 ms -> 0.5 ms a case).
+
+## Seconds and milliseconds as the specification says (2026-12-14)
+The owner, of the rule cql had left behind a parameter: "Variable precision handled with principle
+gives more flexibility", then "Do this". cql's default is CQL's text: a time to the second and one
+to the millisecond are one decimal precision, a missing millisecond `.0`, unless the operator names
+millisecond precision (then null); FHIRPath reads seconds the same way, so the family's two
+expression languages now agree. HL7's CQL suite 1820 -> 1817 (three tests expect null where the
+text says otherwise; their twins that name millisecond pass), the 2024 eCQMs 3,378 -> 3,452 of
+3,509. `CQL_SUBSECOND=distinct` gives the suite's reading. cql's CLAUDE.md and TESTING.md have the
+cases; cql-execution, MADiE's engine, turns out to read seconds as one decimal in a duration and as
+two precisions in a comparison.
+
