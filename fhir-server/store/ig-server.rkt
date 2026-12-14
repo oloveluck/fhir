@@ -87,7 +87,10 @@
                             #:offset (or/c exact-integer? #f) #:topics (listof hash?) #:send-notification (or/c #f procedure?)
                             ;; operations: registered operations to serve beside what the guide's
                             ;; statement names (a code `$sql-run`, `Type/$code`, or a canonical)
-                            #:operations (listof string?))
+                            #:operations (listof string?)
+                            ;; rules: the server's own business rules (store/fills.rkt), asked of
+                            ;; every create and update: resource previous data -> refusals' words
+                            #:rules (or/c #f (-> hash? (or/c hash? #f) any/c (listof string?))))
                            ig-server?)]
   [ig-server-heartbeat! (-> ig-server? exact-nonnegative-integer?)]
   ;; validate + upsert one resource by its id (the loader's path: ids and references preserved)
@@ -134,17 +137,33 @@
 (define (held-to-nothing type) '())
 
 ;; write-errors : jsexpr validate? sd-packages [Held] -> (listof issue)   error-severity issues only
-(define (write-errors js validate? sd-packages [held held-to-nothing] #:data [data #f])
-  (if validate?
-      (parameterize ([current-sd-packages sd-packages]
-                     ;; what the server holds is where a written resource's canonicals are read: a
-                     ;; QuestionnaireResponse is held to the form it answers when the server has it
-                     [current-data-source (or data (current-data-source))])
-        (append
-         (filter (lambda (i) (member (issue-severity i) '("error" "fatal")))
-                 (validate-issues js #:profiles (held (hash-ref js 'resourceType ""))))
-         (if data (constraint-errors js data) '())))
-      '()))
+(define (write-errors js validate? sd-packages [held held-to-nothing] #:data [data #f] #:rules [rules #f])
+  (append
+   (if validate?
+       (parameterize ([current-sd-packages sd-packages]
+                      ;; what the server holds is where a written resource's canonicals are read: a
+                      ;; QuestionnaireResponse is held to the form it answers when the server has it
+                      [current-data-source (or data (current-data-source))])
+         (append
+          (filter (lambda (i) (member (issue-severity i) '("error" "fatal")))
+                  (validate-issues js #:profiles (held (hash-ref js 'resourceType ""))))
+          (if data (constraint-errors js data) '())))
+       '())
+   (parameterize ([current-sd-packages sd-packages]) (rule-errors js data rules))))
+
+;; A Rules is (resource previous DataSource -> (listof string)): the server's own business rules
+;; (a fills directory's: store/fills.rkt), each refusal as the words it is refused with; `previous`
+;; is the version the server holds, #f on a create.
+;; rule-errors : jsexpr DataSource|#f Rules|#f -> (listof issue)
+(define (rule-errors js data rules)
+  (cond
+    [(and rules data)
+     (define type (hash-ref js 'resourceType ""))
+     (define id (hash-ref js 'id #f))
+     (define previous (and (string? id) ((data-source-read data) type id)))
+     (for/list ([m (in-list (rules js previous data))])
+       (issue "error" "business-rule" type m))]
+    [else '()]))
 
 ;; constraint-errors : jsexpr DataSource -> (listof issue)   the target constraints (FHIR's
 ;; `targetConstraint`, fhir/reasoning/constraints) of the definitions the resource says it
@@ -232,14 +251,14 @@
 ;; POST / was the one way to store a resource the server would refuse at POST /Patient. A
 ;; transaction with an invalid entry is refused whole (a raise: nothing is written); a batch
 ;; answers each invalid entry with its problems and processes the others.
-(define (validated-bundle bundle validate? sd-packages held process #:data [data #f])
+(define (validated-bundle bundle validate? sd-packages held process #:data [data #f] #:rules [rules #f])
   (define entries (let ([es (hash-ref bundle 'entry '())]) (if (list? es) es '())))
   ;; problems : entry -> (listof string)   the errors of the resource an entry writes
   (define (problems e)
     (define r (and (hash? e) (hash-ref e 'resource #f)))
     (define method (let ([q (hash-ref e 'request #f)]) (and (hash? q) (hash-ref q 'method #f))))
     (if (and (hash? r) (member method '("POST" "PUT" #f)))
-        (for/list ([i (in-list (write-errors (strip-jnum r) validate? sd-packages held #:data data))])
+        (for/list ([i (in-list (write-errors (strip-jnum r) validate? sd-packages held #:data data #:rules rules))])
           (format "~a~a" (if (issue-path i) (format "~a: " (issue-path i)) "") (issue-msg i)))
         '()))
   (define found (map problems entries))
@@ -272,14 +291,14 @@
 
 ;; a repository restricted to the IG's interactions, validating writes when asked
 (define (ig-repository store type catalog allowed validate? sd-packages [held held-to-nothing] [holds? #f] [record #f]
-                       #:data [data #f])
+                       #:data [data #f] #:rules [rules #f])
   (define base (store-repository store type catalog record))
   (define (allowed? code) (member code allowed))
   (define (checked write)
     (lambda args
       (define node (last args))
       (define js (write-json-of node))                  ; as sent: the lenient node has dropped what it did not know
-      (define errors (write-errors js validate? sd-packages held #:data data))
+      (define errors (write-errors js validate? sd-packages held #:data data #:rules rules))
       (define missing (if (and holds? (null? errors)) (unheld-references js holds?) '()))
       (cond [(pair? errors) (validation-outcome js errors held)]
             [(pair? missing) (reference-outcome js missing)]
@@ -302,7 +321,7 @@
 
 (define (make-ig-server store tgz #:validate? [validate? #t] #:url [url #f] #:capability [cs-choice #f]
                         #:offset [offset 0] #:topics [topics '()] #:send-notification [send #f]
-                        #:operations [extra-operations '()])
+                        #:operations [extra-operations '()] #:rules [rules #f])
   (load-operation-modules!)
   (when (pair? extra-operations) (load-asked-operation-modules! tgz))
   ;; a server with topics is one that also meets the backport guide's own requirement statement
@@ -394,7 +413,7 @@
                  (cons (string->symbol (ig-resource-type r))
                        (ig-repository store (string->symbol (ig-resource-type r)) catalog allowed validate? sd-packages
                                       held (and (enforces-references? plan (ig-resource-type r)) holds?) written
-                                      #:data data)))
+                                      #:data data #:rules rules)))
                #:operations
                ;; every implemented operation at the levels and on the types its definition declares;
                ;; it reads instance subjects from the store and runs with the store as data source
@@ -414,7 +433,7 @@
                                                                                      #:tower (ig-plan-tower plan)))
                                                    (when (and subs (hash? response)) (bundle-written! subs b response))
                                                    response)
-                                                 #:data data))
+                                                 #:data data #:rules rules))
                ;; CDS Hooks over the plans the store holds (http/cds-hooks): /cds-services
                #:metadata (hash 'cds-services (cds-services-handler data sd-packages))))
   (ig-server plan app gaps catalog sd-packages store validate? tgz held subs))

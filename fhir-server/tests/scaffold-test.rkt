@@ -6,7 +6,7 @@
 ;;; defines). The counts are floors: a newer reading may find more, never less.
 
 (module+ test
-  (require rackunit racket/list racket/string racket/system racket/port json
+  (require rackunit racket/list racket/string racket/system racket/port racket/file json
            fhir/spec-package)
 
   ;; scaffold : package-file -> jsexpr   the command's --json answer
@@ -49,4 +49,24 @@
       (check-not-false (findf (lambda (g) (regexp-match? #rx"^SHALL:populate-if-known Practitioner.name" (hash-ref g 'text)))
                               obligations))
       (check-equal? (map (lambda (g) (hash-ref g 'text)) (of "capability" gaps))
-                    '("Patient operation summary: operation not implemented")))))
+                    '("Patient operation summary: operation not implemented")))
+    (test-case "IPS 2.0.1: --out writes a place to fill each gap, --check says where each stands"
+      (define dir (make-temporary-directory "scaffold-~a"))
+      (define (run . args)
+        (define out (open-output-string))
+        (define ok? (parameterize ([current-output-port out] [current-error-port (open-output-nowhere)])
+                      (apply system* (find-executable-path "racket") "-l-" "fhir/server-cli" "scaffold" (path->string ips) args)))
+        (values ok? (get-output-string out)))
+      (define-values (_w wrote) (run "--out" (path->string dir)))
+      (check-regexp-match #rx"rules/PatientRules[.]cql" wrote)
+      (check-regexp-match #rx"operations/SummaryOperation[.]cql" wrote)
+      (define-values (ok? report) (run "--check" (path->string dir)))
+      (check-true ok?)
+      (check-regexp-match #rx"582 gaps: 0 filled, 0 failing, 0 declined, 582 open" report)
+      ;; a rule that refuses the guide's own examples fails the check (exit 1)
+      (define rules (build-path dir "rules" "PatientRules.cql"))
+      (display-to-file (regexp-replace #rx"define \"prose-1\": null" (file->string rules) "define \"prose-1\": target.birthDate is null")
+                       rules #:exists 'truncate)
+      (define-values (ok2? report2) (run "--check" (path->string dir)))
+      (check-false ok2?)
+      (check-regexp-match #rx"failing prose-1: refuses the guide's own examples" report2))))

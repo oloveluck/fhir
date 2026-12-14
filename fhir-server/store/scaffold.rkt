@@ -21,7 +21,8 @@
 ;;;     conformance : a code of conformance-expectation (SHALL, SHOULD, MAY, SHOULD-NOT) | #f
 ;;;     actor       : string | #f   whose obligation it is, as the guide STATES it: the server
 ;;;                   statement's mode for what it holds, an obligation's actors; #f when nothing says
-;;;     source      : jsexpr   (hasheq 'artifact "Type/id" ['path p] ['field f])
+;;;     source      : jsexpr   (hasheq 'artifact "Type/id" ['path p] ['field f] ['type t]), `type` the
+;;                   resource type the statement is about, when the guide says it
 ;;;     text        : string   the guide's words, quoted, or what the formal statement asks
 ;;;     state       : one of 'not-served 'no-logic 'not-acted 'not-read 'not-evaluated 'partly
 ;;;   A Resource is (cons file-name jsexpr), as fhir/package's read-package answers.
@@ -30,7 +31,7 @@
          fhir/kernel/extension-definition
          (only-in fhir/core/r4/extensions ext:obligation)
          (only-in fhir/core/r4/codes codes:conformance-expectation code:conformance-expectation
-                  code:type-derivation-rule)
+                  code:type-derivation-rule code:structure-definition-kind)
          (only-in fhir/kernel/code-set code-set-codes)
          (only-in fhirpath/parser/parse parse-fhirpath)
          (only-in fhirpath/functions function-known?)
@@ -107,13 +108,22 @@
                    (last (string-split url "/"))))
   (format "~a (~a)" name url))
 
+;; resource-type-of : StructureDefinition -> string | #f   the resource type a profile is of (an
+;; extension's or a datatype's profile is of no resource)
+(define (resource-type-of sd)
+  (and (equal? (hash-ref sd 'kind #f) (code:structure-definition-kind "resource")) (hash-ref sd 'type #f)))
+
+;; with-type : source (or/c string #f) -> source   the resource type the statement is about, when known
+(define (with-type source type) (if (string? type) (hash-set source 'type type) source))
+
 ;; ---- each kind of gap ---------------------------------------------------------------------------
 ;; A Found is (list kind conformance actor source text state): a gap before it is numbered.
 
 ;; capability-found : Gap -> Found
 (define (capability-found g)
   (list 'capability (gap-expectation g) "server"
-        (hasheq 'artifact "CapabilityStatement" 'path (format "~a ~a" (gap-type g) (gap-what g)))
+        (with-type (hasheq 'artifact "CapabilityStatement" 'path (format "~a ~a" (gap-type g) (gap-what g)))
+                   (and (not (equal? (gap-type g) "*")) (gap-type g)))
         (format "~a ~a ~a: ~a" (gap-type g) (gap-what g) (gap-name g) (gap-reason g))
         'not-served))
 
@@ -142,7 +152,7 @@
     (list 'obligation
           (and (member level (code-set-codes codes:conformance-expectation)) level)
           (if (null? who) #f (string-join (for/list ([a (in-list who)]) (actor-name actors a)) "; "))
-          (hasheq 'artifact (artifact sd) 'path (hash-ref el 'id (hash-ref el 'path "?")))
+          (with-type (hasheq 'artifact (artifact sd) 'path (hash-ref el 'id (hash-ref el 'path "?"))) (resource-type-of sd))
           (string-append code " " (hash-ref el 'id (hash-ref el 'path "?")) (if doc (string-append ": " doc) ""))
           'not-acted)))
 
@@ -168,7 +178,10 @@
 (define (statement-prose cs mode)
   (for*/list ([f (in-list (sort (text-fields cs) string<? #:key car))]
               [s (in-list (prose-sentences (cdr f)))])
-    (list 'prose (car s) mode (hasheq 'artifact (artifact cs) 'path (car f)) (cdr s) 'not-read)))
+    (list 'prose (car s) mode
+          (with-type (hasheq 'artifact (artifact cs) 'path (car f))
+                     (let ([m (regexp-match #rx"^rest[.]resource\\[([A-Za-z]+)\\]" (car f))]) (and m (cadr m))))
+          (cdr s) 'not-read)))
 
 ;; profile-prose : (listof jsexpr) -> (listof Found)
 ;; the profile's description and purpose, and each differential element's definition, comment and
@@ -182,7 +195,7 @@
               #:when (string? (caddr place))
               [s (in-list (prose-sentences (caddr place)))])
     (list 'prose (car s) #f
-          (let ([h (hasheq 'artifact (artifact sd) 'field (symbol->string (cadr place)))])
+          (let ([h (with-type (hasheq 'artifact (artifact sd) 'field (symbol->string (cadr place))) (resource-type-of sd))])
             (if (car place) (hash-set h 'path (car place)) h))
           (cdr s) 'not-read)))
 
@@ -217,7 +230,8 @@
               #:when (string? (hash-ref c 'expression #f))
               [st (in-value (call-with-values (lambda () (constraint-state (hash-ref c 'expression))) cons))]
               #:when (car st))
-    (list 'constraint #f #f (hasheq 'artifact (artifact sd) 'path (hash-ref el 'id "?") 'field (hash-ref c 'key "?"))
+    (list 'constraint #f #f
+          (with-type (hasheq 'artifact (artifact sd) 'path (hash-ref el 'id "?") 'field (hash-ref c 'key "?")) (resource-type-of sd))
           (format "~a: ~a [~a]" (hash-ref c 'key "?") (hash-ref c 'human "") (cdr st))
           (car st))))
 

@@ -37,4 +37,10 @@
         #:sets r5:code-sets)
   (held "store/bundle.rkt" '() #:sets r4:code-sets)
   ;; what a guide says that the generated server does not enforce
-  (held "store/scaffold.rkt" `(("none" . ,message)) #:sets r4:code-sets))
+  (held "store/scaffold.rkt" `(("none" . ,message)) #:sets r4:code-sets)
+  ;; the gaps filled, checked and enforced
+  (held "store/fills.rkt"
+        (let ([kind "a kind of gap (store/scaffold.rkt's words)"])
+          `(("constraint" . ,kind) ("operation" . ,kind) ("capability" . ,kind)
+            ("target" . "the name of a rule's parameter: the record being written")))
+        #:sets r4:code-sets))

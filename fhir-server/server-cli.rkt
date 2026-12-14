@@ -82,13 +82,44 @@
       (define js (with-handlers ([exn:fail? (lambda (_) #f)]) (call-with-input-file file read-json)))
       (unless (hash? js) (eprintf "serve-ig: ~a is not a JSON resource\n" file) (exit 2))
       js))
+  ;; --fills <dir>: the gaps the guide leaves, filled (store/fills.rkt; raco fhir-server scaffold):
+  ;; each filled rule holds every write of its type, each filled operation is served as its
+  ;; definition's logic
+  (define fills (let ([d (opt "--fills" #f)])
+                  (and d (begin (unless (directory-exists? d) (eprintf "serve-ig: no fills directory ~a\n" d) (exit 2))
+                                ((dynamic-require 'fhir/store/fills 'read-fills) d)))))
+  (define filled-ops
+    (if fills
+        (let-values ([(_m resources _e) ((dynamic-require 'fhir/package 'read-package) (ig-package-path package)
+                                                                                     #:select (lambda (f) (regexp-match? #rx"^OperationDefinition-" f)))])
+          (for*/list ([od (in-list (map cdr resources))]
+                      [with-logic (in-value ((dynamic-require 'fhir/store/fills 'operation-with-logic) fills od))] #:when with-logic)
+            ((dynamic-require 'fhir/operation 'register-operation!)
+             ((dynamic-require 'fhir/reasoning/defined-operation 'defined-operation) with-logic))
+            (hash-ref od 'code)))
+        '()))
+  (define rules
+    (and fills
+         (let ([refusals (dynamic-require 'fhir/store/fills 'write-refusals)]
+               [gap-of (dynamic-require 'fhir/store/fills 'rule-gap)])
+           (lambda (js previous data)
+             (for/list ([x (in-list (refusals fills js previous data))])
+               (format "~a (~a)" (cdr x) (gap-of (car x))))))))
   (define srv
     (with-handlers ([exn:fail:user? (lambda (e) (eprintf "serve-ig: ~a\n" (exn-message e)) (exit 2))])
-      (make-ig-server store (ig-package-path package) #:validate? (not (flag? "--no-validate"))
+      (make-ig-server store (ig-package-path package) #:validate? (not (flag? "--no-validate")) #:rules rules
                       #:url (format "http://localhost:~a" port)
                       #:capability (opt "--capability" #f) #:offset offset #:topics topics
                       #:operations (option-values args "--operation"))))
   (define gaps (srv-gaps srv))
+  ;; the fills' Libraries are definitions the server holds (an operation's logic is read from them)
+  (when fills
+    (define put! (dynamic-require 'fhir/store/ig-server 'ig-server-put!))
+    (for ([lib (in-list ((dynamic-require 'fhir/store/fills 'fills-libraries) fills))]) (put! srv lib))
+    (printf "fills: ~a rule(s) hold writes; operation(s) with logic: ~a\n"
+            (length (filter (lambda (r) (not ((dynamic-require 'fhir/store/fills 'rule-open?) r)))
+                            ((dynamic-require 'fhir/store/fills 'fills-rules) fills)))
+            (if (null? filled-ops) "none" (string-join (map (lambda (c) (string-append "$" c)) filled-ops) ", "))))
   ;; a guide that states no server (or `--capability held`) is served from what it holds: said
   (define held? ((dynamic-require 'fhir/store/ig-plan 'ig-plan-derived?) (srv-plan srv)))
   (when held?
@@ -391,51 +422,82 @@
 ;; validator cannot evaluate. A summary on stdout; --out writes <dir>/gaps.json; --json prints it.
 (define (cmd-scaffold args)
   (define (opt name default) (let ([m (member name args)]) (if (and m (pair? (cdr m))) (cadr m) default)))
-  (define ig (car args))
+  (define fills-mod (lambda (name) (dynamic-require 'fhir/store/fills name)))
+  (define-values (ig tgz plan) (scaffold-server (car args) (opt "--capability" #f)))
+  (define-values (_m resources examples) ((dynamic-require 'fhir/package 'read-package) tgz))
+  (define check-dir (opt "--check" #f))
+  (cond
+    ;; --check dir: each gap of the fills directory filled, open, declined or failing
+    [check-dir
+     (unless (file-exists? (build-path check-dir "gaps.json"))
+       (eprintf "scaffold: ~a has no gaps.json (raco fhir-server scaffold ~a --out ~a)\n" check-dir ig check-dir) (exit 2))
+     (define fs ((fills-mod 'read-fills) check-dir))
+     (define states
+       (parameterize ([(dynamic-require 'fhir/sd/sd-index 'current-sd-packages)
+                       (list tgz ((dynamic-require 'fhir/store/ig-plan 'ig-plan-core-tgz) plan))])
+         ((fills-mod 'check-fills) fs (map cdr examples))))
+     (if (member "--json" args)
+         (begin (write-json (map (fills-mod 'state->jsexpr) states)) (newline))
+         (display ((fills-mod 'states-summary) states)))
+     (when (ormap (lambda (s) (eq? ((fills-mod 'state-status) s) 'failing)) states) (exit 1))]
+    [else
+     (define cs ((dynamic-require 'fhir/store/ig-plan 'ig-plan-ig-cs) plan))
+     (define held? ((dynamic-require 'fhir/store/ig-plan 'ig-plan-derived?) plan))
+     (define implemented
+       (for/hash ([o (in-list ((dynamic-require 'fhir/operation 'registered-operations)))])
+         (values ((dynamic-require 'fhir/operation 'operation-url) o) #t)))
+     (define gaps ((dynamic-require 'fhir/store/scaffold 'guide-gaps)
+                   resources (and (not held?) cs) (scaffold-gaps)
+                   (lambda (url) (hash-ref implemented url #f))))
+     (define as-json (dynamic-require 'fhir/store/scaffold 'gap->jsexpr))
+     (define document (hasheq 'guide (format "~a@~a" ((dynamic-require 'fhir/store/ig-plan 'ig-plan-name) plan)
+                                             ((dynamic-require 'fhir/store/ig-plan 'ig-plan-version) plan))
+                              'gaps (map as-json gaps)))
+     (cond
+       [(member "--json" args) (write-json document) (newline)]
+       [else
+        (printf "~a: ~a~a\n" ig (if held? "served from what it holds (it states no server)" "served from its server statement")
+                (if held? "" (format " ~a" (hash-ref cs 'url ""))))
+        (display ((dynamic-require 'fhir/store/scaffold 'gaps-summary) gaps))])
+     (define out (opt "--out" #f))
+     (when out
+       (make-directory* out)
+       (define file (build-path out "gaps.json"))
+       (call-with-output-file file #:exists 'truncate
+         (lambda (o) (write-json document o) (newline o)))
+       ;; a place to fill each gap that can be filled with logic; nothing written is replaced
+       (define ods (for/list ([r (in-list (map cdr resources))]
+                              #:when (equal? (hash-ref r 'resourceType #f) "OperationDefinition"))
+                     r))
+       (define stubs ((fills-mod 'write-fills!) out (hash-ref document 'gaps)
+                                                ((dynamic-require 'fhir/store/ig-plan 'ig-plan-fhir-version) plan) ods))
+       (unless (member "--json" args)
+         (printf "wrote ~a~a\n" (path->string file)
+                 (if (null? stubs) "" (format "; stubs in ~a" (string-join (map path->string stubs) ", "))))))]))
+
+;; the gaps of the last server scaffold-server made (its statement held against what it runs)
+(define scaffold-gaps (make-parameter '()))
+
+;; scaffold-server : guide capability -> (values guide tgz IgPlan)
+;; the server generated from the guide, in a store made for the call and removed (its gaps kept)
+(define (scaffold-server ig capability)
   (define package (guide-package ig))
-  (define ig-package-path (dynamic-require 'fhir/store/ig-server 'ig-package-path))
-  (define tgz (ig-package-path package))
+  (define tgz ((dynamic-require 'fhir/store/ig-server 'ig-package-path) package))
   (let ([note ((dynamic-require 'fhir/package-set 'missing-dependencies-note) tgz)])
     (when note (eprintf "note: ~a\n" note)))
   (define db (path->string (make-temporary-file "fhir-scaffold-~a.db")))
   (define store ((dynamic-require 'fhir/store/fhir-sqlite 'open-fhir-store) db))
   (define srv
     (with-handlers ([exn:fail:user? (lambda (e) (eprintf "scaffold: ~a\n" (exn-message e)) (exit 2))])
-      ((dynamic-require 'fhir/store/ig-server 'make-ig-server) store tgz #:validate? #f
-                                                               #:capability (opt "--capability" #f))))
-  (define plan ((dynamic-require 'fhir/store/ig-server 'ig-server-plan) srv))
-  (define cs ((dynamic-require 'fhir/store/ig-plan 'ig-plan-ig-cs) plan))
-  (define held? ((dynamic-require 'fhir/store/ig-plan 'ig-plan-derived?) plan))
-  (define-values (_m resources _e) ((dynamic-require 'fhir/package 'read-package) tgz))
-  (define implemented
-    (for/hash ([o (in-list ((dynamic-require 'fhir/operation 'registered-operations)))])
-      (values ((dynamic-require 'fhir/operation 'operation-url) o) #t)))
-  (define gaps ((dynamic-require 'fhir/store/scaffold 'guide-gaps)
-                resources (and (not held?) cs) ((dynamic-require 'fhir/store/ig-server 'ig-server-gaps) srv)
-                (lambda (url) (hash-ref implemented url #f))))
-  (define as-json (dynamic-require 'fhir/store/scaffold 'gap->jsexpr))
-  (define document (hasheq 'guide (format "~a@~a" ((dynamic-require 'fhir/store/ig-plan 'ig-plan-name) plan)
-                                          ((dynamic-require 'fhir/store/ig-plan 'ig-plan-version) plan))
-                           'gaps (map as-json gaps)))
+      ((dynamic-require 'fhir/store/ig-server 'make-ig-server) store tgz #:validate? #f #:capability capability)))
+  (scaffold-gaps ((dynamic-require 'fhir/store/ig-server 'ig-server-gaps) srv))
   (for ([f (in-list (list db (string-append db "-wal") (string-append db "-shm")))])
     (when (file-exists? f) (delete-file f)))
-  (cond
-    [(member "--json" args) (write-json document) (newline)]
-    [else
-     (printf "~a: ~a~a\n" ig (if held? "served from what it holds (it states no server)" "served from its server statement")
-             (if held? "" (format " ~a" (hash-ref cs 'url ""))))
-     (display ((dynamic-require 'fhir/store/scaffold 'gaps-summary) gaps))])
-  (define out (opt "--out" #f))
-  (when out
-    (make-directory* out)
-    (define file (build-path out "gaps.json"))
-    (call-with-output-file file #:exists 'truncate
-      (lambda (o) (write-json document o) (newline o)))
-    (unless (member "--json" args) (printf "wrote ~a\n" (path->string file)))))
+  (values ig tgz ((dynamic-require 'fhir/store/ig-server 'ig-server-plan) srv)))
 
 (define usages
-  '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--capability id] [--topic SubscriptionTopic.json]… [--operation $code|url]… [--load file|dir]… [--tz-offset ±hh:mm] [--no-examples] [--no-validate] [--gaps]")
-    ("scaffold"         "raco fhir-server scaffold <ig|guide dir> [--capability id] [--out dir] [--json]   (what the guide says that the server generated from it does not enforce: a summary; --out writes <dir>/gaps.json)")
+  '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--capability id] [--topic SubscriptionTopic.json]… [--operation $code|url]… [--load file|dir]… [--tz-offset ±hh:mm] [--fills dir] [--no-examples] [--no-validate] [--gaps]")
+    ("scaffold"         "raco fhir-server scaffold <ig|guide dir> [--capability id] [--out dir | --check dir] [--json]   (what the guide says that the server generated from it does not enforce: a summary; --out writes <dir>/gaps.json and a place to fill each gap; --check: each gap filled, open, declined or failing, exit 1 when one fails)")
     ("check"            "raco fhir-server check <app.rkt>   the app's declarations compiled: one line per resource and operation, or its mistakes (exit 1)")
     ("serve"            "raco fhir-server serve <app.rkt> [port | --port n] [--store fhir.db] [--log]   (port 0: a free one, printed; --store: resources declared without a repository kept in that SQLite store, over the module's own #:store; --log: one line per request on stderr)")
     ("load"             "raco fhir-server load <store.db> <file|dir> [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4] [--validate [--package <name|file.tgz>]…]   (Bundles, resources, .cql libraries; indexed for search in that FHIR version, 4.0.1 unless said; --validate: every resource held to its type and the profiles it claims first, and nothing loaded when one has an error)")

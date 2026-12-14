@@ -6255,6 +6255,26 @@ on the website and in the source repository): read pages is a later step. The ob
 extension and conformance-expectation are now in the generated core R4 catalogue
 (`fhir/core/r4/extensions`, `codes`), and `kernel/extension-definition.rkt` has `part-values`
 (a part that repeats); with SHALL a generated code now, fsh's `check.rkt` names it so.
-`fhir-server/tests/scaffold-test.rkt` holds the counts above as floors. Next, named: stubs (a
-CQL define per rule-shaped gap, typed by the guide-derived model), `check` (filled, unfilled,
-failing), and whether a third party's test kit (Inferno for US Core) can be run here.
+`fhir-server/tests/scaffold-test.rkt` holds the counts above as floors.
+**The fills** (the same day; fhir-server `store/fills.rkt`, `tests/fills-test.rkt`). `scaffold
+--out <dir>` also writes a place to fill each gap logic can fill, never replacing what is there: a
+CQL Library per resource type (`rules/<Type>Rules.cql`: a define per prose or constraint gap of
+that type, named by the gap's id, `null` until filled; parameters `target` and `previous`; true
+accepts, false refuses with the gap's words, null decides nothing) and per operation with no logic
+(`operations/<Code>Operation.cql`: a define per `out` parameter), and `declined.json`. `scaffold
+--check <dir>`: each gap filled, open, declined, or failing — a rule that does not run, refuses
+one of the guide's own examples (the free oracle against a fill that says too much), or answers a
+test of `tests/*.json` otherwise (exit 1). `serve-ig <guide> --fills <dir>`: `make-ig-server
+#:rules` holds every create and update (single, in a transaction or batch) to the filled rules of
+its type, asked of the store as it would stand with the write made and with the version held as
+`previous` (422, `business-rule`, the gap's words and id); a filled operation is served as its
+OperationDefinition's logic (`cqf-library` added in memory; `defined-operation`), its Library put
+in the store. Rules are asked through the Expression seam; a define after `context Unfiltered` is
+asked with no subject, so it reads every record (the CQL engine links a library over one set of
+records, so a subject would scope it: cql's notes). Tried on IPS: its one prose rule (a
+Patient's name SHALL be provided) filled, held to IPS's three published Patients and two tests,
+one gap declined; IPS's own server statement allows no Patient write (405), so the server side is
+held by `fills-test.rkt`'s guide: a pupil without a birth date and a second completed dose of one
+vaccine are refused (422), another vaccine is stored. What a gap is FOR is still the agent's to read: the tool never
+interprets prose. Next, named: the guide-derived CQL model for the stubs (they use FHIR's base
+types now), whether Inferno can be run here, an agent's run over a real guide's gaps.

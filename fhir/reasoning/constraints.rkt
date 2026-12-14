@@ -41,6 +41,9 @@
           [target-constraints (-> hash? (listof constraint?))]
           ;; instantiated : resource -> (listof canonical)   the definitions it says it instantiates
           [instantiated (-> hash? (listof string?))]
+          ;; subject-of : resource -> "Patient/id" | #f   the patient whose records a rule across
+          ;; records about it reads (its own id for a Patient; its Request or Event subject)
+          [subject-of (-> hash? (or/c string? #f))]
           ;; constraint-findings : resource resolve data -> (listof Finding)   each constraint, of
           ;; each definition the resource instantiates and `resolve` finds, that does not hold —
           ;; asked of `data` as it would stand with the resource written

@@ -405,4 +405,15 @@ These are outside what a guide's resources state, or what the generated server d
 generated server does not enforce: requirements of its server statement not run, operations with
 no logic, obligations, the SHALL and SHOULD sentences of its statement and profiles, and
 constraints the validator evaluates only in part. Each is quoted with where it stands
-(`<dir>/gaps.json`): the list a program, or a coding agent, works through.
+(`<dir>/gaps.json`): the list a program, or a coding agent, works through. `--out` also writes a
+place to fill each gap that logic can fill: `<dir>/rules/<Type>Rules.cql`, a CQL Library with a
+define per gap, named by its id and `null` until filled (true accepts a write of that type, false
+refuses it with the gap's words; `target` is the record written, `previous` the version held), and
+`<dir>/operations/<Code>Operation.cql`, a define for each output of an operation with no logic. A
+gap that is not this server's is declined in `<dir>/declined.json` with the reason; tests go in
+`<dir>/tests/*.json` (`{"gap", "write", "previous", "data", "expect": "accept" | "refuse"}`).
+`raco fhir-server scaffold <guide> --check <dir>` says of each gap whether it is filled, open,
+declined or failing (a rule that does not run, refuses one of the guide's own examples, or answers
+a test otherwise; exit 1), and `raco fhir-server serve-ig <guide> --fills <dir>` serves the guide
+with its fills: each filled rule holds every create and update of its type, each filled operation
+is served as its definition's logic.
