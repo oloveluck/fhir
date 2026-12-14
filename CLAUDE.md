@@ -6151,3 +6151,18 @@ text says otherwise; their twins that name millisecond pass), the 2024 eCQMs 3,3
 cases; cql-execution, MADiE's engine, turns out to read seconds as one decimal in a duration and as
 two precisions in a comparison.
 
+
+## Code generated per FHIR type, measured (2026-12-14; `docs/ir-optimization-plan.md` section 8)
+The owner asked where compiling straight to Chez might still pay. The method was committed before
+any timing (a79bc7d). A reader generated per type from the registered R4 schemas (41 types, every
+one an Observation reaches; the scripts are in `docs/per-type/`) gives today's nodes and drops
+exactly, on 28,829 MIMIC and US Core Observations and changed copies.
+- **Whole resource, every node read:** 2.2x faster (10.4–11.1 µs to 4.6–4.8 µs).
+- **A few fields asked of a lazy node:** level (1.9–2.0 µs). That is how FHIRPath, views, search
+  indexing and CQL read.
+- **Validation (100 µs a resource):** profiled first, and at most 48% of it is lookups, dispatch
+  and contracts, under the half the method set, so no checker was written (bound 1.9x).
+
+By the stated rule reading is "worth designing", but only whole reads gain: serialisation, the
+round trip, the validator's datatype walk. Cheaper and first: the contract wrappers inside a read
+(about 18% of a whole read) and `underscore-base`'s per-key test, in the hand-written reader.

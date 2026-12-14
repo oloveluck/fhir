@@ -1,0 +1,5 @@
+compiled/
+material.ndjson
+readers.rkt
+lazy-readers.rkt
+readers.good

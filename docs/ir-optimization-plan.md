@@ -466,3 +466,56 @@ the same issues (severity, code, place, message), in order.
 
 **Verdict.** Generating per-type code is worth designing if W-read or W-validate is 2x faster or
 more with the same answers; not, if both are under 1.3x; between, reported and left to the owner.
+
+**As measured** (the same day; `docs/per-type/`, one machine, nothing else running). The
+material is 8,477 Observations (8,338 MIMIC, 139 US Core). Per resource, the least of the rounds:
+
+| work | today | generated |
+|---|---|---|
+| W-parse: text to jsexpr (shared) | 5.1 µs | — |
+| W-read, every node read | 10.4–11.1 µs | 4.6–4.8 µs (2.2–2.3x) |
+| W-read, four fields asked of a lazy node | 1.89–2.01 µs | 1.89–2.01 µs (level) |
+| W-validate against the base type | 99.6–100.4 µs | not built |
+
+- **Step 2 held.** The eager readers (41 types, every one an Observation reaches) give `equal?`
+  nodes and the same `node-drops` on all 28,829 cases. That is the 8,477 resources and 20,352
+  copies with one change each: a key the type lacks; a value that does not read; a date off the
+  calendar; a `_status` alone; a `_name` of no element; a list where one value belongs, and one
+  value where a list belongs; contained resources; a coding's code given as a number; a key
+  removed.
+- **The check has teeth.** Two planted slips fail it: unknown keys not recorded (3,392 cases
+  differ), and one element's value replaced (14,386).
+- **Lazy reading held too.** The lazy variant, read field by field, agrees on all 1,297,305
+  (field, case) pairs. Its first cut missed a field given by its `_name` alone (1,696 pairs), and
+  it was fixed before it was timed.
+- **Step 1, reading.** Of W-read, about half was reading the schema as data:
+  - `underscore-base` 10%, `underscore-map` 5%;
+  - the per-value dispatch `parse-value` 6%, `parse-node` 4%, `parse-field` 3%;
+  - contract wrappers about 18%.
+
+  What stayed was the primitive constructors (a code's lexeme, an instant's parse) and the
+  values themselves.
+- **Step 1, validation.** By self time:
+  - lookups and schema or index interpretation 35% (`child-elements`, `type-index`,
+    `kept-object`, `sd-context`, `complex-children` …);
+  - the closure back end's dispatch 8%;
+  - contracts 6%;
+  - the rest is work a generator would keep: lexical checks of primitives, the JSON shape,
+    membership, references, the place of each value, FHIRPath, issues made.
+
+  At most 48% removable, under the half the method set, so the checker was not written. The
+  bound is 1.9x if every lookup vanished; realistically less.
+
+**Verdict, by the rule stated.** W-read is 2.2x, so code generated per type is "worth
+designing". But the gain is narrow, and the owner should weigh it:
+- **Where it does not apply.** It is for reading a WHOLE resource. Every hot path of the family
+  reads lazily, a field at a time: FHIRPath, views, search indexing, CQL. There the generated
+  reader is level, because the lazy node's own per-field cost is what is left.
+- **Where it would apply.** Whole reads are serialisation, the round-trip corpus, and the
+  validator's walk of a datatype's own invariants (`datatype-issues`, 21% of a validation, part
+  of it reading).
+- **The cost.** A second reader to hold equal to the table-driven one for every type of every
+  release. The 41 types are 400 KB of generated source, compiled in under a second.
+- **Cheaper than a generator.** The contract wrappers inside the read (about 18% of W-read, 6% of
+  W-validate) and `underscore-base`'s per-key test can be taken out of the hand-written code.
+  That is the next thing worth doing here.
