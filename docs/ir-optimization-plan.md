@@ -425,3 +425,44 @@ named, the default, the route from the first view or run):
 Nothing measured is slower by default than by the engine. Left on the table: a view node its
 caller keeps and asks of a few resources at a time (twice as fast by the route; it stays the
 engine's), and a map's first run, which is always the engine's.
+
+## 8. Code generated per FHIR type, measured first (2026-12-14; stated before any timing)
+
+The owner, of where compiling straight to Chez might still pay: "do this". The FHIRPath native back
+end compiled programs at run time and removed only closure calls, which were cheap. What is left
+in reading and validating a resource is the family interpreting a SCHEMA as data — a field found
+in a type's field index by name, a rule found in an element index — and a schema is known when the
+core package is generated. So the question: would Racket code generated per type ahead of time,
+compiled with the towers (machine code at no cost when a process runs), make reading a resource
+and checking it against its base type several times faster, with every answer the same?
+
+**Material.** FHIR R4. Observations: the first 1,000 lines of each of the nine Observation files
+of the MIMIC-IV demo on FHIR (9,000, fewer where a file is shorter), and US Core 9.0.0's
+Observation examples; `meta.profile` taken out of every one (the base type alone is checked).
+
+**Workloads** (per resource; CPU time outside collection, the least of the rounds, the arms
+alternated round by round in one process, everything compiled first, nothing else running):
+- W-parse: JSON text to a jsexpr (`fast-string->jsexpr`). Shared by both arms; given for scale,
+  and as the bound on what a reader that scans the text itself could add.
+- W-read: the jsexpr to the resource with EVERY node read. Today: `from-json #:lenient? #t`, then
+  every field of every node asked for. Generated: a reader per type.
+- W-validate: `validate-issues` against the base type. Today: the default (warm, so the Core IR
+  route). Generated: a checker per type.
+
+**Step 1, attribution, before a generator is written.** W-read and W-validate profiled (the
+sampling profiler), and each sample put under what a generator removes (a field or rule found by
+name, a schema or index read as data, closure dispatch) or what stays (primitive constructors,
+JSON values, FHIRPath invariants, value-set membership, issues made).
+
+**Step 2, the reader.** A generator written in the scratchpad (not in the repository) writes one
+reader per complex type an Observation reaches: an eager node, a `case` on each key, the field's
+constructor or reader called directly. Held: `equal?` to today's node with every field read, and
+the same drops (`node-drops`), over the material and over copies with one change each (a key the
+type lacks, a value that does not read, a `_name` alone). Timed against today.
+
+**Step 3, the checker**: written only if step 1 puts at least half of W-validate's time under
+what a generator removes (2x or more possible); otherwise reported as bounded by step 1. Held:
+the same issues (severity, code, place, message), in order.
+
+**Verdict.** Generating per-type code is worth designing if W-read or W-validate is 2x faster or
+more with the same answers; not, if both are under 1.3x; between, reported and left to the owner.
