@@ -23,7 +23,11 @@
          (struct-out unknown-field)
          (struct-out missing-field)
          (struct-out multiple)
+         ;; `unchecked`: the same functions without their contracts, for the reader, which calls
+         ;; result-traverse once per list field of every node it reads (its keyword contract,
+         ;; checking each element, was a tenth of reading a resource whole)
          (contract-out
+          #:unprotected-submodule unchecked
           [result?                  (-> any/c boolean?)]
           [result-map               (-> (-> any/c any/c) result? result?)]
           [result-bind              (-> result? (-> any/c result?) result?)]

@@ -13,6 +13,10 @@
          "define-primitive.rkt"
          "patterns.rkt"
          "temporal.rkt"
+         ;; the parsers handed to the constructors without their contracts: a constructor calls
+         ;; one for every date and time read, and checks the string itself (define-primitive.rkt)
+         (prefix-in u: (only-in (submod "temporal.rkt" unchecked)
+                                parse-t-date parse-t-time parse-t-datetime parse-fhir-instant))
          fhir/result/result
          fhir/model/registry
          fhir/model/base
@@ -76,13 +80,13 @@
   #:spec-url "https://build.fhir.org/datatypes.html#decimal")
 
 ;; --- temporal (variable precision) --------------------------------------------------
-(define-fhir-primitive date #:parse parse-t-date
+(define-fhir-primitive date #:parse u:parse-t-date
   #:spec-url "https://build.fhir.org/datatypes.html#date")
-(define-fhir-primitive time #:parse parse-t-time
+(define-fhir-primitive time #:parse u:parse-t-time
   #:spec-url "https://build.fhir.org/datatypes.html#time")
-(define-fhir-primitive dateTime #:parse parse-t-datetime
+(define-fhir-primitive dateTime #:parse u:parse-t-datetime
   #:spec-url "https://build.fhir.org/datatypes.html#dateTime")
-(define-fhir-primitive instant #:parse parse-fhir-instant
+(define-fhir-primitive instant #:parse u:parse-fhir-instant
   #:spec-url "https://build.fhir.org/datatypes.html#instant")
 
 ;; primitive->jsexpr : any primitive-type instance -> its JSON scalar (the structured view).

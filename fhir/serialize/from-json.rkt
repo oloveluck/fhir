@@ -17,7 +17,9 @@
          racket/string
          (except-in fhir/model/node lazy-fhir make-reader)
          (only-in (submod fhir/model/node unchecked) lazy-fhir make-reader)   ; made for every node read: see node.rkt
-         fhir/result/result
+         (except-in fhir/result/result result-traverse)
+         ;; (once per list field of every node read: its keyword contract checked each element)
+         (only-in (submod fhir/result/result unchecked) result-traverse)
          "read-json.rkt"                             ; jnum (precision-preserving numbers) + strip-jnum
          (only-in fhir/model/schema
                   type-schema-parent type-schema-fields type-schema-spec-url
@@ -81,12 +83,14 @@
 ;; the type does not have is an error; leniently it is left out here and recorded by lenient-fields)
 (define (field-pairs type sch js lenient?)
   (define ftindex (field-index type sch))
-  (define unders (underscore-map js))
+  ;; an object whose keys are all fields of the type (nearly every one) has no `_name` sibling
+  (define plain? (for/and ([k (in-hash-keys js)]) (or (eq? k 'resourceType) (and (hash-ref ftindex k #f) #t))))
+  (define unders (if plain? #hasheq() (underscore-map js)))
   ;; each real JSON key (not resourceType, not a "_field" sibling)
   (define value-pairs
     (for/list ([(k v) (in-hash js)]
                #:unless (eq? k 'resourceType)
-               #:unless (underscore-key? k)
+               #:unless (and (not plain?) (underscore-key? k))
                #:unless (and lenient? (not (hash-ref ftindex k #f))))   ; skip unknown when lenient
       (define spec (hash-ref ftindex k #f))
       (field-pair k
@@ -230,6 +234,31 @@
           [(eq? kept no-field) 'failed]
           [else (ok kept)]))
   (define ftindex (field-index type sch))
+  (define read (or (plain-fields ftindex js read-as) (any-fields type sch js ftindex read-as)))
+  (values (car read) (cdr read)))
+
+;; plain-fields : FieldIndex object (name (-> Result) -> Result|'failed) -> (cons fields Drops) | #f
+;; The object as nearly every object is: each key a field of the type (or `resourceType`), so no
+;; key is a `_name` and no key is unknown. One look-up a key, and nothing else asked of the keys;
+;; on the first key the index lacks it answers #f and `any-fields` reads the object instead.
+;; What it answers is what any-fields answers for such an object (the test holds the two equal).
+(define (plain-fields ftindex js read-as)
+  (define-values (fields failed plain?)
+    (for/fold ([fields (hasheq)] [failed '()] [plain? #t])
+              ([(k v) (in-hash js)] #:break (not plain?))
+      (define spec (and (not (eq? k 'resourceType)) (hash-ref ftindex k #f)))
+      (cond
+        [spec
+         (define r (read-as k (lambda () (parse-field (car spec) (cdr spec) v #f #t))))
+         (if (and (not (eq? r 'failed)) (ok? r))
+             (values (hash-set fields k (ok-value r)) failed #t)
+             (values fields (cons (cons k v) failed) #t))]
+        [(eq? k 'resourceType) (values fields failed #t)]
+        [else (values fields failed #f)])))
+  (and plain? (cons fields (filter (lambda (d) (not (eq? (cdr d) 'null))) (reverse failed)))))
+
+;; any-fields : the same for any object: keys the type lacks, `_name` siblings, value-less ones
+(define (any-fields type sch js ftindex read-as)
   (define unders (underscore-map js))
   (define (sibling-of k) (let ([u (underscore-of k)]) (if (hash-has-key? js u) (list (cons u (hash-ref js u))) '())))
   ;; the object's own keys: a field that reads, a key the type lacks, a value that does not read
@@ -256,7 +285,7 @@
       (if (and r (not (eq? r 'failed)) (ok? r))
           (values (hash-set fields base (ok-value r)) failed)
           (values fields (cons (cons (underscore-of base) (hash-ref js (underscore-of base))) failed)))))
-  (values fields* (filter (lambda (d) (not (eq? (cdr d) 'null))) (append (reverse unknown) (reverse failed*)))))
+  (cons fields* (filter (lambda (d) (not (eq? (cdr d) 'null))) (append (reverse unknown) (reverse failed*)))))
 
 ;; lenient-fields/pairs : the same, as passes over `field-pairs`: the definition lenient-fields is
 ;; held to
@@ -470,11 +499,26 @@
                            (hasheq 'status "final" 'when "2020-13-01" '_when (hasheq 'id "w") 'value "x")
                            (hasheq 'status "final" '_when (hasheq 'id "only") '_nowhere (hasheq 'id "x") '_given (list 'null))
                            (hasheq 'resourceType "DemoRes" 'status 'null 'given "not a list" '_given (list (hasheq 'id "g")))
-                           (hasheq)))])
+                           (hasheq)
+                           ;; every key a field: the plain path (values that do not read among them)
+                           (hasheq 'resourceType "DemoRes" 'status "final" 'when "2020-13-01" 'given (list "a" 3))
+                           (hasheq 'status 'null 'when "2020-02-30" 'value "x" 'given "not a list")))])
     (define-values (fields drops) (lenient-fields 'DemoRes demo js))
     (define-values (fields/pairs drops/pairs) (lenient-fields/pairs 'DemoRes demo js))
     (check-equal? fields fields/pairs)
     (check-equal? drops drops/pairs))
+  ;; the plain path answers exactly when every key is a field, and then as the general path does
+  (define (no-seen name read) (read))
+  (define demo-index (field-index 'DemoRes demo))
+  (for ([js (in-list (list (hasheq 'resourceType "DemoRes" 'status "final" 'when "2020-13-01" 'given (list "a" 3))
+                           (hasheq 'status 'null 'when "2020-02-30" 'value "x" 'given "not a list")
+                           (hasheq 'status "final" 'value (jnum "1.50"))
+                           (hasheq)))])
+    (check-equal? (plain-fields demo-index js no-seen) (any-fields 'DemoRes demo js demo-index no-seen)))
+  (for ([js (in-list (list (hasheq 'status "final" '_status (hasheq 'id "s"))
+                           (hasheq 'status "final" 'nope 1)
+                           (hasheq '_when (hasheq 'id "only"))))])
+    (check-false (plain-fields demo-index js no-seen)))
   ;; a list, or an object, where an element holds one primitive is no value of it: an error of a
   ;; strict read, left out by a lenient one (a list given for a date reached the date's constructor
   ;; and raised: found by the validator's test of a list of one)

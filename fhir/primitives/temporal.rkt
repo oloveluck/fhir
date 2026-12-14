@@ -18,7 +18,10 @@
 (provide (struct-out t-date)
          (struct-out t-time)
          (struct-out t-datetime)
+         ;; `unchecked`: the same without their contracts, for the primitives' constructors, which
+         ;; call a parser for every date and time read (see primitives.rkt)
          (contract-out
+          #:unprotected-submodule unchecked
           [parse-t-date       (-> string? string? result?)]
           [parse-t-time       (-> string? string? result?)]
           [parse-t-datetime   (-> string? string? result?)]
