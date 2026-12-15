@@ -42,6 +42,7 @@
 ;;;     capability : the server statement chosen (#f: the guide's own)
 ;;;     errors : (jsexpr DataSource -> (listof string))   what the generated server, without code,
 ;;;                says of a write (empty: it accepts it)
+;;;     served-operations : (listof code)   the guide's operations the generated server answers itself
 ;;;   A Code is (code file lang kind type op satisfies problem run library)
 ;;;     lang : 'racket | 'cql | #f (not code the build runs);  kind : 'rule | 'operation
 ;;;     type : a rule's resource type;  op : an operation's code (a CQL operation: its file's stem)
@@ -77,7 +78,7 @@
 
 (struct statement (id unit text where conformance) #:transparent)
 (struct guide (ref tgz core-tgz name version fhir-version resources examples statements unserved elsewhere
-                   capability errors) #:transparent)
+                   capability errors served-operations) #:transparent)
 (struct code (file lang kind type op satisfies problem run library) #:transparent)
 (struct state (statement status by detail) #:transparent)
 (struct build (dir codes declined tests libraries texts) #:transparent)
@@ -148,7 +149,8 @@
            (guide-gap-actor g))
          capability
          ;; the server is kept for this (its store is gone: a write's validation reads none)
-         (lambda (js data) (ig-server-write-errors srv js #:data data))))
+         (lambda (js data) (ig-server-write-errors srv js #:data data))
+         (for/list ([od (in-hash-values ods)] #:when (implemented? (hash-ref od 'url ""))) (hash-ref od 'code ""))))
 
 ;; operation-statement : OperationDefinition -> Statement   the operation, to be answered by code
 (define (operation-statement od)
@@ -186,7 +188,8 @@
     [(and (string? c) (regexp-match? #rx"^(SHOULD|MAY)" c))
      (format "~a: advice a write may break; a rule would refuse what the guide allows" c)]
     [(and (regexp-match? #px"(?i:\\b(clients?|client applications?|requesters?|requestors?)\\b)" text)
-          (not (regexp-match? #px"(?i:\\b(servers?|systems?)\\b)" text)))
+          ;; "systems" (plural) is an actor ("certifying systems SHALL"); "the system and code" is a code's
+          (not (regexp-match? #px"(?i:\\b(servers?|systems)\\b)" text)))
      "a requirement of the client: no write or request this server answers shows it"]
     [else #f]))
 
@@ -505,6 +508,13 @@ README
                                (if (and (equal? (car (hash-keys out)) "return") (= 1 (length v))) (car v) out))
                              out)))])))
 
+;; code-op* : Code -> string   the operation's code a file answers ("DoseCountOperation.cql" -> "dose-count"
+;; is not recoverable, so a CQL file's stem is compared as written and lower-cased with dashes)
+(define (code-op* c)
+  (if (eq? (code-lang c) 'cql)
+      (string-downcase (regexp-replace* #px"(?<=[a-z0-9])([A-Z])" (or (code-op c) "") "-\\1"))
+      (or (code-op c) "")))
+
 ;; op-matches? : Code code -> boolean
 (define (op-matches? c op)
   (if (eq? (code-lang c) 'cql) (equal? (code-op c) (capitalized op)) (equal? (code-op c) op)))
@@ -557,7 +567,10 @@ README
                          (requests-problem (live) (request-tests id))))
          (when why (fail! id c why)))]
       [else
-       (define why (or (operation-problem b c claimed)
+       (define why (or (and (member (code-op* c) (guide-served-operations g))
+                            (format "the generated server answers $~a itself: code would replace it; show its statements with request tests"
+                                    (code-op* c)))
+                       (operation-problem b c claimed)
                        (for/or ([id (in-list claimed)]) (requests-problem (live) (request-tests id)))))
        (when why (for ([id (in-list claimed)]) (fail! id c why)))]))
   (for/list ([s (in-list (guide-statements g))])
@@ -1015,6 +1028,8 @@ README
   (check-regexp-match #rx"client" (set-aside-reason (st "The client SHALL provide at least a code value.")))
   (check-false (set-aside-reason (st "Servers and Clients SHALL support both profiles.")))
   (check-false (set-aside-reason (st "The server SHALL support both.")))
+  (check-regexp-match #rx"client" (set-aside-reason (st "The client SHALL provide at least a code value and MAY provide both the system and code values.")))
+  (check-false (set-aside-reason (st "Certifying systems SHALL support it; clients SHALL ask for it.")))
   (check-false (set-aside-reason (st "A pupil SHALL have a birth date." "SHALL" "StructureDefinition/pupil description")))
   ;; a request's answer held to what its test expects
   (define bundle (hasheq 'resourceType "Bundle" 'total 1

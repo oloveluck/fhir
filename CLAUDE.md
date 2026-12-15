@@ -6329,6 +6329,22 @@ unit that needs work goes to ONE agent session a round, split only past `current
     its rules): US Core's 345 statements, about 144 of them. Not given to the agent; counted as `set-aside`.
   - The school guide's "a completed dose SHALL state when" is now held by a test alone: FHIR R4
     requires Immunization.occurrence[x], and a rule for it adds nothing.
+- **Run 4, Opus, under that check** (US Core 8.0.0, from nothing): one session, 52 turns, 15 min, $4.86.
+  346 statements: 105 set aside by the compiler, 212 implemented (10 by Racket rules, 202 by tests
+  of the generated server alone, 44 test files), 13 declined (was 337), 16 unmet. The unmet are a
+  finding about the generated server: a token search `system|code` on an element of type `code`
+  (`Observation?status=http://hl7.org/fhir/observation-status|final`) finds nothing, where US Core
+  says the server SHALL support both forms (15), and 401 for an unauthorised request (no
+  authorization is modelled). Two things of the build it showed, fixed (fhir-server's build.rkt):
+  the client rule took "the system and code values" for an actor (only plural "systems" is one);
+  and the agent wrote `$docref` as code, which would replace the generated server's own — code
+  for an operation the generated server answers fails the check (`guide-served-operations`).
+- **Measured end to end** (fhir-examples' experiment I, arm B, RESULTS.md "I again: the build"): a
+  developer writes the guide, puts each rule a guide cannot state as a SHALL sentence in it, and
+  serves the build: 831 of 831 held-out steps right over two lineages, where the guide alone was
+  85.1% and Python by hand 96.6%; rules across records 100% (51.5%). At 5.2 times Python's dollars,
+  and with the build's agent on opus where the Python developers were sonnet: a direction, not yet
+  a difference shown.
 - Not done, named: declines of what remains are still unexamined; the guide-derived CQL model for
   rules; rules of the `guide` unit about one type are written by the agent with that type, which
   nothing checks against the statement.
