@@ -66,7 +66,7 @@
          (only-in fhir/parallel parallel-map)
          (only-in json jsexpr->string)
          "fhir-sqlite.rkt" "fhir-engine.rkt" "ig-params.rkt" "bundle.rkt" "ig-plan.rkt" "ig-capability.rkt"
-         (only-in "search-index.rkt" indexed-kind?)
+         (only-in "search-index.rkt" indexed-kind? date-range)
          (only-in "serve.rkt" store-repository)
          fhir/operation fhir/data-source
          "data-source.rkt"
@@ -571,7 +571,9 @@
         [else #f]))
 
 ;; US Core $docref (https://hl7.org/fhir/us/core/OperationDefinition-docref.html): the patient's
-;; DocumentReferences, start/end bounding DocumentReference.context.period, `type` matching. Only
+;; DocumentReferences, start/end bounding DocumentReference.context.period, `type` matching; with
+;; neither start nor end, "the most recent or current document is in scope" (the definition's words
+;; for both): of each document type, the document of the latest care date (`most-recent`). Only
 ;; EXISTING documents are returned: on-demand generation and the profile filter are not supported
 ;; (on-demand=true is answered from storage, which the operation permits when nothing is generated).
 ;; IPA defines the same operation (same parameters) under its own canonical
@@ -591,9 +593,31 @@
                        (let ([s (input in "start")]) (if s (list (cons "period" (string-append "ge" s))) '()))
                        (let ([e (input in "end")]) (if e (list (cons "period" (string-append "le" e))) '()))
                        (if (pair? types) (list (cons "type" (string-join types ","))) '())))
-     (define hits (search "DocumentReference" q))
+     (define found (search "DocumentReference" q))
+     (define hits (if (or (input in "start") (input in "end")) found (most-recent found)))
      (hasheq 'resourceType "Bundle" 'type "searchset" 'total (length hits)
              'entry (for/list ([h (in-list hits)]) (hasheq 'resource h 'search (hasheq 'mode "match")))))))
+
+;; most-recent : (listof DocumentReference) -> (listof DocumentReference)   of each document type
+;; (its first coding, else its text), the one whose care date is latest, in the order found. A care
+;; date is the context period's end, else its start, else `date` (the latest instant each can mean);
+;; a document with none is kept only when its type has no dated document.
+(define (most-recent docs)
+  (define (type-key d)
+    (define t (hash-ref d 'type (hasheq)))
+    (define c (let ([cs (and (hash? t) (hash-ref t 'coding #f))]) (and (pair? cs) (hash? (car cs)) (car cs))))
+    (if c (string-append (hash-ref c 'system "") "|" (hash-ref c 'code "")) (if (hash? t) (hash-ref t 'text "") "")))
+  (define (care-date d)
+    (define period (let ([ctx (hash-ref d 'context #f)]) (and (hash? ctx) (hash-ref ctx 'period #f))))
+    (define text (or (and (hash? period) (or (hash-ref period 'end #f) (hash-ref period 'start #f))) (hash-ref d 'date #f)))
+    (define r (and (string? text) (date-range text)))
+    (if r (cdr r) ""))
+  (define best
+    (for/fold ([best (hash)]) ([d (in-list docs)])
+      (define k (type-key d))
+      (define b (hash-ref best k #f))
+      (if (or (not b) (string>? (care-date d) (care-date b))) (hash-set best k d) best)))
+  (filter (lambda (d) (eq? (hash-ref best (type-key d) #f) d)) docs))
 
 ;; OperationDefinitions of a package (url -> jsexpr), reading only OperationDefinition-*.json
 (define (package-operation-definitions tgz)

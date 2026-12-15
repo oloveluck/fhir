@@ -55,7 +55,20 @@
 (check-true (> (length wild) 2))
 (check-equal? (ids (go "GET" "/Patient" '((_id . "example") (_revinclude . "Encounter:*"))))
               (ids (go "GET" "/Patient" '((_id . "example") (_revinclude . "Encounter:patient")))))
-(check-equal? (length (ids (go "GET" "/DocumentReference/$docref" '((patient . "example"))))) 5)
+;; $docref: with no date range "the most recent or current document" of each type is in scope
+;; (US Core's definition of start and end); with a range, every document of it
+(check-equal? (length (ids (go "GET" "/DocumentReference/$docref" '((patient . "example"))))) 5)  ; five types
+(define (doc id when)
+  (hasheq 'resourceType "DocumentReference" 'id id 'status "current" 'subject (hasheq 'reference "Patient/example")
+          'type (hasheq 'coding (list (hasheq 'system "http://loinc.org" 'code "11506-3")))
+          'context (hasheq 'period (hasheq 'start when 'end when))
+          'content (list (hasheq 'attachment (hasheq 'contentType "text/plain" 'data "aGk=")))))
+(for ([d (list (doc "note-2019" "2019-05-01T10:00:00Z") (doc "note-2024" "2024-05-01T10:00:00-05:00"))])
+  (check-equal? (car (go "PUT" (string-append "/DocumentReference/" (hash-ref d 'id)) '() (jsexpr->string d))) 201))
+(define (doc-ids q) (sort (for/list ([e (in-list (ids (go "GET" "/DocumentReference/$docref" q)))] #:when (regexp-match? #rx"^note-" (cadr e))) (cadr e)) string<?))
+(check-equal? (doc-ids '((patient . "example"))) '("note-2024"))
+(check-equal? (doc-ids '((patient . "example") (start . "2019-01-01"))) '("note-2019" "note-2024"))
+(check-equal? (doc-ids '((patient . "example") (end . "2020-01-01"))) '("note-2019"))
 (check-equal? (car (go "GET" "/DocumentReference/$docref")) 400)               ; patient is 1..1
 
 ;; writes are validated against the claimed profile (422), unprofiled writes accepted (201)

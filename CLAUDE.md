@@ -6438,3 +6438,9 @@ data loaded into a server generated from the guide):
   references, elements of type uri, url, oid, uuid and canonical, and the narrative's links: the
   walk now follows each type's registered schema; a type with no schema has only its `reference`
   keys rewritten.
+- **`$docref` with no date range** (`store/ig-server.rkt` `most-recent`): US Core defines start and
+  end so that "the most recent or current document is in scope if neither a start date nor an end
+  date is provided"; the server answered every document. It answers, of each document type, the
+  one with the latest care date (context period, else `date`). Found by the build's own check
+  (a request test of US Core 8's statement the generated server did not meet), not by Inferno,
+  which does not test `$docref`. `tests/ig-server-r4-test.rkt`.
