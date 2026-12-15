@@ -5,23 +5,165 @@
 @(require (only-in scribble/core element))
 @(define (tt . text) (element 'tt text))
 
-@title{fhir: a toolkit for AI agents on FHIR}
+@title{fhir: implementation guides compiled to servers, the prose by a coding agent}
 
 @hyperlink["https://hl7.org/fhir/"]{FHIR} is the standard most health systems use to exchange data:
-a patient, a lab result, a prescription are each a small document called a @italic{resource}. The
-standard also defines several small languages for working with those resources. This project
-implements them all, with a validator, a terminology service, a store and servers around them,
-built so that an AI agent can do real work with health data and you can check what it did: the
-agent writes a file in one of the languages, a tool checks it and says exactly where any mistake
-is, and then it runs over real data.
+a patient, a lab result, a prescription are each a small document called a @italic{resource}. An
+@italic{implementation guide} says what the software of one use case must do with them. Part of a
+guide is formal: profiles, operations, value sets, a CapabilityStatement, CQL. The rest is
+English: "a pupil SHALL NOT have two completed doses of one vaccine".
 
-You do not need to know Racket (the language this is written in) to use it. Each language has a
-command-line tool, and there is one server, @tt{fhir-mcp}, that an agent works through. Everything
-here works for a person at a terminal too.
+This project compiles a guide to a working server. The formal parts are compiled deterministically,
+the way any compiler works. Each English sentence the generated server does not already enforce
+goes to a coding agent, and the agent's code is checked the way a compiler checks a program: it
+must load, pass tests written in another session, leave the guide's own examples alone, and add
+something the generated server did not already do. Think of it as a compiler whose source is the
+whole specification, prose included: an agent writes the part no formal language states, and the
+compiler decides what is accepted.
+
+Underneath are FHIR's own languages, each implemented here with its tools: a validator, a
+terminology service, a store, servers, and a workspace an agent works through. You do not need to
+know Racket (the language this is written in) to use them. Each language has a command-line tool,
+and everything here works for a person at a terminal too.
 
 @table-of-contents[]
 
-@section{Why it suits an agent}
+@section[#:tag "build"]{A guide compiled to a server}
+
+Here is a small guide, written in FHIR Shorthand, for a school's vaccination records. Its profiles
+and its operation are formal. Its descriptions say four things in English:
+
+@verbatim|{
+Profile: Pupil
+Parent: Patient
+Id: pupil
+Description: "A pupil of the school. A pupil SHALL have a birth date."
+
+Profile: Dose
+Parent: Immunization
+Id: dose
+Description: "A vaccination given at school. A pupil SHALL NOT have two completed doses of one vaccine. A completed dose SHALL state when it was given."
+}|
+
+The fourth is the description of the @tt{$dose-count} operation. The compiler finds the sentences
+the generated server does not enforce on its own:
+
+@verbatim|{
+$ raco fhir-server build guide --list
+se03fff4c $dose-count - OperationDefinition/dose-count: $dose-count: How many doses a pupil has had.
+sa61ec8ac Immunization SHALL StructureDefinition/dose description: A pupil SHALL NOT have two completed doses of one vaccine.
+s31ba8cb3 Immunization SHALL StructureDefinition/dose description: A completed dose SHALL state when it was given.
+s7c16f06c Patient SHALL StructureDefinition/pupil description: A pupil SHALL have a birth date.
+}|
+
+It then builds the server, with Claude Code as the agent. Any command that reads a prompt and
+edits files would do:
+
+@verbatim|{
+$ raco fhir-server build guide -o app \
+    --agent 'claude -p --model opus --effort high --permission-mode bypassPermissions --output-format json'
+agent round 1 (tests, code): $dose-count, Immunization, Patient (4 statements): 4 implemented
+example.school 0.1.0: 4 statements: 4 implemented
+}|
+
+That took two agent sessions, about two minutes and $0.80. In @tt{app/} the agent left tests (JSON),
+two rules and the operation's code (Racket), and @tt{build.lock}. The lock records, for each
+sentence, where it stands and what implements it. This is one of the rules:
+
+@verbatim|{
+(define type "Immunization")
+(define satisfies '("sa61ec8ac"))
+...
+(define (check target previous records)
+  (define pat (patient-ref target))
+  (cond
+    [(not (completed-dose? target)) #t]
+    [(not (string? pat)) #t]
+    [else
+     (define keys (vaccine-keys target))
+     (define clash
+       (for/or ([other (in-list (records-of-patient records "Immunization" pat))])
+       ...
+}|
+
+The third sentence needed no code. FHIR already requires an Immunization to say when it happened,
+and the agent's tests show the generated server refusing one that does not. @tt{serve} runs the
+generated server with the code in front of it:
+
+@verbatim|{
+$ raco fhir-server serve app --port 8765 &
+$ curl -s -X POST -H 'Content-Type: application/fhir+json' --data @second-dose.json localhost:8765/Immunization
+{"resourceType":"OperationOutcome","issue":[{"severity":"error","code":"processing","diagnostics":"Immunization does not conform to http://example.org/school/StructureDefinition/dose"},{"severity":"error","code":"business-rule","diagnostics":"A pupil SHALL NOT have two completed doses of one vaccine. (sa61ec8ac)","expression":["Immunization"]}]}
+}|
+
+A refusal quotes the sentence it enforces and its id. Run again on an unchanged guide, the build
+gives nothing to the agent. It checks the code against the lock in a few seconds and prints the
+same last line.
+
+@subsection{What the compiler does, and what the agent does}
+
+@itemlist[#:style 'ordered
+@item{@bold{Read the guide.} Its profiles, operations, value sets, search parameters and server
+statement make the generated server, as @tt{serve-ig} does. Every sentence of English the guide
+states, which that server does not already enforce, is listed with a stable id.}
+@item{@bold{Set aside what no server can hold.} A SHOULD or a MAY, and a duty of a client, are
+recorded as set aside and never given to the agent.}
+@item{@bold{Tests, in a session of their own.} The agent writes tests from the sentences alone:
+writes the server must accept or refuse, and requests with the answers they must get.}
+@item{@bold{Code, in another session.} The agent writes code that passes those tests: rules (in
+Racket, or in CQL where a rule reads as CQL), each asked of every create and update of its type,
+and code for operations that have no logic in the guide. It may decline a sentence with a reason.
+It cannot change the tests: a changed test is put back. It may dispute a test, and the dispute goes
+back to the test session.}
+@item{@bold{Review.} A third session reads each new decline and agrees or disagrees. A disagreement
+goes back to the code session. If it is still standing after the last round, the build reports it.}
+@item{@bold{The check.} Each file loads. No rule refuses or raises on one of the guide's own
+examples. Every test answers as it expects. A rule must have a test it refuses whose record the
+generated server alone accepts, so a rule that only repeats the guide fails. A rule for a SHOULD
+fails, because refusing it refuses what the guide allows. What fails goes back to the agent, for up
+to three rounds.}
+@item{@bold{The lock.} Every sentence ends implemented (and by what), declined (with a reviewed
+reason), set aside, or @italic{unmet}: a request test the generated server answers wrongly is a gap
+in the server, reported as one. Sentences whose words have not changed, and whose code still
+passes, are not given to the agent again. A change to one sentence rebuilds only its resource type.}]
+
+So the agent never decides what is accepted. The generated server enforces the formal parts
+whatever the agent writes, and the agent's code can only refuse a write or answer an operation the
+guide defines. Tests and code come from different sessions, and every rule is tied to a sentence.
+The @hyperlink["fhir-server/index.html"]{fhir-server} page has the commands and the files, in its
+section on building a server from a whole guide.
+
+@subsection{What has been measured}
+
+@bold{A published guide.} US Core 8.0.0 states 346 requirements in English that its generated
+server does not enforce, most of them about search. One Opus session took 15 minutes and $4.86
+for all of them. The compiler set 105 aside. Of the rest, 212 were shown implemented (202 by tests
+the generated server passes, 10 by rules), and 13 were declined with reasons. The agent's request
+tests left 16 unmet. Fifteen of those were one real gap in the server's search: a code searched
+together with its system was not found. That gap was fixed in the engine, and the server's own
+search tests, which had never asked that form, were made stronger. Checked again with no agent: 225
+implemented.
+
+@bold{Small services, judged by scenarios the developers did not see.}
+This is experiment I in @hyperlink["https://github.com/oloveluck/fhir-examples/tree/main/value-experiment"]{fhir-examples}.
+Agents built six small services from written requirements, through two changes each, and were held
+to hidden HTTP scenarios. The results:
+@itemlist[
+@item{@bold{A guide alone}, served as it is generated, was right on 85% of steps. It cannot state a
+rule across records, and those rules made up the whole of its deficit.}
+@item{@bold{A guide plus @tt{build}} was right on all 831 steps of its two lineages.}
+@item{@bold{Python written by hand}, with the same model as the build's agent, was also right on
+every step: 2,493 of 2,493, the same as the build, at a quarter of the build's cost.}]
+
+So on a complete brief, judged by its own scenarios, a capable agent without the harness does
+just as well. That is what a good model can do now, and these docs do not claim otherwise. What
+@tt{build} gives is a different kind of result. The server is held to the published specification,
+not to a brief. Every requirement is traced to code, a test, a reviewed decline or a reported gap.
+A guide's next version rebuilds only what changed. And the formal parts cannot be got wrong,
+because no agent writes them. Measuring the build against an agent alone on a published guide that
+no brief restates, judged by a third party's conformance tests, is the next experiment.
+
+@section{Why the languages suit an agent}
 
 An agent pays for every word it reads and writes, makes fewer mistakes the less it has to write,
 and needs to be told plainly when it is wrong. Four choices follow from that.
@@ -178,6 +320,7 @@ page starts from an empty folder.
       (list "write data in the words of an implementation guide" "the guide's own language" @secref["guide-language"])
       (list "check that a resource is valid" "" @hyperlink["fhir-validation/index.html"]{fhir-validate})
       (list "look up codes and expand value sets" "" @hyperlink["fhir-tx/index.html"]{fhir-tx})
+      (list "build a server from a guide, its English implemented by a coding agent" "" @secref["build"])
       (list "run a FHIR server" "" @hyperlink["fhir-server/index.html"]{fhir-server})
       (list "see mistakes in your editor as you type" "" @hyperlink["fhir-lsp/index.html"]{fhir-lsp})
       (list "let an AI agent do the work, with a record of what it did" "" @hyperlink["fhir-mcp/index.html"]{fhir-mcp})
@@ -349,6 +492,10 @@ does not. Start with the @hyperlink["https://oloveluck.github.io/fsh/"]{fsh} qui
 @item{@bold{Ask a question of patient data.} A CQL library such as "who has had an HbA1c test, and
 was the latest above 9 %?" runs over a folder of patient resources. See
 @hyperlink["https://oloveluck.github.io/cql/"]{cql}.}
+@item{@bold{Build a server from a guide, prose and all.} @tt{raco fhir-server build guide --list}
+lists what a guide says in English that its generated server does not enforce; with
+@tt{-o app --agent '<command>'} a coding agent implements it and the compiler checks it, and
+@tt{raco fhir-server serve app} serves the result (@secref["build"]).}
 @item{@bold{Run a server.} @tt{raco fhir-server serve-ig hl7.fhir.us.core} starts a FHIR server
 that follows a published Implementation Guide: it accepts the resources the guide describes,
 refuses invalid ones and answers the searches the guide requires. See
@@ -482,15 +629,17 @@ Each page ends with a list of what its package does not do. The largest across t
 @itemlist[
 @item{FHIR is read and written as JSON only, never XML.}
 @item{The server does not do SMART authorization.}
-@item{R6 is its fourth ballot, held by this project's own tests, and the Python package does not
-read it yet. CQL's FHIR models for R5 and R6 are made here, not published by the reference
-translator (@secref["versions"]).}
+@item{@tt{build} trusts the agent's tests and declines as far as the check goes: a test that holds
+the wrong thing, or a decline the review accepts wrongly, is not caught. The code it writes is
+Racket or CQL, run by @tt{raco}: a built server needs Racket.}
+@item{R6 is its fourth ballot, held by this project's own tests. CQL's FHIR models for R5 and R6
+are made here, not published by the reference translator (@secref["versions"]).}
 @item{The validator does not follow references to check what they point at.}
 @item{The terminology service only knows the code systems in the packages it is given. SNOMED CT and
 LOINC are not shipped, so a value set defined by a rule over them cannot be listed out, though a
 value set that lists its codes works.}
-@item{CQL computes proportion measures for FHIR Measure resources; the other kinds of scoring are
-available for measures in the cqm-models format.}
+@item{CQL computes FHIR Measures of every published kind but composite scoring, for subjects that
+are patients.}
 @item{The mapping language runs every transform but @tt{dateOp}.}
 @item{FHIR Shorthand reproduces most, not all, of what the reference compiler (SUSHI) writes for the
 published guides it is tested on; @tt{TESTING.md} in each repository has the numbers.}]

@@ -24,10 +24,12 @@ software reads that description to learn how to talk to it. In this package the 
 never written by hand. It is worked out from what the server really does, so the two cannot
 disagree.
 
-This package makes FHIR servers in two ways. One command builds a whole server from a published
-Implementation Guide, with nothing to write. Or you declare a server of your own in a short file:
-which resources, which searches, your own operations. Both keep their data in a single SQLite file.
-The command is @tt{raco fhir-server}.
+This package makes FHIR servers in three ways. One command builds a whole server from a published
+Implementation Guide, with nothing to write. A second compiles the guide's English too: each
+requirement the generated server does not enforce goes to a coding agent, and the compiler checks
+the agent's code before it is served (@secref["build"]). Or you declare a server of your own in a
+short file: which resources, which searches, your own operations. All keep their data in a single
+SQLite file. The command is @tt{raco fhir-server}.
 
 These servers are for developing and testing against a specification. They are not built to face
 the internet: see @secref["limits"].
@@ -42,6 +44,8 @@ Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR
 @item{@bold{Start a small server of your own} and call it: @secref["first"].}
 @item{@bold{Run a server that follows a published guide} such as US Core, loaded with the guide's
 examples: @secref["serve-ig"].}
+@item{@bold{Build a server from a whole guide, its English implemented by a coding agent and
+checked}: @secref["build"].}
 @item{@bold{Declare exactly what your server offers}: resources, searches, and calculations of your
 own as operations (@secref["declare"]).}
 @item{@bold{Decide what happens to a search the server cannot apply}: @secref["search"].}
@@ -332,6 +336,78 @@ cannot say. Every statement in it is run by the package's tests.
       (list @tt{--tz-offset ±hh:mm} @elem{the timezone measures are evaluated in (@secref["measures"]); UTC when absent})
       (list @tt{--topic <SubscriptionTopic.json>} @elem{notify subscribers of this topic (a FHIR R5 SubscriptionTopic resource); repeatable. The server then follows the Subscriptions R5 Backport guide's own server statement too: a @tt{Subscription} written to it is sent a handshake, each event and its heartbeats})
       (list @tt{--gaps} "print the unmet requirements and stop"))]
+
+@section[#:tag "build"]{A server compiled from the whole guide}
+
+A guide says more in English than its profiles and its statement do: what a server or a record
+SHALL do. @tt{serve-ig} serves the formal parts and no more. @tt{build} compiles the English too.
+The formal parts are compiled as for @tt{serve-ig}. Each English requirement the generated server
+does not already enforce is given to a coding agent, and the agent's code is checked before
+anything is served. The agent is any command that reads a prompt on standard input and edits files
+in its working directory, which is the build directory.
+
+@verbatim|{$ raco fhir-server build guide --list
+$ raco fhir-server build guide -o app --agent 'claude -p --model opus --effort high --permission-mode bypassPermissions --output-format json'
+$ raco fhir-server serve app --port 8080}|
+
+@tt{--list} prints each requirement with its id, the resource type or operation it concerns, its
+conformance word and where the guide states it. The second command writes @tt{app/}: the agent's
+code, its tests and @tt{build.lock}. The third serves the generated server with that code in front
+of it. The front page of these docs walks through a whole build of a school's guide.
+
+@subsection{What happens in a build}
+
+Each round runs up to three agent sessions, each with its own prompt:
+@itemlist[
+@item{@bold{The test pass} writes @tt{tests/*.json} from the requirements alone. Each test is a write
+the server must accept or refuse, or an HTTP request and the answer it must get.}
+@item{@bold{The code pass} writes what makes those tests pass. In @tt{rules/}, each rule is asked of
+every create and update of its type and accepts, refuses with a message, or decides nothing. It is
+written in Racket, or in CQL where a rule reads as CQL. In @tt{operations/} is the code for each
+operation the guide defines without logic. Or the pass declines a requirement, with a reason, in
+@tt{declined.json}. It may add tests. A change to a test pass's file is put back. It may dispute a
+test in @tt{disputes.json}, and the next round's test pass corrects the test or keeps it.}
+@item{@bold{The review pass} reads each new decline and agrees or disagrees, in
+@tt{reviewed.json}. A disagreement goes back to the code pass.}]
+
+Before any session, the compiler sets aside the requirements no server can hold: SHOULD and MAY,
+and the duties of a client. After each round it checks:
+@itemlist[
+@item{each file loads;}
+@item{no rule refuses or raises on one of the guide's own examples;}
+@item{every test answers as it expects (a request test against the whole server, over its HTTP layer);}
+@item{each rule has a test it refuses whose record the generated server alone accepts, so a rule
+that only repeats the guide fails;}
+@item{no rule implements a SHOULD, SHOULD NOT or MAY;}
+@item{no code replaces an operation the generated server already answers.}]
+What fails goes back to the agent, for up to @tt{--rounds} rounds (3 by default).
+
+@subsection{What a build ends with}
+
+Each requirement ends in one of these states, in @tt{build.lock} and in the summary line:
+
+@tabular[#:style 'boxed #:sep @hspace[2]
+(list (list @bold{status} @bold{meaning})
+      (list "implemented" "by the files the lock names, or by the generated server, shown by tests")
+      (list "declined" "with a reason, which the review agreed with")
+      (list "disputed" "declined, and the review disagrees with the reason; a warning")
+      (list "set-aside" "a SHOULD, a MAY or a client's duty; never given to the agent")
+      (list "unmet" "a request test the generated server answers otherwise: a gap of the server, a warning")
+      (list "open, failing" "not done, or its code fails the check: the build fails (exit 1)"))]
+
+A requirement whose words have not changed, and whose code still passes, is not given to the agent
+again. So an unchanged guide builds again in seconds, and without @tt{--agent} a build only checks.
+A changed sentence sends only its resource type or operation back to the agent. Code you edit by
+hand is kept while it passes. @tt{app/README.md} says how each kind of file is written.
+
+When it serves a build, the server refuses a write that a rule refuses with 422. The response
+quotes the requirement's words and its id:
+
+@verbatim|{{"severity":"error","code":"business-rule","diagnostics":"A pupil SHALL NOT have two completed doses of one vaccine. (sa61ec8ac)","expression":["Immunization"]}}|
+
+The package's @tt{store/app-guide.md} has the same in more detail, and the repository
+@hyperlink["https://github.com/oloveluck/fhir-examples/tree/main/examples"]{fhir-examples} has two
+recorded builds: a school's guide, and US Core 8.0.0.
 
 @section[#:tag "declare"]{A server you declare}
 
@@ -940,6 +1016,9 @@ has every suite, names the misses, and has the timings.
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @tt{raco fhir-server serve-ig <ig> [options]} @elem{a server generated from a guide (@secref["serve-ig"] has the options)})
+      (list @tt{raco fhir-server build <ig|guide dir> -o <dir> [--agent '<command>'] [--rounds n] [--timeout s] [--capability id] [--json]} @elem{the whole guide compiled, its English by a coding agent, checked (@secref["build"])})
+      (list @tt{raco fhir-server build <ig|guide dir> --list [--json]} "what the guide says in English that its generated server does not enforce")
+      (list @tt{raco fhir-server serve <build dir> [--port n]} "a build served: its rules refuse writes, its code answers operations")
       (list @tt{raco fhir-server check <app.rkt>} "a declaration compiled: what it offers, or its mistakes")
       (list @tt{raco fhir-server serve <app.rkt> [port | --port n] [--store fhir.db] [--log]} "a declared server")
       (list @tt{raco fhir-server load <store.db> <file|dir> [--validate]} @elem{resources, Bundles, bulk-data files and @tt{.cql} libraries into a store})

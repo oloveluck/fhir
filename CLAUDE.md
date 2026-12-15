@@ -6402,3 +6402,17 @@ other and not with the statement; declines went unexamined. `store/build.rkt`, e
   model's. Do not present the build as more correct than an agent writing code alone on a complete
   brief; what it is to be measured on is a published guide's obligations the brief does not state,
   version changes, and what the agent's work can be trusted with.
+
+## The docs lead with the compiler (2026-12-15)
+The owner: the selling point is "combining agent spec driven development with deterministic
+compilation. Almost like a non deterministic compiler that allows for human prose". So the README
+and the docs front page now open with `build`: a guide's formal parts compiled deterministically,
+its English given to a coding agent, the agent's code checked like a compiled program. The worked
+example is the school guide built by Opus (fhir-examples `examples/build-school`), served and asked
+for a second dose: every command and output in the README and on the front page was run
+(`docrun` in a scratch directory). The front page's "What has been measured" says what the
+experiments show, the null included: on a complete brief, an agent without the harness is as
+right, at a quarter of the cost; the build's claim is the result's tie to the specification, not
+more correct code. fhir-server's manual has a section, "A server compiled from the whole guide"
+(tag `build`), and its command table the three commands. Two stale Limits on the front page went
+with it (the Python package reads R6; CQL computes every kind of FHIR Measure but composite).
