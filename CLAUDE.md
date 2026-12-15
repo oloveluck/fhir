@@ -6286,6 +6286,16 @@ unit that needs work goes to ONE agent session a round, split only past `current
   answering `$dose-count` from Racket. `tests/build-list-test.rkt`: US Core and IPS listed.
   `store/fills.rkt` and `scaffold --out/--check`, `serve-ig --fills` (the same day, CQL stubs per
   gap) are gone: the build replaces them.
-- Not done, named: a real agent's run over a published guide (it costs money: asked first); the
+- **Claude Code as the agent** (2026-12-15; fhir-examples' `examples/build-school/`): the school guide
+  built twice with `claude -p --model sonnet --permission-mode bypassPermissions` (in a cloud session
+  with the session's variables unset). Both runs had four of four implemented in one session of 6 to 8
+  turns, 22 to 46 s and about $0.11. The first run wrote CQL copied from the README's example (it was
+  this guide's rule) and could not run the check (the README gave the command with placeholders).
+  The prompt now gives the exact check command (`check-command`, `shell-word`), and the README's
+  example is an unrelated Encounter rule. The second run wrote Racket and ran the check itself. It
+  found that a Racket file implementing two statements reported every refusal under the first id;
+  `refused-by` now names the statement whose words the message gives, else every id the file
+  implements. `serve <dir>` on a directory with no build.lock says to build it.
+- Not done, named: a real agent's run over a published guide (US Core: one long session; asked first); the
   guide-derived CQL model for rules; rules of the `guide` unit about one type are written by the
   agent with that type, which nothing checks against the statement.

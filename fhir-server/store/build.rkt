@@ -170,7 +170,8 @@ A rule is asked of every create and update of one resource type. It is given the
 written (FHIR JSON), the version the server held (none on a create) and the server's records as
 they would stand with the write made. It answers: accept, refuse (with a message), or undecided.
 A file names the statements it implements by their ids (`build.lock`, or the prompt the agent was
-given); one file may implement several.
+given); one file may implement several. A Racket rule that refuses with a statement's own words is
+reported with that statement's id, otherwise with every id the file implements.
 
 Racket (`rules/<name>.rkt`):
 
@@ -194,20 +195,19 @@ false refuses, null decides nothing. A define in `context Patient` reads the wri
 patient's records (with the write made); one after `context Unfiltered` reads every record.
 
 ```cql
-library ImmunizationRules version '1'
+library EncounterRules version '1'
 using FHIR version '4.0.1'
 include FHIRHelpers version '4.0.1'
 
-parameter "target" Immunization
-parameter "previous" Immunization
+parameter "target" Encounter
+parameter "previous" Encounter
 
 context Patient
 
 define "s5e6f7a8b":
-  target.status != 'completed'
-    or not exists ([Immunization] I
-                    where I.id != target.id and I.status = 'completed'
-                      and I.vaccineCode ~ target.vaccineCode)
+  target.status != 'in-progress'
+    or not exists ([Encounter] E
+                    where E.id != target.id and E.status = 'in-progress')
 ```
 
 ## Operations: `operations/`
@@ -216,7 +216,8 @@ An operation the guide defines with no logic is answered by code. Racket provide
 (its code, without `$`), `satisfies` and `run`: `(run inputs subject records)` is given the `in`
 parameters (a hash of name to a list of values) and the resource it is called on (or #f), and
 answers a hash of its `out` parameters. CQL:
-`operations/<Code>Operation.cql`, a define for each `out` parameter.
+`operations/<Code>Operation.cql`, a define for each `out` parameter: it implements the
+operation's statement.
 
 ## Tests: `tests/*.json`
 
@@ -234,7 +235,9 @@ document, or something no write shows.
 
 Each file loads; no rule refuses or raises on one of the guide's own examples (in
 `.build/guide/example/`); each test answers as it expects; each statement is implemented by some
-file or declined. The guide's resources are in `.build/guide/`.
+file or declined. The guide's resources are in `.build/guide/`. `raco fhir-server build <guide>
+-o <this directory>` without `--agent` runs the check alone and calls no agent (`build.lock`
+names the guide); it exits 1 when something fails.
 
 README
   )
@@ -386,7 +389,17 @@ README
               [id (in-list (if (eq? (code-lang c) 'cql) ids (list (car ids))))]
               [v (in-value (rule-verdict b c id target previous data))]
               #:when (and (pair? v) (eq? (car v) 'refuse)))
-    (format "~a (~a)" (or (cadr v) (hash-ref (build-texts b) id id)) id)))
+    (define text (or (cadr v) (hash-ref (build-texts b) id id)))
+    (format "~a (~a)" text (if (eq? (code-lang c) 'cql) id (refused-by (build-texts b) text ids)))))
+
+;; refused-by : (hash id -> text) message ids -> string   which statements a Racket rule's refusal is of: one
+;; file may implement several and answers one message, so the statement whose words it gives, else
+;; every one the file implements
+(define (refused-by texts message ids)
+  (define (words s) (string-downcase (string-normalize-spaces s)))
+  (or (for/first ([id (in-list ids)] #:when (equal? (words message) (words (hash-ref texts id ""))))
+        id)
+      (string-join ids ", ")))
 
 ;; code-outputs : Code inputs subject data -> (or/c hash (list 'error message))   an operation's
 ;; `run` asked: inputs (hash name -> (listof value)), the answer (hash name -> (listof value))
@@ -569,7 +582,7 @@ README
 
 ;; prompt : Guide (listof (listof Statement)) (listof State) (listof string) dir round -> string
 ;; one session's prompt: the statements of each unit given, under what they are about
-(define (prompt g units states loose dir round)
+(define (prompt g units states loose dir round check)
   (define here (for*/list ([sub (in-list '("rules" "operations" "tests"))]
                            [f (in-list (files-in (build-path dir sub) '("rkt" "cql" "json")))])
                  (format "~a/~a" sub (file-name-from-path f))))
@@ -586,7 +599,9 @@ README
    "statements say the same thing of different types: decide such a sentence once.\n\n"
    "README.md here says how code is written (Racket or CQL), what a test is, how to decline,\n"
    "and what the compiler checks. Read it first. The guide's resources are in .build/guide/ and its\n"
-   "examples in .build/guide/example/.\n"
+   "examples in .build/guide/example/.\n\n"
+   "To check your work, run this here: it runs the compiler's check alone, calls no agent and says\n"
+   (format "what fails (exit 1):\n\n    ~a\n\n" check)
    (if (null? here) "" (format "Code already here: ~a.\n" (string-join here ", ")))
    "\n## Statements\n"
    (string-append*
@@ -606,6 +621,11 @@ README
    "\nWhen you finish, the compiler checks every file: it loads; no rule refuses or raises on one of\n"
    "the guide's examples; every test answers as it expects; every statement above is implemented by\n"
    "some file's `satisfies` or declined in declined.json.\n"))
+
+;; shell-word : string -> string   a word as a POSIX shell reads it back
+(define (shell-word w)
+  (if (regexp-match? #px"^[A-Za-z0-9_./:@%+=,-]+$" w) w
+      (string-append "'" (regexp-replace* #rx"'" w "'\\\\''") "'")))
 
 ;; run-agent! : command dir prompt-file log-file seconds -> exit-code | 'timeout
 (define (run-agent! cmd dir prompt-file log-file seconds)
@@ -662,6 +682,11 @@ README
         [else (values kept (cons ss pending))])))
   ;; each round, the units still to do go to the agent together, in as few sessions as
   ;; `current-session-size` allows; a unit is never split between sessions
+  ;; the command that runs the check alone, as the agent can run it from here
+  (define check-command
+    (string-join (map shell-word (append (list "raco" "fhir-server" "build" (guide-ref g) "-o" (path->string (path->complete-path dir)))
+                                         (if capability (list "--capability" capability) '())))
+                 " "))
   (define new-units
     (let loop ([round 1] [todo pending] [acc kept])
       (cond
@@ -672,7 +697,7 @@ README
            (define file (format "round-~a-session-~a" round k))
            (define prompt-file (build-path dir ".build" (string-append file ".prompt.md")))
            (define all (append* sess))
-           (display-to-file (prompt g sess (of-unit all (check-now)) (loose-now) dir round) prompt-file #:exists 'truncate)
+           (display-to-file (prompt g sess (of-unit all (check-now)) (loose-now) dir round check-command) prompt-file #:exists 'truncate)
            (define exit (run-agent! agent dir prompt-file (build-path dir ".build" (string-append file ".log")) seconds))
            (say (format "agent round ~a~a: ~a (~a statement~a)~a: ~a" round
                         (if (> (length sessions) 1) (format ", session ~a of ~a" k (length sessions)) "")
@@ -767,6 +792,10 @@ README
 
 (module+ test
   (require rackunit)
+  ;; a Racket rule's refusal names the statement whose words it gives, else every one it implements
+  (let ([texts (hash "s1" "A completed dose SHALL state when it was given." "s2" "A pupil SHALL NOT have two doses.")])
+    (check-equal? (refused-by texts "A completed  dose SHALL state when it was given." '("s2" "s1")) "s1")
+    (check-equal? (refused-by texts "no date" '("s2" "s1")) "s2, s1"))
   ;; in-sessions packs units in order and never splits one
   (define (unit name . texts) (for/list ([t (in-list texts)] [i (in-naturals)]) (statement (format "~a~a" name i) name t "here" #f)))
   (define a (unit "A" "12345" "12345")) (define b (unit "B" "1234567890")) (define c (unit "C" (make-string 30 #\x)))

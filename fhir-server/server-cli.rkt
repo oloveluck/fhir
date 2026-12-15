@@ -489,6 +489,9 @@
                    (when (file-exists? (build-path (arg as 0) "build.lock"))
                      (cmd-serve-build (arg as 0) (cdr as))
                      (exit 0))
+                   (when (directory-exists? (arg as 0))
+                     (usage-error "fhir-server" usages "serve"
+                                  (format "~a is a directory with no build.lock: `raco fhir-server build <guide> -o ~a` makes one" (arg as 0) (arg as 0))))
                    (require-files! "fhir-server" usages "serve" (list (arg as 0)))
                    (define store (let ([m (member "--store" as)]) (and m (pair? (cdr m)) (cadr m))))
                    (define log? (and (member "--log" as) #t))
