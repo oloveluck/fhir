@@ -6241,7 +6241,10 @@ capabilities and also English descriptions of semantics and behavior. A coding a
 non deterministic part. It should feel like a standard compiled program, just might take a while to
 start the first time to write all the code and test it." Then: "I don't really want the server
 code to be written in Python. Use racket or the DSLs": Racket for the code, CQL where a rule reads
-as CQL; an agent session per resource type, the cache per statement.
+as CQL. Then: "I think this can realistically be implemented by one or a few agents": the units
+(a resource type, an operation) are what the lock caches and the check reports by, and every
+unit that needs work goes to ONE agent session a round, split only past `current-session-size`
+(100,000 characters of statement text: US Core's 347 statements are one session, a 76 KB prompt).
 - **`raco fhir-server build <guide> -o <dir> [--capability id] [--agent '<command>'] [--rounds 3]
   [--timeout 1800] [--json]`, `build <guide> --list`, `serve <dir>`** (server-cli.rkt `cmd-build`,
   `cmd-serve-build`; fhir-server `store/build.rkt`). Passes: (1) read the guide (`read-guide`: the
@@ -6249,8 +6252,8 @@ as CQL; an agent session per resource type, the cache per statement.
   `store/scaffold.rkt`'s finding and quoting, which interprets no prose — plus every operation the
   guide defines that nothing implements); (2) the formal parts are ig-server.rkt's; (3) a coding
   agent writes code for each unit (a resource type, `$code`, or `guide`): any command, run in the
-  build directory with the prompt on standard input (`.build/<unit>.prompt.md`, its output in
-  `.build/<unit>.log`); (4) the check: each file loads; no rule refuses or raises on one of the
+  build directory with the prompt on standard input (`.build/round-<r>-session-<k>.prompt.md`, its
+  output in `.build/round-<r>-session-<k>.log`; the units grouped under headings); (4) the check: each file loads; no rule refuses or raises on one of the
   guide's examples; each test answers as it expects; each statement implemented or declined;
   what fails goes back to the agent round by round; (5) `serve <dir>` is `serve-ig` with the
   guide the lock names and `--built <dir>`.
@@ -6277,8 +6280,8 @@ as CQL; an agent session per resource type, the cache per statement.
 - `tests/build-test.rkt` (a school guide in FSH; `tests/build-agent.rkt`, a deterministic stand-in
   agent writing Racket and CQL — the rule that reads a patient's other doses is CQL —, careless
   in its first round): a failure given back and
-  fixed, a rebuild to the same lock without the agent, a changed sentence sending only its unit
-  to the agent, a hand edit failing the build at its statement, a file that does not load, and
+  fixed (two sessions: every unit, then the one that failed), a rebuild to the same lock without
+  the agent, a changed sentence sending only its unit to the agent, a hand edit failing the build at its statement, a file that does not load, and
   the linked server refusing what the code refuses (422 with the statement's words and id) and
   answering `$dose-count` from Racket. `tests/build-list-test.rkt`: US Core and IPS listed.
   `store/fills.rkt` and `scaffold --out/--check`, `serve-ig --fills` (the same day, CQL stubs per

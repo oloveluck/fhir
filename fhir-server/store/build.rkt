@@ -9,9 +9,10 @@
 ;;;   1. read the guide: its package, the server generated from it, and every statement in English
 ;;;      the generated server does not enforce (scaffold.rkt finds and quotes them);
 ;;;   2. the formal parts are compiled by ig-server.rkt (at `serve`);
-;;;   3. the statements are compiled by a coding agent: for each unit (a resource type, an
-;;;      operation, the guide as a whole) a command the caller names is given a prompt and writes
-;;;      code into the build directory — Racket, or CQL where a rule reads as CQL — with tests, or
+;;;   3. the statements are compiled by a coding agent: the units that need it (a resource type,
+;;;      an operation, the guide as a whole; new, changed or failing) go to a command the caller
+;;;      names, together, in one session a round (more only past `current-session-size`), and it
+;;;      writes code into the build directory — Racket, or CQL where a rule reads as CQL — with tests, or
 ;;;      declines a statement with a reason;
 ;;;   4. the code is checked as a compiler checks a program: each file loads, no rule refuses or
 ;;;      raises on one of the guide's own examples, each test answers as it expects, and each
@@ -64,6 +65,7 @@
 (struct build (dir codes declined tests libraries texts) #:transparent)
 
 (provide
+ current-session-size
  (struct-out statement) (struct-out guide) (struct-out state) (struct-out build) (struct-out code)
  (contract-out
   [read-guide (->* (path-string?) (#:capability (or/c string? #f) #:ref (or/c string? #f)) guide?)]
@@ -156,7 +158,8 @@
 
 `raco fhir-server build <guide> -o <this directory>` compiled the guide's profiles, operations,
 terminology and server statement to a server, and gave the statements the guide makes in English,
-which those parts do not enforce, to a coding agent, one resource type (or operation) at a time.
+which those parts do not enforce, to a coding agent, all of them in one session (more only for a
+very large guide).
 This directory is what the agent wrote and what the compiler checked; `raco fhir-server serve
 <this directory>` serves the guide with it. `build.lock` says, for each statement, the code that
 implements it.
@@ -540,41 +543,59 @@ README
 
 ;; ---- pass 3: the agent --------------------------------------------------------------------------
 
-;; unit-file-name : unit -> string
-(define (unit-file-name u) (regexp-replace* #rx"[^A-Za-z0-9-]" (if (string-prefix? u "$") (string-append "op-" (substring u 1)) u) "_"))
-
 ;; unit-hash : (listof Statement) -> string
 (define (unit-hash ss) (sha1 (open-input-string (string-join (sort (map statement-id ss) string<?) " "))))
 
 ;; unit-subject : unit -> string
 (define (unit-subject u)
   (cond [(string-prefix? u "$") (format "the operation ~a" u)]
-        [(equal? u "guide") "the server as a whole (they name no one resource type)"]
-        [else (format "a ~a" u)]))
+        [(equal? u "guide") "the server as a whole (no one resource type)"]
+        [else u]))
 
-;; prompt : Guide unit (listof Statement) (listof State) (listof string) dir round -> string
-(define (prompt g u ss states loose dir round)
+;; current-session-size : the most statement text, in characters, one agent session is given
+(define current-session-size (make-parameter 100000))
+
+;; in-sessions : (listof (listof Statement)) -> (listof (listof (listof Statement)))
+;; units packed in order into sessions of at most `current-session-size` characters of statement
+;; text; a unit larger than that is a session of its own
+(define (in-sessions units)
+  (define (size ss) (for/sum ([s (in-list ss)]) (string-length (statement-text s))))
+  (for/fold ([done '()] [now '()] [n 0] #:result (reverse (if (null? now) done (cons (reverse now) done))))
+            ([ss (in-list units)])
+    (define m (size ss))
+    (if (and (pair? now) (> (+ n m) (current-session-size)))
+        (values (cons (reverse now) done) (list ss) m)
+        (values done (cons ss now) (+ n m)))))
+
+;; prompt : Guide (listof (listof Statement)) (listof State) (listof string) dir round -> string
+;; one session's prompt: the statements of each unit given, under what they are about
+(define (prompt g units states loose dir round)
   (define here (for*/list ([sub (in-list '("rules" "operations" "tests"))]
-                           [f (in-list (files-in (build-path dir sub) '("rkt" "py" "cql" "json")))])
+                           [f (in-list (files-in (build-path dir sub) '("rkt" "cql" "json")))])
                  (format "~a/~a" sub (file-name-from-path f))))
   ;; what the check said: what failed, from the start (code already here may fail); what is open,
   ;; after a round
   (define wrong (filter (lambda (st) (or (eq? (state-status st) 'failing) (and (> round 1) (eq? (state-status st) 'open)))) states))
   (string-append
-   (format "# Build ~a ~a: ~a\n\n" (guide-name g) (guide-version g) u)
+   (format "# Build ~a ~a\n\n" (guide-name g) (guide-version g))
    "You are the code-writing pass of a compiler that builds a FHIR server from an implementation\n"
    (format "guide, ~a ~a (FHIR ~a). The compiler has generated the server from the guide's profiles,\n" (guide-name g) (guide-version g) (guide-fhir-version g))
-   "terminology, operations and server statement. The statements below are what the guide says in\n"
-   (format "English about ~a that the generated server does not enforce. Write code in this directory\n" (unit-subject u))
-   "that enforces each one, with tests, or decline it with a reason.\n\n"
+   "terminology, operations and server statement. The statements below, grouped by what they are\n"
+   "about, are what the guide says in English that the generated server does not enforce. Write\n"
+   "code in this directory that enforces each one, with tests, or decline it with a reason. Many\n"
+   "statements say the same thing of different types: decide such a sentence once.\n\n"
    "README.md here says how code is written (Racket or CQL), what a test is, how to decline,\n"
    "and what the compiler checks. Read it first. The guide's resources are in .build/guide/ and its\n"
    "examples in .build/guide/example/.\n"
    (if (null? here) "" (format "Code already here: ~a.\n" (string-join here ", ")))
-   "\n## Statements\n\n"
-   (string-append* (for/list ([s (in-list ss)])
-                     (format "- `~a` (~a) ~a:\n  ~a\n" (statement-id s) (or (statement-conformance s) "—") (statement-where s)
-                             (regexp-replace* #px"\\s+" (statement-text s) " "))))
+   "\n## Statements\n"
+   (string-append*
+    (for/list ([ss (in-list units)])
+      (string-append
+       (format "\n### ~a\n\n" (unit-subject (statement-unit (car ss))))
+       (string-append* (for/list ([s (in-list ss)])
+                         (format "- `~a` (~a) ~a:\n  ~a\n" (statement-id s) (or (statement-conformance s) "—") (statement-where s)
+                                 (regexp-replace* #px"\\s+" (statement-text s) " ")))))))
    (if (or (pair? wrong) (pair? loose))
        (string-append "\n## What the check said of the code here\n\n"
                       (string-append* (for/list ([st (in-list wrong)])
@@ -618,36 +639,55 @@ README
   (define units (group-by statement-unit (guide-statements g)))
   (define (check-now) (check-build (open-build/statements dir g) g))
   (define (loose-now) (loose-problems (open-build/statements dir g) g))
-  (define new-units
-    (for/fold ([acc (hasheq)]) ([ss (in-list (sort units string<? #:key (lambda (ss) (statement-unit (car ss)))))])
+  (define (of-unit ss states) (filter (lambda (st) (member (state-statement st) ss)) states))
+  (define (failing? sts) (ormap (lambda (st) (eq? (state-status st) 'failing)) sts))
+  (define (done? sts) (andmap (lambda (st) (memq (state-status st) '(implemented declined))) sts))
+  (define (plural n) (if (= n 1) "" "s"))
+  (define before (check-now))
+  ;; a unit whose statements are the lock's and whose code passes is kept; the rest are the agent's
+  (define-values (kept pending)
+    (for/fold ([kept (hasheq)] [pending '()] #:result (values kept (reverse pending)))
+              ([ss (in-list (sort units string<? #:key (lambda (ss) (statement-unit (car ss)))))])
       (define u (statement-unit (car ss)))
-      (define h (unit-hash ss))
-      (define (of-unit states) (filter (lambda (st) (member (state-statement st) ss)) states))
-      (define before (of-unit (check-now)))
       (define old (hash-ref old-units (string->symbol u) #f))
-      (define failing? (lambda (sts) (ormap (lambda (st) (eq? (state-status st) 'failing)) sts)))
       (define n (length ss))
       (cond
-        [(and old (equal? (hash-ref old 'hash #f) h) (not (failing? before)))
-         (say (format "~a: ~a statement~a, up to date" u n (if (= n 1) "" "s")))
-         (hash-set acc (string->symbol u) old)]
+        [(and old (equal? (hash-ref old 'hash #f) (unit-hash ss)) (not (failing? (of-unit ss before))))
+         (say (format "~a: ~a statement~a, up to date" u n (plural n)))
+         (values (hash-set kept (string->symbol u) old) pending)]
         [(not agent)
-         (say (format "~a: ~a statement~a, ~a (no --agent)" u n (if (= n 1) "" "s")
-                      (cond [(failing? before) "its code fails the check"] [old "changed since it was compiled"] [else "not compiled"])))
-         (if old (hash-set acc (string->symbol u) old) acc)]
+         (say (format "~a: ~a statement~a, ~a (no --agent)" u n (plural n)
+                      (cond [(failing? (of-unit ss before)) "its code fails the check"] [old "changed since it was compiled"] [else "not compiled"])))
+         (values (if old (hash-set kept (string->symbol u) old) kept) pending)]
+        [else (values kept (cons ss pending))])))
+  ;; each round, the units still to do go to the agent together, in as few sessions as
+  ;; `current-session-size` allows; a unit is never split between sessions
+  (define new-units
+    (let loop ([round 1] [todo pending] [acc kept])
+      (cond
+        [(null? todo) acc]
         [else
-         (define-values (states used)
-           (let loop ([round 1] [states before])
-             (define prompt-file (build-path dir ".build" (format "~a.prompt.md" (unit-file-name u))))
-             (display-to-file (prompt g u ss states (loose-now) dir round) prompt-file #:exists 'truncate)
-             (define exit (run-agent! agent dir prompt-file (build-path dir ".build" (format "~a.log" (unit-file-name u))) seconds))
-             (define after (of-unit (check-now)))
-             (define done? (and (andmap (lambda (st) (memq (state-status st) '(implemented declined))) after) (null? (loose-now))))
-             (say (format "~a: ~a statement~a, agent round ~a~a: ~a" u n (if (= n 1) "" "s") round
-                          (if (eq? exit 'timeout) " (timed out)" (if (equal? exit 0) "" (format " (exit ~a)" exit)))
-                          (counts after)))
-             (if (or done? (>= round rounds)) (values after round) (loop (add1 round) after))))
-         (hash-set acc (string->symbol u) (hasheq 'hash h 'agent agent 'rounds used))])))
+         (define sessions (in-sessions todo))
+         (for ([sess (in-list sessions)] [k (in-naturals 1)])
+           (define file (format "round-~a-session-~a" round k))
+           (define prompt-file (build-path dir ".build" (string-append file ".prompt.md")))
+           (define all (append* sess))
+           (display-to-file (prompt g sess (of-unit all (check-now)) (loose-now) dir round) prompt-file #:exists 'truncate)
+           (define exit (run-agent! agent dir prompt-file (build-path dir ".build" (string-append file ".log")) seconds))
+           (say (format "agent round ~a~a: ~a (~a statement~a)~a: ~a" round
+                        (if (> (length sessions) 1) (format ", session ~a of ~a" k (length sessions)) "")
+                        (string-join (map (lambda (ss) (statement-unit (car ss))) sess) ", ")
+                        (length all) (plural (length all))
+                        (if (eq? exit 'timeout) " (timed out)" (if (equal? exit 0) "" (format " (exit ~a)" exit)))
+                        (counts (of-unit all (check-now))))))
+         (define after (check-now))
+         (define acc* (for/fold ([acc acc]) ([ss (in-list todo)])
+                        (hash-set acc (string->symbol (statement-unit (car ss))) (hasheq 'hash (unit-hash ss) 'agent agent 'rounds round))))
+         (define left (filter (lambda (ss) (not (done? (of-unit ss after)))) todo))
+         (define loose? (pair? (loose-now)))
+         (if (or (>= round rounds) (and (null? left) (not loose?)))
+             acc*
+             (loop (add1 round) (if (null? left) todo left) acc*))])))
   (define states (check-now))
   (write-file (build-path dir "build.lock")
               (hasheq 'guide (guide-ref g) 'capability (or capability (json-null))
@@ -724,3 +764,15 @@ README
     [(and (list? j) (pair? j) (ormap (lambda (x) (or (hash? x) (list? x))) j))
      (string-append "[\n" (string-join (for/list ([x (in-list j)]) (string-append in2 (pretty-json x in2))) ",\n") "\n" in "]")]
     [else (jsexpr->string j)]))
+
+(module+ test
+  (require rackunit)
+  ;; in-sessions packs units in order and never splits one
+  (define (unit name . texts) (for/list ([t (in-list texts)] [i (in-naturals)]) (statement (format "~a~a" name i) name t "here" #f)))
+  (define a (unit "A" "12345" "12345")) (define b (unit "B" "1234567890")) (define c (unit "C" (make-string 30 #\x)))
+  (define (names sessions) (map (lambda (sess) (map (lambda (ss) (statement-unit (car ss))) sess)) sessions))
+  (check-equal? (names (in-sessions (list a b c))) '(("A" "B" "C")))
+  (parameterize ([current-session-size 20])
+    (check-equal? (names (in-sessions (list a b c))) '(("A" "B") ("C")))
+    (check-equal? (names (in-sessions (list c a))) '(("C") ("A"))))
+  (check-equal? (in-sessions '()) '()))

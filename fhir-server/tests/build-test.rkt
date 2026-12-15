@@ -86,9 +86,10 @@ FSH
   (test-case "the guide's English compiled: a failure given back to the agent, then every statement implemented"
     (define-values (code out) (build! "--agent" agent))
     (check-equal? code 0 out)
-    (check-regexp-match #rx"Patient: 1 statement, agent round 1: 1 failing\nPatient: 1 statement, agent round 2: 1 implemented" out)
+    ;; one session a round: every unit together, then the one that failed
+    (check-regexp-match #rx"agent round 1: [$]dose-count, Immunization, Patient [(]4 statements[)]: 3 implemented, 1 failing\nagent round 2: Patient [(]1 statement[)]: 1 implemented" out)
     (check-regexp-match #rx"example.school 0.1.0: 4 statements: 4 implemented" out)
-    (check-equal? (calls) 4)
+    (check-equal? (calls) 2)
     (check-equal? (lock-statuses)
                   (hash "A pupil SHALL have a birth date." "implemented"
                         "A pupil SHALL NOT have two completed doses of one vaccine." "implemented"
@@ -103,7 +104,7 @@ FSH
     (define before (file->string (build-path app "build.lock")))
     (define-values (code out) (build! "--agent" agent))
     (check-equal? code 0)
-    (check-equal? (calls) 4)
+    (check-equal? (calls) 2)
     (check-equal? (length (regexp-match* #rx"up to date" out)) 3)
     (check-equal? (file->string (build-path app "build.lock")) before))
 
@@ -111,9 +112,10 @@ FSH
     (write-guide! (string-append dose-words " A dose SHALL be recorded by a nurse."))
     (define-values (code out) (build! "--agent" agent))
     (check-equal? code 0 out)
-    (check-equal? (calls) 5)
+    (check-equal? (calls) 3)
     (check-regexp-match #rx"Patient: 1 statement, up to date" out)
-    (check-regexp-match #rx"Immunization: 3 statements, agent round 1: 2 implemented, 1 declined" out)
+    (check-regexp-match #rx"agent round 1: Immunization [(]3 statements[)]: 2 implemented, 1 declined" out)
+    (check-false (regexp-match? #rx"SHALL have a birth date" (file->string (build-path app ".build" "round-1-session-1.prompt.md"))))
     (check-equal? (hash-ref (lock-statuses) "A dose SHALL be recorded by a nurse.") "declined")
     (write-guide! dose-words))
 
