@@ -35,7 +35,10 @@
           ("0" . "a _count of nothing, a search parameter's value")
           ("value" . "the prefix of a value[x] key"))
         #:sets r5:code-sets)
-  (held "store/bundle.rkt" '() #:sets r4:code-sets)
+  (held "store/bundle.rkt"
+        (let ([link "a datatype's name: the types whose values a transaction rewrites (http.html#trules)"])
+          `(("url" . ,link) ("uuid" . ,link)))
+        #:sets r4:code-sets)
   ;; what a guide says that the generated server does not enforce
   (held "store/scaffold.rkt" `(("none" . ,message)) #:sets r4:code-sets)
   ;; a server compiled from the whole guide: the code its English was compiled to, checked and run

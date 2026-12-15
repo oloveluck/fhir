@@ -23,6 +23,9 @@
          racket/contract racket/list racket/string racket/match
          json
          (only-in fhir/parallel parallel-map)
+         (only-in fhir/model/introspect full-field-specs)
+         (only-in fhir/model/schema field-spec? field-spec-name field-spec-ftype ftype-prim? ftype-prim-code
+                  ftype-type? ftype-type-name ftype-resource?)
          "fhir-sqlite.rkt" "fhir-engine.rkt")
 
 (provide
@@ -78,12 +81,74 @@
   (set-box! bundle-id-counter (add1 (unbox bundle-id-counter)))
   (format "b~a-~a" (current-milliseconds) (unbox bundle-id-counter)))
 
-;; rewrite every urn reference in a jsexpr tree to its literal Type/id
+;; ---- rewriting links (http.html#trules) ---------------------------------------------------------
+;; FHIR replaces a link to an entry's fullUrl in the resource's references, in elements of type uri,
+;; url, oid, uuid and canonical, and in the narrative's links; a `string` that happens to hold the
+;; same text (an Identifier whose system is urn:ietf:rfc:3986 and whose value is the fullUrl of
+;; another entry — Inferno's US Core data has them) is data, not a link. So the walk follows the
+;; registered schema of each type; a type with no registered schema is walked generically and only
+;; its `reference` keys are rewritten.
+(define link-codes '("uri" "url" "oid" "uuid" "canonical"))
+
+;; rewrite-refs : jsexpr (hash urn -> Type/id) -> jsexpr   a resource, its links to entries rewritten
 (define (rewrite-refs js urn->ref)
+  (if (zero? (hash-count urn->ref)) js (rewrite-resource js urn->ref)))
+
+;; rewrite-resource : jsexpr hash -> jsexpr   a resource (or anything) by its resourceType
+(define (rewrite-resource js urn->ref)
+  (if (and (hash? js) (string? (hash-ref js 'resourceType #f)))
+      (rewrite-typed (string->symbol (hash-ref js 'resourceType)) js urn->ref)
+      (rewrite-generic js urn->ref)))
+
+;; field-types : symbol -> (hash key -> Ftype) | #f   the registered schema's fields by JSON key
+(define (field-types type)
+  (define specs (with-handlers ([exn:fail? (lambda (_) '())]) (full-field-specs type)))
+  (and (pair? specs)
+       (for/hasheq ([fs (in-list specs)] #:when (field-spec? fs)) (values (field-spec-name fs) (field-spec-ftype fs)))))
+
+;; rewrite-typed : symbol jsexpr hash -> jsexpr   a value of a type, each field by its type
+(define (rewrite-typed type js urn->ref)
+  (define fields (and (hash? js) (field-types type)))
   (cond
-    [(string? js) (hash-ref urn->ref js js)]
-    [(list? js) (for/list ([x (in-list js)]) (rewrite-refs x urn->ref))]
-    [(hash? js) (for/hasheq ([(k v) (in-hash js)]) (values k (rewrite-refs v urn->ref)))]
+    [(list? js) (for/list ([x (in-list js)]) (rewrite-typed type x urn->ref))]
+    [(not fields) (rewrite-generic js urn->ref)]
+    [else
+     (for/hasheq ([(k v) (in-hash js)])
+       (define ft (hash-ref fields k #f))
+       (values k
+               (cond
+                 [(not ft) v]
+                 [(and (eq? type 'Reference) (eq? k 'reference)) (rewrite-string v urn->ref)]
+                 [(ftype-prim? ft)
+                  (cond [(member (ftype-prim-code ft) link-codes) (rewrite-string v urn->ref)]
+                        [(equal? (ftype-prim-code ft) "xhtml") (rewrite-narrative v urn->ref)]
+                        [else v])]
+                 [(ftype-type? ft) (rewrite-typed (ftype-type-name* ft) v urn->ref)]
+                 [(ftype-resource? ft)
+                  (if (list? v) (for/list ([x (in-list v)]) (rewrite-resource x urn->ref)) (rewrite-resource v urn->ref))]
+                 [else v])))]))
+(define (ftype-type-name* ft) (let ([n (ftype-type-name ft)]) (if (symbol? n) n (string->symbol n))))
+
+;; rewrite-string : jsexpr hash -> jsexpr   a link (or a list of them) to an entry, as Type/id
+(define (rewrite-string v urn->ref)
+  (cond [(string? v) (hash-ref urn->ref v v)]
+        [(list? v) (for/list ([x (in-list v)]) (rewrite-string x urn->ref))]
+        [else v]))
+
+;; rewrite-narrative : jsexpr hash -> jsexpr   the narrative's quoted links (href="urn:…", src=…)
+(define (rewrite-narrative v urn->ref)
+  (if (and (string? v) (string-contains? v "urn:"))
+      (for/fold ([t v]) ([(urn ref) (in-hash urn->ref)])
+        (string-replace (string-replace t (format "\"~a\"" urn) (format "\"~a\"" ref))
+                        (format "'~a'" urn) (format "'~a'" ref)))
+      v))
+
+;; rewrite-generic : jsexpr hash -> jsexpr   no schema to read: only `reference` keys are links
+(define (rewrite-generic js urn->ref)
+  (cond
+    [(list? js) (for/list ([x (in-list js)]) (rewrite-generic x urn->ref))]
+    [(hash? js) (for/hasheq ([(k v) (in-hash js)])
+                  (values k (if (eq? k 'reference) (rewrite-string v urn->ref) (rewrite-resource v urn->ref))))]
     [else js]))
 
 ;; ---- application -------------------------------------------------------------
@@ -250,6 +315,24 @@
                            #:when (equal? (hash-ref (hash-ref o 'code) 'text #f) "y"))
                   (hash-ref (hash-ref o 'subject) 'reference))
                 '("Patient/p85"))
+  ;; an Identifier's value (a string) that equals another entry's fullUrl is data, not a link
+  (void (process-bundle! store
+                         (hasheq 'resourceType "Bundle" 'type "transaction"
+                                 'entry (list (hasheq 'fullUrl "urn:uuid:rep-1"
+                                                      'resource (hasheq 'resourceType "Observation" 'status "final"
+                                                                        'code (hasheq 'text "z"))
+                                                      'request (hasheq 'method "POST" 'url "Observation"))
+                                              (hasheq 'fullUrl "urn:uuid:doc-1"
+                                                      'resource (hasheq 'resourceType "Observation" 'status "final"
+                                                                        'code (hasheq 'text "w")
+                                                                        'identifier (list (hasheq 'system "urn:ietf:rfc:3986" 'value "urn:uuid:rep-1"))
+                                                                        'derivedFrom (list (hasheq 'reference "urn:uuid:rep-1")))
+                                                      'request (hasheq 'method "POST" 'url "Observation"))))))
+  (define w (for/first ([o (in-list (fhir-search store "Observation" '()))]
+                        #:when (equal? (hash-ref (hash-ref o 'code) 'text #f) "w"))
+              o))
+  (check-equal? (hash-ref (car (hash-ref w 'identifier)) 'value) "urn:uuid:rep-1")
+  (check-true (string-prefix? (hash-ref (car (hash-ref w 'derivedFrom)) 'reference) "Observation/"))
 
   ;; ATOMICITY: a transaction with a failing entry (duplicate create) leaves NO trace
   (define n-before (length (fhir-search store "Patient" '())))

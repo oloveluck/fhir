@@ -6431,3 +6431,10 @@ data loaded into a server generated from the guide):
   which packages.fhir.org does not list and packages2.fhir.org (which HL7's own tools read) does.
   `raco fhir fetch` asks the two in order and takes a release from the first that lists one; an
   archive is followed through a redirect (packages2 serves it from packages-cdn.fhir.org).
+- **A transaction rewrote strings that are not links** (`store/bundle.rkt` `rewrite-refs`): every
+  string equal to an entry's fullUrl was replaced, so an Identifier (system `urn:ietf:rfc:3986`,
+  value the fullUrl of another entry: Inferno's US Core DocumentReferences) came out as
+  `DiagnosticReport/…`, and HL7's validator refused it. FHIR's rules (http.html#trules) rewrite
+  references, elements of type uri, url, oid, uuid and canonical, and the narrative's links: the
+  walk now follows each type's registered schema; a type with no schema has only its `reference`
+  keys rewritten.
