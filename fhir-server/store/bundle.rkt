@@ -50,7 +50,9 @@
 
 ;; ---- urn:uuid resolution -----------------------------------------------------
 ;; assign a fresh id to every POST entry whose fullUrl is a urn (or that lacks a resource id) and
-;; return (values entries* urn->literal-map). PUT entries keep the id in their url.
+;; return (values entries* urn->literal-map). PUT entries keep the id in their url, and a PUT whose
+;; fullUrl is a urn maps it to that url (`Type/id`): FHIR replaces a reference to an entry's
+;; fullUrl with the resource's identity whatever the method (a conditional PUT's url is no identity).
 (define (assign-ids entries)
   (define urn->ref (make-hash))
   (define entries*
@@ -63,6 +65,11 @@
          (when (and (string? full) (string-prefix? full "urn:"))
            (hash-set! urn->ref full (string-append rtype "/" id)))
          (struct-copy entry e [resource (hash-set res 'id id)])]
+        [(entry i full (code:http-verb "PUT") url res)
+         #:when (and (string? full) (string-prefix? full "urn:") (string? url)
+                     (regexp-match? #rx"^[A-Za-z]+/[^/?]+$" url))
+         (hash-set! urn->ref full url)
+         e]
         [_ e])))
   (values entries* urn->ref))
 
@@ -227,6 +234,22 @@
   (define pat-ref (hash-ref (hash-ref obs 'subject) 'reference))
   (check-true (string-prefix? pat-ref "Patient/"))
   (check-true (and (fhir-read store "Patient" (cadr (string-split pat-ref "/"))) #t))
+  ;; a PUT entry named by a urn: a reference to that urn becomes the PUT's Type/id (Inferno's
+  ;; reference data writes its patients so)
+  (void (process-bundle! store
+                   (hasheq 'resourceType "Bundle" 'type "transaction"
+                           'entry (list (hasheq 'fullUrl "urn:uuid:pat-85"
+                                                'resource (hasheq 'resourceType "Patient" 'id "p85")
+                                                'request (hasheq 'method "PUT" 'url "Patient/p85"))
+                                        (hasheq 'fullUrl "urn:uuid:obs-85"
+                                                'resource (hasheq 'resourceType "Observation" 'status "final"
+                                                                  'code (hasheq 'text "y")
+                                                                  'subject (hasheq 'reference "urn:uuid:pat-85"))
+                                                'request (hasheq 'method "POST" 'url "Observation"))))))
+  (check-equal? (for/list ([o (in-list (fhir-search store "Observation" '()))]
+                           #:when (equal? (hash-ref (hash-ref o 'code) 'text #f) "y"))
+                  (hash-ref (hash-ref o 'subject) 'reference))
+                '("Patient/p85"))
 
   ;; ATOMICITY: a transaction with a failing entry (duplicate create) leaves NO trace
   (define n-before (length (fhir-search store "Patient" '())))

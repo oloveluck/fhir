@@ -9,6 +9,11 @@
 ;;; directory, checked against the registry's own shasum, dependencies followed transitively. The
 ;;; FHIR core packages are not fetched (fhir-spec ships them).
 ;;;
+;;; Two registries are asked, in order: packages.fhir.org, then packages2.fhir.org, which HL7's own
+;;; tools also read and which holds releases the first does not list (us.nlm.vsac 0.18.0 and
+;;; 0.23.0, which US Core 7.0.0 and 8.0.0 declare). A release is taken from the first registry
+;;; whose entry lists a version that matches.
+;;;
 ;;; Data definitions
 ;;;   A Fetched is (list name version path fresh?) — fresh? is #f when the file was already there.
 ;;;   A LeftOut is (list name version reason): a dependency the registry could not supply.
@@ -18,7 +23,7 @@
 
 (provide
  (contract-out
-  [current-package-registry (parameter/c string?)]
+  [current-package-registries (parameter/c (listof string?))]
   ;; fetch-package! : name version-or-pattern dir -> Fetched   one package ("latest" = the
   ;; registry's latest release; `3.3.x` = the newest that matches)
   [fetch-package! (-> string? string? path-string? list?)]
@@ -28,16 +33,32 @@
                                  (values list? list?))]
   [resolve-version (-> hash? string? string?)]))
 
-(define current-package-registry (make-parameter "https://packages.fhir.org"))
+(define current-package-registries
+  (make-parameter '("https://packages.fhir.org" "https://packages2.fhir.org/packages")))
 
-;; registry-entry : name -> jsexpr   the registry's document for a package (every version)
-(define (registry-entry name)
+;; registry-entry : registry name -> jsexpr | #f   the registry's document for a package (every
+;; version), #f when it has none or cannot be reached
+(define (registry-entry registry name)
   (define entry
-    (call/input-url (string->url (format "~a/~a" (current-package-registry) name)) get-pure-port
-                    (lambda (in) (with-handlers ([exn:fail? (lambda (_) #f)]) (read-json in)))))
-  (unless (and (hash? entry) (hash? (hash-ref entry 'versions #f)))
-    (raise-user-error 'fetch "the registry has no package ~a" name))
-  entry)
+    (with-handlers ([exn:fail? (lambda (_) #f)])
+      (call/input-url (string->url (format "~a/~a" registry name)) get-pure-port
+                      (lambda (in) (with-handlers ([exn:fail? (lambda (_) #f)]) (read-json in))))))
+  (and (hash? entry) (hash? (hash-ref entry 'versions #f)) entry))
+
+;; release : name pattern -> (values registry entry version)   the first registry that lists a
+;; matching release; the first registry's error when none does
+(define (release name pattern)
+  (let loop ([rs (current-package-registries)] [first-error #f])
+    (cond
+      [(null? rs) (raise (or first-error (exn:fail:user (format "fetch: the registry has no package ~a" name)
+                                                        (current-continuation-marks))))]
+      [else
+       (define entry (registry-entry (car rs) name))
+       (define version
+         (and entry (with-handlers ([exn:fail:user? (lambda (e) e)]) (resolve-version entry pattern))))
+       (if (string? version)
+           (values (car rs) entry version)
+           (loop (cdr rs) (or first-error (and (exn? version) version))))])))
 
 ;; version-pattern : pattern -> regexp   `3.3.x` as a pattern over whole versions
 (define (version-pattern pattern)
@@ -75,8 +96,7 @@
   (cond
     [(local-package name pattern dir) => (lambda (l) (list name (car l) (cadr l) #f))]
     [else
-     (define entry (registry-entry name))
-     (define version (resolve-version entry pattern))
+     (define-values (registry entry version) (release name pattern))
      (define file (build-path dir (format "~a-~a.tgz" name version)))
      (cond
        [(file-exists? file) (list name version file #f)]
@@ -85,10 +105,10 @@
         ;; the registry serves the archive itself at <registry>/<name>/<version>; the address its
         ;; entry names (`dist.tarball`, often another host) is asked only if that fails — one host
         ;; to reach, behind a proxy that allows hosts one by one
-        (define (get url) (call/input-url (string->url url) get-pure-port port->bytes))
+        (define (get url) (call/input-url (string->url url) (lambda (u) (get-pure-port u #:redirections 3)) port->bytes))
         (define bytes
           (with-handlers ([exn:fail? (lambda (e) (if (string? (hash-ref dist 'tarball #f)) (get (hash-ref dist 'tarball)) (raise e)))])
-            (get (format "~a/~a/~a" (current-package-registry) name version))))
+            (get (format "~a/~a/~a" registry name version))))
         (define sum (sha1 (open-input-bytes bytes)))
         (unless (equal? sum (hash-ref dist 'shasum #f))
           (raise-user-error 'fetch "~a ~a: its shasum is ~a, the registry says ~a: nothing kept" name version sum (hash-ref dist 'shasum #f)))

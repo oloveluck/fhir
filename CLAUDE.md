@@ -6416,3 +6416,18 @@ right, at a quarter of the cost; the build's claim is the result's tie to the sp
 more correct code. fhir-server's manual has a section, "A server compiled from the whole guide"
 (tag `build`), and its command table the three commands. Two stale Limits on the front page went
 with it (the Python package reads R6; CQL computes every kind of FHIR Measure but composite).
+
+## Two defects Inferno's US Core data found (2026-12-15)
+Setting up fhir-examples' experiment U (US Core 8.0.0 judged by ONC's Inferno test kit, its reference
+data loaded into a server generated from the guide):
+- **A transaction's PUT entry named by a urn** (fhir-server `store/bundle.rkt` `assign-ids`): only
+  POST entries' `urn:uuid` fullUrls were mapped to the server's `Type/id`, so in Inferno's reference
+  bundles (`PUT Patient/85` under fullUrl `urn:uuid:…`) every resource kept `subject: urn:uuid:…`
+  and no patient search found anything (Inferno: 14 of 544 tests passed, the rest skipped "no
+  resources available"). FHIR replaces a reference to an entry's fullUrl with the resource's
+  identity whatever the method; a conditional PUT's url is no identity and is left out.
+- **A dependency only the second registry holds** (`fhir/package-fetch.rkt`
+  `current-package-registries`): US Core 7.0.0 and 8.0.0 declare `us.nlm.vsac` 0.18.0 and 0.23.0,
+  which packages.fhir.org does not list and packages2.fhir.org (which HL7's own tools read) does.
+  `raco fhir fetch` asks the two in order and takes a release from the first that lists one; an
+  archive is followed through a redirect (packages2 serves it from packages-cdn.fhir.org).
