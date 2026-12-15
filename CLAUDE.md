@@ -6396,3 +6396,9 @@ other and not with the statement; declines went unexamined. `store/build.rkt`, e
   not done, the review for new declines. `tests/build-agent.rkt` plays all three passes (a wrong
   test disputed and corrected, a test file deleted and put back, a decline disagreed with and given
   a better reason); `tests/build-test.rkt` holds the sequence, the calls (4, then 9) and the warning.
+- **Measured with one model** (fhir-examples' RESULTS.md, "I again: the build and Python with one
+  model"): developers on `opus` in both arms, three lineages a use case: the build and Python by
+  hand both 100% of held-out steps, the build at 3.9 times the dollars. B's earlier lead was the
+  model's. Do not present the build as more correct than an agent writing code alone on a complete
+  brief; what it is to be measured on is a published guide's obligations the brief does not state,
+  version changes, and what the agent's work can be trusted with.
