@@ -704,7 +704,7 @@ why), driven by an execution harness, and gated by a floor that only rises:
 | round-trip | HL7 examples + R4/R5 core packages | `raco fhir roundtrip-tck r5\|r4` | 2968+77, 4581+72 |
 | **IG examples** | **US Core 9.0.0, IPS 2.0.1 packages** | `tests/ig-examples-r4-test.rkt` | **274/274 parse+round-trip** |
 | **IG validation** | **US Core 9.0.0, IPS 2.0.1, CRMI 2.0.0: every example vs the IG profiles it claims** | `tests/ig-validation-r4-test.rkt` | **330/330 clean** (0 false positives) |
-| **IG search** | **US Core 9.0.0 examples, R4 core + US Core SearchParameters: each example found by its own values** | `tests/ig-search-r4-test.rkt` | **2468/2468 probes** |
+| **IG search** | **US Core 9.0.0 examples, R4 core + US Core SearchParameters: each example found by its own values** | `tests/ig-search-r4-test.rkt` | **5412/5412 probes** (token forms from the specification's table: `code`, `system|code`, `system|`, `|code`) |
 | **IG server** | **a server generated from US Core 9.0.0: all 255 resources load through validation** | `tests/ig-server-r4-test.rkt` | **0 unmet requirements** (SHALL/SHOULD/MAY; auth aside) |
 | **IG FHIRPath** | **the same IGs: profile invariants on their examples + SearchParameter expressions** | `tests/ig-fhirpath-r4-test.rkt` | **6082 invariant checks, 0 fail** (2 dom-3 spec-conflict errors); **1330/1330 search** |
 | **snapshot** | **fhir-test-cases rX/snapshot-generation** | `conformance/tests/snapshot-conformance-test.rkt` | **paths 80/80, card 476/478, types 235/236** (id-matched) |
@@ -6348,3 +6348,31 @@ unit that needs work goes to ONE agent session a round, split only past `current
 - Not done, named: declines of what remains are still unexamined; the guide-derived CQL model for
   rules; rules of the `guide` unit about one type are written by the agent with that type, which
   nothing checks against the statement.
+
+## A `code` element's system, implied; the search oracle's probes from the specification (2026-12-15)
+Found by the build (run 4 of US Core above: 15 request tests unmet). An element of type `code`
+was indexed with no system, so `Observation?status=http://hl7.org/fhir/observation-status|final`
+found nothing, though FHIR's token table says such a code's "system is defined in the value set"
+(R4 search.html#token) and US Core says a server SHALL support both forms.
+- **fhir-server `store/implied-system.rkt`**: a search parameter's branch, when it is a plain path
+  to a `code` element (backbone elements and datatypes walked through their snapshots: fhir/sd),
+  gives that element's required binding; the value set is expanded by fhir-tx over the same
+  packages, each code answered with the one system it is listed under (a code under two systems,
+  an element of no `code`, no required binding, a value set that does not expand: nothing implied).
+  Nothing is typed: element, binding, value set and systems are read from the packages.
+- `fhir-engine.rkt`: a Branch carries its Systems; `index-rows` asks `path-values #:systems? #t`
+  for a token parameter, which turns such a value into an ImpliedCode (search-index.rkt), indexed
+  as `(system, code)`. So `status=final`, `status=<system>|final` and `status=<system>|` find it,
+  `status=|final` (no system) does not — the table's own reading. A store indexed before this
+  needs `raco fhir-server reindex <store.db> --kind token`.
+- **Why no gate saw it**: the IG search oracle derived each probe from the example's OWN index
+  rows, so a form the index lacks could never be asked (the Period bug of 2026-11-13 hid the same
+  way). `tests/ig-search-harness.rkt` now derives token probes from the values the parameter
+  selects, by the specification's table for their datatype (Coding and Identifier: `code`,
+  `system|code`, `system|`, or `|code` without a system; a `code` element the same with its implied
+  system; other values `value` and `|value`), and asks a reference by its id alone too. US Core
+  9.0.0: 2468 -> **5412 probes, all found**; with the old indexing put back, 454 miss.
+- Index extraction is not slower (bench/index-bench.rkt: 33 µs a resource, 46 before, run
+  back to back on a noisy machine).
+- The lesson for the build's two loops: an `unmet` request test is a failing test of the
+  generated server; this one became a fix of the engine and a stronger oracle, not code of the app.

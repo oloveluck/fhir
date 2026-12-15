@@ -5,12 +5,20 @@
 ;;;
 ;;; Load an IG's examples into a fresh store indexed with a search-param catalog (the IG's own
 ;;; SearchParameters merged over its core package's). Then, for every example and every indexed
-;;; parameter of its type, derive a query value FROM THE EXAMPLE'S OWN INDEX ROWS — the shape a
-;;; client would send for that parameter type — search with it alone, and require the example to
-;;; be among the hits. This drives extraction, query-value encoding and SQL compilation for every
-;;; parameter type end to end; a miss means one of the three disagrees with the others.
+;;; parameter of its type, derive the query values a client may send for it, search with each
+;;; alone, and require the example to be among the hits. This drives extraction, query-value
+;;; encoding and SQL compilation for every parameter type end to end.
 ;;;
-;;;   token     system|code (or code)          uri       the value
+;;; Token probes come from the SPECIFICATION, not from the index: the values the parameter selects
+;;; in the example, each read by its datatype as FHIR's token table reads it (R4 search.html#token)
+;;; — a Coding or Identifier by `code`, `system|code` and `system|` (`|code` when it has no
+;;; system), a `code` element by the same three with the system its required binding implies
+;;; (store/implied-system.rkt), any other value by `value` and `|value`. Probes read back from the
+;;; index could never find a form the index lacks: a `code` element was indexed with no system,
+;;; so `Observation?status=http://hl7.org/fhir/observation-status|final` found nothing, and the
+;;; oracle, asking `final`, passed. A reference is also asked by its id alone.
+;;;
+;;;   token     the forms above                uri       the value
 ;;;   reference Type/id (or the id)            string    the exact value (default starts-with)
 ;;;   date      le<low> AND separately ge<high> number    the value
 ;;;   quantity  value|system|code
@@ -32,6 +40,10 @@
          (only-in fhir/store/fhir-sqlite open-fhir-store close-fhir-store)
          (only-in fhir/store/fhir-engine fhir-create! fhir-search search-param-name search-param-kind
                   search-param-path)
+         (only-in (submod fhir/store/fhir-engine unchecked) path-values)
+         (only-in fhir/model/node fhir? fhir-type fhir-ref)
+         (only-in fhir/model/base primitive-type? primitive-type-value)
+         (only-in fhir/store/search-index implied-code? implied-code-system implied-code-code)
          (only-in fhir/store/search-index rows-for indexed-kind? token-row token-row? token-row-system
                   token-row-code reference-row? reference-row-target-type reference-row-target-id
                   string-row? string-row-exact date-row? date-row-low date-row-high number-row?
@@ -49,15 +61,35 @@
 (define skip-types '("StructureDefinition" "SearchParameter" "ValueSet" "CodeSystem" "CapabilityStatement"
                      "OperationDefinition" "ImplementationGuide" "ConceptMap" "Bundle"))
 
-;; probe-values : Row -> (listof query-value)
+;; token-probes : item -> (listof query-value)   the forms FHIR's token table gives a value
+(define (token-probes it)
+  (define (forms system code)
+    (cond [(not (string? code)) '()]
+          [system (list code (string-append system "|" code) (string-append system "|"))]
+          [else (list code (string-append "|" code))]))
+  (define (str n k) (let ([v (and (fhir? n) (fhir-ref n k #f))])
+                      (cond [(string? v) v] [(primitive-type? v) (let ([x (primitive-type-value v)]) (and (string? x) x))] [else #f])))
+  (define (is? t) (and (fhir? it) (eq? (fhir-type it) t)))
+  (cond
+    [(implied-code? it) (forms (implied-code-system it) (implied-code-code it))]
+    [(is? 'CodeableConcept) (append-map token-probes (let ([c (fhir-ref it 'coding '())]) (if (list? c) c (list c))))]
+    [(is? 'Coding) (forms (str it 'system) (str it 'code))]
+    [(is? 'Identifier) (forms (str it 'system) (str it 'value))]
+    [(is? 'ContactPoint) (let ([v (str it 'value)]) (if v (list v) '()))]
+    [(primitive-type? it) (let ([v (primitive-type-value it)])
+                            (cond [(boolean? v) (list (if v "true" "false"))]
+                                  [(string? v) (forms #f v)]
+                                  [else '()]))]
+    [(string? it) (forms #f it)]
+    [else '()]))
+
+;; probe-values : Row -> (listof query-value)   the other kinds, from the example's index rows
 (define (probe-values row)
   (cond
-    [(token-row? row) (list (if (token-row-system row)
-                                (string-append (token-row-system row) "|" (token-row-code row))
-                                (token-row-code row)))]
-    [(reference-row? row) (list (if (reference-row-target-type row)
-                                    (string-append (reference-row-target-type row) "/" (reference-row-target-id row))
-                                    (reference-row-target-id row)))]
+    [(reference-row? row) (if (reference-row-target-type row)
+                              (list (string-append (reference-row-target-type row) "/" (reference-row-target-id row))
+                                    (reference-row-target-id row))
+                              (list (reference-row-target-id row)))]
     [(string-row? row) (list (string-row-exact row))]
     ;; the index's instants are UTC: said so (a value without a zone is asked of the record's own clock)
     [(date-row? row) (list (string-append "le" (date-row-low row) "Z") (string-append "ge" (date-row-high row) "Z"))]
@@ -95,11 +127,12 @@
                 [sp (in-list (hash-ref catalog (string->symbol (car ex)) '()))]
                 #:when (indexed-kind? (search-param-kind sp))
                 [items (in-value (with-handlers ([exn:fail? (lambda (_) '())])
-                                   (eval-fhirpath (parse-fhirpath (search-param-path sp)) (list (caddr ex))
-                                                  #:strict? #f)))]
-                [row (in-value (let ([rs (rows-for (search-param-kind sp) items)]) (and (pair? rs) (car rs))))]
-                #:when row
-                [v (in-list (probe-values row))])
+                                   (path-values (search-param-path sp) (caddr ex)
+                                                #:systems? (eq? (search-param-kind sp) 'token))))]
+                [v (in-list (if (eq? (search-param-kind sp) 'token)
+                                (remove-duplicates (append-map token-probes items))
+                                (let ([rs (rows-for (search-param-kind sp) items)])
+                                  (if (pair? rs) (probe-values (car rs)) '()))))])
       (define found (for/or ([js (in-list (fhir-search store (car ex) (list (cons (search-param-name sp) v))
                                                       #:search-params catalog))])
                       (equal? (hash-ref js 'id #f) (cadr ex))))

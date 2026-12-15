@@ -39,7 +39,8 @@ Condition?patient=Patient/123&clinical-status=active
 Encounter?date=ge2025-01-01&date=lt2026-01-01
 Observation?code:text=hemoglobin&_summary=count
 ```
-A token is `system|code`, a reference is `Type/id`, and dates take the prefixes eq, ne, gt, lt, ge,
+A token is `system|code` (or the code alone; an element of type `code`, such as `status`, has the
+system its value set gives it: `status=http://hl7.org/fhir/observation-status|final`), a reference is `Type/id`, and dates take the prefixes eq, ne, gt, lt, ge,
 le, sa, eb and ap. A date with no time zone is the day (or the time) as each record wrote it:
 `date=2116-12-17` finds a reading written `2116-12-17T23:52:00-05:00`. With a zone
 (`date=ge2116-12-17T00:00:00Z`) it is that instant, whatever zone a record was written in. A chain

@@ -57,7 +57,7 @@
 ;; them for every indexed parameter of every resource)
 (module+ unchecked (provide rows-for row-table+values))
 (provide
- (struct-out token-row) (struct-out text-row) (struct-out reference-row) (struct-out string-row)
+ (struct-out token-row) (struct-out implied-code) (struct-out text-row) (struct-out reference-row) (struct-out string-row)
  (struct-out date-row) (struct-out number-row) (struct-out quantity-row)
  (struct-out clause) (struct-out index-clause)
  index-tables shared-tables shared-table? table-of owner-index
@@ -76,6 +76,10 @@
   [written-range   (-> string? (or/c (cons/c string? string?) #f))]))
 
 (struct token-row (system code) #:transparent)
+;; An ImpliedCode is (implied-code system code): a `code` element's value with the system its
+;; required binding implies (implied-system.rkt): FHIR's token search reads such a code as of that
+;; system, so `system|code` finds it
+(struct implied-code (system code) #:transparent)
 ;; what a code is called where it was read (a Coding's display, its concept's text): a row of the
 ;; SHARED table fhir_token_text, one per code and text, not per resource
 (struct text-row (system code text) #:transparent)
@@ -177,6 +181,7 @@
         (append rows (for/list ([r (in-list rows)] #:when (token-row? r)) (text-row (token-row-system r) (token-row-code r) text)))
         rows))
   (cond
+    [(implied-code? it) (list (token-row (implied-code-system it) (implied-code-code it)))]
     [(scalar it) => (lambda (s) (list (token-row #f (render s))))]
     [(type-is? it 'CodeableConcept)
      (called (append-map token-rows (listify (fhir-ref it 'coding '()))) (str-field it 'text))]

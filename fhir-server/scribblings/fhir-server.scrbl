@@ -388,7 +388,7 @@ parameter of that name; the second word is its kind, which decides how values ar
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @bold{kind} @bold{matches} @bold{example})
-      (list @tt{token} "a code, optionally with its system" @tt{code=http://loinc.org|4548-4})
+      (list @tt{token} @elem{a code, optionally with its system; an element of type @tt{code} has the system its required binding's value set gives it, so @tt{status=final} and @tt{status=http://hl7.org/fhir/observation-status|final} both find it} @tt{code=http://loinc.org|4548-4})
       (list @tt{string} "the start of a text, ignoring case and accents" @tt{family=lee})
       (list @tt{date} @elem{a date or a range (@tt{lt}, @tt{gt}, @tt{le}, @tt{ge} … before the value)} @tt{birthdate=lt1980})
       (list @tt{reference} "a link to another resource" @tt{patient=Patient/ann})
@@ -654,7 +654,10 @@ then a search by such a date finds nothing in it.
 @tt{--param <name>} indexes the named search parameters only and @tt{--kind date} every parameter
 of one kind, which takes less time and disk on a large store. A store made before dates were also
 kept as their records wrote them answers a date without a zone by UTC days until
-@tt{raco fhir-server reindex <store.db> --kind date} has run.
+@tt{raco fhir-server reindex <store.db> --kind date} has run. Likewise a store made before a
+@tt{code} element was indexed under the system its binding names (below) finds
+@tt{status=http://hl7.org/fhir/observation-status|final} only after
+@tt{raco fhir-server reindex <store.db> --kind token}.
 
 @subsection{Reading it with SQL}
 

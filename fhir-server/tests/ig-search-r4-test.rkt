@@ -3,7 +3,8 @@
 ;;; ig-search-r4-test.rkt — the search self-retrieval oracle (ig-search-harness.rkt) over US Core
 ;;; 9.0.0's examples, with the catalog = R4 core SearchParameters overlaid by US Core's: every
 ;;; example must be found by every indexed parameter of its type, queried with its own values.
-;;; RATCHETED: misses stay 0, probes never drop.
+;;; RATCHETED: misses stay 0, probes never drop (2468 when the probes were read back from the index;
+;;; 5412 since they are the token table's forms of each value: implied-system.rkt).
 
 (require (only-in fhir/spec-package spec-package-path))
 (require rackunit
@@ -17,4 +18,4 @@
 (for ([e (in-list (ig-search-report-errors r))]) (eprintf "     EXPRESSION ERROR ~s\n" e))
 (check-equal? (ig-search-report-errors r) '() "a search parameter's expression errors on an example")
 (check-equal? (ig-search-report-misses r) '())
-(check-true (>= (ig-search-report-probes r) 2468) "fewer search probes than the floor")
+(check-true (>= (ig-search-report-probes r) 5412) "fewer search probes than the floor")
