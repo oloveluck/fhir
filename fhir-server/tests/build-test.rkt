@@ -85,15 +85,24 @@ FSH
   (define (calls) (string-length (file->string (build-path app ".build" "agent-calls"))))
   (define (lock-statuses) (for/hash ([(k v) (in-hash (hash-ref (build-lock app) 'statements))]) (values (hash-ref v 'text) (hash-ref v 'status))))
 
-  (test-case "the guide's English compiled: a failure given back to the agent, then every statement implemented"
+  (test-case "the guide's English compiled: tests and code by separate passes, failures given back, every statement implemented"
     (define-values (code out) (build! "--agent" agent))
     (check-equal? code 0 out)
-    ;; one session a round: every unit together, then the one that failed
+    ;; one session a pass, every unit together; then the units that failed: the disputed test back
+    ;; to the test pass, the code that failed (and the test file it deleted, put back) to the code pass
+    (check-regexp-match #rx"agent round 1 [(]tests, code[)]: [$]dose-count, Immunization, Patient [(]5 statements[)]: 3 implemented, 2 failing\nagent round 2 [(]tests, code[)]: Immunization, Patient [(]4 statements[)]: 4 implemented" out)
     ;; the client's statement and the advice are set aside by the compiler, not given to the agent
-    (check-regexp-match #rx"agent round 1: [$]dose-count, Immunization, Patient [(]5 statements[)]: 4 implemented, 1 failing\nagent round 2: Patient [(]1 statement[)]: 1 implemented" out)
     (check-regexp-match #rx"example.school 0.1.0: 7 statements: 5 implemented, 2 set-aside" out)
     (check-false (regexp-match? #rx"A client SHALL|SHOULD record" (file->string (build-path app ".build" "round-1-session-1.prompt.md"))))
-    (check-equal? (calls) 2)
+    (check-equal? (calls) 4)
+    (define r2-tests (file->string (build-path app ".build" "round-2-session-1-tests.prompt.md")))
+    (check-regexp-match #rx"Tests the code pass disputes.*tests/doses.json" r2-tests)
+    (define r2-code (file->string (build-path app ".build" "round-2-session-1.prompt.md")))
+    (check-regexp-match #rx"tests/when.json is the test pass's and was changed here: it was put back" r2-code)
+    (check-true (file-exists? (build-path app "tests" "when.json")))
+    (check-false (file-exists? (build-path app "disputes.json")))
+    (check-equal? (sort (map symbol->string (hash-keys (hash-ref (build-lock app) 'tests))) string<?)
+                  '("tests/count.json" "tests/doses.json" "tests/found.json" "tests/pupil.json" "tests/when.json"))
     (check-equal? (lock-statuses)
                   (hash "A pupil SHALL have a birth date." "implemented"
                         "A pupil SHALL NOT have two completed doses of one vaccine." "implemented"
@@ -113,19 +122,32 @@ FSH
     (define before (file->string (build-path app "build.lock")))
     (define-values (code out) (build! "--agent" agent))
     (check-equal? code 0)
-    (check-equal? (calls) 2)
+    (check-equal? (calls) 4)
     (check-equal? (length (regexp-match* #rx"up to date" out)) 3)
     (check-equal? (file->string (build-path app "build.lock")) before))
 
-  (test-case "a changed statement: only its unit goes to the agent"
+  (test-case "a changed statement: only its unit goes to the agent; a decline the review disagrees with goes back"
     (write-guide! (string-append dose-words " A dose SHALL be recorded by a nurse."))
     (define-values (code out) (build! "--agent" agent))
     (check-equal? code 0 out)
-    (check-equal? (calls) 3)
+    (check-equal? (calls) 9)
     (check-regexp-match #rx"Patient: 1 statement, up to date" out)
-    (check-regexp-match #rx"agent round 1: Immunization [(]4 statements[)]: 3 implemented, 1 declined" out)
+    (check-regexp-match #rx"agent round 1 [(]tests, code[)]: Immunization [(]4 statements[)]: 3 implemented, 1 declined\nagent round 1 [(]review[)]: 1 decline: 0 agreed, 1 disagreed\nagent round 2 [(]code[)]: Immunization [(]4 statements[)]: 3 implemented, 1 declined\nagent round 2 [(]review[)]: 1 decline: 1 agreed, 0 disagreed" out)
     (check-false (regexp-match? #rx"SHALL have a birth date" (file->string (build-path app ".build" "round-1-session-1.prompt.md"))))
+    (check-regexp-match #rx"the review disagrees: who gave a dose" (file->string (build-path app ".build" "round-2-session-1.prompt.md")))
     (check-equal? (hash-ref (lock-statuses) "A dose SHALL be recorded by a nurse.") "declined")
+    ;; a review that disagrees, standing, is said
+    (define b (open-build app))
+    (define nurse (for/first ([(k v) (in-hash (hash-ref (build-lock app) 'statements))] #:when (regexp-match? #rx"nurse" (hash-ref v 'text))) (symbol->string k)))
+    (define reviewed (build-path app "reviewed.json"))
+    (define kept (file->string reviewed))
+    (call-with-output-file reviewed #:exists 'truncate
+      (lambda (o) (write-json (hasheq (string->symbol nurse) (hasheq 'declined (hash-ref (build-declined b) nurse) 'verdict "disagree: a nurse is a role a Practitioner states")) o)))
+    (define-values (code2 out2) (build!))
+    (check-equal? code2 0)
+    (check-regexp-match #rx"warning: [^\n]*nurse[^\n]*declined, a dose records no role [^\n]* the review disagrees: a nurse is a role a Practitioner states" out2)
+    (check-regexp-match #rx"1 disputed" out2)
+    (display-to-file kept reviewed #:exists 'truncate)
     (write-guide! dose-words))
 
   (test-case "code broken by hand fails the build at its statement"

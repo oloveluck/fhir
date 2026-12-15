@@ -6376,3 +6376,23 @@ found nothing, though FHIR's token table says such a code's "system is defined i
   back to back on a noisy machine).
 - The lesson for the build's two loops: an `unmet` request test is a failing test of the
   generated server; this one became a fix of the engine and a stronger oracle, not code of the app.
+
+## The build in three passes: tests, code, review (2026-12-15)
+The owner, of the build's weak points: tests and code written by one session can agree with each
+other and not with the statement; declines went unexamined. `store/build.rkt`, each round:
+- **A test pass** (`tests-prompt`): the statements and the guide, no code; it writes `tests/*.json`
+  only. What it wrote or changed is the test pass's (`build.lock` `tests`: file -> SHA-1).
+- **A code pass** (`code-prompt`): makes them pass, or declines. It may add test files; a change to
+  a test pass's file is put back after the session and said in the next prompt. It may dispute one
+  in `disputes.json` (`{"tests/<file>.json": "why"}`): the next round's test pass is given the units
+  those tests name, with the disputes, and corrects or keeps the test (answered disputes are
+  removed from the file; one never answered waits for the next build).
+- **A review pass** (`review-prompt`), when a decline of these units has a reason not reviewed yet:
+  it writes `.build/review.json` (`agree` | `disagree: why`), merged into `reviewed.json` with the
+  reason reviewed. A disagreement makes the statement `disputed` (a new State status): not done, so
+  the code pass is told the next round; one standing after the last round is a warning, not a
+  failure. A changed reason is reviewed again.
+- Rounds after the first run the test pass only for disputed tests, the code pass for the units
+  not done, the review for new declines. `tests/build-agent.rkt` plays all three passes (a wrong
+  test disputed and corrected, a test file deleted and put back, a decline disagreed with and given
+  a better reason); `tests/build-test.rkt` holds the sequence, the calls (4, then 9) and the warning.

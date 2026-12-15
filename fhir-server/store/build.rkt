@@ -12,9 +12,13 @@
 ;;;   3. the compiler sets aside what no server code is for (a client's obligation, advice); the
 ;;;      other statements are compiled by a coding agent: the units that need it (a resource type,
 ;;;      an operation, the guide as a whole; new, changed or failing) go to a command the caller
-;;;      names, together, in one session a round (more only past `current-session-size`), and it
-;;;      writes code into the build directory — Racket, or CQL where a rule reads as CQL — with tests, or
-;;;      declines a statement with a reason;
+;;;      names, together (more sessions only past `current-session-size`), in three passes a round,
+;;;      each a session of its own: the TEST pass writes tests from the statements alone; the CODE
+;;;      pass writes code into the build directory — Racket, or CQL where a rule reads as CQL — to
+;;;      make them pass, or declines a statement with a reason (it may add tests, not change the
+;;;      test pass's: they are put back; it may dispute one, which goes back to the test pass); the
+;;;      REVIEW pass reads each new decline and agrees or disagrees (a disagreement goes back to the
+;;;      code pass; one that stands is said);
 ;;;   4. the code is checked as a compiler checks a program: each file loads, no rule refuses or
 ;;;      raises on one of the guide's own examples, each test answers as it expects, each rule has a
 ;;;      test that it refuses and the generated server alone accepts (else the rule adds nothing),
@@ -50,13 +54,15 @@
 ;;;     run : a Racket rule's `check` or operation's `run`, else #f;  library : a CQL Library | #f
 ;;;   A Verdict is 'accept | 'undecided | (list 'refuse message-or-#f) | (list 'error message)
 ;;;   A State is (state statement status by detail)
-;;;     status : 'implemented 'declined 'set-aside 'unmet 'open 'failing;  by : (listof file);  detail : string | #f
+;;;     status : 'implemented 'declined 'disputed 'set-aside 'unmet 'open 'failing;  by : (listof file);  detail : string | #f
+;;;       disputed: declined, and the review disagrees with that reason (reviewed.json): said
 ;;;       set-aside: the compiler's own decline (set-aside-reason); unmet: tests of the generated
 ;;;       server alone (no code) that it fails: a gap of the server, said, not the agent's to fix
 ;;;   A Test (tests/*.json) is a write test {statement, write, previous?, data?, expect: accept|refuse},
 ;;;     an operation test {statement, operation, inputs, subject?, data?, expect: {name: value}}, or a
 ;;;     request test {statement, request: {method, url, body?}, data?, expect: {status?, ids?, total?}}
-;;;   A Build is (build dir codes declined tests libraries texts)   what serving and checking read
+;;;   A Build is (build dir codes declined tests libraries texts reviews)   what serving and checking read
+;;;     reviews : (hash id -> (hasheq 'declined reason 'verdict "agree" | "disagree: …"))   reviewed.json
 
 (require racket/contract racket/list racket/string racket/file racket/path racket/port json file/sha1
          fhir/package fhir/data-source fhir/expression fhir/context fhir/operation
@@ -81,7 +87,7 @@
                    capability errors served-operations) #:transparent)
 (struct code (file lang kind type op satisfies problem run library) #:transparent)
 (struct state (statement status by detail) #:transparent)
-(struct build (dir codes declined tests libraries texts) #:transparent)
+(struct build (dir codes declined tests libraries texts reviews) #:transparent)
 
 (provide
  current-session-size
@@ -205,9 +211,10 @@
 
 `raco fhir-server build <guide> -o <this directory>` compiled the guide's profiles, operations,
 terminology and server statement to a server, and gave the statements the guide makes in English,
-which those parts do not enforce, to a coding agent, all of them in one session (more only for a
-very large guide).
-This directory is what the agent wrote and what the compiler checked; `raco fhir-server serve
+which those parts do not enforce, to a coding agent, all of them together (more sessions only for
+a very large guide), in three passes, each a session of its own: a test pass writes tests from the
+statements; a code pass writes code that makes them pass, or declines a statement; a review pass
+reads each decline. This directory is what they wrote and what the compiler checked; `raco fhir-server serve
 <this directory>` serves the guide with it. `build.lock` says, for each statement, the code that
 implements it.
 
@@ -291,10 +298,19 @@ behaviour ("the server SHALL support …") is shown this way. When the server do
 a request test expects, the statement is reported `unmet`: a gap of the generated server, not of
 this directory.
 
+The test pass's files are listed in `build.lock` (`tests`). During a build the code pass may add
+tests in files of its own but not change those: a change is put back. A code pass that thinks one
+is wrong says why in `disputes.json`, `{"tests/<file>.json": "why"}`, and the test pass is given it
+the next round: it corrects the test or keeps it.
+
 ## Declined: `declined.json`
 
 `{"<statement id>": "why this server does not enforce it"}`: something no write or request shows.
 Do not decline a statement because the generated server holds it: show it with a test.
+
+Each decline is reviewed: `reviewed.json` keeps, for each, the reason reviewed and the verdict,
+`agree` or `disagree: why`. A disagreement goes back to the code pass; one that stands is said, as
+`disputed`, a warning. A new reason is reviewed again.
 
 The compiler sets aside, itself, what no server code is for: SHOULD and MAY (advice a write may
 break) and requirements of clients alone. Those are not given to you.
@@ -405,7 +421,9 @@ README
       (hash-set t '|file| (format "tests/~a" (file-name-from-path f)))))
   (build dir codes
          (for/hash ([(k v) (in-hash (read-json-file (build-path dir "declined.json") (hasheq)))]) (values (symbol->string k) v))
-         tests (filter values (map code-library codes)) texts))
+         tests (filter values (map code-library codes)) texts
+         (for/hash ([(k v) (in-hash (read-json-file (build-path dir "reviewed.json") (hasheq)))] #:when (hash? v))
+           (values (symbol->string k) v))))
 
 ;; build-lock : dir -> jsexpr
 (define (build-lock dir) (read-json-file (build-path dir "build.lock") (hasheq)))
@@ -579,7 +597,12 @@ README
                     (hash-ref covering id '())))
     (define tests (tests-for id))
     (cond
-      [(hash-has-key? (build-declined b) id) (state s 'declined '() (format "~a" (hash-ref (build-declined b) id)))]
+      [(hash-has-key? (build-declined b) id)
+       (define why (format "~a" (hash-ref (build-declined b) id)))
+       (define against (disagreement b id why))
+       (if against
+           (state s 'disputed '() (format "~a — the review disagrees: ~a" why against))
+           (state s 'declined '() why))]
       [(pair? (hash-ref problems id '()))
        (define p (car (hash-ref problems id)))
        (state s 'failing by (format "~a: ~a" (path->string (file-name-from-path (car p))) (cdr p)))]
@@ -598,6 +621,13 @@ README
          [else (state s 'implemented (from-tests) (let ([n (length tests)]) (format "held by the generated server: ~a test~a" n (if (= n 1) "" "s"))))])]
       [(set-aside-reason s) => (lambda (why) (state s 'set-aside '() why))]
       [else (state s 'open '() #f)])))
+
+;; disagreement : Build id reason -> string | #f   what the review said against this very reason
+(define (disagreement b id why)
+  (define r (hash-ref (build-reviews b) id #f))
+  (define v (and r (hash-ref r 'verdict #f)))
+  (and (string? v) (equal? (hash-ref r 'declined #f) why) (regexp-match? #rx"^disagree" v)
+       (string-trim (regexp-replace #rx"^disagree:?" v ""))))
 
 ;; test-file : Test -> string | #f   the file a test was read from (open-build notes it)
 (define (test-file t) (hash-ref t '|file| #f))
@@ -793,50 +823,128 @@ README
         (values (cons (reverse now) done) (list ss) m)
         (values done (cons ss now) (+ n m)))))
 
-;; prompt : Guide (listof (listof Statement)) (listof State) (listof string) dir round -> string
-;; one session's prompt: the statements of each unit given, under what they are about
-(define (prompt g units states loose dir round check)
+;; statements-text : (listof (listof Statement)) -> string   each unit's statements under what they are about
+(define (statements-text units)
+  (string-append*
+   (for/list ([ss (in-list units)])
+     (string-append
+      (format "\n### ~a\n\n" (unit-subject (statement-unit (car ss))))
+      (string-append* (for/list ([s (in-list ss)])
+                        (format "- `~a` (~a) ~a:\n  ~a\n" (statement-id s) (or (statement-conformance s) "—") (statement-where s)
+                                (one-line (statement-text s)))))))))
+(define (one-line t) (regexp-replace* #px"\\s+" t " "))
+
+;; guide-intro : Guide string -> string   what every pass is told of the build
+(define (guide-intro g pass)
+  (string-append
+   (format "You are the ~a of a compiler that builds a FHIR server from an implementation guide,\n" pass)
+   (format "~a ~a (FHIR ~a). The compiler has generated the server from the guide's profiles,\n" (guide-name g) (guide-version g) (guide-fhir-version g))
+   "terminology, operations and server statement. The statements below, grouped by what they are\n"
+   "about, are what the guide says in English that the compiler cannot tell the generated server\n"
+   "enforces. README.md here says how code is written (Racket or CQL), what a test is, how to\n"
+   "decline, and what the compiler checks. Read it first. The guide's resources are in .build/guide/\n"
+   "and its examples in .build/guide/example/.\n\n"))
+
+;; tests-prompt : Guide (listof (listof Statement)) Disputes dir string -> string
+;; Disputes : (hash file -> why)   what the code pass said against the test pass's tests
+(define (tests-prompt g units disputes dir check)
+  (define here (map (lambda (f) (format "tests/~a" (file-name-from-path f))) (files-in (build-path dir "tests") '("json"))))
+  (string-append
+   (format "# Tests for ~a ~a\n\n" (guide-name g) (guide-version g))
+   (guide-intro g "test pass")
+   "Another pass, after you, writes the code that enforces these statements. Your tests are what it\n"
+   "must pass, and it cannot change them. For each statement, write tests in tests/*.json that show it,\n"
+   "from the statement's words and the guide, not from any code here:\n\n"
+   "- what a write must refuse: a write test expecting `refuse`, whose record is right in every other\n"
+   "  way (the generated server alone accepts it), beside one expecting `accept`;\n"
+   "- what a search or a read must answer: a request test;\n"
+   "- an operation: operation tests with the outputs expected.\n\n"
+   "A statement no write, request or operation can show: write nothing for it. Write only under\n"
+   "tests/: no code, no declined.json. Many statements say the same thing of different types: decide\n"
+   "such a sentence once, but test it for each.\n\n"
+   "To check your tests, run this here (it calls no agent):\n\n"
+   (format "    ~a\n\n" check)
+   "Before the code is written, a write test expecting `refuse` that the generated server accepts\n"
+   "fails with \"write a rule that refuses it\": that is expected, and shows its record is right in\n"
+   "every other way; so does an operation test, until the operation's code is written. Any other\n"
+   "failure of a test is yours to fix.\n"
+   (if (null? here) "" (format "\nTests already here: ~a.\n" (string-join here ", ")))
+   "\n## Statements\n"
+   (statements-text units)
+   (if (zero? (hash-count disputes)) ""
+       (string-append "\n## Tests the code pass disputes\n\n"
+                      "Read each statement again. Correct the test, or keep it when it is right: the code\n"
+                      "pass must then make it pass.\n\n"
+                      (string-append* (for/list ([(f why) (in-hash disputes)]) (format "- `~a`: ~a\n" f why)))))))
+
+;; code-prompt : Guide (listof (listof Statement)) (listof State) (listof string) (listof string)
+;;               (listof string) dir round string -> string
+;; the code pass: the test pass's files (guarded) and what the check, the guard and the review said
+(define (code-prompt g units states loose guarded meddled dir round check)
   (define here (for*/list ([sub (in-list '("rules" "operations" "tests"))]
                            [f (in-list (files-in (build-path dir sub) '("rkt" "cql" "json")))])
                  (format "~a/~a" sub (file-name-from-path f))))
   ;; what the check said: what failed, from the start (code already here may fail); what is open,
-  ;; after a round
-  (define wrong (filter (lambda (st) (or (eq? (state-status st) 'failing) (and (> round 1) (eq? (state-status st) 'open)))) states))
+  ;; after a round; a decline the review disagrees with
+  (define wrong (filter (lambda (st) (or (memq (state-status st) '(failing disputed))
+                                         (and (> round 1) (eq? (state-status st) 'open))))
+                        states))
   (string-append
    (format "# Build ~a ~a\n\n" (guide-name g) (guide-version g))
-   "You are the code-writing pass of a compiler that builds a FHIR server from an implementation\n"
-   (format "guide, ~a ~a (FHIR ~a). The compiler has generated the server from the guide's profiles,\n" (guide-name g) (guide-version g) (guide-fhir-version g))
-   "terminology, operations and server statement. The statements below, grouped by what they are\n"
-   "about, are what the guide says in English that the compiler cannot tell the generated server\n"
-   "enforces. For each, read it and do one of three: write code in this directory that enforces it,\n"
-   "with tests; show with tests alone that the generated server already holds it (a write it\n"
-   "refuses, a search it answers); or decline it with a reason of its own. Many statements say the\n"
-   "same thing of different types: decide such a sentence once, but for each.\n\n"
-   "README.md here says how code is written (Racket or CQL), what a test is, how to decline,\n"
-   "and what the compiler checks. Read it first. The guide's resources are in .build/guide/ and its\n"
-   "examples in .build/guide/example/.\n\n"
+   (guide-intro g "code pass")
+   "For each statement, do one of three: write code in this directory that enforces it; show that\n"
+   "the generated server already holds it (its tests pass with no code); or decline it in\n"
+   "declined.json with a reason of its own. Many statements say the same thing of different types:\n"
+   "decide such a sentence once, but for each.\n\n"
+   "A test pass has written tests from the statements (listed below): make them pass. You may add\n"
+   "tests in new files; do not change or remove the test pass's files: they are put back. If one is\n"
+   "wrong, say why in disputes.json, {\"tests/<file>.json\": \"why\"}: it goes back to the test pass.\n"
+   "A review pass reads every decline: give a reason that says why no write, request or operation\n"
+   "shows the statement.\n\n"
    "To check your work, run this here: it runs the compiler's check alone, calls no agent and says\n"
    (format "what fails (exit 1):\n\n    ~a\n\n" check)
-   (if (null? here) "" (format "Code already here: ~a.\n" (string-join here ", ")))
+   (if (null? guarded) "" (format "Tests of the test pass: ~a.\n" (string-join guarded ", ")))
+   (if (null? here) "" (format "Files already here: ~a.\n" (string-join here ", ")))
    "\n## Statements\n"
-   (string-append*
-    (for/list ([ss (in-list units)])
-      (string-append
-       (format "\n### ~a\n\n" (unit-subject (statement-unit (car ss))))
-       (string-append* (for/list ([s (in-list ss)])
-                         (format "- `~a` (~a) ~a:\n  ~a\n" (statement-id s) (or (statement-conformance s) "—") (statement-where s)
-                                 (regexp-replace* #px"\\s+" (statement-text s) " ")))))))
-   (if (or (pair? wrong) (pair? loose))
+   (statements-text units)
+   (if (or (pair? wrong) (pair? loose) (pair? meddled))
        (string-append "\n## What the check said of the code here\n\n"
                       (string-append* (for/list ([st (in-list wrong)])
                                         (format "- `~a`: ~a\n" (statement-id (state-statement st))
-                                                (if (eq? (state-status st) 'open) "neither implemented nor declined" (state-detail st)))))
-                      (string-append* (for/list ([l (in-list loose)]) (format "- ~a\n" l))))
+                                                (case (state-status st)
+                                                  [(open) "neither implemented nor declined"]
+                                                  [(disputed) (format "~a. Implement it, or decline it with a reason that answers the review" (state-detail st))]
+                                                  [else (state-detail st)]))))
+                      (string-append* (for/list ([l (in-list loose)]) (format "- ~a\n" l)))
+                      (string-append* (for/list ([f (in-list meddled)])
+                                        (format "- ~a is the test pass's and was changed here: it was put back\n" f))))
        "")
    "\nWhen you finish, the compiler checks every file: it loads; no rule refuses or raises on one of\n"
    "the guide's examples; every test answers as it expects; every rule has a test it refuses that the\n"
    "generated server alone accepts; every statement above is implemented by some file's `satisfies`,\n"
    "held by tests, or declined in declined.json.\n"))
+
+;; review-prompt : Guide (listof (list Statement reason (listof file))) -> string
+(define (review-prompt g declines)
+  (string-append
+   (format "# Review of declined statements, ~a ~a\n\n" (guide-name g) (guide-version g))
+   (format "You are the review pass of a compiler that builds a FHIR server from an implementation guide,\n~a ~a (FHIR ~a). "
+           (guide-name g) (guide-version g) (guide-fhir-version g))
+   "A code pass has declined each statement below, with the reason after it.\n"
+   "Decide whether the reason holds. A statement should be implemented, not declined, when a write\n"
+   "the server takes, a request it answers or an operation it runs could show it, or when the\n"
+   "generated server holds it (tests then show it). A decline holds when the statement is about\n"
+   "something a server cannot see or decide. README.md here says what code and tests the build\n"
+   "takes; the guide's resources are in .build/guide/.\n\n"
+   "Write .build/review.json, {\"<statement id>\": \"agree\" | \"disagree: <why, and what to do instead>\"},\n"
+   "an entry for each statement below. Change nothing else.\n\n"
+   "## Declined statements\n\n"
+   (string-append*
+    (for/list ([d (in-list declines)])
+      (define s (car d))
+      (format "- `~a` (~a) ~a:\n  ~a\n  Declined: ~a\n~a" (statement-id s) (or (statement-conformance s) "—") (statement-where s)
+              (one-line (statement-text s)) (one-line (cadr d))
+              (if (null? (caddr d)) "" (format "  The test pass wrote tests for it: ~a\n" (string-join (caddr d) ", "))))))))
 
 ;; shell-word : string -> string   a word as a POSIX shell reads it back
 (define (shell-word w)
@@ -904,37 +1012,125 @@ README
     (string-join (map shell-word (append (list "raco" "fhir-server" "build" (guide-ref g) "-o" (path->string (path->complete-path dir)))
                                          (if capability (list "--capability" capability) '())))
                  " "))
-  (define new-units
-    (let loop ([round 1] [todo pending] [acc kept])
+  ;; the test pass's files (Guarded: hash "tests/<file>" -> bytes): the ones the lock names, as they
+  ;; stand now (a hand edit between builds is the owner's); what a test pass writes joins them
+  (define (test-files-now)
+    (for/hash ([f (in-list (files-in (build-path dir "tests") '("json")))])
+      (values (format "tests/~a" (file-name-from-path f)) (file->bytes f))))
+  (define guarded
+    (let ([now (test-files-now)])
+      (for*/hash ([k (in-list (hash-keys (hash-ref lock 'tests (hasheq))))]
+                  [f (in-value (symbol->string k))] #:when (hash-has-key? now f))
+        (values f (hash-ref now f)))))
+  ;; disputes : -> (hash file -> why)   disputes.json, as the code pass left it
+  (define disputes-file (build-path dir "disputes.json"))
+  (define (disputes-now)
+    (for/hash ([(k v) (in-hash (read-json-file disputes-file (hasheq)))]) (values (symbol->string k) (format "~a" v))))
+  ;; named-by : file Guarded -> (listof statement-id)   the statements a test file's tests name
+  (define (named-by f guarded)
+    (define js (with-handlers ([exn:fail? (lambda (_) '())]) (bytes->jsexpr (hash-ref guarded f #""))))
+    (for/list ([t (in-list (if (list? js) js (list js)))] #:when (and (hash? t) (string? (hash-ref t 'statement #f))))
+      (hash-ref t 'statement)))
+  (define (session! file text)
+    (define prompt-file (build-path dir ".build" (string-append file ".prompt.md")))
+    (display-to-file text prompt-file #:exists 'truncate)
+    (run-agent! agent dir prompt-file (build-path dir ".build" (string-append file ".log")) seconds))
+  (define (exit-note pass exit)
+    (cond [(eq? exit 'timeout) (format " (~a: timed out)" pass)] [(equal? exit 0) ""] [else (format " (~a: exit ~a)" pass exit)]))
+  (define reviewed-file (build-path dir "reviewed.json"))
+  (define-values (new-units final-guarded)
+    (let loop ([round 1] [todo pending] [acc kept] [guarded guarded] [meddled '()])
       (cond
-        [(null? todo) acc]
+        [(null? todo) (values acc guarded)]
         [else
          (define sessions (in-sessions todo))
-         (for ([sess (in-list sessions)] [k (in-naturals 1)])
-           (define file (format "round-~a-session-~a" round k))
-           (define prompt-file (build-path dir ".build" (string-append file ".prompt.md")))
+         (define many? (> (length sessions) 1))
+         ;; the test pass: every unit in the first round; after, the units whose tests are disputed
+         (define disputes (disputes-now))
+         (define-values (guarded* answered test-exits)
+           (for/fold ([guarded guarded] [answered '()] [exits '()]) ([sess (in-list sessions)] [k (in-naturals 1)])
+             (define ds (for/hash ([(f why) (in-hash disputes)]
+                                   #:when (for*/or ([ss (in-list sess)] [s (in-list ss)]) (member (statement-id s) (named-by f guarded))))
+                          (values f why)))
+             (define units (if (= round 1) sess
+                               (filter (lambda (ss) (for/or ([f (in-hash-keys ds)]) (ormap (lambda (s) (member (statement-id s) (named-by f guarded))) ss))) sess)))
+             (cond
+               [(null? units) (values guarded answered (cons #f exits))]
+               [else
+                (define before (test-files-now))
+                (define exit (session! (format "round-~a-session-~a-tests" round k) (tests-prompt g units ds dir check-command)))
+                (define after (test-files-now))
+                (define g* (for/fold ([g* (for/hash ([(f b) (in-hash guarded)] #:when (hash-has-key? after f)) (values f b))])
+                                     ([(f b) (in-hash after)] #:unless (equal? (hash-ref before f #f) b))
+                             (hash-set g* f b)))
+                (values g* (append (hash-keys ds) answered) (cons exit exits))])))
+         ;; disputes the test pass has answered are gone; the others wait for it
+         (let ([left (for/hasheq ([(f why) (in-hash disputes)] #:unless (member f answered)) (values (string->symbol f) why))])
+           (if (zero? (hash-count left))
+               (when (file-exists? disputes-file) (delete-file disputes-file))
+               (write-file disputes-file left)))
+         ;; the code pass
+         (define code-exits
+           (for/list ([sess (in-list sessions)] [k (in-naturals 1)])
+             (session! (format "round-~a-session-~a" round k)
+                       (code-prompt g sess (of-unit (append* sess) (check-now)) (loose-now)
+                                    (sort (hash-keys guarded*) string<?) meddled dir round check-command))))
+         ;; what the code pass changed of the test pass's files is put back
+         (define meddled*
+           (let ([now (test-files-now)])
+             (for/list ([(f b) (in-hash guarded*)] #:unless (equal? (hash-ref now f #f) b))
+               (call-with-output-file (build-path dir f) #:exists 'truncate (lambda (o) (write-bytes b o)))
+               f)))
+         (for ([sess (in-list sessions)] [k (in-naturals 1)] [te (in-list (reverse test-exits))] [ce (in-list code-exits)])
            (define all (append* sess))
-           (display-to-file (prompt g sess (of-unit all (check-now)) (loose-now) dir round check-command) prompt-file #:exists 'truncate)
-           (define exit (run-agent! agent dir prompt-file (build-path dir ".build" (string-append file ".log")) seconds))
-           (say (format "agent round ~a~a: ~a (~a statement~a)~a: ~a" round
-                        (if (> (length sessions) 1) (format ", session ~a of ~a" k (length sessions)) "")
+           (say (format "agent round ~a~a (~a): ~a (~a statement~a)~a~a: ~a" round
+                        (if many? (format ", session ~a of ~a" k (length sessions)) "")
+                        (if (eq? te #f) "code" "tests, code")
                         (string-join (map (lambda (ss) (statement-unit (car ss))) sess) ", ")
                         (length all) (plural (length all))
-                        (if (eq? exit 'timeout) " (timed out)" (if (equal? exit 0) "" (format " (exit ~a)" exit)))
+                        (if te (exit-note "tests" te) "") (exit-note "code" ce)
                         (counts (of-unit all (check-now))))))
+         ;; the review pass: each decline of these units not yet reviewed with this very reason
+         (define declined (build-declined (open-build dir)))
+         (define reviews (read-json-file reviewed-file (hasheq)))
+         (define to-review
+           (for*/list ([ss (in-list todo)] [s (in-list ss)]
+                       #:when (hash-has-key? declined (statement-id s))
+                       [why (in-value (format "~a" (hash-ref declined (statement-id s))))]
+                       #:unless (let ([r (hash-ref reviews (string->symbol (statement-id s)) #f)])
+                                  (and (hash? r) (equal? (hash-ref r 'declined #f) why))))
+             (list s why (sort (for/list ([f (in-hash-keys guarded*)] #:when (member (statement-id s) (named-by f guarded*))) f) string<?))))
+         (when (pair? to-review)
+           (define answer (build-path dir ".build" "review.json"))
+           (when (file-exists? answer) (delete-file answer))
+           (define exit (session! (format "round-~a-review" round) (review-prompt g to-review)))
+           (define verdicts (read-json-file answer (hasheq)))
+           (define merged
+             (for/fold ([r reviews]) ([d (in-list to-review)])
+               (define v (hash-ref verdicts (string->symbol (statement-id (car d))) #f))
+               (if (string? v) (hash-set r (string->symbol (statement-id (car d))) (hasheq 'declined (cadr d) 'verdict v)) r)))
+           (write-file reviewed-file merged)
+           (define against (count (lambda (d) (let ([v (hash-ref verdicts (string->symbol (statement-id (car d))) #f)])
+                                                (and (string? v) (regexp-match? #rx"^disagree" v))))
+                                  to-review))
+           (say (format "agent round ~a (review): ~a decline~a~a: ~a agreed, ~a disagreed" round
+                        (length to-review) (plural (length to-review)) (exit-note "review" exit)
+                        (- (count (lambda (d) (string? (hash-ref verdicts (string->symbol (statement-id (car d))) #f))) to-review) against)
+                        against)))
          (define after (check-now))
          (define acc* (for/fold ([acc acc]) ([ss (in-list todo)])
                         (hash-set acc (string->symbol (statement-unit (car ss))) (hasheq 'hash (unit-hash ss) 'agent agent 'rounds round))))
          (define left (filter (lambda (ss) (not (done? (of-unit ss after)))) todo))
          (define loose? (pair? (loose-now)))
          (if (or (>= round rounds) (and (null? left) (not loose?)))
-             acc*
-             (loop (add1 round) (if (null? left) todo left) acc*))])))
+             (values acc* guarded*)
+             (loop (add1 round) (if (null? left) todo left) acc* guarded* meddled*))])))
   (define states (check-now))
   (write-file (build-path dir "build.lock")
               (hasheq 'guide (guide-ref g) 'capability (or capability (json-null))
                       'name (guide-name g) 'version (guide-version g) 'fhirVersion (guide-fhir-version g)
                       'units new-units
+                      'tests (for/hasheq ([(f b) (in-hash final-guarded)]) (values (string->symbol f) (sha1 (open-input-bytes b))))
                       'statements (for/hasheq ([st (in-list states)])
                                     (values (string->symbol (statement-id (state-statement st)))
                                             (state->jsexpr st #:id? #f)))))
@@ -953,7 +1149,7 @@ README
 
 ;; counts : (listof State) -> string
 (define (counts states)
-  (string-join (for/list ([st (in-list '(implemented declined set-aside unmet open failing))]
+  (string-join (for/list ([st (in-list '(implemented declined disputed set-aside unmet open failing))]
                           #:when (positive? (count (lambda (s) (eq? (state-status s) st)) states)))
                  (format "~a ~a" (count (lambda (s) (eq? (state-status s) st)) states) st))
                ", "))
@@ -976,6 +1172,9 @@ README
    (string-append* (for/list ([l (in-list loose)]) (format "error: ~a\n" l)))
    (string-append* (for/list ([st (in-list states)] #:when (eq? (state-status st) 'unmet))
                      (format "warning: ~a: \"~a\" (~a): the generated server does not meet it: ~a\n" (statement-where (state-statement st))
+                             (short (statement-text (state-statement st))) (statement-id (state-statement st)) (state-detail st))))
+   (string-append* (for/list ([st (in-list states)] #:when (eq? (state-status st) 'disputed))
+                     (format "warning: ~a: \"~a\" (~a): declined, ~a\n" (statement-where (state-statement st))
                              (short (statement-text (state-statement st))) (statement-id (state-statement st)) (state-detail st))))
    (string-append* (for/list ([st (in-list states)] #:when (eq? (state-status st) 'open))
                      (format "warning: ~a: \"~a\" (~a): not implemented\n" (statement-where (state-statement st)) (short (statement-text (state-statement st)))

@@ -406,12 +406,17 @@ These are outside what a guide's resources state, or what the generated server d
 A guide says more in English than its profiles and its statement do: what a server or a record
 SHALL or SHOULD do. `raco fhir-server build <guide> -o <dir> --agent '<command>'` compiles that
 too. The formal parts are compiled as above; each statement in English that the generated server
-does not enforce goes to a coding agent, all of them in one session (more only for a very large
-guide; US Core's 347 statements are one). The agent is
-any command that reads a prompt on standard input and edits files in its working directory, the
-build directory. It writes rules (Racket, or CQL where a rule reads as CQL, each asked of every create and
-update of its type: accept, refuse with a message, or decide nothing), code for operations with no logic,
-and tests, or declines a statement with a reason. `<dir>/README.md` says how each is written.
+does not enforce goes to a coding agent, all of them together (more sessions only for a very
+large guide; US Core's 347 statements are one), in three passes, each a session of its own. The
+agent is any command that reads a prompt on standard input and edits files in its working
+directory, the build directory. The test pass writes tests from the statements alone. The code
+pass writes rules (Racket, or CQL where a rule reads as CQL, each asked of every create and update
+of its type: accept, refuse with a message, or decide nothing) and code for operations with no
+logic that make those tests pass, or declines a statement with a reason; it cannot change the
+test pass's tests (a change is put back), and may dispute one (`disputes.json`), which goes back
+to the test pass. The review pass reads each new decline and agrees or disagrees
+(`reviewed.json`): a disagreement goes back to the code pass, and one that stands is said as a
+warning (`disputed`). `<dir>/README.md` says how each is written.
 
 The compiler then checks the code: each file loads, no rule refuses or raises on one of the
 guide's own examples, each test answers as it expects, and each statement is implemented or
