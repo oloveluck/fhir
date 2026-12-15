@@ -6239,8 +6239,9 @@ code hooks, with HAPI's unique SearchParameters and Medplum's `writeConstraint` 
 declarative ones), then: "The spec is made from structure definitions operation definitions
 capabilities and also English descriptions of semantics and behavior. A coding agent can handle the
 non deterministic part. It should feel like a standard compiled program, just might take a while to
-start the first time to write all the code and test it." Racket or Python for the code, CQL where it
-reads well; an agent session per resource type, the cache per statement.
+start the first time to write all the code and test it." Then: "I don't really want the server
+code to be written in Python. Use racket or the DSLs": Racket for the code, CQL where a rule reads
+as CQL; an agent session per resource type, the cache per statement.
 - **`raco fhir-server build <guide> -o <dir> [--capability id] [--agent '<command>'] [--rounds 3]
   [--timeout 1800] [--json]`, `build <guide> --list`, `serve <dir>`** (server-cli.rkt `cmd-build`,
   `cmd-serve-build`; fhir-server `store/build.rkt`). Passes: (1) read the guide (`read-guide`: the
@@ -6260,21 +6261,22 @@ reads well; an agent session per resource type, the cache per statement.
   lock in two seconds, and without `--agent` a build only checks. A hand edit is kept while it
   passes. `README.md` in the build directory is the contract (`build-readme`).
 - **The code**: `rules/*.rkt` (`type satisfies check`; `check : target previous records -> #t | #f
-  | message | 'undecided`), `rules/*.py` (`TYPE SATISFIES check`), `rules/<Type>Rules.cql` (a
-  define per statement id, parameters `target`/`previous`; a define after `context Unfiltered` is
-  asked with no subject); `operations/*.rkt|py` (`operation satisfies run`: inputs as name -> list,
+  | message | 'undecided`), `rules/<Type>Rules.cql` (a define per statement id, parameters
+  `target`/`previous`; a define in `context Patient` reads the written record's patient's records,
+  one after `context Unfiltered` is asked with no subject); `operations/*.rkt` (`operation satisfies run`: inputs as name -> list,
   the subject, records -> the out parameters), `operations/<Code>Operation.cql` (served through
   `cqf-library`); `tests/*.json`; `declined.json`. Records are read through `fhir/store/rule-kit`
-  (`records-all`, `records-read`, `records-of-patient`) as they would stand with the write made;
-  Python's through one worker process (`store/python-rules.rkt`, `store/rule-worker.py`: JSON
-  lines, a read answered mid-call, `-I -B`, a file reloaded when it changes, errors at the file's
-  line). Racket rules are loaded in a namespace of their own with the rule kit attached.
+  (`records-all`, `records-read`, `records-of-patient`) as they would stand with the write made.
+  Python was a third language for a day (a worker process) and was taken out at the owner's word;
+  a file of another language in `rules/` or `operations/` is a build error that says what to write.
+  Racket rules are loaded in a namespace of their own with the rule kit attached.
 - What is not compiled is said: requirements of the server statement the server does not run, and
   obligations of other actors (IPS: 580 obligations of its Creator and Consumer, said in one note;
   its English for a server is one sentence and `$summary`). US Core 8: 347 statements in 30 units;
   built with a stand-in agent in 8 s, checked again without one in 4 s.
 - `tests/build-test.rkt` (a school guide in FSH; `tests/build-agent.rkt`, a deterministic stand-in
-  agent writing Racket, Python and CQL, careless in its first round): a failure given back and
+  agent writing Racket and CQL — the rule that reads a patient's other doses is CQL —, careless
+  in its first round): a failure given back and
   fixed, a rebuild to the same lock without the agent, a changed sentence sending only its unit
   to the agent, a hand edit failing the build at its statement, a file that does not load, and
   the linked server refusing what the code refuses (422 with the statement's words and id) and

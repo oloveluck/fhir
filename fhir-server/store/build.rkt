@@ -11,8 +11,8 @@
 ;;;   2. the formal parts are compiled by ig-server.rkt (at `serve`);
 ;;;   3. the statements are compiled by a coding agent: for each unit (a resource type, an
 ;;;      operation, the guide as a whole) a command the caller names is given a prompt and writes
-;;;      code into the build directory — Racket, Python or CQL — with tests, or declines a statement
-;;;      with a reason;
+;;;      code into the build directory — Racket, or CQL where a rule reads as CQL — with tests, or
+;;;      declines a statement with a reason;
 ;;;   4. the code is checked as a compiler checks a program: each file loads, no rule refuses or
 ;;;      raises on one of the guide's own examples, each test answers as it expects, and each
 ;;;      statement is implemented or declined; what fails goes back to the agent, round by round;
@@ -35,7 +35,7 @@
 ;;;     elsewhere : (listof actor)   an actor named by each obligation that is another actor's (a
 ;;;                document's creator, a consumer): said, not compiled
 ;;;   A Code is (code file lang kind type op satisfies problem run library)
-;;;     lang : 'racket | 'python | 'cql;  kind : 'rule | 'operation
+;;;     lang : 'racket | 'cql | #f (not code the build runs);  kind : 'rule | 'operation
 ;;;     type : a rule's resource type;  op : an operation's code (a CQL operation: its file's stem)
 ;;;     satisfies : (listof statement-id);  problem : string | #f (it does not load)
 ;;;     run : a Racket rule's `check` or operation's `run`, else #f;  library : a CQL Library | #f
@@ -53,7 +53,7 @@
          (only-in fhir/core/r4/codes code:operation-parameter-use)
          (only-in cql/library library-resource)
          fhir/store/rule-kit
-         "python-rules.rkt" "scaffold.rkt" "ig-plan.rkt"
+         "scaffold.rkt" "ig-plan.rkt"
          (only-in "fhir-sqlite.rkt" open-fhir-store)
          (only-in "ig-server.rkt" make-ig-server ig-server-gaps ig-server-plan))
 
@@ -182,33 +182,37 @@ Racket (`rules/<name>.rkt`):
   (or (hash-has-key? target 'birthDate) "A patient SHALL have a birth date."))
 ```
 
-Python (`rules/<name>.py`):
+`records` reads the server's records: `records-all`, `records-read`, `records-of-patient`
+(fhir/store/rule-kit).
 
-```python
-TYPE = "Immunization"
-SATISFIES = ["s5e6f7a8b"]
+CQL (`rules/<Type>Rules.cql`), where a rule reads as CQL: a Library with parameters `target` and
+`previous` of that type and a define named by each statement id it implements; true accepts,
+false refuses, null decides nothing. A define in `context Patient` reads the written record's
+patient's records (with the write made); one after `context Unfiltered` reads every record.
 
-def check(target, previous, records):
-    """True accepts, False or a message refuses, None decides nothing."""
-    same = [r for r in records.of_patient("Immunization", target["patient"]["reference"])
-            if r["id"] != target.get("id") and r.get("status") == "completed"]
-    return "a second completed dose" if same and target.get("status") == "completed" else True
+```cql
+library ImmunizationRules version '1'
+using FHIR version '4.0.1'
+include FHIRHelpers version '4.0.1'
+
+parameter "target" Immunization
+parameter "previous" Immunization
+
+context Patient
+
+define "s5e6f7a8b":
+  target.status != 'completed'
+    or not exists ([Immunization] I
+                    where I.id != target.id and I.status = 'completed'
+                      and I.vaccineCode ~ target.vaccineCode)
 ```
-
-`records` reads the server's records: `all(type)`, `read(type, id)`, `of_patient(type, patient)`
-in Python; `records-all`, `records-read`, `records-of-patient` in Racket (fhir/store/rule-kit).
-
-CQL (`rules/<Type>Rules.cql`): a Library with parameters `target` and `previous` of that type and
-a define named by each statement id it implements; true accepts, false refuses, null decides
-nothing. A define after `context Unfiltered` reads every record, one in `context Patient` the
-written record's patient's.
 
 ## Operations: `operations/`
 
 An operation the guide defines with no logic is answered by code. Racket provides `operation`
-(its code, without `$`), `satisfies` and `run`; Python has `OPERATION`, `SATISFIES` and `run`:
-`run(inputs, subject, records)` is given the `in` parameters (a dict of name to a list of values)
-and the resource it is called on (or None), and answers a dict of its `out` parameters. CQL:
+(its code, without `$`), `satisfies` and `run`: `(run inputs subject records)` is given the `in`
+parameters (a hash of name to a list of values) and the resource it is called on (or #f), and
+answers a hash of its `out` parameters. CQL:
 `operations/<Code>Operation.cql`, a define for each `out` parameter.
 
 ## Tests: `tests/*.json`
@@ -245,6 +249,15 @@ README
               f)
             string<? #:key path->string)
       '()))
+;; source-files : dir -> (listof path)   every file an agent put there but hidden and backup files
+(define (source-files d)
+  (if (directory-exists? d)
+      (sort (for/list ([f (in-list (directory-list d #:build? #t))]
+                       #:when (file-exists? f)
+                       #:unless (regexp-match? #rx"^[.]|~$" (path->string (file-name-from-path f))))
+              f)
+            string<? #:key path->string)
+      '()))
 (define (path-get-extension* f)
   (let ([m (regexp-match #rx"[.]([a-z]+)$" (path->string f))]) (and m (cadr m))))
 
@@ -267,21 +280,6 @@ README
             [(not (procedure? run)) (format "provides no `~a` procedure" (if (eq? kind 'rule) "check" "run"))]
             [else #f]))
     (code f 'racket kind type op (if (list? satisfies) satisfies '()) problem run #f)))
-
-;; python-code : file kind -> Code
-(define (python-code f kind)
-  (define d (python-describe f))
-  (define (bad why) (code f 'python kind #f #f '() why #f #f))
-  (cond
-    [(eq? (car d) 'error) (bad (cadr d))]
-    [else
-     (define h (cadr d))
-     (define satisfies (hash-ref h 'satisfies '()))
-     (define type (hash-ref h 'type #f))
-     (define op (hash-ref h 'operation #f))
-     (cond [(and (eq? kind 'rule) (not (string? type))) (bad "has no TYPE: the resource type its writes are of")]
-           [(and (eq? kind 'operation) (not (string? op))) (bad "has no OPERATION: its code")]
-           [else (code f 'python kind (and (string? type) type) (and (string? op) op) satisfies #f #f #f)])]))
 
 ;; cql-code : file kind ids -> Code   a rules Library implements the defines named by a statement id
 ;; that are not `null`; an operations Library is named <Code>Operation
@@ -319,11 +317,11 @@ README
   (define ids (map symbol->string (hash-keys (hash-ref lock 'statements (hasheq)))))
   (define texts (for/hash ([(k v) (in-hash (hash-ref lock 'statements (hasheq)))]) (values (symbol->string k) (hash-ref v 'text ""))))
   (define (codes-in sub kind)
-    (for/list ([f (in-list (files-in (build-path dir sub) '("rkt" "py" "cql")))])
+    (for/list ([f (in-list (source-files (build-path dir sub)))])
       (case (path-get-extension* f)
         [("rkt") (racket-code f kind)]
-        [("py") (python-code f kind)]
-        [else (cql-code f kind ids)])))
+        [("cql") (cql-code f kind ids)]
+        [else (code f #f kind #f #f '() "is not code the build runs: write it in Racket (.rkt) or CQL (.cql)" #f #f)])))
   (define codes (append (codes-in "rules" 'rule) (codes-in "operations" 'operation)))
   (define tests
     (for*/list ([f (in-list (files-in (build-path dir "tests") '("json")))]
@@ -354,8 +352,6 @@ README
   (define (failed e) (list 'error (first-line (exn-message e))))
   (case (code-lang c)
     [(racket) (with-handlers ([exn:fail? failed]) (normal ((code-run c) written previous (records-of with-target))))]
-    [(python) (let ([a (python-check (code-file c) written previous (records-of with-target))])
-                (if (eq? (car a) 'error) a (normal (cadr a))))]
     [(cql) (cql-verdict b c id written previous with-target)]))
 
 ;; cql-verdict : Build Code define target previous data -> Verdict
@@ -397,7 +393,6 @@ README
     (case (code-lang c)
       [(racket) (with-handlers ([exn:fail? (lambda (e) (list 'error (first-line (exn-message e))))])
                   (list 'ok ((code-run c) in subject (records-of data))))]
-      [(python) (python-run (code-file c) in subject (records-of data))]
       [else (list 'error "a CQL operation is answered by its Library")]))
   (cond [(eq? (car answered) 'error) answered]
         [(hash? (cadr answered))
@@ -406,7 +401,7 @@ README
         [else (list 'error (format "run answered ~e: answer a hash of the out parameters" (cadr answered)))]))
 
 ;; build-operations : Build OperationDefinitions -> (listof operation)
-;; each operation of the guide that some code answers: Racket or Python as a procedure; CQL as the
+;; each operation of the guide that some code answers: Racket as a procedure; CQL as the
 ;; definition's logic (cqf-library: its Library must be in the server's store)
 (define (build-operations b ods)
   (for*/list ([od (in-list ods)]
@@ -490,7 +485,8 @@ README
   (for/list ([c (in-list (build-codes b))]
              #:when (code-problem c)
              #:unless (ormap (lambda (id) (member id ids)) (code-satisfies c)))
-    (format "~a: does not load: ~a" (path->string (find-relative-path (simple-form-path (build-dir b)) (simple-form-path (code-file c))))
+    (format (if (code-lang c) "~a: does not load: ~a" "~a: ~a")
+            (path->string (find-relative-path (simple-form-path (build-dir b)) (simple-form-path (code-file c))))
             (code-problem c))))
 
 ;; rule-problem : Build Code id examples data tests -> string | #f
@@ -571,7 +567,7 @@ README
    "terminology, operations and server statement. The statements below are what the guide says in\n"
    (format "English about ~a that the generated server does not enforce. Write code in this directory\n" (unit-subject u))
    "that enforces each one, with tests, or decline it with a reason.\n\n"
-   "README.md here says how code is written (Racket, Python or CQL), what a test is, how to decline,\n"
+   "README.md here says how code is written (Racket or CQL), what a test is, how to decline,\n"
    "and what the compiler checks. Read it first. The guide's resources are in .build/guide/ and its\n"
    "examples in .build/guide/example/.\n"
    (if (null? here) "" (format "Code already here: ~a.\n" (string-join here ", ")))

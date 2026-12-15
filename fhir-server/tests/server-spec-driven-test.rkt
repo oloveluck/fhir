@@ -44,5 +44,4 @@
           ("previous" . "the name of a CQL rule's parameter: the version held")
           ("example" . "the folder the guide's examples are copied to, as a package keeps them"))
         #:sets r4:code-sets)
-  (held "store/rule-kit.rkt" '() #:sets r4:code-sets)
-  (held "store/python-rules.rkt" '(("read" . "a request of the Python worker's protocol: one record read")) #:sets r4:code-sets))
+  (held "store/rule-kit.rkt" '() #:sets r4:code-sets))

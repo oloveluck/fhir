@@ -3,8 +3,8 @@
 ;;; tests/build-test.rkt — `raco fhir-server build`: a small guide written here compiled whole. Its
 ;;; profiles say three things in English the generated server cannot enforce (a pupil has a birth
 ;;; date; no second completed dose of one vaccine; a completed dose says when) and it defines an
-;;; operation with no logic. A stand-in agent (tests/build-agent.rkt) writes Racket, Python and CQL
-;;; for them; the build checks the code against the guide's example and the tests the agent wrote,
+;;; operation with no logic. A stand-in agent (tests/build-agent.rkt) writes Racket and CQL for
+;;; them; the build checks the code against the guide's example and the tests the agent wrote,
 ;;; gives a failure back to the agent, keeps the result with a lock, builds an unchanged guide again
 ;;; without the agent, and the server it links refuses what the code refuses.
 
@@ -94,11 +94,10 @@ FSH
                         "A pupil SHALL NOT have two completed doses of one vaccine." "implemented"
                         "A completed dose SHALL state when it was given." "implemented"
                         "$dose-count: How many doses a pupil has had." "implemented"))
-    ;; which code implements what, in three languages
+    ;; which code implements what, in Racket and CQL (the rule that reads other records is CQL)
     (check-equal? (sort (for/list ([(k v) (in-hash (hash-ref (build-lock app) 'statements))]) (car (hash-ref v 'by))) string<?)
-                  '("operations/dose_count.rkt" "rules/ImmunizationRules.cql" "rules/doses.py" "rules/pupil.rkt"))
-    (check-true (file-exists? (build-path app "README.md")))
-    (check-false (directory-exists? (build-path app "rules" "__pycache__"))))
+                  '("operations/dose_count.rkt" "rules/ImmunizationRules.cql" "rules/ImmunizationRules.cql" "rules/pupil.rkt"))
+    (check-true (file-exists? (build-path app "README.md"))))
 
   (test-case "an unchanged guide builds again without the agent, to the same lock"
     (define before (file->string (build-path app "build.lock")))
@@ -130,6 +129,13 @@ FSH
     (check-equal? code2 1)
     (check-regexp-match #rx"error: rules/pupil.rkt: does not load: provides no `satisfies`" out2)
     (display-to-file good f #:exists 'truncate)
+    ;; code in a language the build does not run is said, not passed over
+    (define py (build-path app "rules" "doses.py"))
+    (display-to-file "TYPE = 'Immunization'\n" py #:exists 'truncate)
+    (define-values (code4 out4) (build!))
+    (check-equal? code4 1)
+    (check-regexp-match #rx"error: rules/doses.py: is not code the build runs: write it in Racket [(][.]rkt[)] or CQL [(][.]cql[)]" out4)
+    (delete-file py)
     (define-values (code3 _out3) (build!))
     (check-equal? code3 0))
 

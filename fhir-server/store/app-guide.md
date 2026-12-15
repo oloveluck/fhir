@@ -408,8 +408,8 @@ SHALL or SHOULD do. `raco fhir-server build <guide> -o <dir> --agent '<command>'
 too. The formal parts are compiled as above; each statement in English that the generated server
 does not enforce goes to a coding agent, one resource type (or operation) at a time. The agent is
 any command that reads a prompt on standard input and edits files in its working directory, the
-build directory. It writes rules (Racket, Python or CQL, each asked of every create and update of
-its type: accept, refuse with a message, or decide nothing), code for operations with no logic,
+build directory. It writes rules (Racket, or CQL where a rule reads as CQL, each asked of every create and
+update of its type: accept, refuse with a message, or decide nothing), code for operations with no logic,
 and tests, or declines a statement with a reason. `<dir>/README.md` says how each is written.
 
 The compiler then checks the code: each file loads, no rule refuses or raises on one of the

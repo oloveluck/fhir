@@ -9,8 +9,7 @@
 ;;;   (records-read r type id)            one record, or #f
 ;;;   (records-of-patient r type patient) a patient's records of a type (patient: an id or
 ;;;                                       "Patient/<id>")
-;;; Records are FHIR JSON (jsexprs). Python code is given the same three as methods of its
-;;; `records` argument (store/rule-worker.py).
+;;; Records are FHIR JSON (jsexprs). A CQL rule reads the same records through its retrieves.
 
 (require racket/contract racket/string fhir/data-source)
 
