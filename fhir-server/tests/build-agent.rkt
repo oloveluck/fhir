@@ -3,9 +3,11 @@
 ;;; tests/build-agent.rkt — a stand-in for the coding agent `raco fhir-server build` calls, for the
 ;;; school guide of tests/build-test.rkt. It reads the prompt on standard input, as an agent does,
 ;;; and writes what a careful agent would for each statement it recognises: a Racket rule (a pupil
-;;; has a birth date), a CQL Library of two rules (no second completed dose, which reads the
-;;; patient's other records; a completed dose says when), Racket for the operation $dose-count,
-;;; tests for each, and a declined statement for anything else. Deterministic, so the build can be tested.
+;;; has a birth date), a CQL rule (no second completed dose, which reads the patient's other
+;;; records), Racket for the operation $dose-count, tests for each; tests alone for what the
+;;; generated server holds already (a completed dose says when: R4 requires it; doses are found
+;;; by patient: a search); and a declined statement for anything else. Deterministic, so the
+;;; build can be tested.
 ;;;
 ;;;   racket build-agent.rkt [careless]
 ;;; careless: the first round's birth-date rule refuses every pupil (the guide's own example among
@@ -56,27 +58,34 @@
     (test! "pupil.json" (list (hasheq 'statement id 'write (pupil 'id "bob") 'expect "refuse")
                               (hasheq 'statement id 'write (pupil 'id "cy" 'birthDate "2016-01-01") 'expect "accept")))))
 
-;; the two Immunization statements, as one CQL Library: one rule reads the patient's other doses
-(let ([doses (id-of #rx"two completed doses")] [dated (id-of #rx"SHALL state when")])
-  (when (or doses dated)
-    (for ([id (list doses dated)] #:when id) (handled! id))
+;; no second completed dose: a CQL rule that reads the patient's other doses
+(let ([doses (id-of #rx"two completed doses")])
+  (when doses
+    (handled! doses)
     (write! "rules/ImmunizationRules.cql"
             (string-append
              "library ImmunizationRules version '1'\nusing FHIR version '4.0.1'\ninclude FHIRHelpers version '4.0.1'\n\n"
              "parameter \"target\" Immunization\nparameter \"previous\" Immunization\n\ncontext Patient\n\n"
-             (if doses
-                 (format (string-append "define \"~a\":\n  target.status != 'completed'\n"
-                                        "    or not exists ([Immunization] I\n"
-                                        "                    where I.id != target.id and I.status = 'completed'\n"
-                                        "                      and I.vaccineCode ~~ target.vaccineCode)\n\n")
-                         doses)
-                 "")
-             (if dated (format "define \"~a\": target.status != 'completed' or target.occurrence is not null\n" dated) "")))
-    (when doses
-      (test! "doses.json" (list (hasheq 'statement doses 'write (dose "d2" "completed" "03") 'data (list (dose "d1" "completed" "03")) 'expect "refuse")
-                                (hasheq 'statement doses 'write (dose "d2" "completed" "08") 'data (list (dose "d1" "completed" "03")) 'expect "accept"))))
-    (when dated
-      (test! "when.json" (list (hasheq 'statement dated 'write (dose "d3" "completed" "08" #f) 'expect "refuse"))))))
+             (format (string-append "define \"~a\":\n  target.status != 'completed'\n"
+                                    "    or not exists ([Immunization] I\n"
+                                    "                    where I.id != target.id and I.status = 'completed'\n"
+                                    "                      and I.vaccineCode ~~ target.vaccineCode)\n")
+                     doses)))
+    (test! "doses.json" (list (hasheq 'statement doses 'write (dose "d2" "completed" "03") 'data (list (dose "d1" "completed" "03")) 'expect "refuse")
+                              (hasheq 'statement doses 'write (dose "d2" "completed" "08") 'data (list (dose "d1" "completed" "03")) 'expect "accept")))))
+
+;; held by the generated server already, shown by tests alone: R4 requires a dose's occurrence;
+;; a pupil's doses are found by searching
+(let ([dated (id-of #rx"SHALL state when")])
+  (when dated
+    (handled! dated)
+    (test! "when.json" (list (hasheq 'statement dated 'write (dose "d3" "completed" "08" #f) 'expect "refuse")))))
+(let ([found (id-of #rx"find a pupil's doses")])
+  (when found
+    (handled! found)
+    (test! "found.json" (list (hasheq 'statement found 'data (list (pupil 'id "ann") (dose "d1" "completed" "03"))
+                                      'request (hasheq 'method "GET" 'url "Immunization?patient=Patient/ann")
+                                      'expect (hasheq 'status 200 'ids '("Immunization/d1")))))))
 
 (let ([id (id-of #rx"^[$]dose-count")])
   (when id

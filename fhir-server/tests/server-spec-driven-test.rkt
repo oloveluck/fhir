@@ -42,6 +42,7 @@
   (held "store/build.rkt"
         `(("target" . "the name of a CQL rule's parameter: the record being written")
           ("previous" . "the name of a CQL rule's parameter: the version held")
-          ("example" . "the folder the guide's examples are copied to, as a package keeps them"))
+          ("example" . "the folder the guide's examples are copied to, as a package keeps them")
+          ("GET" . "a request test's method when it names none: an HTTP method of the wire"))
         #:sets r4:code-sets)
   (held "store/rule-kit.rkt" '() #:sets r4:code-sets))

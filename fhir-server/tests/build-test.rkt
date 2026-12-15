@@ -67,7 +67,9 @@ Usage: #example
 FSH
                                     )
                      (build-path guide "guide.fsh") #:exists 'truncate))
-  (define dose-words "A vaccination given at school. A pupil SHALL NOT have two completed doses of one vaccine. A completed dose SHALL state when it was given.")
+  (define dose-words (string-append "A vaccination given at school. A pupil SHALL NOT have two completed doses of one vaccine. "
+                                    "A completed dose SHALL state when it was given. The server SHALL find a pupil's doses by patient. "
+                                    "A client SHALL send each dose once. A dose SHOULD record its lot number."))
   (write-guide! dose-words)
   (define app (build-path dir "app"))
 
@@ -87,17 +89,24 @@ FSH
     (define-values (code out) (build! "--agent" agent))
     (check-equal? code 0 out)
     ;; one session a round: every unit together, then the one that failed
-    (check-regexp-match #rx"agent round 1: [$]dose-count, Immunization, Patient [(]4 statements[)]: 3 implemented, 1 failing\nagent round 2: Patient [(]1 statement[)]: 1 implemented" out)
-    (check-regexp-match #rx"example.school 0.1.0: 4 statements: 4 implemented" out)
+    ;; the client's statement and the advice are set aside by the compiler, not given to the agent
+    (check-regexp-match #rx"agent round 1: [$]dose-count, Immunization, Patient [(]5 statements[)]: 4 implemented, 1 failing\nagent round 2: Patient [(]1 statement[)]: 1 implemented" out)
+    (check-regexp-match #rx"example.school 0.1.0: 7 statements: 5 implemented, 2 set-aside" out)
+    (check-false (regexp-match? #rx"A client SHALL|SHOULD record" (file->string (build-path app ".build" "round-1-session-1.prompt.md"))))
     (check-equal? (calls) 2)
     (check-equal? (lock-statuses)
                   (hash "A pupil SHALL have a birth date." "implemented"
                         "A pupil SHALL NOT have two completed doses of one vaccine." "implemented"
                         "A completed dose SHALL state when it was given." "implemented"
+                        "The server SHALL find a pupil's doses by patient." "implemented"
+                        "A client SHALL send each dose once." "set-aside"
+                        "A dose SHOULD record its lot number." "set-aside"
                         "$dose-count: How many doses a pupil has had." "implemented"))
-    ;; which code implements what, in Racket and CQL (the rule that reads other records is CQL)
-    (check-equal? (sort (for/list ([(k v) (in-hash (hash-ref (build-lock app) 'statements))]) (car (hash-ref v 'by))) string<?)
-                  '("operations/dose_count.rkt" "rules/ImmunizationRules.cql" "rules/ImmunizationRules.cql" "rules/pupil.rkt"))
+    ;; which code implements what, in Racket and CQL (the rule that reads other records is CQL);
+    ;; what the generated server holds, by its tests
+    (check-equal? (sort (for/list ([(k v) (in-hash (hash-ref (build-lock app) 'statements))] #:when (pair? (hash-ref v 'by))) (car (hash-ref v 'by))) string<?)
+                  '("operations/dose_count.rkt" "rules/ImmunizationRules.cql" "rules/pupil.rkt"
+                    "the generated server (tests/found.json)" "the generated server (tests/when.json)"))
     (check-true (file-exists? (build-path app "README.md"))))
 
   (test-case "an unchanged guide builds again without the agent, to the same lock"
@@ -114,7 +123,7 @@ FSH
     (check-equal? code 0 out)
     (check-equal? (calls) 3)
     (check-regexp-match #rx"Patient: 1 statement, up to date" out)
-    (check-regexp-match #rx"agent round 1: Immunization [(]3 statements[)]: 2 implemented, 1 declined" out)
+    (check-regexp-match #rx"agent round 1: Immunization [(]4 statements[)]: 3 implemented, 1 declined" out)
     (check-false (regexp-match? #rx"SHALL have a birth date" (file->string (build-path app ".build" "round-1-session-1.prompt.md"))))
     (check-equal? (hash-ref (lock-statuses) "A dose SHALL be recorded by a nurse.") "declined")
     (write-guide! dose-words))
@@ -168,7 +177,8 @@ FSH
     (check-regexp-match #rx"two completed doses" b2)
     (define-values (s3 b3) (call "PUT" "/Immunization/d3" (dose "d3" "08" #f)))
     (check-equal? s3 422)
-    (check-regexp-match #rx"A completed dose SHALL state when it was given" b3)
+    ;; held by the generated server itself: R4 requires a dose's occurrence (no rule was written)
+    (check-regexp-match #rx"Immunization[.]occurrence\\[x\\]" b3)
     (define-values (s4 _b4) (call "PUT" "/Immunization/d4" (dose "d4" "08")))
     (check-equal? s4 201)
     (define-values (s5 b5) (call "GET" "/Patient/ann/$dose-count"))

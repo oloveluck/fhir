@@ -97,6 +97,9 @@
   [ig-server-heartbeat! (-> ig-server? exact-nonnegative-integer?)]
   ;; validate + upsert one resource by its id (the loader's path: ids and references preserved)
   [ig-server-put!   (-> ig-server? hash? (or/c 'ok any/c))]
+  ;; what the generated server, without a build's rules, says of a write: its errors as
+  ;; "path: message" (store/build.rkt asks it of a rule's tests)
+  [ig-server-write-errors (->* (ig-server? hash?) (#:data (or/c #f data-source?)) (listof string?))]
   ;; every example in the IG package, through ig-server-put!
   [load-ig-examples! (-> ig-server? (values exact-nonnegative-integer? (listof (cons/c string? string?))))]))
 
@@ -439,6 +442,13 @@
                ;; CDS Hooks over the plans the store holds (http/cds-hooks): /cds-services
                #:metadata (hash 'cds-services (cds-services-handler data sd-packages))))
   (ig-server plan app gaps catalog sd-packages store validate? tgz held subs))
+
+;; ig-server-write-errors : IgServer jsexpr [DataSource] -> (listof string)   validated as a write is
+;; (base type, claimed and system profiles, target constraints over `data`), whatever the server's
+;; own validate? flag
+(define (ig-server-write-errors srv js #:data [data #f])
+  (for/list ([i (in-list (write-errors (strip-jnum js) #t (ig-server-sd-packages srv) (ig-server-held srv) #:data data))])
+    (if (issue-path i) (format "~a: ~a" (issue-path i) (issue-msg i)) (issue-msg i))))
 
 (define (ig-server-put! srv js0)
   (define js (strip-jnum js0))

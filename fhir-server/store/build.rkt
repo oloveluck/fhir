@@ -9,14 +9,18 @@
 ;;;   1. read the guide: its package, the server generated from it, and every statement in English
 ;;;      the generated server does not enforce (scaffold.rkt finds and quotes them);
 ;;;   2. the formal parts are compiled by ig-server.rkt (at `serve`);
-;;;   3. the statements are compiled by a coding agent: the units that need it (a resource type,
+;;;   3. the compiler sets aside what no server code is for (a client's obligation, advice); the
+;;;      other statements are compiled by a coding agent: the units that need it (a resource type,
 ;;;      an operation, the guide as a whole; new, changed or failing) go to a command the caller
 ;;;      names, together, in one session a round (more only past `current-session-size`), and it
 ;;;      writes code into the build directory — Racket, or CQL where a rule reads as CQL — with tests, or
 ;;;      declines a statement with a reason;
 ;;;   4. the code is checked as a compiler checks a program: each file loads, no rule refuses or
-;;;      raises on one of the guide's own examples, each test answers as it expects, and each
-;;;      statement is implemented or declined; what fails goes back to the agent, round by round;
+;;;      raises on one of the guide's own examples, each test answers as it expects, each rule has a
+;;;      test that it refuses and the generated server alone accepts (else the rule adds nothing),
+;;;      and each statement is implemented or declined; a statement held by tests alone is a claim
+;;;      about the generated server, which the tests check (a write it refuses, a request it
+;;;      answers); what fails goes back to the agent, round by round;
 ;;;   5. `serve` links it: the generated server, each rule holding every write of its type, each
 ;;;      operation answered by its code.
 ;;; A build is kept in its directory with a lock (build.lock): for each statement, its words, where
@@ -35,6 +39,9 @@
 ;;;                not run (said, not compiled: they are the server's, not code's)
 ;;;     elsewhere : (listof actor)   an actor named by each obligation that is another actor's (a
 ;;;                document's creator, a consumer): said, not compiled
+;;;     capability : the server statement chosen (#f: the guide's own)
+;;;     errors : (jsexpr DataSource -> (listof string))   what the generated server, without code,
+;;;                says of a write (empty: it accepts it)
 ;;;   A Code is (code file lang kind type op satisfies problem run library)
 ;;;     lang : 'racket | 'cql | #f (not code the build runs);  kind : 'rule | 'operation
 ;;;     type : a rule's resource type;  op : an operation's code (a CQL operation: its file's stem)
@@ -42,7 +49,12 @@
 ;;;     run : a Racket rule's `check` or operation's `run`, else #f;  library : a CQL Library | #f
 ;;;   A Verdict is 'accept | 'undecided | (list 'refuse message-or-#f) | (list 'error message)
 ;;;   A State is (state statement status by detail)
-;;;     status : 'implemented 'declined 'open 'failing;  by : (listof file);  detail : string | #f
+;;;     status : 'implemented 'declined 'set-aside 'unmet 'open 'failing;  by : (listof file);  detail : string | #f
+;;;       set-aside: the compiler's own decline (set-aside-reason); unmet: tests of the generated
+;;;       server alone (no code) that it fails: a gap of the server, said, not the agent's to fix
+;;;   A Test (tests/*.json) is a write test {statement, write, previous?, data?, expect: accept|refuse},
+;;;     an operation test {statement, operation, inputs, subject?, data?, expect: {name: value}}, or a
+;;;     request test {statement, request: {method, url, body?}, data?, expect: {status?, ids?, total?}}
 ;;;   A Build is (build dir codes declined tests libraries texts)   what serving and checking read
 
 (require racket/contract racket/list racket/string racket/file racket/path racket/port json file/sha1
@@ -55,12 +67,17 @@
          (only-in cql/library library-resource)
          fhir/store/rule-kit
          "scaffold.rkt" "ig-plan.rkt"
-         (only-in "fhir-sqlite.rkt" open-fhir-store)
-         (only-in "ig-server.rkt" make-ig-server ig-server-gaps ig-server-plan implemented-url?)
+         (only-in db query-rows)
+         (only-in "fhir-sqlite.rkt" open-fhir-store call-with-store-transaction)
+         (only-in "fhir-engine.rkt" fhir-delete!)
+         (only-in "ig-server.rkt" make-ig-server ig-server-gaps ig-server-plan implemented-url?
+                  ig-server-write-errors ig-server-put! ig-server-app ig-server-store)
+         (only-in fhir/http/server answer response-status response-body)
          (only-in fhir/reasoning/defined-operation logic-defined?))
 
 (struct statement (id unit text where conformance) #:transparent)
-(struct guide (ref tgz core-tgz name version fhir-version resources examples statements unserved elsewhere) #:transparent)
+(struct guide (ref tgz core-tgz name version fhir-version resources examples statements unserved elsewhere
+                   capability errors) #:transparent)
 (struct code (file lang kind type op satisfies problem run library) #:transparent)
 (struct state (statement status by detail) #:transparent)
 (struct build (dir codes declined tests libraries texts) #:transparent)
@@ -84,6 +101,7 @@
   [build-summary (->* (guide? (listof state?)) ((listof string?)) string?)]
   [state->jsexpr (-> state? hash?)]
   [statement->jsexpr (-> statement? hash?)]
+  [set-aside-reason (-> statement? (or/c string? #f))]
   [build-readme string?]))
 
 (define use:out (code:operation-parameter-use "out"))
@@ -127,7 +145,10 @@
                                (and m (member (cadr m) op-codes))))
            (guide-gap-text g))
          (for/list ([g (in-list gaps)] #:when (and (eq? (guide-gap-kind g) 'obligation) (not (gap->statement g))))
-           (guide-gap-actor g))))
+           (guide-gap-actor g))
+         capability
+         ;; the server is kept for this (its store is gone: a write's validation reads none)
+         (lambda (js data) (ig-server-write-errors srv js #:data data))))
 
 ;; operation-statement : OperationDefinition -> Statement   the operation, to be answered by code
 (define (operation-statement od)
@@ -154,6 +175,21 @@
               [unit (if (string? (hash-ref src 'type #f)) (hash-ref src 'type) "guide")])
          (statement (statement-id-of where text) unit text where (guide-gap-conformance g)))))
 
+;; set-aside-reason : Statement -> string | #f   what the compiler declines itself, by what the
+;; statement is (its conformance word; a client named and no server), so that the agent is given
+;; only what code could be for. Not a profile's description: a guide may state its rules there.
+;; An agent that implements one anyway is checked as for any other.
+(define (set-aside-reason s)
+  (define c (statement-conformance s))
+  (define text (statement-text s))
+  (cond
+    [(and (string? c) (regexp-match? #rx"^(SHOULD|MAY)" c))
+     (format "~a: advice a write may break; a rule would refuse what the guide allows" c)]
+    [(and (regexp-match? #px"(?i:\\b(clients?|client applications?|requesters?|requestors?)\\b)" text)
+          (not (regexp-match? #px"(?i:\\b(servers?|systems?)\\b)" text)))
+     "a requirement of the client: no write or request this server answers shows it"]
+    [else #f]))
+
 (define (statement->jsexpr s)
   (for/fold ([h (hasheq 'id (statement-id s) 'unit (statement-unit s) 'text (statement-text s) 'where (statement-where s))])
             ([k (in-list '(conformance))] [v (in-list (list (statement-conformance s)))] #:when v)
@@ -177,8 +213,6 @@ implements it.
 A rule is asked of every create and update of one resource type. It is given the record being
 written (FHIR JSON), the version the server held (none on a create) and the server's records as
 they would stand with the write made. It answers: accept, refuse (with a message), or undecided.
-A rule is for what the guide says SHALL or SHALL NOT hold: a SHOULD, SHOULD NOT or MAY is advice a
-write may break, and a rule for one refuses what the guide allows (the check fails it; decline it).
 A file names the statements it implements by their ids (`build.lock`, or the prompt the agent was
 given); one file may implement several. A Racket rule that refuses with a statement's own words is
 reported with that statement's id, otherwise with every id the file implements.
@@ -231,21 +265,43 @@ operation's statement.
 
 ## Tests: `tests/*.json`
 
-A test, or a list of them. For a rule: `{"statement": id, "write": resource, "previous": resource,
-"data": [resource...], "expect": "accept" | "refuse"}`. For an operation: `{"statement": id,
-"operation": code, "inputs": {name: [value...]}, "subject": resource, "data": [resource...],
-"expect": {name: value}}`. `previous` and `data` may be left out.
+A test, or a list of them, each naming its `statement`. `previous` and `data` may be left out.
+
+- A write: `{"statement": id, "write": resource, "previous": resource, "data": [resource...],
+  "expect": "accept" | "refuse"}`.
+- An operation: `{"statement": id, "operation": code, "inputs": {name: [value...]}, "subject":
+  resource, "data": [resource...], "expect": {name: value}}`.
+- A request, answered by the whole server over HTTP (the generated server with this directory's
+  code): `{"statement": id, "data": [resource...], "request": {"method": "GET", "url":
+  "Observation?patient=Patient/a&code=1234-5", "body": resource}, "expect": {"status": 200,
+  "ids": ["Observation/o1"], "total": 1}}`. The data is stored first (each needs an `id`; the
+  server must accept it) and removed after. `expect` may hold any of the three: `ids` are the
+  resources of the answer (a search's entries, or the resource itself); with no `status`, any 2xx.
+
+Each rule needs a write test it refuses whose record the generated server alone accepts: that is
+what shows the rule adds something. A record the server refuses already (its profiles, an
+invariant) shows nothing about the rule, and the check fails it.
+
+A statement the generated server already holds is shown by tests with no code: a write test that
+expects `refuse` and that the server refuses, a request test it answers as expected. Search
+behaviour ("the server SHALL support …") is shown this way. When the server does not do what such
+a request test expects, the statement is reported `unmet`: a gap of the generated server, not of
+this directory.
 
 ## Declined: `declined.json`
 
-`{"<statement id>": "why this server does not enforce it"}`: a statement about a client, a
-document, or something no write shows.
+`{"<statement id>": "why this server does not enforce it"}`: something no write or request shows.
+Do not decline a statement because the generated server holds it: show it with a test.
+
+The compiler sets aside, itself, what no server code is for: SHOULD and MAY (advice a write may
+break) and requirements of clients alone. Those are not given to you.
 
 ## What the compiler checks
 
 Each file loads; no rule refuses or raises on one of the guide's own examples (in
-`.build/guide/example/`); each test answers as it expects; each statement is implemented by some
-file or declined. The guide's resources are in `.build/guide/`. `raco fhir-server build <guide>
+`.build/guide/example/`); each test answers as it expects; each rule has a test it refuses that
+the generated server accepts; each statement is implemented by some file, held by tests, or
+declined. The guide's resources are in `.build/guide/`. `raco fhir-server build <guide>
 -o <this directory>` without `--agent` runs the check alone and calls no agent (`build.lock`
 names the guide); it exits 1 when something fails.
 
@@ -343,7 +399,7 @@ README
     (for*/list ([f (in-list (files-in (build-path dir "tests") '("json")))]
                 [t (in-value (read-json-file f '()))]
                 [t (in-list (if (list? t) t (list t)))] #:when (hash? t))
-      t))
+      (hash-set t '|file| (format "tests/~a" (file-name-from-path f)))))
   (build dir codes
          (for/hash ([(k v) (in-hash (read-json-file (build-path dir "declined.json") (hasheq)))]) (values (symbol->string k) v))
          tests (filter values (map code-library codes)) texts))
@@ -466,6 +522,13 @@ README
     (check-build* b g)))
 
 (define (check-build* b g)
+  ;; a live server for request tests, made the first time one is asked, removed at the end
+  (define server #f)
+  (define (live) (unless server (set! server (request-server b g))) (car server))
+  (begin0 (check-build** b g live)
+    (when server ((cdr server)))))
+
+(define (check-build** b g live)
   (define examples (guide-examples g))
   (define example-data (resources->data-source examples))
   (define ids (map statement-id (guide-statements g)))
@@ -476,6 +539,7 @@ README
   (define (fail! id c why) (hash-update! problems id (lambda (l) (append l (list (cons (code-file c) why)))) '()))
   (define (covers! id c) (hash-update! covering id (lambda (l) (remove-duplicates (append l (list (code-file c))))) '()))
   (define (tests-for id) (filter (lambda (t) (equal? (hash-ref t 'statement #f) id)) (build-tests b)))
+  (define (request-tests id) (filter (lambda (t) (hash-has-key? t 'request)) (tests-for id)))
   (for ([c (in-list (build-codes b))])
     (define claimed (if (and (eq? (code-kind c) 'operation) (eq? (code-lang c) 'cql))
                         (for/list ([s (in-list (guide-statements g))]
@@ -489,22 +553,124 @@ README
       [(eq? (code-kind c) 'rule)
        (for ([id (in-list claimed)] #:when (member id ids))
          (define why (or (advice-refused (hash-ref by-id id #f))
-                         (rule-problem b c id examples example-data (tests-for id))))
+                         (rule-problem b c id examples example-data (tests-for id) (guide-errors g))
+                         (requests-problem (live) (request-tests id))))
          (when why (fail! id c why)))]
       [else
-       (define why (operation-problem b c claimed))
+       (define why (or (operation-problem b c claimed)
+                       (for/or ([id (in-list claimed)]) (requests-problem (live) (request-tests id)))))
        (when why (for ([id (in-list claimed)]) (fail! id c why)))]))
   (for/list ([s (in-list (guide-statements g))])
     (define id (statement-id s))
     (define by (map (lambda (f) (path->string (find-relative-path (simple-form-path (build-dir b)) (simple-form-path f))))
                     (hash-ref covering id '())))
+    (define tests (tests-for id))
     (cond
       [(hash-has-key? (build-declined b) id) (state s 'declined '() (format "~a" (hash-ref (build-declined b) id)))]
       [(pair? (hash-ref problems id '()))
        (define p (car (hash-ref problems id)))
        (state s 'failing by (format "~a: ~a" (path->string (file-name-from-path (car p))) (cdr p)))]
-      [(pair? by) (state s 'implemented by (let ([n (length (tests-for id))]) (format "~a test~a" n (if (= n 1) "" "s"))))]
+      [(pair? by) (state s 'implemented by (let ([n (length tests)]) (format "~a test~a" n (if (= n 1) "" "s"))))]
+      ;; tests and no code: a claim that the generated server holds it. A write test is the agent's
+      ;; to get right (a write the server does not refuse needs a rule); a request the server
+      ;; answers otherwise is the server's gap, said
+      [(pair? tests)
+       (define (from-tests) (list (string-append "the generated server (" (string-join (remove-duplicates (filter values (map test-file tests))) ", ") ")")))
+       (cond
+         [(server-writes-problem (guide-errors g) (filter (lambda (t) (hash-has-key? t 'write)) tests))
+          => (lambda (why) (state s 'failing (from-tests) why))]
+         [(requests-problem (live) (request-tests id)) => (lambda (why) (state s 'unmet (from-tests) why))]
+         [(ormap (lambda (t) (not (or (hash-has-key? t 'write) (hash-has-key? t 'request)))) tests)
+          (state s 'failing (from-tests) "an operation test with no code answering the operation")]
+         [else (state s 'implemented (from-tests) (let ([n (length tests)]) (format "held by the generated server: ~a test~a" n (if (= n 1) "" "s"))))])]
+      [(set-aside-reason s) => (lambda (why) (state s 'set-aside '() why))]
       [else (state s 'open '() #f)])))
+
+;; test-file : Test -> string | #f   the file a test was read from (open-build notes it)
+(define (test-file t) (hash-ref t '|file| #f))
+
+;; server-writes-problem : errors (listof Test) -> string | #f   each write test with no code
+;; behind it answered by the generated server alone
+(define (server-writes-problem errors tests)
+  (for/or ([t (in-list tests)])
+    (define w (hash-ref t 'write))
+    (define es (errors w (resources->data-source (hash-ref t 'data '()))))
+    (define expect (hash-ref t 'expect "accept"))
+    (cond [(and (equal? expect "refuse") (null? es))
+           (format "the generated server accepts ~a/~a, which the test expects refused: write a rule that refuses it"
+                   (hash-ref w 'resourceType "?") (hash-ref w 'id "?"))]
+          [(and (equal? expect "accept") (pair? es))
+           (format "the generated server refuses ~a/~a, which the test expects accepted: ~a"
+                   (hash-ref w 'resourceType "?") (hash-ref w 'id "?") (car es))]
+          [else #f])))
+
+;; request-server : Build Guide -> (cons IgServer cleanup)   the server `serve` would link, over a store
+;; of its own: the generated server, the build's rules and operations, its Libraries
+(define (request-server b g)
+  (define db (path->string (make-temporary-file "fhir-build-check-~a.db")))
+  (define-values (_m resources _e)
+    (read-package (guide-tgz g) #:select (lambda (f) (regexp-match? #rx"^OperationDefinition-" f))))
+  (for ([o (in-list (build-operations b (map cdr resources)))]) (register-operation! o))
+  (define srv (parameterize ([current-output-port (open-output-nowhere)] [current-error-port (open-output-nowhere)])
+                (make-ig-server (open-fhir-store db) (guide-tgz g) #:capability (guide-capability g) #:url "http://localhost"
+                                #:rules (lambda (js previous data) (build-refusals b js previous data)))))
+  (for ([lib (in-list (build-libraries b))]) (ig-server-put! srv lib))
+  (cons srv (lambda ()
+              (for ([f (in-list (list db (string-append db "-wal") (string-append db "-shm")))])
+                (when (file-exists? f) (delete-file f))))))
+
+;; requests-problem : IgServer (listof Test) -> string | #f
+(define (requests-problem srv tests) (for/or ([t (in-list tests)]) (request-problem srv t)))
+
+;; request-problem : IgServer Test -> string | #f   the test's data stored, its request answered, what
+;; it stored removed after (the store's history grows; nothing is stored twice under one version)
+(define (request-problem srv t)
+  (define store (ig-server-store srv))
+  (define (held) (call-with-store-transaction store (lambda (c) (query-rows c "SELECT resource_type, id FROM fhir_resources"))))
+  (define before (for/hash ([r (in-list (held))]) (values (vector->list r) #t)))
+  (define req (let ([r (hash-ref t 'request)]) (if (hash? r) r (hasheq))))
+  (define method (string-upcase (format "~a" (hash-ref req 'method "GET"))))
+  (define url (let ([u (format "~a" (hash-ref req 'url ""))]) (if (string-prefix? u "/") u (string-append "/" u))))
+  (dynamic-wind
+   void
+   (lambda ()
+     (or (for/or ([r (in-list (hash-ref t 'data '()))] [k (in-naturals 1)] #:when (hash? r))
+           (define r* (if (string? (hash-ref r 'id #f)) r (hash-set r 'id (format "data-~a" k))))
+           (and (not (eq? (ig-server-put! srv r*) 'ok))
+                (format "the generated server refuses the test's data ~a/~a: ~a" (hash-ref r* 'resourceType "?") (hash-ref r* 'id)
+                        (let ([es (ig-server-write-errors srv r*)]) (if (pair? es) (car es) "?")))))
+         (let* ([body (hash-ref req 'body #f)]
+                [resp (answer (ig-server-app srv) method url '(("host" . "localhost") ("content-type" . "application/fhir+json"))
+                              (if body (jsexpr->string body) ""))]
+                [js (with-handlers ([exn:fail? (lambda (_) #f)]) (bytes->jsexpr (response-body resp)))])
+           (expect-problem method url (let ([e (hash-ref t 'expect (hasheq))]) (if (hash? e) e (hasheq))) (response-status resp) js))))
+   (lambda ()
+     (for ([r (in-list (held))] #:unless (hash-ref before (vector->list r) #f))
+       (fhir-delete! store (vector-ref r 0) (vector-ref r 1))))))
+
+;; expect-problem : method url expect status jsexpr -> string | #f   an answer held to what a request
+;; test expects: its status (any 2xx when unsaid), the resources it holds (`Type/id`: a Bundle's
+;; entries but an OperationOutcome, or the resource itself), a Bundle's total
+(define (expect-problem method url expect status js)
+  (define (ref r) (format "~a/~a" (hash-ref r 'resourceType "?") (hash-ref r 'id "?")))
+  (define ids
+    (cond [(and (hash? js) (equal? (hash-ref js 'resourceType #f) "Bundle"))
+           (for*/list ([e (in-list (let ([es (hash-ref js 'entry '())]) (if (list? es) es '())))]
+                       [r (in-value (and (hash? e) (hash-ref e 'resource #f)))]
+                       #:when (and (hash? r) (not (equal? (hash-ref r 'resourceType #f) "OperationOutcome"))))
+             (ref r))]
+          [(and (hash? js) (string? (hash-ref js 'id #f))) (list (ref js))]
+          [else '()]))
+  (define got (format "status ~a~a" status (if (null? ids) "" (format " with ~a" (string-join ids ", ")))))
+  (define (wrong what) (format "the request ~a ~a expects ~a, got ~a" method url what got))
+  (define want-ids (hash-ref expect 'ids #f))
+  (or (if (hash-has-key? expect 'status)
+          (and (not (equal? (hash-ref expect 'status) status)) (wrong (format "status ~a" (hash-ref expect 'status))))
+          (and (not (<= 200 status 299)) (wrong "a 2xx status")))
+      (and (list? want-ids) (not (equal? (sort (map (lambda (x) (format "~a" x)) want-ids) string<?) (sort ids string<?)))
+           (wrong (if (null? want-ids) "no resources" (string-join (map (lambda (x) (format "~a" x)) want-ids) ", "))))
+      (and (hash-has-key? expect 'total) (not (equal? (hash-ref expect 'total) (and (hash? js) (hash-ref js 'total #f))))
+           (wrong (format "total ~a" (hash-ref expect 'total))))))
 
 ;; advice-refused : Statement|#f -> string | #f   a rule refuses writes, and a SHOULD, SHOULD NOT or
 ;; MAY says what a write may do: refusing it refuses a write the guide allows
@@ -524,8 +690,12 @@ README
             (path->string (find-relative-path (simple-form-path (build-dir b)) (simple-form-path (code-file c))))
             (code-problem c))))
 
-;; rule-problem : Build Code id examples data tests -> string | #f
-(define (rule-problem b c id examples data tests)
+;; rule-problem : Build Code id examples data tests errors -> string | #f   `errors` is the generated
+;; server's verdict on a write without code: a test the rule refuses must be one it accepts, so that
+;; the rule shows what it adds (a rule that refuses only what the server refuses already repeats
+;; the guide)
+(define (rule-problem b c id examples data tests0 errors)
+  (define tests (filter (lambda (t) (not (hash-has-key? t 'request))) tests0))
   (define mine (filter (lambda (e) (equal? (hash-ref e 'resourceType #f) (code-type c))) examples))
   (or
    ;; a CQL define that does not translate raises when it is first asked
@@ -548,7 +718,18 @@ README
         (define got (cond [(eq? v 'accept) "accept"] [(and (pair? v) (eq? (car v) 'refuse)) "refuse"]
                           [(pair? v) (format "an error: ~a" (cadr v))] [else "undecided"]))
         (and (not (equal? got (hash-ref t 'expect "accept")))
-             (format "a test of ~a/~a expects ~a, got ~a" (hash-ref w 'resourceType) (hash-ref w 'id "?") (hash-ref t 'expect "accept") got))]))))
+             (format "a test of ~a/~a expects ~a, got ~a" (hash-ref w 'resourceType) (hash-ref w 'id "?") (hash-ref t 'expect "accept") got))]))
+   (let ([refusing (filter (lambda (t) (and (equal? (hash-ref t 'expect "accept") "refuse")
+                                            (equal? (hash-ref (hash-ref t 'write) 'resourceType #f) (code-type c))))
+                           tests)])
+     (if (null? refusing)
+         "has no test it refuses: write one with a record the generated server accepts and the rule refuses"
+         (for/or ([t (in-list refusing)])
+           (define w (hash-ref t 'write))
+           (define es (errors w (resources->data-source (hash-ref t 'data '()))))
+           (and (pair? es)
+                (format "the generated server refuses ~a/~a without the rule (~a): a test it refuses must be one the server alone accepts, or the rule adds nothing; when the server holds the statement already, keep the test and remove the rule"
+                        (hash-ref w 'resourceType "?") (hash-ref w 'id "?") (car es))))))))
 
 ;; operation-problem : Build Code ids -> string | #f   a CQL Library translates; each test of the
 ;; operation answers what it expects
@@ -613,9 +794,11 @@ README
    "You are the code-writing pass of a compiler that builds a FHIR server from an implementation\n"
    (format "guide, ~a ~a (FHIR ~a). The compiler has generated the server from the guide's profiles,\n" (guide-name g) (guide-version g) (guide-fhir-version g))
    "terminology, operations and server statement. The statements below, grouped by what they are\n"
-   "about, are what the guide says in English that the generated server does not enforce. Write\n"
-   "code in this directory that enforces each one, with tests, or decline it with a reason. Many\n"
-   "statements say the same thing of different types: decide such a sentence once.\n\n"
+   "about, are what the guide says in English that the compiler cannot tell the generated server\n"
+   "enforces. For each, read it and do one of three: write code in this directory that enforces it,\n"
+   "with tests; show with tests alone that the generated server already holds it (a write it\n"
+   "refuses, a search it answers); or decline it with a reason of its own. Many statements say the\n"
+   "same thing of different types: decide such a sentence once, but for each.\n\n"
    "README.md here says how code is written (Racket or CQL), what a test is, how to decline,\n"
    "and what the compiler checks. Read it first. The guide's resources are in .build/guide/ and its\n"
    "examples in .build/guide/example/.\n\n"
@@ -638,8 +821,9 @@ README
                       (string-append* (for/list ([l (in-list loose)]) (format "- ~a\n" l))))
        "")
    "\nWhen you finish, the compiler checks every file: it loads; no rule refuses or raises on one of\n"
-   "the guide's examples; every test answers as it expects; every statement above is implemented by\n"
-   "some file's `satisfies` or declined in declined.json.\n"))
+   "the guide's examples; every test answers as it expects; every rule has a test it refuses that the\n"
+   "generated server alone accepts; every statement above is implemented by some file's `satisfies`,\n"
+   "held by tests, or declined in declined.json.\n"))
 
 ;; shell-word : string -> string   a word as a POSIX shell reads it back
 (define (shell-word w)
@@ -675,12 +859,13 @@ README
   (unless (file-exists? (build-path dir ".gitignore")) (display-to-file ".build/guide/\n" (build-path dir ".gitignore")))
   (define lock (build-lock dir))
   (define old-units (hash-ref lock 'units (hasheq)))
-  (define units (group-by statement-unit (guide-statements g)))
+  ;; the agent's units: what the compiler sets aside is not given to it
+  (define units (group-by statement-unit (filter (lambda (s) (not (set-aside-reason s))) (guide-statements g))))
   (define (check-now) (check-build (open-build/statements dir g) g))
   (define (loose-now) (loose-problems (open-build/statements dir g) g))
   (define (of-unit ss states) (filter (lambda (st) (member (state-statement st) ss)) states))
   (define (failing? sts) (ormap (lambda (st) (eq? (state-status st) 'failing)) sts))
-  (define (done? sts) (andmap (lambda (st) (memq (state-status st) '(implemented declined))) sts))
+  (define (done? sts) (andmap (lambda (st) (memq (state-status st) '(implemented declined set-aside unmet))) sts))
   (define (plural n) (if (= n 1) "" "s"))
   (define before (check-now))
   ;; a unit whose statements are the lock's and whose code passes is kept; the rest are the agent's
@@ -755,7 +940,7 @@ README
 
 ;; counts : (listof State) -> string
 (define (counts states)
-  (string-join (for/list ([st (in-list '(implemented declined open failing))]
+  (string-join (for/list ([st (in-list '(implemented declined set-aside unmet open failing))]
                           #:when (positive? (count (lambda (s) (eq? (state-status s) st)) states)))
                  (format "~a ~a" (count (lambda (s) (eq? (state-status s) st)) states) st))
                ", "))
@@ -776,6 +961,9 @@ README
                      (format "error: ~a: \"~a\" (~a): ~a\n" (statement-where (state-statement st)) (short (statement-text (state-statement st)))
                              (statement-id (state-statement st)) (state-detail st))))
    (string-append* (for/list ([l (in-list loose)]) (format "error: ~a\n" l)))
+   (string-append* (for/list ([st (in-list states)] #:when (eq? (state-status st) 'unmet))
+                     (format "warning: ~a: \"~a\" (~a): the generated server does not meet it: ~a\n" (statement-where (state-statement st))
+                             (short (statement-text (state-statement st))) (statement-id (state-statement st)) (state-detail st))))
    (string-append* (for/list ([st (in-list states)] #:when (eq? (state-status st) 'open))
                      (format "warning: ~a: \"~a\" (~a): not implemented\n" (statement-where (state-statement st)) (short (statement-text (state-statement st)))
                              (statement-id (state-statement st)))))
@@ -821,6 +1009,24 @@ README
   (for ([c (in-list (list "SHALL" "SHALL-NOT" #f))])
     (check-false (advice-refused (statement "s1" "Patient" "x" "here" c))))
   (check-false (advice-refused #f))
+  ;; what the compiler sets aside itself: advice, and a requirement of clients alone
+  (define (st text [c "SHALL"] [where "CapabilityStatement/x rest.resource[Patient].documentation"]) (statement "s1" "Patient" text where c))
+  (check-regexp-match #rx"advice" (set-aside-reason (st "Servers SHOULD support it." "SHOULD")))
+  (check-regexp-match #rx"client" (set-aside-reason (st "The client SHALL provide at least a code value.")))
+  (check-false (set-aside-reason (st "Servers and Clients SHALL support both profiles.")))
+  (check-false (set-aside-reason (st "The server SHALL support both.")))
+  (check-false (set-aside-reason (st "A pupil SHALL have a birth date." "SHALL" "StructureDefinition/pupil description")))
+  ;; a request's answer held to what its test expects
+  (define bundle (hasheq 'resourceType "Bundle" 'total 1
+                         'entry (list (hasheq 'resource (hasheq 'resourceType "Observation" 'id "o1"))
+                                      (hasheq 'resource (hasheq 'resourceType "OperationOutcome")))))
+  (check-false (expect-problem "GET" "/Observation" (hasheq 'status 200 'ids '("Observation/o1") 'total 1) 200 bundle))
+  (check-false (expect-problem "GET" "/Observation" (hasheq) 200 bundle))
+  (check-regexp-match #rx"expects a 2xx status, got status 400" (expect-problem "GET" "/Observation" (hasheq) 400 #f))
+  (check-regexp-match #rx"expects Observation/o2, got status 200 with Observation/o1" (expect-problem "GET" "/Observation" (hasheq 'ids '("Observation/o2")) 200 bundle))
+  (check-regexp-match #rx"expects no resources" (expect-problem "GET" "/Observation" (hasheq 'ids '()) 200 bundle))
+  (check-regexp-match #rx"expects total 2" (expect-problem "GET" "/Observation" (hasheq 'total 2) 200 bundle))
+  (check-false (expect-problem "PUT" "/Patient/a" (hasheq 'status 422) 422 #f))
   ;; in-sessions packs units in order and never splits one
   (define (unit name . texts) (for/list ([t (in-list texts)] [i (in-naturals)]) (statement (format "~a~a" name i) name t "here" #f)))
   (define a (unit "A" "12345" "12345")) (define b (unit "B" "1234567890")) (define c (unit "C" (make-string 30 #\x)))
