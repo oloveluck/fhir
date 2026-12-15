@@ -6306,6 +6306,29 @@ unit that needs work goes to ONE agent session a round, split only past `current
   Run 2: 2 implemented and 344 declined of 346. The agent says it gave the declines their reasons
   by pattern-matching the text. Read by hand, 3 or 4 of the 33 write-shaped SHALLs could have been
   rules. The check accepts a decline unexamined: that is the open weakness.
-- Not done, named: declines held to anything (a reviewer, or a SHALL's decline needing a reason of its own); the
-  guide-derived CQL model for rules; rules of the `guide` unit about one type are written by the
-  agent with that type, which nothing checks against the statement.
+- **Run 3, Opus at high effort** (`--model opus --effort high`): 19 turns, 3.9 min, $1.69; 9 implemented,
+  337 declined, 37 tests; it found a mistake of the guide (`Device/udi-3` encodes 2019-10-15 and records
+  2015-10-15). Use Opus: at this cost the smaller model is the false economy. Its 19 refusing tests,
+  validated against US Core alone: 12 the server accepts (the rule adds something), 6 it refuses already
+  (two rules repeat the guide; one test breaks obs-7 for another reason), 1 claims no profile.
+- **What that led to** (2026-12-15; fhir 481b96d; `tests/build-test.rkt`, build.rkt's module tests):
+  - *A rule shows what it adds*: each rule needs a write test it refuses whose record the generated
+    server alone accepts (`ig-server-write-errors`, exported by ig-server.rkt: base type, claimed and
+    system profiles, target constraints over the test's data). Rechecking run 3 without an agent, the
+    check reports exactly the four found by hand.
+  - *Tests alone are claims about the generated server*: with no code, a write test must be answered
+    by the server as it expects (a refusal it does not make fails: write a rule), and a request test
+    (`{statement, data, request: {method, url, body}, expect: {status, ids, total}}`) is answered by
+    the whole server (generated server, the build's rules and operations, its Libraries) over its
+    HTTP layer, in a store made for the check (`request-server`), each test's data stored and removed.
+    A request the server answers otherwise is the statement `unmet`: a gap of the server, said as a
+    warning, not given back to the agent. Search statements ("the server SHALL support both") are
+    shown this way instead of being declined unexamined.
+  - *The compiler sets aside* SHOULD/MAY and requirements of clients alone (`set-aside-reason`, by the
+    conformance word and who the sentence names; not a profile's description, where a guide may state
+    its rules): US Core's 345 statements, about 144 of them. Not given to the agent; counted as `set-aside`.
+  - The school guide's "a completed dose SHALL state when" is now held by a test alone: FHIR R4
+    requires Immunization.occurrence[x], and a rule for it adds nothing.
+- Not done, named: declines of what remains are still unexamined; the guide-derived CQL model for
+  rules; rules of the `guide` unit about one type are written by the agent with that type, which
+  nothing checks against the statement.
