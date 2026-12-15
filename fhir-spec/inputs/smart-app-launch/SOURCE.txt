@@ -1,0 +1,23 @@
+SMART App Launch 2.2.0 (HL7 FHIR IG hl7.fhir.uv.smart-app-launch), the Markdown source of seven pages.
+
+Source:  https://github.com/HL7/smart-app-launch, tag 2.2.0
+Commit:  13449f93ba52d401d29ca9e72e8a4cbced8d6424 (2024-04-25)
+Path:    input/pages/<file>
+Fetched: 2026-12-15, by a shallow clone of the tag
+Licence: CC-BY-4.0 (the package's package.json), © HL7 International. Copied unchanged.
+
+Why the source and not the package: the package (hl7.fhir.uv.smart-app-launch 2.2.0) carries the
+launch-Task profiles, a few codes and the app-state statement; the protocol itself — the
+capabilities, the .well-known/smart-configuration fields, the scope permissions, the token request
+parameters, the authentication JWT's header and claims, the token response — is prose, lists and
+tables on these pages. Those are READ by fhir/codegen/smart-spec.rkt (`raco fhir regen smart`),
+not retyped, as CDS Hooks' tables are.
+
+SHA-256:
+8130e99134408c10dd746094208f2f1df1937d2a2aefa110ce99618746c4564d  conformance.md
+3b713415ce9157e5e56e912d7501671ba78f04df738a41f8930fcceb8f65bfbf  scopes-and-launch-context.md
+51b0eeaf936f90e8164f17c368eadea062ceab07dd80874c799b1fd63b993f3b  backend-services.md
+91ba4fc3e375e6238de37524dde5377344c8bc31eb637f2c11ae5f3bce25c275  client-confidential-asymmetric.md
+2317236015a46d278e38b01e70017f1e4f7a9abc4e4c8757f736907ff9a966e0  client-confidential-symmetric.md
+984c39ea5321b581c87a9bec1cab47a6d79331d69d87e284fc6b427fda959514  app-launch.md
+73afae8ecf1357b06bebd825a20cd7cfd733c637424799dd599b9d0796eba498  token-introspection.md

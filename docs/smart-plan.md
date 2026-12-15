@@ -1,0 +1,123 @@
+# SMART on FHIR and Backend Services: the plan
+
+The owner, 2026-12-15: "Authorization I think is the main part. The smart backend services and the
+smart on fhir aren't implemented." Then: "Yes, write the plan and start on step 1".
+
+A server generated from a guide (`raco fhir-server serve-ig`, `build`) answers anyone. The one
+requirement no build could meet in experiment U was a 401 for an unauthorised request, and Inferno's
+SMART groups were not run, because there was nothing to run them against. This plan makes a
+generated server issue and check access the way SMART App Launch 2.2.0 says, in four steps, each
+judged by Inferno's own SMART tests.
+
+## 1. What exists
+
+- `serve-app #:bearer` (fhir-server `http/server.rkt`): one fixed token for every request but
+  `/metadata`. No tokens are issued, no scope is read, no data is withheld.
+- Nothing in the family signs or checks a JWT. Racket's `openssl/libcrypto` loads the system's
+  libcrypto (OpenSSL 3.0 here; the wheels carry Racket's own).
+
+## 2. The source of truth
+
+SMART App Launch 2.2.0 (`hl7.fhir.uv.smart-app-launch`). Its package carries little of the protocol
+(the launch-Task profiles, a few codes, the user-access-brand profiles, an app-state server
+statement). The protocol is prose, lists and tables on the specification's pages, so, as for CDS
+Hooks, the pages' Markdown source is vendored (`fhir-spec/inputs/smart-app-launch/`, tag 2.2.0,
+SOURCE.txt) and read:
+
+| generated (`raco fhir regen smart`) | from |
+|---|---|
+| the capabilities (`launch-ehr`, `client-confidential-asymmetric`, `permission-v2` …), each with its group | conformance.md, "Capabilities" |
+| the `.well-known/smart-configuration` fields, each with its obligation (REQUIRED, CONDITIONAL, RECOMMENDED, OPTIONAL) | conformance.md, "Metadata" |
+| the permissions (`c r u d s`) and the interactions each covers; v1's `.read .write .*` as v2 | scopes-and-launch-context.md |
+| the token request parameters, with their fixed values | backend-services.md |
+| the authentication JWT's header values and claims | client-confidential-asymmetric.md |
+| the access token response's properties | backend-services.md |
+
+Written by hand, because only prose says it, naming the generated tables: the scope grammar's
+parser, the signature-key resolution algorithm, the interaction-to-permission check, the token
+endpoint's steps. The OAuth error codes (`invalid_client`, `invalid_grant`, `unsupported_grant_type`,
+`invalid_scope`, `invalid_request`) are RFC 6749 section 5.2's prose: listed once, with the citation,
+as the spec-driven test's named exceptions.
+
+## 3. Where it goes
+
+`fhir-server/auth/`, beside `http/`:
+
+- `jose.rkt` — base64url; a JWS split and its header and claims read; a JWK (RSA `n e`, EC `crv x
+  y`) turned into an OpenSSL key (its DER SubjectPublicKeyInfo, `d2i_PUBKEY`); RS256/384/512 and
+  ES256/384 verified (`EVP_DigestVerify`; an ES signature is `r||s`, re-encoded as DER for
+  OpenSSL); and signing with a private JWK (PKCS#8 DER, `d2i_AutoPrivateKey`), which tests need now
+  and step 2's id_token needs later. A thin binding to libcrypto: no new package.
+- `scopes.rkt` — a scope string read as SMART's grammar (`patient|user|system / Type|* . cruds |
+  read|write|* [? param=value & …]`), v1 read as v2; `permitted` answers which scopes grant an
+  interaction on a type.
+- `clients.rkt` — the client registry, a JSON file the server is started with: each client's id, its
+  JWK Set (inline) or JWK Set URL, the scopes it is pre-authorised for, its authentication method.
+- `token.rkt` — the token endpoint (`client_credentials` with a signed assertion now; the code flow
+  in step 2), the replay cache of `jti`s, issued tokens (opaque random strings, kept in the process
+  with their scopes, client and expiry; a restart ends them, which a five-minute token survives).
+- `enforce.rkt` — a request held to its token: none or an unknown or expired one is 401 with
+  `WWW-Authenticate: Bearer`; an interaction no scope grants is 403 (OperationOutcome
+  `forbidden`); a search whose scopes carry `?param=value` keeps only the resources a search with
+  those parameters finds (the store's own search), `_include`d resources of types not granted are
+  left out; a transaction or batch is held entry by entry (scopes-and-launch-context.md: "validated
+  based on the actual requests within them"). `/metadata` and `/.well-known/smart-configuration`
+  need no token.
+- `http/server.rkt` asks `enforce` before routing, and serves the discovery document and `/token`.
+- `raco fhir-server serve-ig … --auth clients.json` (and `serve <build dir> --auth`) turns it on;
+  without it nothing changes. The CapabilityStatement says `rest.security.service` = SMART-on-FHIR
+  (R4's `restful-security-service`, a generated code).
+
+## 4. The steps, and what each is held to
+
+Inferno: the US Core test kit 1.2.1 and the SMART App Launch test kit 1.0.2 it bundles, run as in
+experiment U (no Docker; HL7's validator behind it). TLS tests are not run (no TLS here; a deployed
+server sits behind a proxy that terminates it), as in U.
+
+**Step 1: Backend Services, and enforcement.**
+- SMART App Launch STU2.2 suite, group 3, "Backend Services": discovery (the well-known endpoint,
+  its JSON, CORS on it and on `/metadata`) and the authorization group (an invalid `grant_type`, an
+  invalid `client_assertion_type`, an invalid JWT, a successful request, the response body). Target:
+  every test but TLS. One expected failure, said now: Inferno's "Well-known configuration contains
+  required fields" asks for `authorization_endpoint` and `authorization_code`, which the
+  specification makes CONDITIONAL on an app launch; it passes once step 2 exists.
+- US Core v8 FHIR API group (the 543 tests of U) with Inferno obtaining a `system/*.rs` token
+  itself (`auth_type: backend_services`). Target: 520, U's number without auth.
+- The toolkit's own tests for what Inferno does not ask: 401 without a token, 403 for an
+  interaction no scope grants, a granular scope filtering a search, a write refused for `.rs`, a
+  transaction with one forbidden entry refused, a replayed `jti` refused, a JWT for another
+  audience, an expired one, one signed by a key not registered.
+
+**Step 2: Standalone launch, OpenID Connect, refresh, introspection.** `/authorize` (code flow,
+PKCE S256 required, `aud` checked, a small page to pick the user and patient, an auto-approve
+setting for tests), `/token` for codes and refresh tokens, the launch context (`patient`,
+`encounter`, `fhirUser`, `need_patient_banner`), an `id_token` signed by the server's key, the
+server's JWK Set, `/.well-known/openid-configuration`, `/introspect`, client secrets. Patient
+scopes limit every read and search to the patient's compartment, read from R4's
+CompartmentDefinition. Judged by the SMART suite's group 1 (Standalone Launch) and group 4 (Token
+Introspection), and US Core v8's Standalone Patient App and Limited Access groups (Playwright drives
+the browser step).
+
+**Step 3: EHR launch and granular scopes.** The `launch` parameter, context from an EHR session.
+Judged by the SMART suite's group 2 and US Core v8's EHR Practitioner App and granular-scope groups.
+
+**Step 4: Bulk Data `$export`**, which Backend Services exists for; judged by Inferno's Bulk Data
+test kit (fetched then).
+
+## 5. Decisions taken, the owner's to change
+
+1. The authorization server is built in. A server behind another identity provider (checking its
+   JWTs against its JWK Set) is a later option, mostly configuration once `jose.rkt` exists.
+2. For tests, a user is a Practitioner or Patient the store holds, picked on a plain page. Real
+   login is out of the first version.
+3. A thin libcrypto binding of our own, not the `crypto-lib` package.
+4. Opaque access tokens kept in the process, not JWTs: nothing has to read them but this server.
+
+## 6. Not in this plan
+
+TLS (a proxy), dynamic client registration, token revocation, consent screens worth the name,
+SMART App State, User Access Brands, the `fhirContext` launch parameter.
+
+## 7. As built
+
+(Filled in after each step, with the numbers.)
