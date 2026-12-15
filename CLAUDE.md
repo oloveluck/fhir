@@ -6296,6 +6296,16 @@ unit that needs work goes to ONE agent session a round, split only past `current
   found that a Racket file implementing two statements reported every refusal under the first id;
   `refused-by` now names the statement whose words the message gives, else every id the file
   implements. `serve <dir>` on a directory with no build.lock says to build it.
-- Not done, named: a real agent's run over a published guide (US Core: one long session; asked first); the
+- **US Core 8.0.0 with Claude Code** (2026-12-15; fhir-examples' `examples/build-us-core/`): one session
+  of 5 turns, about 35 s and $0.25, for all of the guide's statements. Run 1 found two defects:
+  - `$docref` was offered as an operation with no code. The build now counts what the generated
+    server builds itself (`implemented-url?`) and what a Library answers (`logic-defined?`).
+  - A SHOULD NOT became a 422. `advice-refused` fails a rule for a SHOULD, SHOULD NOT or MAY, and
+    the README says so.
+
+  Run 2: 2 implemented and 344 declined of 346. The agent says it gave the declines their reasons
+  by pattern-matching the text. Read by hand, 3 or 4 of the 33 write-shaped SHALLs could have been
+  rules. The check accepts a decline unexamined: that is the open weakness.
+- Not done, named: declines held to anything (a reviewer, or a SHALL's decline needing a reason of its own); the
   guide-derived CQL model for rules; rules of the `guide` unit about one type are written by the
   agent with that type, which nothing checks against the statement.

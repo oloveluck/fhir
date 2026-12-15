@@ -80,6 +80,8 @@
  ;; the plan (ig-plan.rkt) and the gaps (ig-capability.rkt) are this module's API too
  (struct-out ig-plan) (struct-out ig-resource) (struct-out gap) (struct-out ig-server)
  package-manifest ig-package-path plan-ig-server gap->list
+ ;; is there an implementation to serve under this canonical? (store/build.rkt asks)
+ implemented-url?
  (contract-out
   [make-ig-server   (->* (fhir-store? path-string?)
                            (#:validate? boolean? #:url (or/c string? #f) #:capability (or/c string? #f)

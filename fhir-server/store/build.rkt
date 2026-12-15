@@ -56,7 +56,8 @@
          fhir/store/rule-kit
          "scaffold.rkt" "ig-plan.rkt"
          (only-in "fhir-sqlite.rkt" open-fhir-store)
-         (only-in "ig-server.rkt" make-ig-server ig-server-gaps ig-server-plan))
+         (only-in "ig-server.rkt" make-ig-server ig-server-gaps ig-server-plan implemented-url?)
+         (only-in fhir/reasoning/defined-operation logic-defined?))
 
 (struct statement (id unit text where conformance) #:transparent)
 (struct guide (ref tgz core-tgz name version fhir-version resources examples statements unserved elsewhere) #:transparent)
@@ -100,14 +101,21 @@
     (when (file-exists? f) (delete-file f)))
   (define-values (_m resources examples) (read-package tgz))
   (define held? (ig-plan-derived? plan))
-  (define implemented (for/hash ([o (in-list (registered-operations))]) (values (operation-url o) #t)))
-  (define gaps (guide-gaps resources (and (not held?) (ig-plan-ig-cs plan)) unserved (lambda (u) (hash-ref implemented u #f))))
+  ;; an operation has code when it is registered, when the generated server builds it itself (US
+  ;; Core's $docref) or when its definition names a Library that answers it (`cqf-library`)
+  (define registered (for/hash ([o (in-list (registered-operations))]) (values (operation-url o) #t)))
+  (define ods (for/hash ([r (in-list (map cdr resources))]
+                         #:when (equal? (hash-ref r 'resourceType #f) "OperationDefinition"))
+                (values (hash-ref r 'url "") r)))
+  (define (implemented? url)
+    (or (hash-ref registered url #f) (implemented-url? url) (logic-defined? (hash-ref ods url #f))))
+  (define gaps (guide-gaps resources (and (not held?) (ig-plan-ig-cs plan)) unserved implemented?))
   ;; every operation the guide defines that nothing implements is compiled, whether or not the
   ;; server statement names it; a requirement of the statement that such an operation be served is
   ;; then met by the code, and not said
   (define ops (for/list ([r (in-list (map cdr resources))]
                          #:when (equal? (hash-ref r 'resourceType #f) "OperationDefinition")
-                         #:unless (hash-ref implemented (hash-ref r 'url "") #f))
+                         #:unless (implemented? (hash-ref r 'url "")))
                 r))
   (define op-codes (map (lambda (od) (hash-ref od 'code "")) ops))
   (guide (or ref (path->string tgz)) tgz (ig-plan-core-tgz plan) (ig-plan-name plan) (ig-plan-version plan)
@@ -169,6 +177,8 @@ implements it.
 A rule is asked of every create and update of one resource type. It is given the record being
 written (FHIR JSON), the version the server held (none on a create) and the server's records as
 they would stand with the write made. It answers: accept, refuse (with a message), or undecided.
+A rule is for what the guide says SHALL or SHALL NOT hold: a SHOULD, SHOULD NOT or MAY is advice a
+write may break, and a rule for one refuses what the guide allows (the check fails it; decline it).
 A file names the statements it implements by their ids (`build.lock`, or the prompt the agent was
 given); one file may implement several. A Racket rule that refuses with a statement's own words is
 reported with that statement's id, otherwise with every id the file implements.
@@ -459,6 +469,7 @@ README
   (define examples (guide-examples g))
   (define example-data (resources->data-source examples))
   (define ids (map statement-id (guide-statements g)))
+  (define by-id (for/hash ([s (in-list (guide-statements g))]) (values (statement-id s) s)))
   ;; problems : hash statement-id -> (listof (cons file detail))   what each covering file failed
   (define problems (make-hash))
   (define covering (make-hash))
@@ -477,7 +488,8 @@ README
       [(code-problem c) (for ([id (in-list claimed)]) (fail! id c (format "does not load: ~a" (code-problem c))))]
       [(eq? (code-kind c) 'rule)
        (for ([id (in-list claimed)] #:when (member id ids))
-         (define why (rule-problem b c id examples example-data (tests-for id)))
+         (define why (or (advice-refused (hash-ref by-id id #f))
+                         (rule-problem b c id examples example-data (tests-for id))))
          (when why (fail! id c why)))]
       [else
        (define why (operation-problem b c claimed))
@@ -493,6 +505,13 @@ README
        (state s 'failing by (format "~a: ~a" (path->string (file-name-from-path (car p))) (cdr p)))]
       [(pair? by) (state s 'implemented by (let ([n (length (tests-for id))]) (format "~a test~a" n (if (= n 1) "" "s"))))]
       [else (state s 'open '() #f)])))
+
+;; advice-refused : Statement|#f -> string | #f   a rule refuses writes, and a SHOULD, SHOULD NOT or
+;; MAY says what a write may do: refusing it refuses a write the guide allows
+(define (advice-refused s)
+  (define c (and s (statement-conformance s)))
+  (and (string? c) (regexp-match? #rx"^(SHOULD|MAY)" c)
+       (format "is ~a, which a write may break: a rule would refuse what the guide allows (decline it, saying so)" c)))
 
 ;; loose-problems : Build Guide -> (listof string)   a file of code that does not load and claims no
 ;; statement of the guide (the statements' own failures are their states)
@@ -796,6 +815,12 @@ README
   (let ([texts (hash "s1" "A completed dose SHALL state when it was given." "s2" "A pupil SHALL NOT have two doses.")])
     (check-equal? (refused-by texts "A completed  dose SHALL state when it was given." '("s2" "s1")) "s1")
     (check-equal? (refused-by texts "no date" '("s2" "s1")) "s2, s1"))
+  ;; a rule for advice is refused: a SHOULD, SHOULD NOT or MAY may be broken by a write
+  (for ([c (in-list '("SHOULD" "SHOULD-NOT" "MAY"))])
+    (check-true (string? (advice-refused (statement "s1" "Patient" "x" "here" c)))))
+  (for ([c (in-list (list "SHALL" "SHALL-NOT" #f))])
+    (check-false (advice-refused (statement "s1" "Patient" "x" "here" c))))
+  (check-false (advice-refused #f))
   ;; in-sessions packs units in order and never splits one
   (define (unit name . texts) (for/list ([t (in-list texts)] [i (in-naturals)]) (statement (format "~a~a" name i) name t "here" #f)))
   (define a (unit "A" "12345" "12345")) (define b (unit "B" "1234567890")) (define c (unit "C" (make-string 30 #\x)))

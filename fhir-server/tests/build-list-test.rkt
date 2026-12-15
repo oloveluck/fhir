@@ -30,7 +30,9 @@
       (check-not-false
        (findf (lambda (s) (string-suffix? (hash-ref s 'where) "rest.resource[Condition].searchParam[patient].documentation")) ss))
       ;; a constraint that follows a reference is enforced by the validator only in part
-      (check-not-false (findf (lambda (s) (regexp-match? #rx"^provenance-1: .*resolve[(][)] finds only" (hash-ref s 'text))) ss))))
+      (check-not-false (findf (lambda (s) (regexp-match? #rx"^provenance-1: .*resolve[(][)] finds only" (hash-ref s 'text))) ss))
+      ;; $docref is built by the generated server itself: no code is asked for it
+      (check-false (findf (lambda (s) (equal? (hash-ref s 'unit) "$docref")) ss))))
 
   (when ips
     (test-case "IPS 2.0.1: its operation and its server-side sentence; the obligations of other actors said"
