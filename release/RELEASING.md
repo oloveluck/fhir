@@ -1,8 +1,15 @@
 # Releasing
 
-What a release of the Python package is made of, and the steps. Nothing here has published
-anything yet: the wheels have been built and tested by the `wheels` workflow, and the last
-step (PyPI) is yours.
+What a release is made of, and the steps. A release is two things, both made by the `wheels`
+workflow from a version tag: a GitHub release with every command-line tool for Linux and macOS
+(programs that run without Racket) and the Python wheels; and the wheels on PyPI. Nothing has
+been published yet.
+
+## What is in a download
+
+`fhir-tools-<platform>.tar.gz` (linux-x64, macos-arm64, macos-x64): `./build-tools.sh` of every
+tool, run first by `./tools-smoke-test.sh` with a PATH that holds nothing else. Unpacked, its
+`bin` holds the thirteen programs, `lib` what they share, `share/fhir-packages` the HL7 packages.
 
 ## What is in a wheel
 
@@ -46,7 +53,8 @@ The wheel's test (`clients/python/test_wheel.py`) runs both.
    packages that provide one module path (the packages here share the `fhir` collection); linked
    packages on a developer's machine never show it, so `fhir/tests/workflow-test.rkt` checks it
    before a push.
-4. **Tag.** `git tag v0.1.0 && git push origin v0.1.0` builds the same wheels for the tag.
+4. **Tag.** `git tag v0.1.0 && git push origin v0.1.0` builds the same wheels and tools for the
+   tag, and the job `release` makes the GitHub release with them.
 5. **Publish** (once, to set up):
    - on pypi.org, add a *trusted publisher* for the project `agentfhir`: owner `oloveluck`,
      repository `fhir`, workflow `wheels.yml`, environment `pypi`;

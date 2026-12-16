@@ -9,7 +9,9 @@
 # clean environment and the client's tests are run against it with nothing else on the PATH
 # (clients/python/test_wheel.py). The wheels are kept as the run's artifacts. They are published
 # to the Python Package Index only from a version tag, and only once the repository says so
-# (the variable PUBLISH_TO_PYPI: release/RELEASING.md); that job has not run yet.
+# (the variable PUBLISH_TO_PYPI: release/RELEASING.md); that job has not run yet. Every tool is
+# also built as a standalone program, run as someone without Racket runs it, and packed; a
+# version tag puts those archives and the wheels on a GitHub release (the job `release`).
 name: wheels
 
 on:
@@ -52,6 +54,11 @@ jobs:
           # build on Apple silicon too, and the wheel would be an Intel one under an arm64 name
           - os: macos-15
             racket: arm64
+            platform: macos-arm64
+          - os: macos-15-intel
+            platform: macos-x64
+          - os: ubuntu-22.04
+            platform: linux-x64
     runs-on: ${{ matrix.os }}
     env:
       # the oldest macOS the SQLite built here (the one binary compiled in this job) is made for;
@@ -90,6 +97,49 @@ jobs:
           name: wheel-${{ matrix.os }}
           path: wheels/*.whl
           if-no-files-found: error
+      # every command-line tool as a program that runs without Racket: the download of a release
+      - name: Build every tool
+        run: ./build-tools.sh tools
+      - name: Run each tool as someone without Racket would
+        run: ./tools-smoke-test.sh tools
+      - name: Pack the tools
+        run: |
+          name="fhir-tools-${{ matrix.platform }}"
+          mv tools "$name"
+          tar -czf "$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tools-${{ matrix.os }}
+          path: fhir-tools-*.tar.gz
+          if-no-files-found: error
+
+  # The tools and the wheels of a tagged version, as a GitHub release: the downloads.
+  release:
+    needs: wheel
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          **The tools, without Racket.** Download the archive for your system, unpack it, and put
+          its `bin` folder on your `PATH`: `fhir-validate`, `fsh`, `cql`, `fhirpath`, `fml`, `vcl`,
+          `sql-on-fhir`, `fhir-server`, `fhir-tx`, `fhir-mcp`, `fhir-api`, `fhir-lsp` and `fhir`.
+          Linux needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later); macOS 11 or newer.
+          On macOS, a downloaded program is quarantined: `xattr -dr com.apple.quarantine fhir-tools-*`.
+
+          **Python.** `pip install agentfhir` (the wheels are attached too).
+          EOF
+          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md
 
   # The wheels of a tagged version, sent to the Python Package Index. Off until the repository
   # variable PUBLISH_TO_PYPI is "true" and PyPI trusts this workflow (release/RELEASING.md): it
