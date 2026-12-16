@@ -47,6 +47,9 @@
          (only-in fhir/model/registry type-registered? pin-registered-types!)
          (only-in fhir/release release-of release-types)
          (only-in fhir/http/cds-hooks cds-services-handler)
+         (only-in fhir/http/bulk-export bulk-export-handler bulk-export-definitions)
+         (only-in fhir/bulkdata/guide/serving capability:bulk-data)
+         (only-in fhir/auth/compartment patient-compartment)
          (only-in fhir/store/subscriptions make-subscriptions subscriptions-written! subscription-operations bundle-written!
                   subscriptions? subscriptions-heartbeat!)
          (only-in fhir/subscriptions/backport/serving capability:backport-subscription-server-r4
@@ -92,7 +95,10 @@
                             #:operations (listof string?)
                             ;; rules: the server's own business rules (store/build.rkt), asked of
                             ;; every create and update: resource previous data -> refusals' words
-                            #:rules (or/c #f (-> hash? (or/c hash? #f) any/c (listof string?))))
+                            #:rules (or/c #f (-> hash? (or/c hash? #f) any/c (listof string?)))
+                            ;; bulk-export?: Bulk Data's `$export` (system, Patient, Group) served over
+                            ;; the store, and the guide's requirement statement imported
+                            #:bulk-export? boolean?)
                            ig-server?)]
   [ig-server-heartbeat! (-> ig-server? exact-nonnegative-integer?)]
   ;; validate + upsert one resource by its id (the loader's path: ids and references preserved)
@@ -326,13 +332,15 @@
 
 (define (make-ig-server store tgz #:validate? [validate? #t] #:url [url #f] #:capability [cs-choice #f]
                         #:offset [offset 0] #:topics [topics '()] #:send-notification [send #f]
-                        #:operations [extra-operations '()] #:rules [rules #f])
+                        #:operations [extra-operations '()] #:rules [rules #f] #:bulk-export? [bulk? #f])
   (load-operation-modules!)
   (when (pair? extra-operations) (load-asked-operation-modules! tgz))
   ;; a server with topics is one that also meets the backport guide's own requirement statement
   ;; (generated from its package): what that asks of Subscription is served, or is a gap
   (define plan (plan-ig-server tgz cs-choice #:held-operations held-operations
                                #:imports (append (if (pair? topics) (list capability:backport-subscription-server-r4) '())
+                                                 ;; Bulk Data's `$export`: the guide's own requirement statement
+                                                 (if bulk? (list capability:bulk-data) '())
                                                  (if (pair? extra-operations) (list (operations-statement extra-operations)) '()))))
   (dynamic-require (ig-plan-tower plan) #f)                       ; register the IG's FHIR version
   (define core (ig-plan-core-tgz plan))
@@ -368,7 +376,9 @@
                                        (logic-defined? (hash-ref ods u #f))
                                        (and (pair? topics)
                                             (member u (map (lambda (d) (hash-ref d 'url)) (list status-definition events-definition)))
-                                            #t)))))
+                                            #t)
+                                       ;; with Bulk Data, its three `$export`s (http/bulk-export)
+                                       (and bulk? (member u (map (lambda (d) (hash-ref d 'url)) bulk-export-definitions)) #t)))))
   (define gaps (plan-gaps plan served ex))
   ;; the topics are advertised as the guide says an R4 server advertises them: its extension on
   ;; the statement's Subscription entry, a canonical each
@@ -440,7 +450,12 @@
                                                    response)
                                                  #:data data #:rules rules))
                ;; CDS Hooks over the plans the store holds (http/cds-hooks): /cds-services
-               #:metadata (hash 'cds-services (cds-services-handler data sd-packages))))
+               #:metadata (let ([m (hash 'cds-services (cds-services-handler data sd-packages))])
+                            ;; Bulk Data's `$export` over the store (http/bulk-export): /$export, its
+                            ;; status and its files
+                            (if bulk?
+                                (hash-set m 'bulk-export (bulk-export-handler store catalog (patient-compartment core)))
+                                m))))
   (ig-server plan app gaps catalog sd-packages store validate? tgz held subs))
 
 ;; ig-server-write-errors : IgServer jsexpr [DataSource] -> (listof string)   validated as a write is

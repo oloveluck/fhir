@@ -22,11 +22,12 @@
          (only-in "conditional-writes.rkt" conditional-step answered? answered-status answered-js
                   rewritten? rewritten-method rewritten-path rewritten-body)
          (only-in net/uri-codec form-urlencoded->alist)
-         (only-in fhir/core/r4/codes codes:restful-security-service)
+         (only-in fhir/core/r4/codes codes:restful-security-service code:issue-type)
          (only-in fhir/kernel/code-set concept-of)
-         (only-in fhir/auth/authority authority?)
+         (only-in fhir/auth/authority authority? grant-of grant-client-id)
+         (only-in "bulk-export.rkt" bulk-path request access answer-status answer-headers answer-content-type answer-body)
          (only-in fhir/auth/launch authorize ehr token-endpoint smart-configuration openid-configuration jwks)
-         (only-in fhir/auth/enforce decide pass? refuse? refuse-status refuse-outcome refuse-headers permit? screen))
+         (only-in fhir/auth/enforce decide pass? refuse? refuse-status refuse-outcome refuse-headers permit? permit-grant exports? screen))
 
 (provide
  bundle-with-urls
@@ -155,10 +156,22 @@
      (define-values (status js) (token-endpoint a (alist body) base))
      ;; RFC 6749 section 5.1: a token response is not cached
      (json-response status js (append cors '(("Cache-Control" . "no-store") ("Pragma" . "no-cache"))))]
+    ;; a Bulk Data export's status and files (http/bulk-export): any live token, and the job is its
+    ;; client's alone
+    [(and (bulk-of app) (eq? (bulk-path path) 'job))
+     (define g (let ([t (bearer-of headers)]) (and t (grant-of a t))))
+     (if g
+         (bulk-answer app method path query headers body base (access (grant-client-id g) (lambda (_type) #t)) cors)
+         (response 401 (json-bytes (oo-json (code:issue-type "login") "an access token is required")) fhir-json
+                   (append cors '(("WWW-Authenticate" . "Bearer")))))]
     [else
      (define d (decide a headers method path body))
      (cond
        [(refuse? d) (response (refuse-status d) (json-bytes (refuse-outcome d)) fhir-json (append cors (refuse-headers d)))]
+       ;; a Bulk Data kick-off: the types exported are those the token reads whole
+       [(and (permit? d) (bulk-of app) (eq? (bulk-path path) 'kick-off))
+        (bulk-answer app method path query headers body base
+                     (access (grant-client-id (permit-grant d)) (lambda (type) (exports? d type))) cors)]
        [(pass? d)
         (define r (answer/open app method target headers body))
         (if (and (= (response-status r) 200) (regexp-match? #rx"^/?metadata/?$" path))
@@ -181,6 +194,21 @@
         (define-values (status bs) (screen d method path (response-status r) (response-body r) ask))
         ;; a public client is an app in a browser (app-launch.md): the API's answers allow its origin
         (response status bs (response-content-type r) (append cors (if (= status (response-status r)) (response-headers r) '())))])]))
+
+;; bulk-of : app -> Handler | #f   an app that serves Bulk Data's `$export` holds its handler
+(define (bulk-of app) (hash-ref (app-metadata app) 'bulk-export #f))
+
+;; bulk-answer : … Access|#f headers -> response   the export handler asked, its answer on the wire
+(define (bulk-answer app method path query headers body base acc extra)
+  (define a ((bulk-of app) (request method (if (string=? query "") path (string-append path "?" query)) path
+                                    (for/list ([p (in-list (form-urlencoded->alist query))]) (cons (symbol->string (car p)) (or (cdr p) "")))
+                                    headers body base acc)))
+  (response (answer-status a) (answer-body a) (answer-content-type a) (append extra (answer-headers a))))
+
+;; bearer-of : headers -> token | #f
+(define (bearer-of headers)
+  (define v (assoc "authorization" headers))
+  (and v (let ([m (regexp-match #px"^(?i:bearer)\\s+(\\S+)\\s*$" (cdr v))]) (and m (cadr m)))))
 
 ;; page-answer : Answer -> response   a page of fhir/auth/launch, or where it sends the browser
 (define (page-answer answer)
@@ -239,8 +267,11 @@
 (define (answer/open app method target headers body)
   (define-values (path query) (split-target target))
   (define cds (and (cds-path path) (hash-ref (app-metadata app) 'cds-services #f)))
-  (define step (and (not cds) (conditional-step app method path query headers body)))
+  (define bulk? (and (bulk-of app) (bulk-path path)))
+  (define step (and (not cds) (not bulk?) (conditional-step app method path query headers body)))
   (cond
+    ;; Bulk Data's `$export`, its status and its files (http/bulk-export): no token asked
+    [bulk? (bulk-answer app method path query headers body (or (base-of headers) "") #f '())]
     ;; CDS Hooks (http/cds-hooks): an app that holds plans answers discovery and hook calls; the
     ;; answer is CDS Hooks JSON, no FHIR resource
     [cds
@@ -423,7 +454,7 @@
 
 (define (reason status)
   (case status
-    [(200) "OK"] [(201) "Created"] [(204) "No Content"] [(302) "Found"] [(304) "Not Modified"] [(400) "Bad Request"]
+    [(200) "OK"] [(201) "Created"] [(202) "Accepted"] [(204) "No Content"] [(302) "Found"] [(304) "Not Modified"] [(400) "Bad Request"]
     [(401) "Unauthorized"] [(403) "Forbidden"] [(404) "Not Found"] [(405) "Method Not Allowed"]
     [(409) "Conflict"] [(410) "Gone"] [(412) "Precondition Failed"] [(422) "Unprocessable Entity"]
     [(500) "Internal Server Error"] [else "OK"]))

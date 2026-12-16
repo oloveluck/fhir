@@ -26,6 +26,10 @@
   ;; a guide read as the specification of a server, and held against what the server executes
   (held "store/ig-plan.rkt" '())
   (held "store/ig-capability.rkt" '())
+  ;; Bulk Data's `$export` (fhir/bulkdata/guide: its definitions and codes, generated)
+  (held "http/bulk-export.rkt" `(("GET" . ,wire) ("POST" . ,wire) ("DELETE" . ,wire)
+                                 ("0" . "a _count of nothing: a _typeFilter's search asked only what it leaves out"))
+        #:sets r4:code-sets)
   ;; CDS Hooks over HTTP
   (held "http/cds-hooks.rkt" `(("GET" . ,wire) ("POST" . ,wire)) #:sets r4:code-sets)
   ;; FHIR's own codes (fhir/core/: generated from the core packages): the capability app's runtime

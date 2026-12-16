@@ -59,6 +59,11 @@
   [decide (-> authority? (listof (cons/c string? string?)) string? string? string? (or/c pass? refuse? permit?))]
   ;; screen : Permit method path status body-bytes ask -> (values status body-bytes)
   ;;   ask : type (listof (cons name value)) -> (listof id)   the ids a search of the server finds
+  ;; exports? : Permit type -> boolean   whether the grant reads and searches every resource of the
+  ;; type, with no restriction: what a bulk export of the type needs (Bulk Data's statement: the
+  ;; server "SHALL limit the data returned to only those FHIR resources for which the client is
+  ;; authorized"; an export is not screened)
+  [exports? (-> permit? string? boolean?)]
   [screen (-> permit? string? string? exact-integer? bytes?
               (-> string? (listof (cons/c string? string?)) (listof string?))
               (values exact-integer? bytes?))]))
@@ -195,6 +200,11 @@
     [else (ormap (lambda (s) (member '() (queries-of g s (need-type n) c))) gs)]))
 
 (define (open-scope? s) (and (not (equal? (scope-context s) patient-context)) (null? (scope-query s))))
+
+;; exports? : Permit type -> boolean
+(define (exports? p type)
+  (and (grants? (permit-grant p) (unscreened type (code:restful-interaction "read")) (permit-compartment p))
+       (grants? (permit-grant p) (unscreened type (code:restful-interaction "search-type")) (permit-compartment p))))
 
 ;; own-user-read? : Grant method path -> boolean   a read of the resource the token's fhirUser names
 (define (own-user-read? g method path)

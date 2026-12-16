@@ -27,6 +27,8 @@
 ;; timezone (default UTC). --operation (repeatable) serves an implemented operation the guide's
 ;; statement does not name, where its OperationDefinition applies it (`--operation '$sql-run'
 ;; --operation '$sql-export'`: SQL on FHIR's queries over the store); /metadata names it.
+;; --bulk-export serves Bulk Data's `$export` (system, Patient, Group) over the store
+;; (http/bulk-export), the Bulk Data guide's requirement statement imported.
 ;; guide-package : string -> string   what serve-ig is given, as a package: a guide's DIRECTORY
 ;; (its FSH and sushi-config.yaml) is compiled and packed for this run, through fsh, loaded when a
 ;; directory is given; its problems are printed as `raco fsh` prints them and an error stops here.
@@ -106,7 +108,8 @@
       (make-ig-server store (ig-package-path package) #:validate? (not (flag? "--no-validate")) #:rules rules
                       #:url (format "http://localhost:~a" port)
                       #:capability (opt "--capability" #f) #:offset offset #:topics topics
-                      #:operations (option-values args "--operation"))))
+                      #:operations (option-values args "--operation")
+                      #:bulk-export? (flag? "--bulk-export"))))
   (define gaps (srv-gaps srv))
   ;; a build's CQL Libraries are definitions the server holds (an operation's logic is read from them)
   (when built
@@ -490,7 +493,7 @@
                         rest)))
 
 (define usages
-  '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--auth clients.json] [--base-url url] [--capability id] [--topic SubscriptionTopic.json]… [--operation $code|url]… [--load file|dir]… [--tz-offset ±hh:mm] [--built dir] [--no-examples] [--no-validate] [--gaps]")
+  '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--auth clients.json] [--base-url url] [--capability id] [--topic SubscriptionTopic.json]… [--operation $code|url]… [--bulk-export] [--load file|dir]… [--tz-offset ±hh:mm] [--built dir] [--no-examples] [--no-validate] [--gaps]")
     ("build"            "raco fhir-server build <ig|guide dir> -o <dir> [--capability id] [--agent '<command>'] [--rounds 3] [--timeout 1800] [--json] | build <ig|guide dir> --list [--json]   (a server compiled from the whole guide: its profiles, operations and statement by the generated server, the statements it makes in English by code a coding agent writes and the compiler checks against the guide's examples and tests; kept in <dir> with build.lock, so an unchanged guide builds again without the agent; exit 1 when the check fails)")
     ("check"            "raco fhir-server check <app.rkt>   the app's declarations compiled: one line per resource and operation, or its mistakes (exit 1)")
     ("serve"            "raco fhir-server serve <app.rkt | build dir> [port | --port n] [--store fhir.db] [--log]   (port 0: a free one, printed; --store: resources declared without a repository kept in that SQLite store, over the module's own #:store; --log: one line per request on stderr)")

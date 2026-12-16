@@ -6586,3 +6586,22 @@ chooses". A refusal before the take spends nothing; the access tokens already is
 five minutes. Tested in the module (rotation, reuse revoking the newest token, both ends, twenty
 refreshes at once) and over HTTP (`tests/smart-launch-test.rkt`).
 
+
+## Bulk Data `$export` (2026-12-16; `docs/smart-plan.md`, "Step 4")
+The owner: "Do this" (step 4 of the SMART plan). Generated first: `fhir/bulkdata/guide/` from
+`fhir-spec/inputs/hl7.fhir.uv.bulkdata-2.0.0.tgz` (`raco fhir regen bulkdata`, the fourth guide
+target: the three `$export` definitions, the codes of `includeAssociatedData`, the guide's server
+statement), with `fhir/bulkdata/features.rkt` its table (8 rows, 7 done). By hand, over those
+names, fhir-server's `http/bulk-export.rkt`: the guide's asynchronous pattern (kick-off 202 with
+`Content-Location`, status 202 then the manifest, DELETE, files as `application/fhir+ndjson`) at
+the system, Patient and Group levels, over the store; `_type`, `_since`, `_typeFilter`, `patient`
+(POST) done, `_elements` and `includeAssociatedData` refused (with `Prefer: handling=lenient`, said
+in the error file). A Patient export is FHIR's Patient compartment (`auth/compartment.rkt`).
+`serve-ig … --bulk-export` (`make-ig-server #:bulk-export? #t`) imports the guide's statement.
+With SMART, the types exported are those the token reads and searches whole (`auth/enforce.rkt`
+`exports?`), and a job is its client's alone. Inferno's Bulk Data kit (`bulk_data_v200`, run as
+the SMART runs were; fhir-examples `value-experiment/results/2026-12-16-bulk-data/`, the baseline
+committed first): 12 pass, 15 fail, 21 skip before; 45 pass, 3 fail after, the three the reference
+data's CVX display. Found on the way: the HTTP layer answered `202 OK`. `tests/bulk-export-test.rkt`.
+Not done, named: `_elements`, `includeAssociatedData`, the manifest's `deleted`, jobs that outlive
+the process, files split by size, a type read whole into memory before it is written.

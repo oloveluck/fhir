@@ -294,6 +294,7 @@ describe a server are US Core (@tt{hl7.fhir.us.core} is 9.0.0; @tt{hl7.fhir.us.c
 @tt{hl7.fhir.us.core-6.1.0}), the International Patient Summary (@tt{hl7.fhir.uv.ips}), mCODE
 (@tt{hl7.fhir.us.mcode-4.0.0}), CQF Measures (@tt{hl7.fhir.us.cqfmeasures-5.0.0}) and CRMI
 (@tt{hl7.fhir.uv.crmi-2.0.0}). A guide's dependencies on other packages are found the same way.
+@tt{--bulk-export} adds the Bulk Data guide's exports to any of them (@secref["bulk"]).
 
 A guide that describes no server at all (a guide of rules, forms and measures: WHO's immunization
 guide, CDC's opioid prescribing rules) is served from what it holds: every resource type it has a
@@ -469,6 +470,52 @@ after the user's decision, however often it is refreshed; one with @tt{online_ac
 lengths to the server. An access token already issued keeps its five minutes.
 
 Not done: @tt{/ehr-launch} sends the browser to any launch url it is given.
+
+@subsection[#:tag "bulk"]{Bulk data: @tt{$export}}
+
+A client that needs a whole population's data, not one patient's at a time, asks for an export:
+the server writes the data to files, one resource to a line, and the client fetches them when they
+are ready. This is the HL7 Bulk Data Access guide (version 2.0.0), and @tt{--bulk-export} serves it:
+
+@verbatim|{
+raco fhir-server serve-ig hl7.fhir.us.core --db store.db --port 8095 --no-examples --bulk-export
+}|
+
+There are three exports: @tt{/$export} (everything the store holds), @tt{/Patient/$export} (every
+patient's data: what FHIR's Patient compartment says is about a patient, and the patients) and
+@tt{/Group/<id>/$export} (the same, for the group's members). A request starts a job and answers
+at once with where to ask about it:
+
+@verbatim|{
+$ curl -i 'http://localhost:8095/Group/bulk-group/$export?_type=Patient,Condition' \
+       -H 'Accept: application/fhir+json' -H 'Prefer: respond-async'
+HTTP/1.1 202 Accepted
+Content-Location: http://localhost:8095/bulk-status/442559cd97f41ba2a8da4c00bf09f18b
+}|
+
+Asking that url answers 202 while the job runs, and then the list of files:
+
+@verbatim|{
+$ curl http://localhost:8095/bulk-status/442559cd97f41ba2a8da4c00bf09f18b
+{"error":[],"output":[{"count":2,"type":"Patient","url":"http://localhost:8095/bulk-file/442559cd97f41ba2a8da4c00bf09f18b/Patient.ndjson"},{"count":44,"type":"Condition","url":"http://localhost:8095/bulk-file/442559cd97f41ba2a8da4c00bf09f18b/Condition.ndjson"}],"request":"http://localhost:8095/Group/bulk-group/$export?_type=Patient,Condition","requiresAccessToken":false,"transactionTime":"2026-12-16T17:33:02.777Z"}
+}|
+
+Each file is fetched with a plain GET. A @tt{DELETE} of the status url cancels the job and removes
+its files.
+
+What a request may say, as the guide's operation definitions give it: @tt{_type} (the resource
+types), @tt{_since} (only what changed after an instant), @tt{_typeFilter} (a search, such as
+@tt{Observation?category=laboratory}, that a type's resources must match), @tt{_outputFormat}
+(newline-delimited JSON, the only format), and, sent by POST, @tt{patient} (the patients to keep).
+A request this server cannot answer as asked is refused with a 400 and the reason: an unknown
+type, a search parameter the store does not apply, @tt{_elements} or @tt{includeAssociatedData},
+which are not supported. With @tt{Prefer: handling=lenient} the export goes on without that part
+and says so in its error file.
+
+With @tt{--auth} (@secref["smart"]) a client exports only the types its token may read and search
+without restriction, its jobs and files are its own, and every request needs its token, files
+included (@tt{requiresAccessToken} is @tt{true}). A job lives in the server's process: a restart
+forgets it.
 
 @section[#:tag "build"]{A server compiled from the whole guide}
 
@@ -1078,7 +1125,7 @@ transaction endpoint.}
 connection; no HEAD or OPTIONS, no CORS headers.}
 @item{@bold{Operations.} Those implemented in the family (validation, terminology, snapshot,
 transform, measure evaluation, US Core's @tt{$docref}) and the ones you declare. No
-@tt{$everything} or patient compartments, no bulk export or GraphQL. Subscriptions
+@tt{$everything} or patient compartments (bulk export reads the compartment: @secref["bulk"]), no GraphQL. Subscriptions
 (@tt{serve-ig --topic}) notify over rest-hook only, once, with no retry; a subscription's events
 and their numbers are kept in the process, so a server started again counts from 1.}
 @item{@bold{FHIR versions.} A declared server is R6 and cannot be made R4 or R5; an R4 client's

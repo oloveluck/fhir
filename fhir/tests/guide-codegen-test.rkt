@@ -14,6 +14,8 @@
            (prefix-in backport: fhir/subscriptions/backport/extensions)
            (prefix-in backport: fhir/subscriptions/backport/operations)
            (prefix-in backport: fhir/subscriptions/backport/profiles)
+           (prefix-in bulk: fhir/bulkdata/guide/operations)
+           (prefix-in bulk: fhir/bulkdata/guide/serving)
            fhir/kernel/parameters-profile)
   (cond
     [(not (spec-package-path "hl7.fhir.uv.sdc-4.0.0.tgz" #:optional? #t))
@@ -76,4 +78,16 @@
                           (profiled-parameter-parts
                            (findf (lambda (q) (equal? (profiled-parameter-name q) "notification-event"))
                                   (parameters-profile-parameters backport:params:backport-subscription-status-r4))))
-                     '("event-number" "timestamp" "focus" "additional-context")))]))
+                     '("event-number" "timestamp" "focus" "additional-context")))])
+  (cond
+    [(not (spec-package-path "inputs/hl7.fhir.uv.bulkdata-2.0.0.tgz" #:optional? #t))
+     (printf "guide-codegen-test: the Bulk Data package is not installed (fhir-spec): skipped\n")]
+    [else
+     (test-case "Bulk Data 2.0.0: the committed files are a fresh generation"
+       (check-equal? (check-guide target-bulkdata) '())
+       ;; its three exports, each with the parameters of the guide's export page
+       (check-equal? (sort (map (lambda (od) (hash-ref od 'id)) bulk:operation-definitions) string<?)
+                     '("export" "group-export" "patient-export"))
+       (check-equal? (map (lambda (p) (hash-ref p 'name)) (hash-ref bulk:group-export-definition 'parameter))
+                     '("_outputFormat" "_since" "_type" "_elements" "patient" "includeAssociatedData" "_typeFilter"))
+       (check-equal? (map (lambda (c) (hash-ref c 'id)) bulk:capability-statements) '("bulk-data")))]))

@@ -54,6 +54,7 @@
   [target-sdc guide-target?]
   [target-cpg guide-target?]
   [target-backport guide-target?]
+  [target-bulkdata guide-target?]
   [guide-target-for (-> symbol? (or/c guide-target? #f))]
   [guide-targets (listof guide-target?)]
   ;; guide-files : GuideTarget -> (listof (relpath . content))   pure: nothing is written
@@ -292,7 +293,25 @@
                        '("http://hl7.org/fhir/ValueSet/concept-map-relationship"))
                '()))
 
-(define guide-targets (list target-sdc target-cpg target-backport target-core-r4 target-core-r5))
+(define target-bulkdata
+  (guide-target 'bulkdata
+                (lambda () (spec-package-path "inputs/hl7.fhir.uv.bulkdata-2.0.0.tgz"))
+                "hl7.fhir.uv.bulkdata"
+                (list (cons (lambda () (spec-package-path "hl7.fhir.r4.core.tgz")) "hl7.fhir.r4.core")
+                      (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.2.0.tgz"))
+                            "hl7.fhir.uv.extensions.r4"))
+                '("bulkdata" "guide") "fhir"
+                '("CapabilityStatement")
+                ;; how strongly the guide's server statement asks for each export
+                '("http://hl7.org/fhir/StructureDefinition/capabilitystatement-expectation")
+                "raco fhir check"
+                ;; the guide's server statement (Group and Patient export, SHOULD) is data a
+                ;; server is held to; an export's own answers are OperationOutcomes
+                #:serving? #t
+                #:codes '("http://hl7.org/fhir/ValueSet/issue-type"
+                          "http://hl7.org/fhir/ValueSet/issue-severity")))
+
+(define guide-targets (list target-sdc target-cpg target-backport target-bulkdata target-core-r4 target-core-r5))
 (define (guide-target-for id) (findf (lambda (t) (eq? (guide-target-id t) id)) guide-targets))
 
 ;; ---- reading the packages ---------------------------------------------------------------------------

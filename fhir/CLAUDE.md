@@ -72,7 +72,9 @@ and the laws the coverage tables share. The Subscriptions backport (R4) is the t
 (`subscriptions/backport/`, `raco fhir regen backport`); it profiles `Parameters`, so it also gets
 a `profiles.rkt` (each profile's canonical, and each Parameters profile as data:
 `kernel/parameters-profile.rkt`), over which `subscriptions/notification.rkt` builds a
-notification, with `subscriptions/features.rkt` its table. And one thing that is in NO package is
+notification, with `subscriptions/features.rkt` its table. Bulk Data Access 2.0.0 is the fourth
+(`bulkdata/guide/`, `raco fhir regen bulkdata`; `bulkdata/features.rkt`), served by fhir-server's
+`http/bulk-export.rkt`. And one thing that is in NO package is
 generated the same way from what its specification does publish: CDS Hooks, from the tables of
 its Markdown source (`codegen/hooks-spec.rkt`, `raco fhir regen cds-hooks` ->
 `reasoning/hooks/spec.rkt`; `kernel/hook-definition.rkt`; the behaviour over it is

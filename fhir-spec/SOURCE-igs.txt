@@ -63,3 +63,7 @@ inputs/ — packages that are CODEGEN INPUTS only (FHIR 4.0.1, CC0-1.0, from
       Subscriptions R5 Backport 1.1.0, the package for R4: fhir/subscriptions/backport/ is generated
       from it (its `$status`, `$events` and `$get-ws-binding-token` definitions, and the extensions
       an R4 Subscription carries what R5 has elements for)
+  inputs/hl7.fhir.uv.bulkdata-2.0.0.tgz                  sha1 eb8ec8b8c876450ae885e19e457cb2900d704459
+      Bulk Data Access 2.0.0 (packages.fhir.org, 2026-12-16): fhir/bulkdata/guide/ is generated
+      from it (the three `$export` definitions, the server's requirement statement, the codes of
+      includeAssociatedData); fhir-server's http/bulk-export.rkt serves the export on them

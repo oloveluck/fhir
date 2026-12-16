@@ -344,3 +344,49 @@ Held: `auth/launch.rkt`'s tests (rotation, reuse revoking the newest token, the 
 online idle hour, twenty refreshes of one token at once: one answered, the grant revoked);
 `tests/smart-launch-test.rkt` over HTTP.
 
+
+## Step 4: Bulk Data `$export` (2026-12-16)
+
+The owner: "Do this" (step 4, as proposed: generated from the package first, Inferno's Bulk Data
+test kit run on the server as it stood before anything was written to it).
+
+Generated (`raco fhir regen bulkdata`, `codegen/guide.rkt` `target-bulkdata`; the package vendored
+as `fhir-spec/inputs/hl7.fhir.uv.bulkdata-2.0.0.tgz`): `fhir/bulkdata/guide/` — the three
+OperationDefinitions (`export`, `patient-export`, `group-export`: their parameters, types and
+cardinality), the codes of `includeAssociatedData` and the issue codes an answer writes, and the
+guide's server statement `bulk-data` (`serving.rkt`). `fhir/bulkdata/features.rkt` is the coverage
+table: 8 rows, 7 done, `include-associated-data` not.
+
+By hand, what the guide's export page says (fhir-server `http/bulk-export.rkt`): the kick-off at
+the three levels (GET, or POST with a Parameters body), 202 with `Content-Location`; the status
+url polled (202 with `X-Progress` and `Retry-After`; 200 with the manifest — `transactionTime`,
+`request`, `requiresAccessToken`, `output` a file a type with its count, `error`); DELETE of a job;
+the files as `application/fhir+ndjson`. Parameters held to the generated definitions (a name they
+do not take, a value of the wrong type — `_since` an instant —, more values than allowed: 400).
+`_type`, `_since`, `_typeFilter` (the store's own search; a parameter it does not apply, or a
+result parameter, refused), `patient` (POST) are done; `_elements` and `includeAssociatedData` are
+refused, and with `Prefer: handling=lenient` each refusal is a line of the manifest's error file.
+A Patient export is FHIR's Patient compartment (auth/compartment.rkt: so a Group naming the patient
+as a member is in it); a Group export the group's active Patient members.
+
+With SMART (`--auth`): a kick-off needs `r` on the level's type with no restriction (the existing
+operation rule), and exports only the types the token reads and searches whole
+(`auth/enforce.rkt` `exports?`) — the guide's "SHALL limit the data returned to only those FHIR
+resources for which the client is authorized"; the status and files need a live token of the
+client that began the job (another client's job is 404). `serve-ig … --bulk-export`
+(`make-ig-server #:bulk-export? #t`) imports the guide's statement, so `/metadata` instantiates it
+and names the three exports.
+
+Decided here and said in the module's header: a missing `Prefer: respond-async` or `Accept` is
+taken as given (the guide: MAY); a job runs in a thread and is kept in memory until deleted (a
+restart forgets it), its files in a temporary directory.
+
+Measured (fhir-examples `value-experiment/results/2026-12-16-bulk-data/`, the kit's verdict before
+committed first): suite `bulk_data_v200`, 48 tests — before `$export` 12 pass, 15 fail, 21 skip;
+after **45 pass, 3 fail**. The three are one cause, the reference data's: 21 Immunizations carry a
+CVX display the code system no longer gives (the same refusal the US Core runs meet). Found on the
+way: the HTTP layer wrote `202 OK` (no reason phrase for 202).
+
+Not done, named: `_elements` and `includeAssociatedData`; a job that outlives the process; the
+manifest's `deleted` (resources deleted since `_since`); files split by size; a type's resources
+are read whole into memory before they are written.
