@@ -6553,3 +6553,24 @@ and the `launch-ehr` / `context-ehr-*` capabilities were already rows of `fhir/s
   `{wait_outputs.launch_uri}`; `ehr.sh` posts `/ehr-launch` and follows the redirect, then
   `authorize.sh` at the redirect wait (`…2.04`) as before. A capability app is R6: an Encounter's
   period is `actualPeriod` there (the EHR page's label reads either).
+
+## SMART on FHIR: the quality pass (2026-12-16; `docs/smart-plan.md`, "The quality pass")
+The owner: "I now want to iterate on improving what was built. Code quality, correctness, safety,
+elegance, and api". A read-only security review first, each finding reproduced by a test before it
+was changed. Fixed: a transaction entry held to the type of the resource it carries (it was held to
+its url: a patient's write could carry another's Observation); histories screened; operations and
+CDS Hooks need a scope with no patient context and no `?param`; totals left out when anything counted
+could be screened; Bundle and Binary closed to `patient/` scopes; a 304 held as a read; codes, jtis
+and refresh tokens taken atomically (`auth/store.rkt`: expiring tables behind a lock; 50 threads, one
+code, one token); the assertion's `kid` and `typ` held from the generated header table; `--base-url`
+(`serve-app #:base-url`, `current-public-base`) so a request cannot choose the `aud` or the
+`id_token`'s issuer; a repeated parameter refused (RFC 6749 3.1); a POSTed page reads its body
+only; CORS preflight answered; a form's user only a Patient or Practitioner; a refresh within its
+grant; a 500 that says nothing of the exception; a JWKS fetch limited to five seconds. Every Inferno
+run made again over https with `--base-url`: SMART 26/26, 28/28, 10/10; US Core 3.5 and 3.6 with
+group 4 as before. Left, named in the manual: refresh tokens never expire, `/ehr-launch` redirects
+anywhere (a stand-in), the tables are bounded by expiry not size, `crit` and RSA key size unchecked.
+Method: a `restrictions` answer of `'()` meant both "no grant" and "no restriction" — Bundle leaked
+through it; make "none" and "all" values of their own. And do not `git stash` while a suite runs in
+the background on the same files (one run was killed and made again for it).
+

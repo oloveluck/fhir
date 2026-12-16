@@ -247,3 +247,74 @@ wait, `authorize.sh` allows):
   the token carries patient and encounter and the practitioner as `fhirUser`, a launch that names
   nothing is sent back; `auth/launch.rkt`'s tests the same without HTTP, and the user the form
   sends ignored in favour of the session's.
+
+### The quality pass (2026-12-16)
+
+The owner: "I now want to iterate on improving what was built. Code quality, correctness, safety,
+elegance, and api". An independent security review of `auth/`, `http/server.rkt`'s SMART parts and
+the tests came first (read-only, not anchored on the author's view); each finding below was
+reproduced with a test before it was changed.
+
+What was wrong, and is not now (each a test in `auth/enforce.rkt`, `auth/launch.rkt`,
+`auth/authority.rkt`, `auth/store.rkt` or `tests/smart-launch-test.rkt`):
+- **A transaction's entry was held to its url alone**: `PUT Patient/85` carrying an Observation
+  of another patient passed a `patient/Patient.u` grant. An entry that writes now also needs write
+  access to the type of the resource it carries; an entry with an absolute url is held as a
+  request to the whole server (`bundle-needs`).
+- **A history was not screened**: `GET /Observation/_history` under a patient scope listed every
+  patient's versions. A history is screened as a search is, a deleted version by its request url
+  (`screen`, `entry-key`). A vread is still checked against the current version.
+- **Operations and CDS Hooks under a narrowed scope**: `Measure/$evaluate-measure` or a hook call
+  with a `patient/` scope answered over the whole store. An operation needs a scope with no patient
+  context and no `?param` (`open-scope?`): its answer is no search this server can narrow.
+- **A total told what was screened out**: a searchset's or history's `total` (and `_summary=count`)
+  counted what the token cannot see. It is left out when anything counted could be screened.
+- **Bundle and Binary**: R4's Patient compartment lists them with no parameter, which read as
+  "every one is the patient's". A `patient/` scope reaches neither now (`closed-to-patients`).
+- **A conditional read answered 304** was not held as a read: whether a resource exists, and its
+  version, leaked to any scope. It is held like a read.
+- **Codes, jtis and refresh tokens were checked then used in two steps**: two requests at once
+  could both exchange one code. `auth/store.rkt` (expiring tables, each behind a lock: `store-take!`
+  removes atomically, `store-claim!` puts only when absent) holds every table of the authority;
+  50 threads exchanging one code give exactly one token (tested). Expired entries are swept as a
+  table grows; the authority's tables are named (`store-names`), no longer six struct fields.
+- **The assertion's header**: the asymmetric profile's table requires `kid` and fixes `typ` to
+  `JWT`; both were optional here. Both are held, read from the generated header table.
+- **The base url came from the request's Host**: a request chose the `aud` an assertion is
+  checked against and the `id_token`'s issuer. `--base-url` (`serve-app #:base-url`,
+  `current-public-base`) fixes it; the banner says so when `--auth` is given without it.
+- **A parameter given twice** (RFC 6749 3.1: "MUST NOT be included more than once") was read as
+  its first value; it is `invalid_request` at `/authorize` and `/token` (`repeated`). A POSTed
+  page reads its body alone, a GET its query alone (they were merged).
+- **No CORS preflight**: an app in a browser could not send `Authorization`. `OPTIONS` is 204 with
+  the methods and headers allowed.
+- **The user a form named was taken whatever its type**: `user=Organization/1` became the
+  `id_token`'s `fhirUser`. Only a Patient or a Practitioner, by an id FHIR allows (`user-param`).
+- **A refresh could widen**: asking for a scope the original grant lacked, `launch` among them,
+  was given it. A refresh is `within?` the grant or `invalid_scope`.
+- **A 500 carried the exception's text** to the client; it is logged on standard error and the
+  client is told the server failed.
+- **The JWKS fetch had no time limit**: a client's `jwks_uri` that never answered held a token
+  request open for ever. Five seconds (`fetch-seconds`), then the assertion is refused.
+- The page's hidden field was named `request`, the name of an OpenID Connect parameter (a request
+  object); it is `pending`.
+
+The code: `enforce.rkt`'s Need is `(type letter screened?)` with codes written at their call sites
+as `(code:restful-interaction "…")`; `restrictions` answers `'all | 'none | queries | #f` (the
+first cut answered `'()` both for "no grant" and "no restriction", which is how Bundle leaked);
+`launch.rkt`'s structs carry no expiry (the stores do), the `<select>`s are one `choice`, the
+token answers one `token-answer` form, the server key a `delay/sync` (`authority-key`).
+
+Not done, named (the manual's Limits say them): refresh tokens do not expire and are not rotated
+or revoked (they end with the process); `/ehr-launch` redirects to any launch url (it is a
+stand-in, like the sign-in page); the tables are bounded by expiry, not by size, so anyone who opens
+launches faster than they expire (ten minutes) grows them; a JWS `crit` header and an RSA
+key's size are not checked.
+
+Measured after it, every Inferno run made again over https with `--base-url` (fhir-examples
+`value-experiment/results/2026-12-16-smart-step2/`, "After the quality pass"): SMART groups 1, 2,
+3 **26/26, 28/28, 10/10**; US Core v8 3.5 + group 4 361 pass, 204 skip, 3 fail and 3.6 + group 4
+363 pass, 204 skip, 3 fail — the introspection endpoint and the reference data's two, as before.
+`tests/smart-launch-test.rkt`, `tests/smart-backend-test.rkt` and the auth modules' own tests: 300
+checks; fhir-server's suite 121,986, one of them (a check that no load directory is left behind)
+failing only when run beside another test that loads, and passing alone.

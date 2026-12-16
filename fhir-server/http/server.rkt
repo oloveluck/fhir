@@ -41,12 +41,16 @@
   ;; #:port 0 takes a free port; #:on-listen receives the port listened on (the one to print)
   [serve-app (->* (app?) (#:port (integer-in 0 65535) #:host (or/c string? #f) #:bearer (or/c string? #f) #:log? boolean?
                           #:authority (or/c authority? #f)
+                          #:base-url (or/c #f (and/c string? #rx"^https?://"))
                           #:on-listen (or/c #f (-> (integer-in 1 65535) any)))
-                  (-> void))]))
+                  (-> void))]
+  ;; current-public-base : the server's public url when given (#:base-url), else #f: urls are
+  ;; then made from the request's Host (and Forwarded) header
+  [current-public-base (parameter/c (or/c #f string?))]))
 
 ;; start serving `app` on `port`; returns a thunk that stops the server.
 (define (serve-app app #:port [port 8080] #:host [host #f] #:bearer [bearer #f] #:log? [log? #f] #:on-listen [on-listen #f]
-                   #:authority [authority #f])
+                   #:authority [authority #f] #:base-url [base-url #f])
   (define listener (tcp-listen port 128 #t host))
   (when on-listen (let-values ([(_h p _rh _rp) (tcp-addresses listener #t)]) (on-listen p)))
   (define stopped? (box #f))
@@ -55,7 +59,8 @@
       (with-handlers ([exn:fail? (lambda (_) #f)])
         (call-with-values (lambda () (tcp-accept listener)) list)))
     (when (and conn (not (unbox stopped?)))
-      (thread (lambda () (serve-conn app (car conn) (cadr conn) bearer log? authority)))
+      (thread (lambda () (parameterize ([current-public-base (or base-url (current-public-base))])
+                           (serve-conn app (car conn) (cadr conn) bearer log? authority))))
       (accept-loop)))
   (define worker (thread accept-loop))
   (lambda ()
@@ -65,7 +70,11 @@
 
 ;; serve exactly one request on this connection, then close it
 (define (serve-conn app in out [bearer #f] [log? #f] [authority #f])
-  (with-handlers ([exn:fail? (lambda (e) (write-response out 500 (oo-json "exception" (exn-message e))))])
+  ;; a failure is the server's: logged here, and the client told no more than that (its message
+  ;; may hold a path, a query or another patient's data)
+  (with-handlers ([exn:fail? (lambda (e)
+                               (eprintf "fhir-server: ~a\n" (exn-message e))
+                               (write-response out 500 (oo-json "exception" "the server failed to answer this request")))])
     (define reqline (read-line in 'any))
     (when (string? reqline)
       (define parts (string-split reqline))
@@ -118,10 +127,18 @@
 (define (answer/authorized a app method target headers body)
   (define-values (path query) (split-target target))
   (define (alist s) (for/list ([p (in-list (form-urlencoded->alist s))]) (cons (symbol->string (car p)) (or (cdr p) ""))))
+  ;; a page's parameters: a GET's query, a POST's form (authorize-post: the parameters are the body)
+  (define (form) (if (equal? method "POST") (alist body) (alist query)))
   (define base (or (base-of headers) ""))
   (define cors '(("Access-Control-Allow-Origin" . "*")))
   (define (json-response status js extra) (response status (string->bytes/utf-8 (jsexpr->string js)) "application/json" extra))
   (cond
+    ;; a browser's CORS preflight (Fetch's): no token, and what a cross-origin call may send
+    [(equal? method "OPTIONS")
+     (response 204 #"" "text/plain"
+               (append cors '(("Access-Control-Allow-Methods" . "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+                              ("Access-Control-Allow-Headers" . "Authorization, Content-Type, Accept, If-Match, If-None-Match, If-None-Exist, If-Modified-Since, Prefer")
+                              ("Access-Control-Max-Age" . "600"))))]
     [(and (equal? method "GET") (regexp-match? #rx"^/?[.]well-known/smart-configuration/?$" path))
      (json-response 200 (smart-configuration a base) cors)]
     [(and (equal? method "GET") (regexp-match? #rx"^/?[.]well-known/openid-configuration/?$" path))
@@ -130,11 +147,10 @@
      (json-response 200 (jwks a) cors)]
     [(and (member method '("GET" "POST")) (regexp-match? #rx"^/?authorize/?$" path))
      ;; app-launch.md: the request by GET, or by POST as a form (`authorize-post`)
-     (page-answer (authorize a method (append (alist query) (if (equal? method "POST") (alist body) '())) base (lambda () (people app))))]
+     (page-answer (authorize a method (form) base (lambda () (people app))))]
     [(and (member method '("GET" "POST")) (regexp-match? #rx"^/?ehr-launch/?$" path))
      ;; the EHR session that launches an app (a stand-in: fhir/auth/launch)
-     (page-answer (ehr a method (append (alist query) (if (equal? method "POST") (alist body) '())) base
-                       (lambda () (append (people app) (encounters app)))))]
+     (page-answer (ehr a method (form) base (lambda () (append (people app) (encounters app)))))]
     [(and (equal? method "POST") (regexp-match? #rx"^/?token/?$" path))
      (define-values (status js) (token-endpoint a (alist body) base))
      ;; RFC 6749 section 5.1: a token response is not cached
@@ -313,8 +329,18 @@
 ;; `Forwarded: proto=https` (its first element), else the older `X-Forwarded-Proto`. Only "http"
 ;; and "https" are taken: a proxy that ends TLS makes every url a client is given (Location, the
 ;; SMART discovery document, a searchset's links) one it can follow.
+;; current-public-base : (parameter (or/c string #f))   the server's public url, when it is given
+;; (`serve-app #:base-url`, `--base-url`): then every url the server hands out — links, Location,
+;; SMART's endpoints, the `aud` an assertion must name, the id_token's `iss` — is it, and no
+;; request's Host or Forwarded header can change it
+(define current-public-base (make-parameter #f))
+
 (define (base-of headers)
   (define h (assoc "host" headers))
+  (define given (current-public-base))
+  (if given (string-trim given "/" #:left? #f) (host-base headers h)))
+
+(define (host-base headers h)
   (and h (not (string=? (cdr h) "")) (format "~a://~a" (scheme-of headers) (cdr h))))
 
 ;; scheme-of : headers -> "http" | "https"

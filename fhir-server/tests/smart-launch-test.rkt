@@ -17,7 +17,7 @@
 
 (require rackunit racket/file racket/string racket/list net/uri-codec net/url
          (only-in json bytes->jsexpr jsexpr->string)
-         (only-in fhir/http/server answer response-status response-body response-headers)
+         (only-in fhir/http/server answer response-status response-body response-headers current-public-base)
          fhir/auth/authority fhir/auth/compartment fhir/auth/jose fhir/auth/scopes fhir/spec-package)
 
 (define r4 (spec-package-path "hl7.fhir.r4.core.tgz" #:optional? #t))
@@ -71,6 +71,13 @@
   (check-equal? (endpoint-via '(("forwarded" . "Proto=\"HTTPS\", proto=http"))) "https://localhost:8080/token")
   (check-equal? (endpoint-via '(("x-forwarded-proto" . "https, http"))) "https://localhost:8080/token")
   (check-equal? (endpoint-via '(("x-forwarded-proto" . "gopher"))) "http://localhost:8080/token")
+  ;; given the server's url (--base-url), no request's Host or Forwarded header changes it
+  (parameterize ([current-public-base "https://fhir.example.org/r4/"])
+    (check-equal? (endpoint-via '(("host" . "evil.example") ("forwarded" . "proto=http"))) "https://fhir.example.org/r4/token"))
+  ;; a browser's preflight: no token, and what a cross-origin call may send
+  (define pre (ask "OPTIONS" "/Patient/85" '(("origin" . "https://app.example") ("access-control-request-headers" . "authorization"))))
+  (check-equal? (response-status pre) 204)
+  (check-true (string-contains? (header pre "Access-Control-Allow-Headers") "Authorization"))
 
   ;; the app sends the user to /authorize
   (define verifier "the-app-s-verifier-0123456789-0123456789-abcdef")
@@ -83,10 +90,10 @@
   (check-equal? (response-status page) 200)
   (define html (bytes->string/utf-8 (response-body page)))
   (check-true (string-contains? html "Patient/85 — Amy Smith"))
-  (define request-id (cadr (regexp-match #rx"name=\"request\" value=\"([^\"]+)\"" html)))
+  (define request-id (cadr (regexp-match #rx"name=\"pending\" value=\"([^\"]+)\"" html)))
   ;; the user signs in as patient 85 and allows it
   (define allowed (ask "POST" "/authorize" '(("content-type" . "application/x-www-form-urlencoded"))
-                       (alist->form-urlencoded (list (cons 'request request-id) (cons 'user "Patient/85") (cons 'patient "85") (cons 'decision "allow")))))
+                       (alist->form-urlencoded (list (cons 'pending request-id) (cons 'user "Patient/85") (cons 'patient "85") (cons 'decision "allow")))))
   (check-equal? (response-status allowed) 302)
   (define back (string->url (header allowed "Location")))
   (check-equal? (url-host back) "app.example")
@@ -131,10 +138,10 @@
                (list (cons 'response_type "code") (cons 'client_id "app") (cons 'redirect_uri "http://app.example/cb")
                      (cons 'scope scope) (cons 'state "s") (cons 'aud base)
                      (cons 'code_challenge challenge) (cons 'code_challenge_method "S256"))))
-    (define rid (cadr (regexp-match #rx"name=\"request\" value=\"([^\"]+)\""
+    (define rid (cadr (regexp-match #rx"name=\"pending\" value=\"([^\"]+)\""
                                     (bytes->string/utf-8 (response-body (ask "GET" (string-append "/authorize?" q)))))))
     (define back (string->url (header (ask "POST" "/authorize" '(("content-type" . "application/x-www-form-urlencoded"))
-                                           (alist->form-urlencoded (list (cons 'request rid) (cons 'user "Patient/85")
+                                           (alist->form-urlencoded (list (cons 'pending rid) (cons 'user "Patient/85")
                                                                          (cons 'patient "85") (cons 'decision "allow"))))
                                       "Location")))
     (hash-ref (json (ask "POST" "/token" '(("content-type" . "application/x-www-form-urlencoded"))
@@ -168,9 +175,9 @@
                            (cons 'state "e") (cons 'aud base) (cons 'code_challenge challenge) (cons 'code_challenge_method "S256"))))
   (define ehr-html (bytes->string/utf-8 (response-body (ask "GET" (string-append "/authorize?" ehr-query)))))
   (check-true (string-contains? ehr-html "signed in as Practitioner/p1, patient 85, encounter e85"))
-  (define ehr-rid (cadr (regexp-match #rx"name=\"request\" value=\"([^\"]+)\"" ehr-html)))
+  (define ehr-rid (cadr (regexp-match #rx"name=\"pending\" value=\"([^\"]+)\"" ehr-html)))
   (define ehr-back (string->url (header (ask "POST" "/authorize" '(("content-type" . "application/x-www-form-urlencoded"))
-                                             (alist->form-urlencoded (list (cons 'request ehr-rid) (cons 'decision "allow"))))
+                                             (alist->form-urlencoded (list (cons 'pending ehr-rid) (cons 'decision "allow"))))
                                         "Location")))
   (define ehr-tok (json (ask "POST" "/token" '(("content-type" . "application/x-www-form-urlencoded"))
                              (alist->form-urlencoded (list (cons 'grant_type "authorization_code") (cons 'code (cdr (assq 'code (url-query ehr-back))))

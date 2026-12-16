@@ -334,6 +334,7 @@ cannot say. Every statement in it is run by the package's tests.
       (list @tt{--no-validate} "store what is written without validating it")
       (list @tt{--bearer <token>} @elem{require @tt{Authorization: Bearer <token>} on every request but @tt{GET /metadata}})
       (list @tt{--auth <clients.json>} @elem{SMART: tokens issued at @tt{/token} to the clients the file names (a backend service with its key, or an app a person allows at @tt{/authorize}), every request held to its token's scopes (@secref["smart"])})
+      (list @tt{--base-url <url>} @elem{the server's public url: every url it hands out (links, @tt{Location}, the SMART documents, the @tt{aud} a client signs, the @tt{id_token}'s issuer) is made from it, not from the request's @tt{Host}. Give it with @tt{--auth}})
       (list @tt{--tz-offset ±hh:mm} @elem{the timezone measures are evaluated in (@secref["measures"]); UTC when absent})
       (list @tt{--topic <SubscriptionTopic.json>} @elem{notify subscribers of this topic (a FHIR R5 SubscriptionTopic resource); repeatable. The server then follows the Subscriptions R5 Backport guide's own server statement too: a @tt{Subscription} written to it is sent a handshake, each event and its heartbeats})
       (list @tt{--gaps} "print the unmet requirements and stop"))]
@@ -432,8 +433,34 @@ Types in no patient's compartment (Medication, Organization, Practitioner) are n
 A write under a @tt{patient/} scope is refused. A token granted @tt{openid fhirUser} may read
 the resource its @tt{fhirUser} names (the person who signed in) whatever its other scopes say:
 SMART calls that pair "permission to retrieve information about the current logged-in user".
-A transaction is held entry by entry. Tokens,
-codes, refresh tokens and open launches live in the server's process: a restart ends them.
+
+
+What else a token is held to, where SMART says nothing and this server decides:
+@itemlist[
+@item{A transaction or batch is held entry by entry: each entry needs what its url asks, and a
+create or update needs write access to the type of the resource it carries, whatever its url says.
+An entry with an absolute url is held as a request to the whole server.}
+@item{An operation (@tt{$evaluate-measure}, @tt{$apply}, @tt{$validate} …) and a CDS Hooks call
+need a scope that is not narrowed: a @tt{patient/} scope or one restricted by @tt{?param=value}
+grants none, since an operation's answer is not a search this server can narrow.}
+@item{A @tt{Bundle} or @tt{Binary} is in no patient's compartment that the server can check, so a
+@tt{patient/} scope does not reach them.}
+@item{A history is screened as a search is: versions of what the token cannot see are left out.
+A searchset's or history's @tt{total} is left out when anything counted could be one of them.}
+@item{A conditional read answered 304 is held like a read.}]
+
+Tokens, codes, refresh tokens and open launches live in the server's process: a restart ends them.
+Each is used once where OAuth says so (a code, an assertion's @tt{jti}), even when two requests
+bring it at the same moment. A parameter given twice to @tt{/authorize} or @tt{/token} is refused
+(OAuth: "MUST NOT be included more than once"). A browser's preflight (@tt{OPTIONS}) is answered,
+so an app in a page can send @tt{Authorization}.
+
+Without @tt{--base-url}, the server's url is read from each request's @tt{Host}: then a request
+chooses the @tt{aud} a client's signed assertion is checked against and the issuer of the
+@tt{id_token}s it receives. Give @tt{--base-url} whenever @tt{--auth} is given.
+
+Not done: refresh tokens do not expire and are not rotated or revoked (they end with the process);
+@tt{/ehr-launch} sends the browser to any launch url it is given.
 
 @section[#:tag "build"]{A server compiled from the whole guide}
 
@@ -1007,7 +1034,7 @@ reported anywhere but here.
 ends it and sends @tt{Forwarded: proto=https} (RFC 7239; @tt{X-Forwarded-Proto} is read too): the
 urls the server hands out (@tt{Location}, the SMART discovery document, a search's links) are then
 @tt{https}. Access control is one fixed token
-(@litchar{--bearer}) or SMART (@litchar{--auth}, @secref["smart"]), whose sign-in page is a
+(@litchar{--bearer}) or SMART (@litchar{--auth} with @litchar{--base-url}, @secref["smart"]), whose sign-in page is a
 stand-in for a login, as is the EHR it launches apps from. Token introspection and client
 secrets are not done. Run
 these servers on your own machine or a trusted network.}
@@ -1301,13 +1328,17 @@ interactions, searching with the declared parameters, validating what is written
 
 @defproc[(serve-app [a app?] [#:port port (integer-in 0 65535) 8080] [#:host host (or/c string? #f) #f] [#:bearer bearer (or/c string? #f) #f]
                     [#:log? log? boolean? #f] [#:authority authority (or/c authority? #f) #f]
+                    [#:base-url base-url (or/c #f string?) #f]
                     [#:on-listen on-listen (or/c #f (-> (integer-in 1 65535) any)) #f]) (-> void)]{
 Serves the app over HTTP/1.1 (one request per connection, a thread each) and returns a thunk that
 stops it. Port 0 takes a free port; @racket[on-listen] receives the port listened on. With
 @racket[bearer], every request but @tt{GET /metadata} needs that token. With @racket[authority]
 (@racketmodname[fhir/auth/authority]'s @racket[make-authority]), SMART as @secref["smart"] says. With @racket[log?], a line
 per request on standard error. Searchset and history Bundles get each entry's @tt{fullUrl} and a
-@tt{self} link from the request's @tt{Host}.}
+@tt{self} link from @racket[base-url] (an @tt{http} or @tt{https} url) when it is given, else from
+the request's @tt{Host}.}
+@defparam[current-public-base base (or/c #f string?)]{The server's public url while a request is
+answered (@racket[serve-app]'s @racket[base-url]); @racket[#f] reads it from the request.}
 @defproc[(answer [a app?] [method string?] [target string?] [headers (listof (cons/c string? string?))] [body string?]
                  [#:authority authority (or/c authority? #f) #f]) response?]{
 One request answered, as a value and with no socket: the router's answer, and around it what only

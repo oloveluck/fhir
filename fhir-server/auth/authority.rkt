@@ -18,18 +18,21 @@
 ;;;   whose method is "none" is public (an app launch with PKCE, no key)
 ;;; A Grant is (grant client-id scopes expires patient user)   what a token stands for; scopes:
 ;;;   (listof Scope); patient: the id of the patient in context, or #f; user: "Type/id" or #f
-;;; An Authority is (authority clients tokens seen lifetime now fetch launches compartment)
-;;;   tokens : mutable hash token -> Grant
-;;;   seen   : mutable hash (cons iss jti) -> exp      the assertions already used
+;;; An Authority is (authority clients stores lifetime now fetch compartment key-promise)
+;;;   stores : hash name -> Store (auth/store.rkt), what is kept between requests, each entry
+;;;            expiring: `tokens` token -> Grant, `seen` (cons iss jti) -> #t (the assertions
+;;;            used, until their exp), and auth/launch.rkt's `pending`, `codes`, `refreshes`,
+;;;            `sessions`
 ;;;   now    : -> seconds                               the clock (a parameter for tests)
 ;;;   fetch  : url -> jsexpr | #f                       a JWK Set read from its url
-;;;   launches : mutable hash                           what an app launch keeps (auth/launch.rkt)
 ;;;   compartment : Compartment                         the Patient compartment (auth/compartment.rkt)
+;;;   key-promise : (promise jwk)                          the server's own signing key (the id_token's),
+;;;            made once, when first needed
 ;;;
 ;;; The OAuth errors (RFC 6749 section 5.2) are its prose: `oauth-errors`.
 
-(require racket/contract racket/list racket/match racket/string racket/random json net/uri-codec
-         net/url net/base64
+(require racket/contract racket/list racket/match racket/string racket/random racket/promise json
+         net/uri-codec net/url net/base64
          fhir/kernel/smart-definition
          (rename-in (only-in fhir/smart/spec
                              table:backend-services/obtain-access-token/request
@@ -40,7 +43,7 @@
                     [table:backend-services/obtain-access-token/response response-table]
                     [table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/authentication-jwt-header-values header-table]
                     [table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/authentication-jwt-claims claims-table])
-         "names.rkt" "jose.rkt" "scopes.rkt")
+         "names.rkt" "jose.rkt" "scopes.rkt" "store.rkt")
 
 (provide
  (struct-out client) (struct-out grant)
@@ -62,20 +65,50 @@
   ;; authenticate : Authority assertion token-url -> Client | string   a client's signed assertion
   [authenticate (-> authority? string? string? (or/c client? string?))]
   [authority-clients (-> authority? hash?)]
-  [authority-now (-> authority? (-> real?))]
   [authority-lifetime (-> authority? exact-positive-integer?)]
-  [authority-launches (-> authority? hash?)]
   [authority-compartment (-> authority? hash?)]
-  [oauth-errors (listof string?)]))
+  ;; authority-time : Authority -> seconds   the authority's clock, read now
+  [authority-time (-> authority? real?)]
+  ;; authority-store : Authority name -> Store   one of `store-names`
+  [authority-store (-> authority? (apply or/c store-names) store?)]
+  ;; authority-key : Authority -> jwk   the server's private signing key
+  [authority-key (-> authority? hash?)]
+  [store-names (listof symbol?)]
+  [oauth-errors (listof string?)]
+  ;; token-failure : status code description -> (values status jsexpr)   RFC 6749 5.2's error answer
+  [token-failure (-> exact-integer? (apply or/c oauth-errors) string? (values exact-integer? hash?))]
+  ;; form-ref : (listof (cons name value)) name -> value | #f   a form's first value of a name
+  [form-ref (-> (listof (cons/c string? string?)) string? (or/c string? #f))]
+  ;; repeated : (listof (cons name value)) -> name | #f   a name given more than once (RFC 6749 3.1)
+  [repeated (-> (listof (cons/c string? string?)) (or/c string? #f))]
+  ;; random-token : -> string   32 random bytes, base64url: a token, code or id no one can guess
+  [random-token (-> string?)]))
 
 (struct client (id jwks jwks-uri scopes others redirect-uris public?) #:transparent)
 (struct grant (client-id scopes expires patient user) #:transparent)
-(struct authority (clients tokens seen lifetime now fetch launches compartment))
+(struct authority (clients stores lifetime now fetch compartment key-promise))
+
+(define store-names '(tokens seen pending codes refreshes sessions))
+(define (authority-store a name) (hash-ref (authority-stores a) name))
+(define (authority-time a) ((authority-now a)))
+(define (authority-key a) (force (authority-key-promise a)))
 
 ;; RFC 6749 section 5.2's error codes (prose, not a package)
 (define oauth-errors '("invalid_request" "invalid_client" "invalid_grant" "unauthorized_client"
                        "unsupported_grant_type" "invalid_scope"))
-(define (oauth-error code) (or (member code oauth-errors) (error 'oauth-error "not RFC 6749's: ~a" code)) code)
+
+(define (token-failure status code description)
+  (values status (hasheq 'error code 'error_description description)))
+
+(define (form-ref form name) (let ([p (assoc name form)]) (and p (cdr p))))
+
+(define (repeated form)
+  (let loop ([ps form] [seen '()])
+    (match ps
+      ['() #f]
+      [(cons (cons n _) more) (if (member n seen) n (loop more (cons n seen)))])))
+
+(define (random-token) (base64url-encode (crypto-random-bytes 32)))
 
 ;; client-credentials : the grant_type of a Backend Services token request, its fixed value
 (define client-credentials (row-fixed request-table "grant_type"))
@@ -87,8 +120,11 @@
 
 (define (make-authority clients #:lifetime [lifetime 300] #:now [now current-seconds] #:fetch [fetch fetch-jwks]
                         #:compartment [compartment (hash)])
-  (authority (for/hash ([c (in-list clients)]) (values (client-id c) c)) (make-hash) (make-hash) lifetime now fetch
-             (make-hash) compartment))
+  (authority (for/hash ([c (in-list clients)]) (values (client-id c) c))
+             (for/hasheq ([n (in-list store-names)]) (values n (make-store)))
+             lifetime now fetch compartment
+             ;; the id_token's signing key, with a kid (made by libcrypto: a second or so)
+             (delay/sync (hash-set (rsa-generate) 'kid (random-token)))))
 
 ;; ---- the registry ----------------------------------------------------------------------------------
 (define (read-clients js)
@@ -109,16 +145,21 @@
     (unless (null? badscopes) (bad (format "no SMART scope: ~a" (string-join badscopes " "))))
     (client id (and (hash? jwks) (hash-update jwks 'keys (lambda (ks) (map jwk-public ks)) '())) uri rs others redirects public?)))
 
+;; fetch-jwks : url -> JWK Set | #f   the keys at a client's jwks_uri; #f when they are not there
+;; within `fetch-seconds` (a token request waits on it)
+(define fetch-seconds 5)
 (define (fetch-jwks u)
-  (with-handlers ([exn:fail? (lambda (_) #f)])
-    (define in (get-pure-port (string->url u) '("Accept: application/json")))
-    (begin0 (let ([v (read-json in)]) (and (hash? v) v)) (close-input-port in))))
+  (define answer (make-channel))
+  (define worker
+    (thread (lambda ()
+              (channel-put answer
+                           (with-handlers ([exn:fail? (lambda (_) #f)])
+                             (define in (get-pure-port (string->url u) '("Accept: application/json")))
+                             (begin0 (let ([v (read-json in)]) (and (hash? v) v)) (close-input-port in)))))))
+  (begin0 (sync/timeout fetch-seconds answer) (kill-thread worker)))
 
 ;; ---- the token endpoint ----------------------------------------------------------------------------
-(define (form-ref form name) (let ([p (assoc name form)]) (and p (cdr p))))
-
-(define (failure status code description)
-  (values status (hasheq 'error (oauth-error code) 'error_description description)))
+(define failure token-failure)
 
 (define (token-request a form token-url)
   (define grant-type (form-ref form (row request-table "grant_type")))
@@ -152,20 +193,19 @@
                                (string-join (map scope-text granted) " ")))])])]))
 
 (define (issue! a client-id scopes #:patient [patient #f] #:user [user #f])
-  (define token (base64url-encode (crypto-random-bytes 32)))
-  (hash-set! (authority-tokens a) token (grant client-id scopes (+ ((authority-now a)) (authority-lifetime a)) patient user))
+  (define token (random-token))
+  (define now (authority-time a))
+  (define expires (+ now (authority-lifetime a)))
+  (store-put! (authority-store a 'tokens) token (grant client-id scopes expires patient user) expires now)
   token)
 
-(define (grant-of a token)
-  (define g (hash-ref (authority-tokens a) token #f))
-  (cond [(not g) #f]
-        [(> ((authority-now a)) (grant-expires g)) (hash-remove! (authority-tokens a) token) #f]
-        [else g]))
+(define (grant-of a token) (store-ref (authority-store a 'tokens) token (authority-time a)))
 
 ;; authenticate : Authority assertion token-url -> Client | string   the client, or why not
 (define header-alg (row header-table "alg"))
 (define header-kid (row header-table "kid"))
 (define header-jku (row header-table "jku"))
+(define header-typ (row header-table "typ"))
 (define (claim name) (string->symbol name))
 
 (define (authenticate a assertion token-url)
@@ -179,8 +219,13 @@
      (define exp (hash-ref claims (claim (row claims-table "exp")) #f))
      (define jti (hash-ref claims (claim (row claims-table "jti")) #f))
      (define c (and (string? iss) (hash-ref (authority-clients a) iss #f)))
-     (define now ((authority-now a)))
+     (define now (authority-time a))
+     ;; the header's members as its table says them: alg, kid and typ required, typ "JWT"
+     (define missing-header (for/list ([n (in-list (table-required header-table))] #:unless (hash-ref header (claim n) #f)) n))
      (cond
+       [(pair? missing-header) (format "the JWT header lacks ~a" (string-join missing-header ", "))]
+       [(not (equal? (hash-ref header (claim header-typ) #f) (row-fixed header-table "typ")))
+        (format "the JWT header's typ must be ~a" (row-fixed header-table "typ"))]
        [(pair? missing) (format "the JWT lacks ~a" (string-join missing ", "))]
        [(not c) (format "no client ~s is registered" iss)]
        [(not (equal? iss sub)) "iss and sub must both be the client_id"]
@@ -188,17 +233,17 @@
        [(not (real? exp)) "exp is not a number"]
        [(<= exp now) "the JWT has expired"]
        [(> exp (+ now max-assertion-seconds)) "exp is more than five minutes away"]
-       [(hash-ref (authority-seen a) (cons iss jti) #f) "this jti was used before"]
+       [(store-ref (authority-store a 'seen) (cons iss jti) now) "this jti was used before"]
        [else
         (define keys (candidate-keys a c header))
         (cond
           [(string? keys) keys]
           [(not (= (length keys) 1)) (format "~a keys match kid ~s and the algorithm (one must)" (length keys) (hash-ref header (claim header-kid) #f))]
           [(not (jws-verify assertion (car keys))) "the signature does not verify"]
-          [else
-           (forget-old! a now)
-           (hash-set! (authority-seen a) (cons iss jti) exp)
-           c])])]))
+          ;; the jti is claimed once the signature holds, and kept until the assertion expires: of
+          ;; two requests with one assertion at once, one is taken
+          [(not (store-claim! (authority-store a 'seen) (cons iss jti) #t exp now)) "this jti was used before"]
+          [else c])])]))
 
 ;; candidate-keys : Authority Client header -> (listof jwk) | string   the signature's key, by the
 ;; specification's algorithm: a `jku` only when it is the registered JWK Set url
@@ -220,9 +265,6 @@
                      #:when (and (hash? k) (equal? (hash-ref k 'kid #f) kid) (jwk-fits? k alg)))
             (jwk-public k))]))
 
-(define (forget-old! a now)
-  (for ([(k exp) (in-hash (hash-copy (authority-seen a)))] #:when (< exp now))
-    (hash-remove! (authority-seen a) k)))
 
 (module+ test
   (require rackunit racket/system racket/port racket/file)
@@ -273,6 +315,11 @@
           [want '(400 401 401 401 401 401 401 401)])
       (define-values (st js) (bad))
       (check-equal? st want (hash-ref js 'error_description)))
+    ;; a header without its kid, or of another typ
+    (let-values ([(st js) (ask #:assertion (jws-sign (hasheq 'iss "svc" 'sub "svc" 'aud url 'exp 1200 'jti "nokid") key #:alg "ES384"))])
+      (check-equal? (list st (hash-ref js 'error_description)) '(401 "the JWT header lacks kid")))
+    (let-values ([(st js) (ask #:assertion (jws-sign (hasheq 'iss "svc" 'sub "svc" 'aud url 'exp 1200 'jti "typ") key #:alg "ES384" #:kid "k1" #:typ "at+jwt"))])
+      (check-equal? (list st (hash-ref js 'error_description)) '(401 "the JWT header's typ must be JWT")))
     ;; signed by a key not registered
     (define other (hash-set key 'd (base64url-encode (make-bytes 48 7))))
     (let-values ([(st js) (ask #:assertion (assertion #:key other))])
