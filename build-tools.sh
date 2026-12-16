@@ -39,7 +39,8 @@ wanted() {
   return 1
 }
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# keep the exit status: macOS's bash 3.2 ended a failed build with the trap's 0
+trap 'status=$?; rm -rf "$work"; exit $status' EXIT
 # on Windows (Git Bash) `raco exe` writes <name>.exe, and `raco distribute` puts the executables
 # at the top of out-dir, not in out-dir/bin
 exe=""
@@ -94,7 +95,8 @@ for entry in "${tools[@]}"; do
   for lib in $libs; do installed "$lib" && embed+=(++lib "$lib"); done
   printf '#lang racket/base\n(require (submod %s main))\n' "$module" > "$work/$name.rkt"
   echo "build $name"
-  raco exe --collects-dest "$work/collects" "${embed[@]}" -o "$work/$name" "$work/$name.rkt"
+  # ${a[@]+…}: an empty array is an unbound variable to macOS's bash 3.2 under set -u
+  raco exe --collects-dest "$work/collects" ${embed[@]+"${embed[@]}"} -o "$work/$name" "$work/$name.rkt"
   built+=("$work/$name$exe")
 done
 

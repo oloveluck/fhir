@@ -8,7 +8,7 @@
 # FAIL with what the tool said. Exit 1 when any failed.
 set -uo pipefail
 
-dist=$(cd "${1:-dist}" && pwd)
+dist=$(cd "${1:-dist}" && pwd) || { echo "FAIL  no build at ${1:-dist}"; exit 1; }
 bin="$dist/bin"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
