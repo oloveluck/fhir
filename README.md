@@ -17,6 +17,21 @@ ballot.
 - **Work with a coding agent**: let an agent write the parts of a guide that are only prose, or
   give it a workspace for FHIR data. See [docs/agents.md](docs/agents.md).
 
+## Why use it
+
+- **It follows the specifications.** Its types, operations, codes and extensions are generated
+  from HL7's published packages, and it is checked against other people's implementations: it
+  gives HL7's own validator's verdict on 1,814 of 1,815 test cases.
+- **It is fast.** On 71 published quality measures it evaluates a patient in about 0.8 ms, ten
+  times faster than the reference Java CQL engine.
+- **It is flexible.** One toolkit covers many standards, reads R4, R5 and R6, and works with any
+  implementation guide. Use it as a library, a command line, a server, or an agent's workspace.
+- **It is meant to be used from other languages.** Every tool is a command, a function server
+  answers JSON over a pipe, the tools can be built to run without Racket, and Python has a
+  ready-made package.
+
+Measurements and how they were made: [fhir-examples](https://github.com/oloveluck/fhir-examples/tree/main/compare).
+
 ## A first look
 
 ```
