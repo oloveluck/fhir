@@ -6568,9 +6568,21 @@ code, one token); the assertion's `kid` and `typ` held from the generated header
 only; CORS preflight answered; a form's user only a Patient or Practitioner; a refresh within its
 grant; a 500 that says nothing of the exception; a JWKS fetch limited to five seconds. Every Inferno
 run made again over https with `--base-url`: SMART 26/26, 28/28, 10/10; US Core 3.5 and 3.6 with
-group 4 as before. Left, named in the manual: refresh tokens never expire, `/ehr-launch` redirects
+group 4 as before. Left, named in the manual: `/ehr-launch` redirects
 anywhere (a stand-in), the tables are bounded by expiry not size, `crit` and RSA key size unchecked.
 Method: a `restrictions` answer of `'()` meant both "no grant" and "no restriction" — Bundle leaked
 through it; make "none" and "all" values of their own. And do not `git stash` while a suite runs in
 the background on the same files (one run was killed and made again for it).
+
+## SMART on FHIR: refresh tokens that expire and rotate (2026-12-16; `docs/smart-plan.md`)
+The owner: "Make refresh tokens expire and rotate". `auth/launch.rkt`: a refresh token is used once,
+each refresh answering a new one of the grant's whole scope (SMART's response table: the app
+"should discard any previous `refresh_token`"; RFC 6749 6). A token used a second time, or two
+requests with one token at once, revokes the grant's family (the `revoked` store; spent tokens kept
+in `spent` until the grant ends). A grant ends 90 days after the user's decision whatever the
+rotations (`grant-seconds`); an `online_access` grant without `offline_access` also ends an hour
+after its last refresh (`online-idle-seconds`) — SMART leaves both to "a mechanism that the server
+chooses". A refusal before the take spends nothing; the access tokens already issued keep their
+five minutes. Tested in the module (rotation, reuse revoking the newest token, both ends, twenty
+refreshes at once) and over HTTP (`tests/smart-launch-test.rkt`).
 

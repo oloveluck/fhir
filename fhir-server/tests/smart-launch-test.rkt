@@ -10,7 +10,8 @@
 ;;;   - the token reads the patient's own record and their Observations, and not another patient's:
 ;;;     a search leaves theirs out, a read of theirs is 403 (the Patient compartment, read from R4's
 ;;;     CompartmentDefinition);
-;;;   - the refresh token is a new access token for the same patient;
+;;;   - the refresh token is a new access token for the same patient and a new refresh token; the
+;;;     one used is refused when used again (rotation), and its grant is revoked;
 ;;;   - an EHR launch: the EHR stand-in (/ehr-launch) opens a launch for a practitioner, a patient and
 ;;;     an encounter and sends the browser to the app's launch url with `iss` and `launch`; the app
 ;;;     echoes `launch` with the scope launch, and its token carries the session's context.
@@ -130,6 +131,13 @@
   (check-equal? (response-status refreshed) 200)
   (define t2 (hash-ref (json refreshed) 'access_token))
   (check-equal? (ids (ask "GET" "/Observation" (with-token t2))) '("o85"))
+  (define (refresh-with token)
+    (ask "POST" "/token" '(("content-type" . "application/x-www-form-urlencoded"))
+         (alist->form-urlencoded (list (cons 'grant_type "refresh_token") (cons 'refresh_token token) (cons 'client_id "app")))))
+  (define next-refresh (hash-ref (json refreshed) 'refresh_token))
+  (check-not-equal? next-refresh (hash-ref tok 'refresh_token))
+  (check-equal? (response-status (refresh-with (hash-ref tok 'refresh_token))) 400)
+  (check-equal? (response-status (refresh-with next-refresh)) 400 "a token used again revokes its grant")
 
   ;; `openid fhirUser`: "permission to retrieve information about the current logged-in user" —
   ;; a token with no Patient scope reads its own user's resource, and nothing else of Patient

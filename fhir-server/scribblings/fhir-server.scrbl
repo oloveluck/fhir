@@ -459,8 +459,16 @@ Without @tt{--base-url}, the server's url is read from each request's @tt{Host}:
 chooses the @tt{aud} a client's signed assertion is checked against and the issuer of the
 @tt{id_token}s it receives. Give @tt{--base-url} whenever @tt{--auth} is given.
 
-Not done: refresh tokens do not expire and are not rotated or revoked (they end with the process);
-@tt{/ehr-launch} sends the browser to any launch url it is given.
+A refresh token is used once. Each refresh answers a new one, which the app keeps in place of
+the old (SMART: the app "should discard any previous @tt{refresh_token}"). A refresh token used a
+second time is taken to have leaked: the grant it belongs to is revoked, every refresh token of it
+is refused from then on, and the user must launch the app again. An app that loses a refresh
+response (a dropped connection) and sends the old token again meets this too. A grant ends 90 days
+after the user's decision, however often it is refreshed; one with @tt{online_access} and not
+@tt{offline_access} also ends when it has not been refreshed for an hour. SMART leaves both
+lengths to the server. An access token already issued keeps its five minutes.
+
+Not done: @tt{/ehr-launch} sends the browser to any launch url it is given.
 
 @section[#:tag "build"]{A server compiled from the whole guide}
 

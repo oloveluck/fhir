@@ -88,7 +88,7 @@
 (struct grant (client-id scopes expires patient user) #:transparent)
 (struct authority (clients stores lifetime now fetch compartment key-promise))
 
-(define store-names '(tokens seen pending codes refreshes sessions))
+(define store-names '(tokens seen pending codes refreshes spent revoked sessions))
 (define (authority-store a name) (hash-ref (authority-stores a) name))
 (define (authority-time a) ((authority-now a)))
 (define (authority-key a) (force (authority-key-promise a)))

@@ -14,6 +14,16 @@
 ;;; `offline_access` or `online_access` was. A refresh token is posted back with `grant_type`
 ;;; `refresh_token` for a new access token of the same or fewer scopes.
 ;;;
+;;; A refresh token is used once (rotation): each refresh answers a new one, of the grant's own
+;;; scopes, and the response table says the app "should discard any previous refresh_token". A
+;;; token used a second time is taken to have leaked, and the whole grant it belongs to (its
+;;; family) is revoked: every refresh token of it is refused from then on, and the user must
+;;; launch the app again. How long a grant lasts is "a mechanism that the server chooses"
+;;; (app-launch.md): `grant-seconds` from the user's decision, rotation does not extend it; an
+;;; `online_access` grant without `offline_access` ("usable for as long as the end-user remains
+;;; online") also ends when it has not been refreshed for `online-idle-seconds`. An access token
+;;; already issued keeps its few minutes.
+;;;
 ;;; What the user decides is a page this server writes: who they are (a Patient or Practitioner the
 ;;; store holds) and which patient is in context. It is a stand-in for a login, said so on the page
 ;;; (the plan's decision 2): anyone who can reach it can sign in as anyone.
@@ -32,13 +42,16 @@
 ;;;
 ;;; What is kept between requests is the authority's stores (auth/store.rkt; each entry expires,
 ;;; and taking one is atomic): `pending` id -> Pending, `codes` code -> Code, `sessions` launch id
-;;; -> Ehr, `refreshes` refresh token -> Refresh; the id_token's key is `authority-key`.
+;;; -> Ehr, `refreshes` refresh token -> Refresh, `spent` a refresh token used once -> Refresh,
+;;; `revoked` family -> #t; the id_token's key is `authority-key`.
 ;;; A Pending is (pending client-id redirect state scopes others challenge nonce session)
 ;;;   session : Ehr | #f   the EHR launch the request echoed
 ;;; A Code is (code client-id redirect challenge scopes others patient user encounter nonce)
 ;;; An Ehr is (ehr-session user patient encounter)   a launch's context: "Type/id" (the user) or an
 ;;;   id, each or #f
-;;; A Refresh is (refresh client-id scopes others patient user)
+;;; A Refresh is (refresh client-id scopes others patient user family ends)
+;;;   family : string   the grant's id, shared by the tokens one rotates into
+;;;   ends   : seconds  when the grant ends, whatever the rotations
 
 (require racket/contract racket/list racket/match racket/string json net/uri-codec net/url
          fhir/kernel/smart-definition
@@ -102,7 +115,7 @@
 (struct pending (client-id redirect state scopes others challenge nonce session) #:transparent)
 (struct code (client-id redirect challenge scopes others patient user encounter nonce) #:transparent)
 (struct ehr-session (user patient encounter) #:transparent)
-(struct refresh (client-id scopes others patient user) #:transparent)
+(struct refresh (client-id scopes others patient user family ends) #:transparent)
 
 ;; RFC 6749 4.1.2.1: the authorization endpoint's errors (prose, not a package; the token
 ;; endpoint's are auth/authority.rkt's `oauth-errors`)
@@ -121,6 +134,12 @@
 
 (define (field-sym name) (string->symbol name))
 
+;; how long a grant of refresh tokens lasts, and how long an online one may go unrefreshed: the
+;; server's choice (app-launch.md: "a mechanism that the server chooses"); an app refreshes about
+;; every `authority-lifetime` seconds while its user is there
+(define grant-seconds (* 90 24 3600))
+(define online-idle-seconds 3600)
+
 ;; the decision page's own field: the open request it answers (not OAuth's or OpenID Connect's
 ;; `request`, which is a request object)
 (define pending-field "pending")
@@ -133,6 +152,8 @@
 (define openid (row scopes-table "openid"))
 (define fhir-user (row scopes-table "fhirUser"))
 (define launch-scope (row scopes-table "launch"))
+(define offline (row refresh-scopes-table "offline_access"))
+(define online (row refresh-scopes-table "online_access"))
 (define launch-patient (row context-scopes-table "launch/patient"))
 (define patient-context "patient")   ; a scope context (fhir/smart/spec's `scope-contexts`)
 
@@ -393,10 +414,7 @@
   (define token (issue! a (client-id c) scopes #:patient patient #:user (own-user others user)))
   (define refresh-token
     (and (ormap (lambda (o) (member o refreshing-scopes)) others)
-         (let ([r (random-token)])
-           ;; a refresh token lives as long as the process (the specification sets no lifetime)
-           (store-put! (authority-store a 'refreshes) r (refresh (client-id c) scopes others patient user) #f (authority-time a))
-           r)))
+         (refresh! a (refresh (client-id c) scopes others patient user (random-token) (+ (authority-time a) grant-seconds)))))
   (define-syntax-rule (k name) (field-sym (row token-table name)))
   (define-syntax-rule (ctx name) (field-sym (row context-table name)))
   (token-answer token-table a token scopes others
@@ -407,6 +425,23 @@
                 ;; no EHR around the app shows whose record this is (the stand-in EHR shows none either)
                 (and patient (cons (ctx "need_patient_banner") #t))))
 
+;; refresh! : Authority Refresh -> token   a new refresh token of the grant: it lives to the
+;;   grant's end, an online-only grant's an idle hour at most
+(define (refresh! a rf)
+  (define now (authority-time a))
+  (define online-only? (and (member online (refresh-others rf)) (not (member offline (refresh-others rf)))))
+  (define r (random-token))
+  (store-put! (authority-store a 'refreshes) r rf
+              (if online-only? (min (refresh-ends rf) (+ now online-idle-seconds)) (refresh-ends rf)) now)
+  r)
+
+;; revoke! : Authority Refresh -> void   the grant ended: no refresh token of its family is taken
+(define (revoke! a rf)
+  (store-put! (authority-store a 'revoked) (refresh-family rf) #t (refresh-ends rf) (authority-time a)))
+
+(define (revoked? a rf)
+  (and (store-ref (authority-store a 'revoked) (refresh-family rf) (authority-time a)) #t))
+
 ;; within? : asked asked-others Refresh -> boolean   whether a refresh asks for what was granted, or less
 (define (within? asked asked-others rf)
   (and (= (length (narrow asked (refresh-scopes rf))) (length asked))
@@ -414,9 +449,16 @@
 
 (define (refreshed a form base)
   (define-syntax-rule (f name) (form-ref form (row refresh-table name)))
-  (define rf (and (f "refresh_token") (store-ref (authority-store a 'refreshes) (f "refresh_token") (authority-time a))))
+  (define given (f "refresh_token"))
+  (define (live name) (and given (store-ref (authority-store a name) given (authority-time a))))
+  (define rf (live 'refreshes))
+  (define spent (and (not rf) (live 'spent)))
+  (define (reused rf)
+    (revoke! a rf)
+    (failure 400 "invalid_grant" "the refresh_token was used before: the grant it belongs to is revoked"))
   (cond
-    [(not rf) (failure 400 "invalid_grant" "the refresh_token is not one this server issued")]
+    [spent (reused spent)]
+    [(or (not rf) (revoked? a rf)) (failure 400 "invalid_grant" "the refresh_token is not one this server issued, or its grant has ended")]
     [else
      (match (client-of a form base (refresh-client-id rf))
        [(? string? why) (failure 401 "invalid_client" why)]
@@ -425,10 +467,15 @@
         (cond
           [(not (equal? (client-id c) (refresh-client-id rf))) (failure 400 "invalid_grant" "the refresh_token was issued to another client")]
           [(not (within? asked asked-others rf)) (failure 400 "invalid_scope" "a refresh may ask for the scopes it was granted, or fewer")]
+          ;; used once: whoever takes it second is refused, and the grant with it
+          [(not (store-take! (authority-store a 'refreshes) given (authority-time a))) (reused rf)]
           [else
+           (store-put! (authority-store a 'spent) given rf (refresh-ends rf) (authority-time a))
+           ;; RFC 6749 6: a new refresh token has the scope of the one it replaces
+           (define next (refresh! a rf))
            (define token (issue! a (client-id c) asked #:patient (refresh-patient rf) #:user (own-user asked-others (refresh-user rf))))
            (values 200 (token-answer refreshed-table a token asked asked-others
-                                     (cons (field-sym (row refreshed-table "refresh_token")) (f "refresh_token"))))])])]))
+                                     (cons (field-sym (row refreshed-table "refresh_token")) next)))])])]))
 
 ;; ---- the id_token -------------------------------------------------------------------------------
 ;; scopes-and-launch-context.md: "The EHR SHALL support Signing ID Tokens with RSA SHA-256"
@@ -537,17 +584,26 @@
   (check-equal? (hash-ref header 'alg) "RS256")
   (check-equal? (list (hash-ref claims 'iss) (hash-ref claims 'sub) (hash-ref claims 'aud) (hash-ref claims 'fhirUser))
                 (list base "Patient/85" "app" (string-append base "/Patient/85")))
-  ;; a refresh: the same scopes, the same patient; fewer scopes asked
-  (define-values (rst rjs) (token-endpoint a (list (cons "grant_type" "refresh_token") (cons "refresh_token" (hash-ref js 'refresh_token))
-                                                    (cons "client_id" "app")) base))
+  ;; a refresh: the same scopes, the same patient, and a new refresh token each time (rotation);
+  ;; fewer scopes asked; a refusal spends nothing
+  (define latest (hash-ref js 'refresh_token))
+  (define (refresh! . extra)
+    (define-values (st rjs) (token-endpoint a (append (list (cons "grant_type" "refresh_token") (cons "refresh_token" latest)
+                                                            (cons "client_id" "app")) extra) base))
+    (when (= st 200) (set! latest (hash-ref rjs 'refresh_token)))
+    (values st rjs))
+  (define first-token latest)
+  (define-values (rst rjs) (refresh!))
   (check-equal? rst 200)
   (check-equal? (grant-patient (grant-of a (hash-ref rjs 'access_token))) "85")
-  (define-values (rst2 rjs2) (token-endpoint a (list (cons "grant_type" "refresh_token") (cons "refresh_token" (hash-ref js 'refresh_token))
-                                                      (cons "scope" "patient/Observation.rs") (cons "client_id" "app")) base))
+  (check-not-equal? latest first-token)
+  (define-values (rst2 rjs2) (refresh! (cons "scope" "patient/Observation.rs")))
   (check-equal? (hash-ref rjs2 'scope) "patient/Observation.rs")
-  (define-values (rst3 rjs3) (token-endpoint a (list (cons "grant_type" "refresh_token") (cons "refresh_token" (hash-ref js 'refresh_token))
-                                                      (cons "scope" "patient/*.cruds") (cons "client_id" "app")) base))
+  ;; the token after a narrowed refresh still holds the whole grant
+  (define-values (rst3 rjs3) (refresh! (cons "scope" "patient/*.cruds")))
   (check-equal? (list rst3 (hash-ref rjs3 'error)) '(400 "invalid_scope"))
+  (define-values (rst3b rjs3b) (refresh!))
+  (check-equal? (list rst3b (hash-ref rjs3b 'scope)) (list 200 "patient/*.rs launch/patient openid fhirUser offline_access"))
   ;; what is refused before the page, and how: unknown client and redirect on a page, the rest sent back
   (check-equal? (car (authorize a "GET" (list (cons "client_id" "nobody")) base people)) 'page)
   (check-equal? (cadr (authorize a "GET" (list (cons "client_id" "app") (cons "redirect_uri" "http://evil/cb")) base people)) 400)
@@ -626,9 +682,53 @@
   (check-false (user-param "Organization/o1"))
   (check-false (user-param "Patient/a b"))
   ;; a refresh may not ask for a scope its grant did not hold
-  (define-values (rst4 rjs4) (token-endpoint a (list (cons "grant_type" "refresh_token") (cons "refresh_token" (hash-ref js 'refresh_token))
-                                                      (cons "scope" "patient/*.rs launch") (cons "client_id" "app")) base))
+  (define-values (rst4 rjs4) (refresh! (cons "scope" "patient/*.rs launch")))
   (check-equal? (list rst4 (hash-ref rjs4 'error)) '(400 "invalid_scope"))
+  ;; a refresh token used again revokes its grant: the newest one is refused too
+  (define-values (rst5 rjs5) (token-endpoint a (list (cons "grant_type" "refresh_token") (cons "refresh_token" first-token)
+                                                      (cons "client_id" "app")) base))
+  (check-equal? (list rst5 (hash-ref rjs5 'error)) '(400 "invalid_grant"))
+  (check-true (string-contains? (hash-ref rjs5 'error_description) "used before"))
+  (define-values (rst6 rjs6) (refresh!))
+  (check-equal? (list rst6 (hash-ref rjs6 'error)) '(400 "invalid_grant"))
+  ;; how long a grant lasts: an offline grant to its end, rotation or not; an online-only grant
+  ;; also ends an idle hour after its last refresh
+  (define (grant-of-scopes others)
+    (define c (hash-ref (authority-clients a) "app"))
+    (define-values (scopes _o _b) (read-scopes "patient/*.rs"))
+    (hash-ref (issued a c (code "app" "http://app/cb" "x" scopes others "85" #f #f #f) base)
+              'refresh_token))
+  (define (refresh-with token)
+    (token-endpoint a (list (cons "grant_type" "refresh_token") (cons "refresh_token" token) (cons "client_id" "app")) base))
+  (define (refreshed-token token)
+    (define-values (st js) (refresh-with token))
+    (and (= st 200) (hash-ref js 'refresh_token)))
+  (set-box! clock 1000)
+  (define off (grant-of-scopes (list "offline_access")))
+  (set-box! clock (+ 1000 (* 60 24 3600)))
+  (define off2 (refreshed-token off))
+  (check-true (string? off2))
+  (set-box! clock (+ 1000 grant-seconds))
+  (check-false (refreshed-token off2))
+  (set-box! clock 1000)
+  (define on (grant-of-scopes (list "online_access")))
+  (set-box! clock (+ 1000 3000))
+  (define on2 (refreshed-token on))
+  (check-true (string? on2))
+  (set-box! clock (+ 1000 3000 3599))
+  (define on3 (refreshed-token on2))
+  (check-true (string? on3))
+  (set-box! clock (+ 1000 3000 3599 3601))
+  (check-false (refreshed-token on3))
+  ;; two refreshes with one token at once: one is answered, and the grant is revoked
+  (set-box! clock 1000)
+  (define both (grant-of-scopes (list "offline_access")))
+  (define racing
+    (let ([ch (make-channel)])
+      (for ([i 20]) (thread (lambda () (channel-put ch (refreshed-token both)))))
+      (for/list ([i 20]) (channel-get ch))))
+  (check-equal? (length (filter values racing)) 1)
+  (check-false (refreshed-token (findf values racing)))
   ;; discovery
   (define conf (smart-configuration a base))
   (check-not-false (member "launch-ehr" (hash-ref conf 'capabilities)))

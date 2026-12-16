@@ -305,8 +305,7 @@ first cut answered `'()` both for "no grant" and "no restriction", which is how 
 `launch.rkt`'s structs carry no expiry (the stores do), the `<select>`s are one `choice`, the
 token answers one `token-answer` form, the server key a `delay/sync` (`authority-key`).
 
-Not done, named (the manual's Limits say them): refresh tokens do not expire and are not rotated
-or revoked (they end with the process); `/ehr-launch` redirects to any launch url (it is a
+Not done, named (the manual's Limits say them): `/ehr-launch` redirects to any launch url (it is a
 stand-in, like the sign-in page); the tables are bounded by expiry, not by size, so anyone who opens
 launches faster than they expire (ten minutes) grows them; a JWS `crit` header and an RSA
 key's size are not checked.
@@ -318,3 +317,30 @@ Measured after it, every Inferno run made again over https with `--base-url` (fh
 `tests/smart-launch-test.rkt`, `tests/smart-backend-test.rkt` and the auth modules' own tests: 300
 checks; fhir-server's suite 121,986, one of them (a check that no load directory is left behind)
 failing only when run beside another test that loads, and passing alone.
+
+## Refresh tokens that expire and rotate (2026-12-16)
+
+The owner: "Make refresh tokens expire and rotate". What SMART says: a refresh token "SHALL be bound
+to the same `client_id`" and its lifetime is "determined by a mechanism that the server chooses";
+`online_access` is "usable for as long as the end-user remains online", `offline_access` "for as
+long as the authorization server and end-user will allow"; the refresh response's `refresh_token`
+row: "the app should discard any previous `refresh_token` associated with this launch and replace
+it with this new value". RFC 6749 6: a new refresh token has the scope of the one it replaces.
+
+As built (`auth/launch.rkt`):
+- A Refresh carries its grant's `family` (a random id) and `ends`: 90 days after the user's
+  decision (`grant-seconds`), not moved by rotation. An `online_access` grant without
+  `offline_access` also ends an hour after its last refresh (`online-idle-seconds`): the server's
+  reading of "while the user is online", for an app that refreshes every few minutes while used.
+- Each refresh takes the token (`store-take!`: one request wins), keeps it in `spent` until the
+  grant ends, and answers a new token of the grant's whole scope (a narrowed refresh narrows the
+  access token, not the grant).
+- A spent token used again, or a take lost to a request at the same instant, revokes the family
+  (`revoked` family -> #t): every token of it is refused after. A refusal before the take (a wrong
+  client, a scope beyond the grant) spends nothing.
+- Not revoked with it: the access tokens already issued (five minutes).
+
+Held: `auth/launch.rkt`'s tests (rotation, reuse revoking the newest token, the offline end, the
+online idle hour, twenty refreshes of one token at once: one answered, the grant revoked);
+`tests/smart-launch-test.rkt` over HTTP.
+
