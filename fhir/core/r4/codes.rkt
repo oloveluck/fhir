@@ -40,6 +40,7 @@
          codes:publication-status code:publication-status
          codes:resource-slicing-rules code:resource-slicing-rules
          codes:restful-interaction code:restful-interaction
+         codes:restful-security-service code:restful-security-service
          codes:search-entry-mode code:search-entry-mode
          codes:standards-status code:standards-status
          codes:structure-definition-kind code:structure-definition-kind
@@ -487,6 +488,15 @@
   ("http://hl7.org/fhir/restful-interaction" "transaction" "transaction")
   ("http://hl7.org/fhir/restful-interaction" "batch" "batch")
   ("http://hl7.org/fhir/restful-interaction" "operation" "operation"))
+(define-code-set restful-security-service
+  "http://hl7.org/fhir/ValueSet/restful-security-service"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://terminology.hl7.org/CodeSystem/restful-security-service" "OAuth" "OAuth")
+  ("http://terminology.hl7.org/CodeSystem/restful-security-service" "SMART-on-FHIR" "SMART-on-FHIR")
+  ("http://terminology.hl7.org/CodeSystem/restful-security-service" "NTLM" "NTLM")
+  ("http://terminology.hl7.org/CodeSystem/restful-security-service" "Basic" "Basic")
+  ("http://terminology.hl7.org/CodeSystem/restful-security-service" "Kerberos" "Kerberos")
+  ("http://terminology.hl7.org/CodeSystem/restful-security-service" "Certificates" "Certificates"))
 (define-code-set search-entry-mode
   "http://hl7.org/fhir/ValueSet/search-entry-mode"
   "hl7.fhir.r4.core#4.0.1"
@@ -582,6 +592,7 @@
    codes:publication-status
    codes:resource-slicing-rules
    codes:restful-interaction
+   codes:restful-security-service
    codes:search-entry-mode
    codes:standards-status
    codes:structure-definition-kind

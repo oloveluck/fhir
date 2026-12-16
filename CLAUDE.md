@@ -6444,3 +6444,41 @@ data loaded into a server generated from the guide):
   one with the latest care date (context period, else `date`). Found by the build's own check
   (a request test of US Core 8's statement the generated server did not meet), not by Inferno,
   which does not test `$docref`. `tests/ig-server-r4-test.rkt`.
+
+## SMART on FHIR, step 1: Backend Services and enforcement (2026-12-16; `docs/smart-plan.md`)
+The owner: "Authorization I think is the main part. The smart backend services and the smart on fhir
+aren't implemented." The plan has four steps, each judged by Inferno's SMART tests; this is the first.
+- **Generated from the specification's pages** (SMART App Launch 2.2.0's package holds little of the
+  protocol): the Markdown source is vendored (`fhir-spec/inputs/smart-app-launch/`, tag 2.2.0,
+  CC-BY-4.0) and read by `fhir/codegen/smart-spec.rkt` (`raco fhir regen smart`, `check smart`, both
+  under `all`) into `fhir/smart/spec.rkt` (`fhir/kernel/smart-definition.rkt`): the capabilities, the
+  `.well-known/smart-configuration` fields with their obligations, the permissions and the
+  interactions each grants, v1's suffixes as v2's, the railroad diagram's contexts and letter order,
+  and every HTML table of the app-launch, backend-services and asymmetric-client pages (parameters,
+  JWT header and claims, the token response) with their fixed values. `fhir/tests/smart-spec-test.rkt`.
+  R4's `restful-security-service` code set joined the core-r4 target.
+- **`fhir-server/auth/`** (the `fhir` collection: `fhir/auth/…`): `jose.rkt` (JWS and JWK over
+  libcrypto; `libcrypto.rkt` the bindings, apart because the FFI's `->` is not the contract
+  library's; held to the openssl command line both ways), `scopes.rkt` (the scope grammar, `letter-for`
+  a restful-interaction code, `granting`, `narrow`), `names.rkt` (`config-field`, `capability`, `row`,
+  `row-fixed`: SMART's names checked when a module compiles, a table imported under a shorter name
+  found through `identifier-binding`), `authority.rkt` (clients from a JSON file in RFC 7591's names;
+  the token endpoint for `client_credentials` with a signed assertion, every check of the asymmetric
+  profile; opaque tokens of five minutes kept in the process; the discovery document; RFC 6749's
+  error codes, listed with their citation), `enforce.rkt` (what a request needs; 401 with
+  `WWW-Authenticate`, 403 naming what is not granted; a transaction held entry by entry; restricted
+  scopes answered by the store's own search; this toolkit's three decisions where SMART says nothing,
+  in its header: an operation needs `r` on its type, `r` on `*` at the system level; a write under a
+  restricted scope is refused; a read outside a restriction is 403).
+- **The HTTP layer** (`http/server.rkt` `answer #:authority`, `serve-app #:authority`): discovery and
+  `/token` answered before anything else, CORS on the public documents, every other request decided
+  then screened; `/metadata` names SMART-on-FHIR as its security service. `raco fhir-server serve-ig
+  … --auth clients.json` (and `serve <build dir> --auth`); without it nothing changes.
+- **Measured** (the plan's "As built"): Inferno's SMART STU2.2 Backend Services group 8 of 10 (TLS,
+  and `authorization_endpoint`, which Inferno requires and the specification makes conditional on an
+  app launch: step 2); US Core v8's FHIR API group with a `system/*.rs` token 520 of 543, every
+  result the same as without auth. `tests/smart-backend-test.rkt` (23 checks) holds the refusals.
+- Method: Inferno's own client keys are published in its test kit (`smart_jwks.json`); the clients
+  file registers their public halves, and a token for the US Core group was signed with the private
+  ES384 key the kit publishes for this purpose. Inferno's `auth_info` refreshes a Backend Services
+  token by itself once given `token_url`, `client_id` and `encryption_algorithm`.

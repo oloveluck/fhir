@@ -120,4 +120,32 @@ SMART App State, User Access Brands, the `fhirContext` launch parameter.
 
 ## 7. As built
 
-(Filled in after each step, with the numbers.)
+**Step 1** (2026-12-16). As planned, with these differences, said:
+- The patient compartment moved to step 2: with Backend Services alone no token has a patient, so
+  there is nothing to limit a request to. Type, permission and `?param=value` checks are done.
+- The names the code uses are checked when it compiles (`fhir-server/auth/names.rkt`):
+  `(config-field "token_endpoint")`, `(capability "permission-v2")`, `(row <table> "grant_type")`,
+  `(row-fixed <table> "grant_type")` are the strings, and a syntax error that lists what there is
+  when the generated tables (`fhir/smart/spec.rkt`) lack them. The scope grammar's contexts and
+  letter order are read from the railroad diagram's source in the page (`scope-contexts`,
+  `scope-letters`).
+- `rest.security.service` is R4's `restful-security-service` code set, generated (core-r4 target).
+- The JWT layer (`auth/jose.rkt`, the bindings in `auth/libcrypto.rkt`) is held to the openssl
+  command line both ways: RS384 and ES384 signatures it makes verify here, ours verify there, and
+  the PKCS#8 it writes is one openssl reads.
+
+Measured (Inferno run as in U: US Core test kit 1.2.1, its SMART App Launch kit 1.0.2, HL7's
+validator offline; US Core 8.0.0 served with `--auth`, the reference data loaded first):
+- SMART STU2.2 suite, group 3, Backend Services: **8 of 10**. The two not passed are the ones
+  stated above: the TLS test (no TLS here), and "Well-known configuration contains required
+  fields", which asks for `authorization_endpoint` and the `authorization_code` grant (CONDITIONAL
+  on an app launch in the specification; step 2). The invalid `grant_type`, invalid
+  `client_assertion_type`, invalid JWT, successful request and response body tests pass.
+- US Core v8 FHIR API group with a `system/*.rs` token Inferno obtained with its own key: **520 of
+  543**, and all 544 results the same, test for test, as U's run of the same server without auth.
+- `tests/smart-backend-test.rkt` (23 checks, no socket) holds what Inferno does not ask: 401 with
+  its challenge, 403 for a delete under `.rs`, for a type not granted, for a write under a
+  restricted scope and for a transaction one of whose entries is not granted, a restricted search
+  answering only what its restriction finds, a read outside it 403. `auth/authority.rkt`'s tests
+  refuse an assertion for every way one can be wrong (an unknown client, another audience,
+  expired, too far ahead, a replayed `jti`, a key not registered).

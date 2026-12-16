@@ -7,7 +7,7 @@
                      fhir/capability/store
                      fhir/http/server fhir/http/router fhir/store/fhir-sqlite fhir/store/fhir-engine
                      fhir/store/serve fhir/store/ig-server fhir/store/bundle fhir/store/load fhir/store/measure
-                     fhir/store/data-source))
+                     fhir/store/data-source fhir/auth/authority))
 
 @title{fhir-server: FHIR servers}
 
@@ -333,9 +333,51 @@ cannot say. Every statement in it is run by the package's tests.
       (list @tt{--no-examples} "do not load the guide's examples")
       (list @tt{--no-validate} "store what is written without validating it")
       (list @tt{--bearer <token>} @elem{require @tt{Authorization: Bearer <token>} on every request but @tt{GET /metadata}})
+      (list @tt{--auth <clients.json>} @elem{SMART Backend Services: tokens issued at @tt{/token} to the clients the file names, every request held to its token's scopes (@secref["smart"])})
       (list @tt{--tz-offset ±hh:mm} @elem{the timezone measures are evaluated in (@secref["measures"]); UTC when absent})
       (list @tt{--topic <SubscriptionTopic.json>} @elem{notify subscribers of this topic (a FHIR R5 SubscriptionTopic resource); repeatable. The server then follows the Subscriptions R5 Backport guide's own server statement too: a @tt{Subscription} written to it is sent a handshake, each event and its heartbeats})
       (list @tt{--gaps} "print the unmet requirements and stop"))]
+
+@subsection[#:tag "smart"]{Access tokens: SMART Backend Services}
+With @tt{--auth}, the server is its own authorization server for SMART Backend Services (SMART App
+Launch 2.2.0): a client registered in the file proves who it is with a JWT signed by its own key and
+gets an access token, and every request is held to that token's scopes. The file lists the clients
+in OAuth's registration names, each with its public keys and the scopes it may be given:
+
+@verbatim{
+{"clients": [{"client_id": "inferno",
+              "jwks": {"keys": [ … the client's public keys … ]},
+              "scope": "system/*.rs"}]}
+}
+
+@verbatim{
+raco fhir-server serve-ig hl7.fhir.us.core-8.0.0.tgz --db store.db --port 8093 --auth clients.json
+}
+
+Discovery and the CapabilityStatement need no token:
+
+@verbatim{
+$ curl -s http://localhost:8093/.well-known/smart-configuration
+{"capabilities":["client-confidential-asymmetric","permission-v1","permission-v2"],"code_challenge_methods_supported":["S256"],"grant_types_supported":["client_credentials"],"scopes_supported":["system/*.rs"],"token_endpoint":"http://localhost:8093/token","token_endpoint_auth_methods_supported":["private_key_jwt"]}
+}
+
+Anything else without a token is refused:
+
+@verbatim{
+$ curl -s -i http://localhost:8093/Patient/85
+HTTP/1.1 401 Unauthorized
+Content-Type: application/fhir+json; charset=utf-8
+WWW-Authenticate: Bearer
+
+{"resourceType":"OperationOutcome","issue":[{"severity":"error","code":"login","diagnostics":"an access token is required"}]}
+}
+
+A client gets a token by posting @tt{grant_type=client_credentials}, @tt{client_assertion_type},
+a @tt{client_assertion} (a JWT it signed with RS384 or ES384, whose @tt{aud} is the token
+endpoint) and the @tt{scope} it wants. The scopes granted are those asked for that the file allows.
+A token lasts five minutes. With it, an interaction no scope grants is 403, a search under a scope
+restricted by @tt{?param=value} answers only what that search finds, and a transaction is held
+entry by entry. The patient launch (@tt{/authorize}, a person signing in) is not done yet.
 
 @section[#:tag "build"]{A server compiled from the whole guide}
 
@@ -905,10 +947,10 @@ the search parameters, includes, interactions and operations it cannot do as gap
 reported anywhere but here.
 
 @itemlist[
-@item{@bold{Not for production.} There is no TLS, and no access control beyond one fixed token
-(@litchar{--bearer}): no SMART on FHIR, OAuth, scopes or per-patient permissions. A guide's security
-section is copied into @tt{/metadata} unchanged. Run these servers on your own machine or a trusted
-network.}
+@item{@bold{Not for production.} There is no TLS. Access control is one fixed token
+(@litchar{--bearer}) or SMART Backend Services (@litchar{--auth}, @secref["smart"]); the SMART app
+launch (a person signing in, patient-level scopes limited to that patient, OpenID Connect) is not
+done. Run these servers on your own machine or a trusted network.}
 @item{@bold{Search that is not done.} Reverse chaining (@litchar{_has}), a chain of more than one
 step (one step is done: @tt{patient.name=…}, @tt{medication.code=…}), composite and special
 parameters, @litchar{_summary}, @litchar{_elements},
@@ -1198,13 +1240,17 @@ interactions, searching with the declared parameters, validating what is written
 @defmodule[fhir/http/server]
 
 @defproc[(serve-app [a app?] [#:port port (integer-in 0 65535) 8080] [#:host host (or/c string? #f) #f] [#:bearer bearer (or/c string? #f) #f]
-                    [#:log? log? boolean? #f] [#:on-listen on-listen (or/c #f (-> (integer-in 1 65535) any)) #f]) (-> void)]{
+                    [#:log? log? boolean? #f] [#:authority authority (or/c authority? #f) #f]
+                    [#:on-listen on-listen (or/c #f (-> (integer-in 1 65535) any)) #f]) (-> void)]{
 Serves the app over HTTP/1.1 (one request per connection, a thread each) and returns a thunk that
 stops it. Port 0 takes a free port; @racket[on-listen] receives the port listened on. With
-@racket[bearer], every request but @tt{GET /metadata} needs that token. With @racket[log?], a line
+@racket[bearer], every request but @tt{GET /metadata} needs that token. With @racket[authority]
+(@racketmodname[fhir/auth/authority]'s @racket[make-authority]), SMART Backend Services as
+@secref["smart"] says. With @racket[log?], a line
 per request on standard error. Searchset and history Bundles get each entry's @tt{fullUrl} and a
 @tt{self} link from the request's @tt{Host}.}
-@defproc[(answer [a app?] [method string?] [target string?] [headers (listof (cons/c string? string?))] [body string?]) response?]{
+@defproc[(answer [a app?] [method string?] [target string?] [headers (listof (cons/c string? string?))] [body string?]
+                 [#:authority authority (or/c authority? #f) #f]) response?]{
 One request answered, as a value and with no socket: the router's answer, and around it what only
 HTTP knows. The base url from the @tt{Host} header (absolute paging links, @tt{fullUrl}s,
 @tt{Location}); @tt{Prefer: handling=strict}; the resource's version as @tt{ETag} and
@@ -1212,6 +1258,18 @@ HTTP knows. The base url from the @tt{Host} header (absolute paging links, @tt{f
 another version than the current one (@secref["rest"]). @racket[headers] are lower-cased names with
 their values.}
 @defstruct*[response ([status exact-integer?] [body bytes?] [content-type string?] [headers (listof (cons/c string? string?))])]{What goes on the wire.}
+
+@subsection[#:style 'unnumbered]{@tt{fhir/auth/authority}}
+@defmodule[fhir/auth/authority]
+@defproc[(read-clients [js any/c]) (listof client?)]{The clients of an @tt{--auth} file's JSON
+(@secref["smart"]): each one's @tt{client_id}, @tt{jwks} or @tt{jwks_uri}, and @tt{scope}. Only the
+public parts of the keys are kept.}
+@defproc[(make-authority [clients (listof client?)] [#:lifetime lifetime exact-positive-integer? 300]
+                         [#:now now (-> real?) current-seconds] [#:fetch fetch (-> string? (or/c hash? #f)) (lambda (url) #f)]) authority?]{
+The authorization server: what @racket[serve-app]'s @racket[#:authority] takes. @racket[lifetime] is
+an access token's in seconds; @racket[fetch] reads a JWK Set from its url (the default fetches it).}
+@defproc[(authority? [v any/c]) boolean?]{}
+@defproc[(client? [v any/c]) boolean?]{}
 
 @subsection[#:style 'unnumbered]{@tt{fhir/http/router}}
 @defmodule[fhir/http/router]

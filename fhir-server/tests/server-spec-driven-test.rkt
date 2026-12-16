@@ -40,7 +40,9 @@
           `(("url" . ,link) ("uuid" . ,link)))
         #:sets r4:code-sets)
   ;; what a guide says that the generated server does not enforce
-  (held "store/scaffold.rkt" `(("none" . ,message)) #:sets r4:code-sets)
+  (held "store/scaffold.rkt" `(("none" . ,message)
+                                ("Basic" . "a resource type's name (the Basic resource), not R4's Basic security service"))
+        #:sets r4:code-sets)
   ;; a server compiled from the whole guide: the code its English was compiled to, checked and run
   (held "store/build.rkt"
         `(("target" . "the name of a CQL rule's parameter: the record being written")
@@ -48,4 +50,10 @@
           ("example" . "the folder the guide's examples are copied to, as a package keeps them")
           ("GET" . "a request test's method when it names none: an HTTP method of the wire"))
         #:sets r4:code-sets)
-  (held "store/rule-kit.rkt" '() #:sets r4:code-sets))
+  (held "store/rule-kit.rkt" '() #:sets r4:code-sets)
+  ;; SMART (fhir/auth): its names are the generated tables' (fhir/smart/spec, checked by auth/names.rkt)
+  (held "auth/authority.rkt"
+        `(("capabilities" . "a .well-known/smart-configuration field, checked by config-field against SMART's generated list"))
+        #:sets r4:code-sets)
+  (held "auth/enforce.rkt" '() #:sets r4:code-sets)
+  (held "auth/scopes.rkt" '() #:sets r4:code-sets))

@@ -155,8 +155,13 @@
      (printf "~a IG requirement(s) not met (raco fhir-server serve-ig ~a --gaps); ~a of them SHALL\n"
              (length gaps) ig (length (filter (lambda (g) (equal? (list-ref (gap->list g) 3) "SHALL")) gaps)))
      (define bearer (opt "--bearer" #f))
-     (define stop (listening serve-app (srv-app srv) port #:bearer bearer #:on-listen (lambda (p) (set! port p))))
+     (define authority (smart-authority (opt "--auth" #f)))
+     (define stop (listening serve-app (srv-app srv) port #:bearer bearer #:authority authority
+                             #:on-listen (lambda (p) (set! port p))))
      (when bearer (printf "requests need: Authorization: Bearer ~a  (GET /metadata is public)\n" bearer))
+     (when authority
+       (printf "SMART: requests need an access token from /token (Backend Services; clients: ~a); /metadata and /.well-known/smart-configuration are public\n"
+               (opt "--auth" #f)))
      ;; heartbeats are owed on a clock: asked each second (nothing is sent unless one is due)
      (when (pair? topics)
        (define heartbeat! (dynamic-require 'fhir/store/ig-server 'ig-server-heartbeat!))
@@ -213,12 +218,20 @@
   (flush-output)                                          ; said at once, even when the output is a file
   (with-handlers ([exn:break? (lambda (_) (stop))]) (sync/enable-break never-evt)))
 
+;; smart-authority : path | #f -> Authority | #f   the clients file of `--auth`, read (fhir/auth/authority)
+(define (smart-authority file)
+  (and file
+       (let ([read-clients (dynamic-require 'fhir/auth/authority 'read-clients)]
+             [make-authority (dynamic-require 'fhir/auth/authority 'make-authority)])
+         (unless (file-exists? file) (raise-user-error 'fhir-server "--auth: no such file: ~a" file))
+         (make-authority (read-clients (call-with-input-file file read-json))))))
+
 ;; listening : serve-app app port … -> stop   serve, or say in one line why not: a port in use was a
 ;; stack trace through tcp-listen (port 0 picks a free one, and the banner prints it)
-(define (listening serve-app app port #:log? [log? #f] #:bearer [bearer #f] #:on-listen [on-listen #f])
+(define (listening serve-app app port #:log? [log? #f] #:bearer [bearer #f] #:authority [authority #f] #:on-listen [on-listen #f])
   (with-handlers ([exn:fail:network?
                    (lambda (e) (eprintf "fhir-server: cannot listen on port ~a (in use?); --port 0 picks a free one\n" port) (exit 1))])
-    (serve-app app #:port port #:log? log? #:bearer bearer #:on-listen on-listen)))
+    (serve-app app #:port port #:log? log? #:bearer bearer #:authority authority #:on-listen on-listen)))
 
 ;; raco fhir-server load <store.db> <file|dir> [--fhir-version v] — Bundles, single resources and .cql
 ;; libraries (store/load.rkt), indexed for search by the core package's own SearchParameters for the
@@ -468,7 +481,7 @@
                         rest)))
 
 (define usages
-  '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--capability id] [--topic SubscriptionTopic.json]… [--operation $code|url]… [--load file|dir]… [--tz-offset ±hh:mm] [--built dir] [--no-examples] [--no-validate] [--gaps]")
+  '(("serve-ig"         "raco fhir-server serve-ig <ig|guide dir> [--db store.db] [--port 8080] [--bearer token] [--auth clients.json] [--capability id] [--topic SubscriptionTopic.json]… [--operation $code|url]… [--load file|dir]… [--tz-offset ±hh:mm] [--built dir] [--no-examples] [--no-validate] [--gaps]")
     ("build"            "raco fhir-server build <ig|guide dir> -o <dir> [--capability id] [--agent '<command>'] [--rounds 3] [--timeout 1800] [--json] | build <ig|guide dir> --list [--json]   (a server compiled from the whole guide: its profiles, operations and statement by the generated server, the statements it makes in English by code a coding agent writes and the compiler checks against the guide's examples and tests; kept in <dir> with build.lock, so an unchanged guide builds again without the agent; exit 1 when the check fails)")
     ("check"            "raco fhir-server check <app.rkt>   the app's declarations compiled: one line per resource and operation, or its mistakes (exit 1)")
     ("serve"            "raco fhir-server serve <app.rkt | build dir> [port | --port n] [--store fhir.db] [--log]   (port 0: a free one, printed; --store: resources declared without a repository kept in that SQLite store, over the module's own #:store; --log: one line per request on stderr)")

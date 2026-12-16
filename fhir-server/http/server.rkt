@@ -18,23 +18,32 @@
          (only-in "conditional.rkt" resource-version version-headers not-modified? match-failure)
          (only-in "cds-hooks.rkt" cds-path)
          (only-in "conditional-writes.rkt" conditional-step answered? answered-status answered-js
-                  rewritten? rewritten-method rewritten-path rewritten-body))
+                  rewritten? rewritten-method rewritten-path rewritten-body)
+         (only-in net/uri-codec form-urlencoded->alist)
+         (only-in fhir/core/r4/codes codes:restful-security-service)
+         (only-in fhir/kernel/code-set concept-of)
+         (only-in fhir/auth/authority authority? token-request smart-configuration)
+         (only-in fhir/auth/enforce decide pass? refuse? refuse-status refuse-outcome refuse-headers permit? screen))
 
 (provide
  bundle-with-urls
  (struct-out response)
  (contract-out
   ;; answer : one request answered, as a value (no socket): what `serve-app` writes for it
-  [answer (-> app? string? string? (listof (cons/c string? string?)) string? response?)]
+  ;; #:authority: SMART (fhir/auth): discovery and the token endpoint answered, every other
+  ;; request held to its access token (fhir/auth/enforce)
+  [answer (->* (app? string? string? (listof (cons/c string? string?)) string?) (#:authority (or/c authority? #f)) response?)]
   ;; #:bearer token — require `Authorization: Bearer <token>` on every request except GET /metadata
   ;; (a static token: enough for test kits that take a manually supplied access token; NOT SMART)
   ;; #:port 0 takes a free port; #:on-listen receives the port listened on (the one to print)
   [serve-app (->* (app?) (#:port (integer-in 0 65535) #:host (or/c string? #f) #:bearer (or/c string? #f) #:log? boolean?
+                          #:authority (or/c authority? #f)
                           #:on-listen (or/c #f (-> (integer-in 1 65535) any)))
                   (-> void))]))
 
 ;; start serving `app` on `port`; returns a thunk that stops the server.
-(define (serve-app app #:port [port 8080] #:host [host #f] #:bearer [bearer #f] #:log? [log? #f] #:on-listen [on-listen #f])
+(define (serve-app app #:port [port 8080] #:host [host #f] #:bearer [bearer #f] #:log? [log? #f] #:on-listen [on-listen #f]
+                   #:authority [authority #f])
   (define listener (tcp-listen port 128 #t host))
   (when on-listen (let-values ([(_h p _rh _rp) (tcp-addresses listener #t)]) (on-listen p)))
   (define stopped? (box #f))
@@ -43,7 +52,7 @@
       (with-handlers ([exn:fail? (lambda (_) #f)])
         (call-with-values (lambda () (tcp-accept listener)) list)))
     (when (and conn (not (unbox stopped?)))
-      (thread (lambda () (serve-conn app (car conn) (cadr conn) bearer log?)))
+      (thread (lambda () (serve-conn app (car conn) (cadr conn) bearer log? authority)))
       (accept-loop)))
   (define worker (thread accept-loop))
   (lambda ()
@@ -52,7 +61,7 @@
     (kill-thread worker)))
 
 ;; serve exactly one request on this connection, then close it
-(define (serve-conn app in out [bearer #f] [log? #f])
+(define (serve-conn app in out [bearer #f] [log? #f] [authority #f])
   (with-handlers ([exn:fail? (lambda (e) (write-response out 500 (oo-json "exception" (exn-message e))))])
     (define reqline (read-line in 'any))
     (when (string? reqline)
@@ -71,7 +80,7 @@
            [(and bearer (not (authorized? headers bearer)) (not (metadata-request? method (path-of target))))
             (write-response out 401 (oo-json "login" "a valid bearer token is required"))]
            [else
-            (define r (answer app method target headers body))
+            (define r (answer app method target headers body #:authority authority))
             ;; --log: one line per request, as a server log reads (method, target, status)
             (when log? (eprintf "~a ~a ~a\n" method target (response-status r)) (flush-output (current-error-port)))
             (write-raw-response out (response-status r) (response-body r) (response-content-type r)
@@ -92,7 +101,68 @@
 ;; names another version than the current one. A write conditional on a search (If-None-Exist,
 ;; PUT or DELETE on /{Type}?…: http/conditional-writes) is answered there, or becomes the plain
 ;; write it is.
-(define (answer app method target headers body)
+(define (answer app method target headers body #:authority [authority #f])
+  (if authority
+      (answer/authorized authority app method target headers body)
+      (answer/open app method target headers body)))
+
+;; answer/authorized : SMART (fhir/auth). The discovery document and the token endpoint, which
+;; need no token, are answered here; every other request is decided first (fhir/auth/enforce:
+;; 401 without a valid token, 403 for what its scopes do not grant), then answered as it would be
+;; and screened (a search's entries the token may not see left out). The CapabilityStatement
+;; names SMART as its security service, and the three public documents allow any origin (CORS).
+(define (answer/authorized a app method target headers body)
+  (define-values (path _query) (split-target target))
+  (define base (or (base-of headers) ""))
+  (define cors '(("Access-Control-Allow-Origin" . "*")))
+  (define (json-response status js extra) (response status (string->bytes/utf-8 (jsexpr->string js)) "application/json" extra))
+  (cond
+    [(and (equal? method "GET") (regexp-match? #rx"^/?[.]well-known/smart-configuration/?$" path))
+     (json-response 200 (smart-configuration a base) cors)]
+    [(and (equal? method "POST") (regexp-match? #rx"^/?token/?$" path))
+     (define form (for/list ([p (in-list (form-urlencoded->alist body))]) (cons (symbol->string (car p)) (or (cdr p) ""))))
+     (define-values (status js) (token-request a form (string-append base "/token")))
+     ;; RFC 6749 section 5.1: a token response is not cached
+     (json-response status js (append cors '(("Cache-Control" . "no-store") ("Pragma" . "no-cache"))))]
+    [else
+     (define d (decide a headers method path body))
+     (cond
+       [(refuse? d) (response (refuse-status d) (json-bytes (refuse-outcome d)) fhir-json (refuse-headers d))]
+       [(pass? d)
+        (define r (answer/open app method target headers body))
+        (if (and (= (response-status r) 200) (regexp-match? #rx"^/?metadata/?$" path))
+            (response 200 (with-security (response-body r)) (response-content-type r) (append cors (response-headers r)))
+            r)]
+       [else
+        (define r (answer/open app method target headers body))
+        (define (ask type pairs)
+          (define-values (status bs _ct) (handle/raw app "GET" (string-append "/" type)
+                                                     (for/list ([p (in-list pairs)]) (cons (string->symbol (car p)) (cdr p))) ""))
+          (define js (and (= status 200) (with-handlers ([exn:fail? (lambda (_) #f)]) (bytes->jsexpr bs))))
+          (if (hash? js)
+              (for*/list ([e (in-list (hash-ref js 'entry '()))]
+                          [res (in-value (and (hash? e) (hash-ref e 'resource #f)))]
+                          #:when (and (hash? res) (equal? (hash-ref res 'resourceType #f) type)))
+                (hash-ref res 'id))
+              '()))
+        (define-values (status bs) (screen d method path (response-status r) (response-body r) ask))
+        (if (and (= status (response-status r)) (eq? bs (response-body r)))
+            r
+            (response status bs (response-content-type r) (if (= status (response-status r)) (response-headers r) '())))])]))
+
+;; with-security : bytes -> bytes   a CapabilityStatement whose server rests name SMART-on-FHIR
+(define (with-security bs)
+  (define js (with-handlers ([exn:fail? (lambda (_) #f)]) (bytes->jsexpr bs)))
+  (if (and (hash? js) (equal? (hash-ref js 'resourceType #f) "CapabilityStatement"))
+      (json-bytes
+       (hash-set js 'rest
+                 (for/list ([r (in-list (hash-ref js 'rest '()))])
+                   (if (hash? r)
+                       (hash-set r 'security (hasheq 'service (list (concept-of codes:restful-security-service "SMART-on-FHIR"))))
+                       r))))
+      bs))
+
+(define (answer/open app method target headers body)
   (define-values (path query) (split-target target))
   (define cds (and (cds-path path) (hash-ref (app-metadata app) 'cds-services #f)))
   (define step (and (not cds) (conditional-step app method path query headers body)))
@@ -107,7 +177,7 @@
      (define v (and (= (answered-status step) 200) (resource-version js)))
      (response (answered-status step) (if js (json-bytes js) #"") fhir-json (if v (version-headers v) '()))]
     [(rewritten? step)
-     (answer app (rewritten-method step) (rewritten-path step)
+     (answer/open app (rewritten-method step) (rewritten-path step)
              (filter (lambda (h) (not (equal? (car h) "if-none-exist"))) headers)
              (rewritten-body step))]
     [else (answer/plain app method target path query headers body)]))
