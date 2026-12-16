@@ -1,7 +1,8 @@
 #lang racket/base
 
-;;; auth/launch.rkt — an app's standalone launch: the authorization endpoint, the authorization
-;;; code exchanged for a token, refresh tokens, the id_token, and the discovery documents.
+;;; auth/launch.rkt — an app's launch, standalone or from an EHR: the authorization endpoint, the
+;;; authorization code exchanged for a token, refresh tokens, the id_token, the discovery documents,
+;;; and an EHR session that opens an app (a stand-in, below).
 ;;;
 ;;; app-launch.md's steps, as its tables name them (generated, fhir/smart/spec): an app sends the
 ;;; user to the authorization endpoint with `response_type`, `client_id`, `redirect_uri`, `scope`,
@@ -17,20 +18,31 @@
 ;;; store holds) and which patient is in context. It is a stand-in for a login, said so on the page
 ;;; (the plan's decision 2): anyone who can reach it can sign in as anyone.
 ;;;
+;;; An EHR launch (app-launch.md, "Launch App: EHR Launch"): the EHR opens the app's launch url
+;;; with `iss` (this server) and `launch`, an opaque id for the session's context; the app asks
+;;; for the scope `launch` and echoes `launch` to the authorization endpoint; the context — the
+;;; user, the patient, the encounter — is the EHR session's, and the token response carries it
+;;; (`patient`, `encounter`). This server has no EHR, so the EHR session is a page too (`ehr`, at
+;;; `/ehr-launch`): who is signed in, the patient and encounter open, and the app's launch url;
+;;; it answers by sending the browser there. A stand-in as the other page is, said on it.
+;;;
 ;;; Written here from other specifications' prose, each cited where it is used: RFC 6749 4.1.2.1's
 ;;; authorization errors, RFC 7636 4.6 (S256: BASE64URL(SHA256(code_verifier))), OpenID Connect
 ;;; Core 2's id_token claims beyond JWT's (`iat`, `nonce`), OpenID Connect Discovery 3's fields.
 ;;;
 ;;; A Launch is the authority's `launches` table: (cons 'pending id) -> Pending, (cons 'code c) ->
 ;;; Code, (cons 'refresh r) -> Refresh, 'key -> the server's signing key (a private RSA JWK).
-;;; A Pending is (pending client-id redirect state scopes others challenge nonce expires)
-;;; A Code is (code client-id redirect challenge scopes others patient user nonce expires)
+;;; A Pending is (pending client-id redirect state scopes others challenge nonce ehr expires)
+;;; A Code is (code client-id redirect challenge scopes others patient user encounter nonce expires)
+;;; An Ehr is (ehr user patient encounter expires)   (cons 'ehr id) -> Ehr: a launch's context, each
+;;;   part "Type/id" (user) or an id, or #f
 ;;; A Refresh is (refresh client-id scopes others patient user)
 
 (require racket/contract racket/list racket/match racket/string json net/uri-codec net/url
          (only-in racket/random crypto-random-bytes)
          fhir/kernel/smart-definition
          (rename-in (only-in fhir/smart/spec
+                             table:app-launch/launch-app-ehr-launch/request
                              table:app-launch/obtain-authorization-code/request
                              table:app-launch/obtain-authorization-code/response
                              table:app-launch/obtain-access-token/request
@@ -44,6 +56,7 @@
                              table:scopes-and-launch-context/scopes-for-requesting-context-data
                              table:scopes-and-launch-context/scopes-for-requesting-context-data/launch-context-arrives-with-your-access-token
                              table:scopes-and-launch-context/scopes-for-requesting-a-refresh-token)
+                    [table:app-launch/launch-app-ehr-launch/request ehr-table]
                     [table:app-launch/obtain-authorization-code/request authorize-table]
                     [table:app-launch/obtain-authorization-code/response redirect-table]
                     [table:app-launch/obtain-access-token/request exchange-table]
@@ -57,7 +70,7 @@
                     [table:scopes-and-launch-context/scopes-for-requesting-context-data context-scopes-table]
                     [table:scopes-and-launch-context/scopes-for-requesting-context-data/launch-context-arrives-with-your-access-token context-table]
                     [table:scopes-and-launch-context/scopes-for-requesting-a-refresh-token refresh-scopes-table])
-         (only-in fhir/core/r4/codes code:compartment-type)
+         (only-in fhir/core/r4/codes code:compartment-type code:http-verb)
          "names.rkt" "jose.rkt" "scopes.rkt" "authority.rkt")
 
 (provide
@@ -69,6 +82,12 @@
   [authorize (-> authority? string? (listof (cons/c string? string?)) string?
                  (-> (listof (list/c string? string? string?)))
                  (or/c (list/c 'redirect string?) (list/c 'page exact-integer? string?)))]
+  ;; ehr : Authority method params base people -> Answer   the EHR session that launches an app:
+  ;;   GET its page; POST (user, patient, encounter, launch_url) opens a launch and redirects to
+  ;;   the app's launch url with `iss` and `launch`. people lists Encounters too.
+  [ehr (-> authority? string? (listof (cons/c string? string?)) string?
+           (-> (listof (list/c string? string? string?)))
+           (or/c (list/c 'redirect string?) (list/c 'page exact-integer? string?)))]
   ;; token-endpoint : Authority form base -> (values status jsexpr)   every grant type this server
   ;;   takes: a Backend Services assertion, an authorization code, a refresh token
   [token-endpoint (-> authority? (listof (cons/c string? string?)) string? (values exact-integer? hash?))]
@@ -79,8 +98,9 @@
   ;; jwks : Authority -> jsexpr   the server's public signing key, as a JWK Set
   [jwks (-> authority? hash?)]))
 
-(struct pending (client-id redirect state scopes others challenge nonce expires) #:transparent)
-(struct code (client-id redirect challenge scopes others patient user nonce expires) #:transparent)
+(struct pending (client-id redirect state scopes others challenge nonce ehr expires) #:transparent)
+(struct code (client-id redirect challenge scopes others patient user encounter nonce expires) #:transparent)
+(struct ehr-session (user patient encounter expires) #:transparent)
 (struct refresh (client-id scopes others patient user) #:transparent)
 
 ;; RFC 6749 4.1.2.1: the authorization endpoint's errors (prose, not a package)
@@ -113,6 +133,8 @@
 (define openid (row scopes-table "openid"))
 (define fhir-user (row scopes-table "fhirUser"))
 (define launch-patient (row context-scopes-table "launch/patient"))
+(define launch-scope (row scopes-table "launch"))
+(define ehr-path "/ehr-launch")
 (define patient-context "patient")   ; a scope context (fhir/smart/spec's `scope-contexts`)
 
 ;; ---- the authorization endpoint ----------------------------------------------------------------
@@ -162,15 +184,23 @@
      (define-values (requested others _bad) (read-scopes (or (p "scope") "")))
      (define granted (narrow requested (client-scopes c)))
      (define granted-others (filter (lambda (o) (and (member o known-others) (member o (client-others c)))) others))
+     ;; an EHR launch: the scope `launch` granted, and `launch` naming a session that is open
+     (define session
+       (and (member launch-scope granted-others)
+            (let ([s (and (p "launch") (hash-ref (authority-launches a) (cons 'ehr (p "launch")) #f))])
+              (and s (<= (now a) (ehr-session-expires s)) s))))
      (cond
        [(and (null? granted) (null? granted-others))
         (refused redirect state "invalid_scope" "none of the scopes asked for is one this client may have")]
+       [(and (member launch-scope granted-others) (not session))
+        (refused redirect state "invalid_request"
+                 (if (p "launch") "launch names no EHR launch open on this server" "the scope launch was asked for without a launch parameter"))]
        [else
         (define id (random-id))
         (hash-set! (authority-launches a) (cons 'pending id)
                    (pending (client-id c) redirect state granted granted-others (p "code_challenge") (param params "nonce")
-                            (+ (now a) code-seconds)))
-        (decision-page id c granted granted-others (people))])]))
+                            session (+ (now a) code-seconds)))
+        (decision-page id c granted granted-others session (people))])]))
 
 ;; needs-patient? : scopes others -> boolean   "If an application requests a FHIR Resource scope
 ;; which is restricted to a single patient … the EHR SHALL establish a patient in context"
@@ -178,8 +208,18 @@
   (or (member launch-patient others) (ormap (lambda (s) (equal? (scope-context s) patient-context)) scopes)))
 
 (define patient-type (code:compartment-type "Patient"))
+(define encounter-type (code:compartment-type "Encounter"))
+(define user-types (list patient-type (code:compartment-type "Practitioner")))
 
-(define (decision-page id c scopes others choices)
+;; session-text : Ehr -> html   what the EHR session already says
+(define (session-text s)
+  (format "<p>From the EHR launch: ~a</p>"
+          (h (string-join (filter values (list (and (ehr-session-user s) (string-append "signed in as " (ehr-session-user s)))
+                                               (and (ehr-session-patient s) (string-append "patient " (ehr-session-patient s)))
+                                               (and (ehr-session-encounter s) (string-append "encounter " (ehr-session-encounter s)))))
+                          ", "))))
+
+(define (decision-page id c scopes others session choices)
   (define (options pred)
     (string-append*
      (for/list ([x (in-list choices)] #:when (pred x))
@@ -192,9 +232,12 @@
                  (h (string-join (append (map scope-text scopes) others) " ")))
          "<form method=\"post\" action=\"authorize\">"
          (format "<input type=\"hidden\" name=\"request\" value=\"~a\">" (h id))
-         "<p><label>Signed in as <select name=\"user\" id=\"user\">"
-         (options (lambda (_) #t)) "</select></label></p>"
-         (if (needs-patient? scopes others)
+         (if session (session-text session) "")
+         (if (and session (ehr-session-user session))
+             ""
+             (string-append "<p><label>Signed in as <select name=\"user\" id=\"user\">"
+                            (options (lambda (x) (member (car x) user-types))) "</select></label></p>"))
+         (if (and (needs-patient? scopes others) (not (and session (ehr-session-patient session))))
              (string-append "<p><label>Patient in context <select name=\"patient\" id=\"patient\">"
                             (options (lambda (x) (equal? (car x) patient-type))) "</select></label></p>")
              "")
@@ -210,9 +253,11 @@
     [(not (equal? (param params "decision") "allow"))
      (refused (pending-redirect pd) (pending-state pd) "access_denied" "the user did not allow it")]
     [else
-     (define user (let ([u (param params "user")]) (and u (regexp-match? #px"^[A-Z][A-Za-z]+/[A-Za-z0-9.-]+$" u) u)))
+     (define session (pending-ehr pd))
+     (define user (or (and session (ehr-session-user session)) (user-param (param params "user"))))
      (define patient
-       (cond [(param params "patient") => (lambda (p) (let ([m (regexp-match #px"^(?:Patient/)?([A-Za-z0-9.-]+)$" p)]) (and m (cadr m))))]
+       (cond [(and session (ehr-session-patient session))]
+             [(param params "patient") => patient-param]
              [(and user (string-prefix? user (string-append patient-type "/"))) (substring user (add1 (string-length patient-type)))]
              [else #f]))
      (cond
@@ -222,8 +267,52 @@
         (define c (random-id))
         (hash-set! (authority-launches a) (cons 'code c)
                    (code (pending-client-id pd) (pending-redirect pd) (pending-challenge pd) (pending-scopes pd) (pending-others pd)
-                         patient user (pending-nonce pd) (+ (now a) code-seconds)))
+                         patient user (and session (ehr-session-encounter session)) (pending-nonce pd) (+ (now a) code-seconds)))
         (back (pending-redirect pd) (pending-state pd) (list (cons (row redirect-table "code") c)))])]))
+
+;; the user and the patient as a form gives them: "Type/id", and an id (or Patient/id)
+(define (user-param u) (and u (regexp-match? #px"^[A-Z][A-Za-z]+/[A-Za-z0-9.-]+$" u) u))
+(define (patient-param p) (let ([m (and p (regexp-match #px"^(?:Patient/)?([A-Za-z0-9.-]+)$" p))]) (and m (cadr m))))
+(define (encounter-param e) (let ([m (and e (regexp-match #px"^(?:Encounter/)?([A-Za-z0-9.-]+)$" e))]) (and m (cadr m))))
+
+;; ---- the EHR session that launches an app ------------------------------------------------------------
+;; how long an opened launch may be taken up
+(define launch-seconds 600)
+
+(define (ehr a method params base people)
+  (cond
+    [(equal? method (code:http-verb "POST"))
+     (define launch-url (param params "launch_url"))
+     (cond
+       [(not (and launch-url (regexp-match? #rx"^https?://" launch-url)))
+        (page 400 "No launch url" "<p>launch_url must be the app's launch url (http or https).</p>")]
+       [else
+        (define id (random-id))
+        (hash-set! (authority-launches a) (cons 'ehr id)
+                   (ehr-session (user-param (param params "user")) (patient-param (param params "patient"))
+                                (encounter-param (param params "encounter")) (+ (now a) launch-seconds)))
+        (define-syntax-rule (e name) (string->symbol (row ehr-table name)))
+        (list 'redirect (string-append launch-url (if (string-contains? launch-url "?") "&" "?")
+                                       (alist->form-urlencoded (list (cons (e "iss") base) (cons (e "launch") id)))))])]
+    [else
+     (define choices (people))
+     (define (options pred none?)
+       (string-append
+        (if none? "<option value=\"\">(none)</option>" "")
+        (string-append*
+         (for/list ([x (in-list choices)] #:when (pred x))
+           (match-define (list type rid label) x)
+           (format "<option value=\"~a/~a\">~a/~a — ~a</option>" (h type) (h rid) (h type) (h rid) (h label))))))
+     (define (of type) (lambda (x) (equal? (car x) type)))
+     (page 200 "EHR launch"
+           (string-append
+            "<p><strong>This page stands in for an EHR session: anyone can open a launch as anyone.</strong></p>"
+            (format "<form method=\"post\" action=\"~a\">" (h (substring ehr-path 1)))
+            "<p><label>App launch url <input name=\"launch_url\" id=\"launch_url\" size=\"60\"></label></p>"
+            "<p><label>Signed in as <select name=\"user\" id=\"user\">" (options (lambda (x) (member (car x) user-types)) #f) "</select></label></p>"
+            "<p><label>Patient <select name=\"patient\" id=\"patient\">" (options (of patient-type) #t) "</select></label></p>"
+            "<p><label>Encounter <select name=\"encounter\" id=\"encounter\">" (options (of encounter-type) #t) "</select></label></p>"
+            "<p><button type=\"submit\" id=\"submit\">Launch</button></p></form>"))]))
 
 ;; ---- the token endpoint ------------------------------------------------------------------------
 (define (failure status code description)
@@ -273,7 +362,8 @@
           [(not (equal? (f "redirect_uri") (code-redirect cd))) (failure 400 "invalid_grant" "redirect_uri is not the one the code was asked with")]
           [(not (and (f "code_verifier") (equal? (s256 (f "code_verifier")) (code-challenge cd))))
            (failure 400 "invalid_grant" "PKCE: the code_verifier does not match the code_challenge")]
-          [else (values 200 (issued a c (code-scopes cd) (code-others cd) (code-patient cd) (code-user cd) (code-nonce cd) base))])])]))
+          [else (values 200 (issued a c (code-scopes cd) (code-others cd) (code-patient cd) (code-user cd) (code-encounter cd)
+                                    (code-nonce cd) base))])])]))
 
 ;; own-user : (listof string) user -> user | #f   the user a token may read as its fhirUser: only
 ;; when `openid` and `fhirUser` were granted (auth/enforce.rkt)
@@ -281,7 +371,7 @@
   (and user (member openid others) (member fhir-user others) user))
 
 ;; issued : … -> jsexpr   the access token response, with its launch context
-(define (issued a c scopes others patient user nonce base)
+(define (issued a c scopes others patient user encounter nonce base)
   (define token (issue! a (client-id c) scopes #:patient patient #:user (own-user others user)))
   (define refresh-token
     (and (ormap (lambda (o) (member o refreshing-scopes)) others)
@@ -297,6 +387,7 @@
             ([entry (in-list (list (and refresh-token (cons (k "refresh_token") refresh-token))
                                    (and (member openid others) user (cons (k "id_token") (id-token a c user others nonce base)))
                                    (and patient (cons (ctx "patient") patient))
+                                   (and encounter (cons (ctx "encounter") encounter))
                                    ;; a standalone launch has no EHR around it to show whose record this is
                                    (and patient (cons (ctx "need_patient_banner") #t))))]
             #:when entry)
@@ -373,9 +464,10 @@
           (remove-duplicates (append* (for/list ([c (in-hash-values (authority-clients a))])
                                         (append (map scope-text (client-scopes c)) (client-others c)))))
           (field-sym (config-field "capabilities"))
-          (list (capability "launch-standalone") (capability "authorize-post")
+          (list (capability "launch-standalone") (capability "launch-ehr") (capability "authorize-post")
                 (capability "client-public") (capability "client-confidential-asymmetric")
                 (capability "sso-openid-connect") (capability "context-banner") (capability "context-standalone-patient")
+                (capability "context-ehr-patient") (capability "context-ehr-encounter")
                 (capability "permission-offline") (capability "permission-patient") (capability "permission-user")
                 (capability "permission-v1") (capability "permission-v2"))
           ;; REQUIRED whatever the server offers; S256 SHALL be included, plain SHALL NOT
@@ -464,8 +556,50 @@
   (define id3 (cadr (regexp-match #rx"name=\"request\" value=\"([^\"]+)\"" html3)))
   (match-define (list 'redirect denied) (authorize a "POST" (list (cons "request" id3) (cons "decision" "deny")) base people))
   (check-equal? (cdr (assoc "error" (query-of denied))) "access_denied")
+  ;; an EHR launch: the EHR session opens one; the app echoes it with the scope launch; the context
+  ;; is the session's (user, patient, encounter), whatever the form says
+  (define ehr-app (read-clients (hasheq 'clients (list (hasheq 'client_id "ehrapp" 'token_endpoint_auth_method "none"
+                                                               'redirect_uris '("http://app/cb")
+                                                               'scope "launch launch/patient launch/encounter openid fhirUser user/*.rs patient/*.rs")))))
+  (define e (make-authority ehr-app #:now (lambda () (unbox clock))))
+  (define ehr-people (lambda () '(("Patient" "85" "Amy") ("Practitioner" "p1" "Dr Who") ("Encounter" "e1" "Patient/85"))))
+  (match-define (list 'page 200 ehr-html) (ehr e "GET" '() base ehr-people))
+  (check-true (string-contains? ehr-html "Encounter/e1"))
+  (check-equal? (car (ehr e "POST" (list (cons "launch_url" "javascript:x")) base ehr-people)) 'page)
+  (match-define (list 'redirect opened)
+    (ehr e "POST" (list (cons "launch_url" "http://app/launch") (cons "user" "Practitioner/p1") (cons "patient" "Patient/85")
+                        (cons "encounter" "Encounter/e1")) base ehr-people))
+  (check-true (string-prefix? opened "http://app/launch?"))
+  (check-equal? (cdr (assoc "iss" (query-of opened))) base)
+  (define launch-id (cdr (assoc "launch" (query-of opened))))
+  (define (ask-ehr . extra)
+    (authorize e "GET" (append extra (list (cons "response_type" "code") (cons "client_id" "ehrapp") (cons "redirect_uri" "http://app/cb")
+                                           (cons "scope" "launch openid fhirUser user/*.rs patient/*.rs")
+                                           (cons "state" "s2") (cons "aud" base)
+                                           (cons "code_challenge" (s256 verifier)) (cons "code_challenge_method" "S256")))
+               base ehr-people))
+  ;; without the launch parameter, or with one that names nothing, it is sent back
+  (match-define (list 'redirect no-launch) (ask-ehr))
+  (check-equal? (cdr (assoc "error" (query-of no-launch))) "invalid_request")
+  (match-define (list 'redirect bad-launch) (ask-ehr (cons "launch" "nothing")))
+  (check-equal? (cdr (assoc "error" (query-of bad-launch))) "invalid_request")
+  (match-define (list 'page 200 ehr-page) (ask-ehr (cons "launch" launch-id)))
+  (check-true (string-contains? ehr-page "From the EHR launch"))
+  (check-false (string-contains? ehr-page "name=\"user\""))
+  (define eid (cadr (regexp-match #rx"name=\"request\" value=\"([^\"]+)\"" ehr-page)))
+  (match-define (list 'redirect ehr-back)
+    (authorize e "POST" (list (cons "request" eid) (cons "decision" "allow") (cons "user" "Patient/85") (cons "patient" "99")) base ehr-people))
+  (define-values (est ejs)
+    (token-endpoint e (list (cons "grant_type" "authorization_code") (cons "code" (cdr (assoc "code" (query-of ehr-back))))
+                            (cons "redirect_uri" "http://app/cb") (cons "code_verifier" verifier) (cons "client_id" "ehrapp")) base))
+  (check-equal? est 200)
+  (check-equal? (list (hash-ref ejs 'patient) (hash-ref ejs 'encounter)) '("85" "e1"))
+  (check-equal? (grant-user (grant-of e (hash-ref ejs 'access_token))) "Practitioner/p1")
+  (match-define (list _ eclaims _ _) (jws-parts (hash-ref ejs 'id_token)))
+  (check-equal? (hash-ref eclaims 'sub) "Practitioner/p1")
   ;; discovery
   (define conf (smart-configuration a base))
+  (check-not-false (member "launch-ehr" (hash-ref conf 'capabilities)))
   (check-equal? (hash-ref conf 'authorization_endpoint) (string-append base "/authorize"))
   (check-not-false (member "authorization_code" (hash-ref conf 'grant_types_supported)))
   (check-equal? (hash-ref (openid-configuration a base) 'id_token_signing_alg_values_supported) '("RS256")))

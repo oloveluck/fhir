@@ -25,7 +25,7 @@
          (only-in fhir/core/r4/codes codes:restful-security-service)
          (only-in fhir/kernel/code-set concept-of)
          (only-in fhir/auth/authority authority?)
-         (only-in fhir/auth/launch authorize token-endpoint smart-configuration openid-configuration jwks)
+         (only-in fhir/auth/launch authorize ehr token-endpoint smart-configuration openid-configuration jwks)
          (only-in fhir/auth/enforce decide pass? refuse? refuse-status refuse-outcome refuse-headers permit? screen))
 
 (provide
@@ -111,7 +111,7 @@
 
 ;; answer/authorized : SMART (fhir/auth). The discovery documents (SMART's, OpenID Connect's, the
 ;; server's key set), the authorization endpoint and the token endpoint, which need no token, are
-;; answered here (fhir/auth/launch); every other request is decided first (fhir/auth/enforce:
+;; answered here (fhir/auth/launch), with the EHR stand-in that launches an app (`/ehr-launch`); every other request is decided first (fhir/auth/enforce:
 ;; 401 without a valid token, 403 for what its scopes do not grant), then answered as it would be
 ;; and screened (a search's entries the token may not see left out). The CapabilityStatement
 ;; names SMART as its security service, and the three public documents allow any origin (CORS).
@@ -130,9 +130,11 @@
      (json-response 200 (jwks a) cors)]
     [(and (member method '("GET" "POST")) (regexp-match? #rx"^/?authorize/?$" path))
      ;; app-launch.md: the request by GET, or by POST as a form (`authorize-post`)
-     (match (authorize a method (append (alist query) (if (equal? method "POST") (alist body) '())) base (lambda () (people app)))
-       [(list 'redirect url) (response 302 #"" "text/plain" (list (cons "Location" url)))]
-       [(list 'page status html) (response status (string->bytes/utf-8 html) "text/html; charset=utf-8" '())])]
+     (page-answer (authorize a method (append (alist query) (if (equal? method "POST") (alist body) '())) base (lambda () (people app))))]
+    [(and (member method '("GET" "POST")) (regexp-match? #rx"^/?ehr-launch/?$" path))
+     ;; the EHR session that launches an app (a stand-in: fhir/auth/launch)
+     (page-answer (ehr a method (append (alist query) (if (equal? method "POST") (alist body) '())) base
+                       (lambda () (append (people app) (encounters app)))))]
     [(and (equal? method "POST") (regexp-match? #rx"^/?token/?$" path))
      (define-values (status js) (token-endpoint a (alist body) base))
      ;; RFC 6749 section 5.1: a token response is not cached
@@ -164,6 +166,12 @@
         ;; a public client is an app in a browser (app-launch.md): the API's answers allow its origin
         (response status bs (response-content-type r) (append cors (if (= status (response-status r)) (response-headers r) '())))])]))
 
+;; page-answer : Answer -> response   a page of fhir/auth/launch, or where it sends the browser
+(define (page-answer answer)
+  (match answer
+    [(list 'redirect url) (response 302 #"" "text/plain" (list (cons "Location" url)))]
+    [(list 'page status html) (response status (string->bytes/utf-8 html) "text/html; charset=utf-8" '())]))
+
 ;; left-out? : searchset -> boolean   whether the server says it did not apply part of the search
 (define (left-out? js)
   (for/or ([e (in-list (hash-ref js 'entry '()))])
@@ -172,14 +180,27 @@
 ;; people : app -> (listof (list type id label))   who the authorization page offers to sign in as:
 ;; the Patients and Practitioners the server holds (their first name's text, or family and given)
 (define (people app)
-  (append*
-   (for/list ([type (in-list '("Patient" "Practitioner"))])
-     (define-values (status bs _ct) (handle/raw app "GET" (string-append "/" type) '((_count . "100")) ""))
-     (define js (and (= status 200) (with-handlers ([exn:fail? (lambda (_) #f)]) (bytes->jsexpr bs))))
-     (for*/list ([e (in-list (if (hash? js) (hash-ref js 'entry '()) '()))]
-                 [r (in-value (and (hash? e) (hash-ref e 'resource #f)))]
-                 #:when (and (hash? r) (equal? (hash-ref r 'resourceType #f) type) (string? (hash-ref r 'id #f))))
-       (list type (hash-ref r 'id) (name-of r))))))
+  (append (held app "Patient" name-of) (held app "Practitioner" name-of)))
+
+;; encounters : app -> (listof (list type id label))   the Encounters the EHR stand-in may open,
+;; each labelled by its subject and when it began
+(define (encounters app)
+  (held app "Encounter"
+        (lambda (r)
+          (string-join (filter string? (list (let ([s (hash-ref r 'subject #f)]) (and (hash? s) (hash-ref s 'reference #f)))
+                                             ;; R4's period, R5's and R6's actualPeriod
+                                             (for/or ([k '(period actualPeriod)])
+                                               (let ([p (hash-ref r k #f)]) (and (hash? p) (hash-ref p 'start #f))))))
+                       " "))))
+
+;; held : app type (resource -> string) -> (listof (list type id label))   the first hundred
+(define (held app type label)
+  (define-values (status bs _ct) (handle/raw app "GET" (string-append "/" type) '((_count . "100")) ""))
+  (define js (and (= status 200) (with-handlers ([exn:fail? (lambda (_) #f)]) (bytes->jsexpr bs))))
+  (for*/list ([e (in-list (if (hash? js) (hash-ref js 'entry '()) '()))]
+              [r (in-value (and (hash? e) (hash-ref e 'resource #f)))]
+              #:when (and (hash? r) (equal? (hash-ref r 'resourceType #f) type) (string? (hash-ref r 'id #f))))
+    (list type (hash-ref r 'id) (label r))))
 
 (define (name-of r)
   (define n (let ([ns (hash-ref r 'name '())]) (and (pair? ns) (hash? (car ns)) (car ns))))

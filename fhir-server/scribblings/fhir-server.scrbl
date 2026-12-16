@@ -342,7 +342,8 @@ cannot say. Every statement in it is run by the package's tests.
 With @tt{--auth}, the server is its own authorization server, as SMART App Launch 2.2.0 describes
 one. Two kinds of client get tokens. A backend service proves who it is with a JWT signed by its
 own key (SMART Backend Services). An app that a person uses is sent to the server's
-authorization page, where the person signs in and allows it (the standalone app launch). Every
+authorization page, where the person signs in and allows it: started by the app (the standalone
+launch) or by an EHR (the EHR launch). Every
 request is then held to its token's scopes. The file lists the clients in OAuth's registration
 names:
 
@@ -353,12 +354,13 @@ names:
              {"client_id": "my-app",
               "token_endpoint_auth_method": "none",
               "redirect_uris": ["https://app.example/callback"],
-              "scope": "launch/patient openid fhirUser offline_access patient/*.rs"}]}
+              "scope": "launch launch/patient launch/encounter openid fhirUser offline_access patient/*.rs"}]}
 }
 
 The first client is a service with a key. The second is a public app: it has no key, and proves
-it started the request with PKCE. Its scopes say what it may be given: the patient in context,
-who the user is (an @tt{id_token}), a refresh token, and read and search of that patient's data.
+it started the request with PKCE. Its scopes say what it may be given: an EHR launch's context,
+the patient and encounter in context, who the user is (an @tt{id_token}), a refresh token, and
+read and search of that patient's data.
 
 @verbatim{
 raco fhir-server serve-ig hl7.fhir.us.core-8.0.0.tgz --db store.db --port 8093 --auth clients.json
@@ -368,7 +370,7 @@ Discovery and the CapabilityStatement need no token:
 
 @verbatim{
 $ curl -s http://localhost:8093/.well-known/smart-configuration
-{"authorization_endpoint":"http://localhost:8093/authorize","capabilities":["launch-standalone","authorize-post","client-public","client-confidential-asymmetric","sso-openid-connect","context-banner","context-standalone-patient","permission-offline","permission-patient","permission-user","permission-v1","permission-v2"],"code_challenge_methods_supported":["S256"],"grant_types_supported":["authorization_code","client_credentials","refresh_token"],"issuer":"http://localhost:8093","jwks_uri":"http://localhost:8093/.well-known/jwks.json","response_types_supported":["code"],"scopes_supported":["patient/*.rs","launch/patient","openid","fhirUser","offline_access","system/*.rs"],"token_endpoint":"http://localhost:8093/token","token_endpoint_auth_methods_supported":["private_key_jwt","none"]}
+{"authorization_endpoint":"http://localhost:8093/authorize","capabilities":["launch-standalone","launch-ehr","authorize-post","client-public","client-confidential-asymmetric","sso-openid-connect","context-banner","context-standalone-patient","context-ehr-patient","context-ehr-encounter","permission-offline","permission-patient","permission-user","permission-v1","permission-v2"],"code_challenge_methods_supported":["S256"],"grant_types_supported":["authorization_code","client_credentials","refresh_token"],"issuer":"http://localhost:8093","jwks_uri":"http://localhost:8093/.well-known/jwks.json","response_types_supported":["code"],"scopes_supported":["patient/*.rs","launch","launch/patient","launch/encounter","openid","fhirUser","offline_access","system/*.rs"],"token_endpoint":"http://localhost:8093/token","token_endpoint_auth_methods_supported":["private_key_jwt","none"]}
 }
 
 Anything else without a token is refused:
@@ -404,6 +406,24 @@ $ curl -s -i 'http://localhost:8093/authorize?response_type=code&client_id=my-ap
 Location: https://app.example/callback?error=invalid_request&error_description=PKCE%3A+code_challenge_method+must+be+S256&state=s1
 }
 
+In an EHR launch the person is already working in the EHR, with a patient and an encounter open,
+and the EHR opens the app. This server has no EHR, so @tt{/ehr-launch} stands in for one: a page
+where you choose who is signed in, the patient and the encounter, and give the app's launch url.
+@bold{It is a stand-in too: anyone who reaches it can open a launch as anyone.} Posting it opens a
+launch and sends the browser to the app with @tt{iss} (this server) and @tt{launch}:
+
+@verbatim{
+$ curl -s -i -X POST http://localhost:8093/ehr-launch --data-urlencode launch_url=https://app.example/launch --data-urlencode user=Practitioner/p1 --data-urlencode patient=Patient/85 | grep -i "^HTTP\|^Location"
+HTTP/1.1 302 Found
+Location: https://app.example/launch?iss=http%3A%2F%2Flocalhost%3A8093&launch=5ZfwBA38rkLJfB5Juk5ZwZd9aucUFqfI
+}
+
+The app then sends the browser to @tt{/authorize} as above, adding the scope @tt{launch} and the
+@tt{launch} it was given. The page asks only what the launch did not say, and the token answer
+carries the launch's patient, its @tt{encounter}, and its user as the @tt{id_token}'s
+@tt{fhirUser}. A @tt{launch} that names nothing open, or the scope without the parameter, is sent
+back to the app as @tt{invalid_request}.
+
 The scopes granted are those asked for that the file allows. A token lasts five minutes. With it,
 an interaction no scope grants is 403, and a search under a scope restricted by @tt{?param=value}
 answers only what that search finds. A @tt{patient/} scope sees only that patient's data: the
@@ -413,7 +433,7 @@ A write under a @tt{patient/} scope is refused. A token granted @tt{openid fhirU
 the resource its @tt{fhirUser} names (the person who signed in) whatever its other scopes say:
 SMART calls that pair "permission to retrieve information about the current logged-in user".
 A transaction is held entry by entry. Tokens,
-codes and refresh tokens live in the server's process: a restart ends them.
+codes, refresh tokens and open launches live in the server's process: a restart ends them.
 
 @section[#:tag "build"]{A server compiled from the whole guide}
 
@@ -988,7 +1008,8 @@ ends it and sends @tt{Forwarded: proto=https} (RFC 7239; @tt{X-Forwarded-Proto} 
 urls the server hands out (@tt{Location}, the SMART discovery document, a search's links) are then
 @tt{https}. Access control is one fixed token
 (@litchar{--bearer}) or SMART (@litchar{--auth}, @secref["smart"]), whose sign-in page is a
-stand-in for a login. The EHR launch, token introspection and client secrets are not done. Run
+stand-in for a login, as is the EHR it launches apps from. Token introspection and client
+secrets are not done. Run
 these servers on your own machine or a trusted network.}
 @item{@bold{Search that is not done.} Reverse chaining (@litchar{_has}), a chain of more than one
 step (one step is done: @tt{patient.name=…}, @tt{medication.code=…}), composite and special

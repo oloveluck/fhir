@@ -10,7 +10,10 @@
 ;;;   - the token reads the patient's own record and their Observations, and not another patient's:
 ;;;     a search leaves theirs out, a read of theirs is 403 (the Patient compartment, read from R4's
 ;;;     CompartmentDefinition);
-;;;   - the refresh token is a new access token for the same patient.
+;;;   - the refresh token is a new access token for the same patient;
+;;;   - an EHR launch: the EHR stand-in (/ehr-launch) opens a launch for a practitioner, a patient and
+;;;     an encounter and sends the browser to the app's launch url with `iss` and `launch`; the app
+;;;     echoes `launch` with the scope launch, and its token carries the session's context.
 
 (require rackunit racket/file racket/string racket/list net/uri-codec net/url
          (only-in json bytes->jsexpr jsexpr->string)
@@ -25,12 +28,14 @@
   (void (call-with-output-file app-file
           (lambda (o) (write-string (string-append "#lang fhir/capability\n(server #:url \"http://example.org/fhir\")\n"
                                                    "(resource Patient #:interactions (read create update search-type))\n"
+                                                   "(resource Practitioner #:interactions (read create update search-type))\n"
+                                                   "(resource Encounter #:interactions (read create update search-type) #:search-params ([subject reference]))\n"
                                                    "(resource Observation #:interactions (read create update search-type)"
                                                    " #:search-params ([subject reference] [performer reference]))\n") o))))
   (define app (dynamic-require app-file 'app))
   (define a (make-authority (read-clients (hasheq 'clients (list (hasheq 'client_id "app" 'token_endpoint_auth_method "none"
                                                                          'redirect_uris '("http://app.example/cb")
-                                                                         'scope "launch/patient openid fhirUser offline_access patient/*.rs"))))
+                                                                         'scope "launch launch/patient launch/encounter openid fhirUser offline_access patient/*.rs"))))
                             #:compartment (patient-compartment r4)))
   ;; the store's data: two patients and an Observation of each, written with a system token
   (define host '(("host" . "localhost:8080")))
@@ -43,8 +48,12 @@
   (for ([r (list (hasheq 'resourceType "Patient" 'id "85" 'name (list (hasheq 'family "Smith" 'given '("Amy"))))
                  (hasheq 'resourceType "Patient" 'id "86" 'name (list (hasheq 'family "Jones" 'given '("Bo"))))
                  (hasheq 'resourceType "Observation" 'id "o85" 'status "final" 'code (hasheq 'text "weight") 'subject (hasheq 'reference "Patient/85"))
-                 (hasheq 'resourceType "Observation" 'id "o86" 'status "final" 'code (hasheq 'text "weight") 'subject (hasheq 'reference "Patient/86")))])
-    (check-equal? (response-status (ask "PUT" (format "/~a/~a" (hash-ref r 'resourceType) (hash-ref r 'id)) (with-token loader) (jsexpr->string r))) 201))
+                 (hasheq 'resourceType "Observation" 'id "o86" 'status "final" 'code (hasheq 'text "weight") 'subject (hasheq 'reference "Patient/86"))
+                 (hasheq 'resourceType "Practitioner" 'id "p1" 'name (list (hasheq 'family "Who" 'given '("Ada"))))
+                 (hasheq 'resourceType "Encounter" 'id "e85" 'status "in-progress"
+                         'subject (hasheq 'reference "Patient/85") 'actualPeriod (hasheq 'start "2026-12-16T09:00:00Z")))])
+    (define put (ask "PUT" (format "/~a/~a" (hash-ref r 'resourceType) (hash-ref r 'id)) (with-token loader) (jsexpr->string r)))
+    (check-equal? (response-status put) 201 (bytes->string/utf-8 (response-body put))))
 
   ;; discovery
   (define conf (json (ask "GET" "/.well-known/smart-configuration")))
@@ -139,4 +148,38 @@
   (check-equal? (response-status (ask "GET" "/Patient?_id=85" (with-token t-user))) 403 "a search is no read of the user")
   (define t-no-user (launch-token "launch/patient openid patient/Observation.rs"))
   (check-equal? (response-status (ask "GET" "/Patient/85" (with-token t-no-user))) 403 "without fhirUser, no")
+
+  ;; an EHR launch: the EHR session opens one and sends the browser to the app's launch url
+  (check-not-false (member "launch-ehr" (hash-ref conf 'capabilities)))
+  (define ehr-page (bytes->string/utf-8 (response-body (ask "GET" "/ehr-launch"))))
+  (check-true (string-contains? ehr-page "Encounter/e85 — Patient/85 2026-12-16T09:00:00Z"))
+  (define opened (ask "POST" "/ehr-launch" '(("content-type" . "application/x-www-form-urlencoded"))
+                      (alist->form-urlencoded (list (cons 'launch_url "http://app.example/launch") (cons 'user "Practitioner/p1")
+                                                    (cons 'patient "Patient/85") (cons 'encounter "Encounter/e85")))))
+  (check-equal? (response-status opened) 302)
+  (define at-app (string->url (header opened "Location")))
+  (check-equal? (url-host at-app) "app.example")
+  (check-equal? (cdr (assq 'iss (url-query at-app))) base)
+  (define launch-id (cdr (assq 'launch (url-query at-app))))
+  ;; the app asks with the scope launch and the launch it was given
+  (define ehr-query (alist->form-urlencoded
+                     (list (cons 'response_type "code") (cons 'client_id "app") (cons 'redirect_uri "http://app.example/cb")
+                           (cons 'scope "launch openid fhirUser patient/*.rs") (cons 'launch launch-id)
+                           (cons 'state "e") (cons 'aud base) (cons 'code_challenge challenge) (cons 'code_challenge_method "S256"))))
+  (define ehr-html (bytes->string/utf-8 (response-body (ask "GET" (string-append "/authorize?" ehr-query)))))
+  (check-true (string-contains? ehr-html "signed in as Practitioner/p1, patient 85, encounter e85"))
+  (define ehr-rid (cadr (regexp-match #rx"name=\"request\" value=\"([^\"]+)\"" ehr-html)))
+  (define ehr-back (string->url (header (ask "POST" "/authorize" '(("content-type" . "application/x-www-form-urlencoded"))
+                                             (alist->form-urlencoded (list (cons 'request ehr-rid) (cons 'decision "allow"))))
+                                        "Location")))
+  (define ehr-tok (json (ask "POST" "/token" '(("content-type" . "application/x-www-form-urlencoded"))
+                             (alist->form-urlencoded (list (cons 'grant_type "authorization_code") (cons 'code (cdr (assq 'code (url-query ehr-back))))
+                                                           (cons 'redirect_uri "http://app.example/cb") (cons 'code_verifier verifier)
+                                                           (cons 'client_id "app"))))))
+  (check-equal? (list (hash-ref ehr-tok 'patient) (hash-ref ehr-tok 'encounter)) '("85" "e85"))
+  (check-equal? (hash-ref (cadr (jws-parts (hash-ref ehr-tok 'id_token))) 'fhirUser) (string-append base "/Practitioner/p1"))
+  (check-equal? (ids (ask "GET" "/Observation" (with-token (hash-ref ehr-tok 'access_token)))) '("o85"))
+  ;; a launch id the server never opened is sent back to the app
+  (define stale (ask "GET" (string-append "/authorize?" (string-replace ehr-query launch-id "nothing"))))
+  (check-equal? (cdr (assq 'error (url-query (string->url (header stale "Location"))))) "invalid_request")
   (delete-directory/files dir))

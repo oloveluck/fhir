@@ -211,3 +211,39 @@ with Inferno's redirect urls):
   unknown client and an unregistered redirect on the page, send plain PKCE, another `aud` and a
   denial back to the app, and refuse a wrong verifier, a code used twice and a refresh asking for
   more scopes.
+
+### Step 3, its first half: the EHR launch (2026-12-16)
+
+The owner: "yes, start on EHR launch". Everything it names was already in the generated tables:
+app-launch.md's `iss` and `launch` (`table:app-launch/launch-app-ehr-launch/request`), the scope
+`launch`, `launch/encounter`, the `encounter` context parameter, the capabilities `launch-ehr`,
+`context-ehr-patient`, `context-ehr-encounter`.
+- `auth/launch.rkt`: with the scope `launch` granted, `/authorize` takes `launch` as the id of an
+  EHR session open on this server, and the context (who is signed in, the patient, the encounter)
+  is that session's; the page asks only what it did not say. The scope without the parameter, or a
+  `launch` that names nothing open, is sent back as `invalid_request`. The token answer carries
+  `encounter` beside `patient`; the `id_token`'s `fhirUser` is the session's user. Discovery names
+  `launch-ehr`, `context-ehr-patient`, `context-ehr-encounter`.
+- The EHR is a stand-in (decision 2 again): `/ehr-launch`, a page where you choose who is signed
+  in, the patient and the encounter (the store's Practitioners, Patients and Encounters) and give
+  the app's launch url; posting it opens a launch (ten minutes) and sends the browser to
+  `<launch url>?iss=<this server>&launch=<id>`.
+- Not built: `encounter` in standalone launch (`context-standalone-encounter`), `fhirContext`,
+  `intent`, launch context kept across a refresh (a refreshed token answers the scopes and no
+  context, as before).
+
+Measured over https (the proxy as before; `ehr.sh` opens the launch on `/ehr-launch` at Inferno's
+wait, `authorize.sh` allows):
+- SMART STU2.2 suite, group 2, EHR Launch (discovery, the launch, OpenID Connect, both refresh
+  groups): **28 of 28**.
+- US Core v8, option `smart_app_launch_2_2`, 3.6 EHR Launch: **25 of 26**, the
+  `introspection_endpoint` alone. Its requested scopes as published do not include `launch`, which
+  makes it a standalone launch in all but name; it was run with `launch` added.
+- US Core v8 group 4 for patient 85 with that token: 338 pass, 204 skip, 2 fail, the same as
+  step 2's standalone token for the same patient (the two are the reference data's: the
+  Immunization's CVX display, no data-absent-reason for 85).
+- `tests/smart-launch-test.rkt` (48 checks): the EHR stand-in's page lists an Encounter, its
+  redirect carries `iss` and `launch`, the app's authorization page says the session's context,
+  the token carries patient and encounter and the practitioner as `fhirUser`, a launch that names
+  nothing is sent back; `auth/launch.rkt`'s tests the same without HTTP, and the user the form
+  sends ignored in favour of the session's.

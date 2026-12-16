@@ -6530,3 +6530,26 @@ person uses:
 - Method: Inferno's redirect urls are `http://localhost:4567/custom/<suite id>/redirect`; Puma
   wants a UTF-8 locale (`LANG=C.UTF-8`); the browser step of `execute_script` is a command at the
   wait (`authorize.sh`, which posts the page's own form).
+
+## SMART on FHIR, step 3's first half: the EHR launch (2026-12-16; `docs/smart-plan.md`, "As built")
+The owner, of what was left: "yes, start on EHR launch". Nothing new was generated: the EHR
+launch's `iss` and `launch`, the scopes `launch` and `launch/encounter`, the `encounter` context
+and the `launch-ehr` / `context-ehr-*` capabilities were already rows of `fhir/smart/spec`.
+- **`/authorize` takes a launch** (`auth/launch.rkt`): with the scope `launch` granted, the
+  `launch` parameter names an EHR session open on this server, whose user, patient and encounter
+  are the context (the page asks only what it did not say; what the form sends is ignored for the
+  rest). The scope without the parameter, or a launch that names nothing open, is `invalid_request`
+  sent back to the app. The token answer carries `encounter` beside `patient`; the `id_token`'s
+  `fhirUser` is the session's user.
+- **The EHR is a stand-in** (`/ehr-launch`, `ehr` in `auth/launch.rkt`; `http/server.rkt` lists
+  the store's Encounters with its people): choose who is signed in, the patient, the encounter and
+  the app's launch url; posting it opens a launch for ten minutes and redirects to `<launch
+  url>?iss=…&launch=…`. Said on the page, as the sign-in page says it.
+- Inferno over https: SMART STU2.2 group 2 (EHR Launch) **28 of 28**; US Core v8 3.6 **25 of 26**
+  (the `introspection_endpoint`); US Core group 4 with that token the same as the standalone token
+  (338 pass, 204 skip, 2 fail, the reference data's). US Core's EHR group as published asks no
+  `launch` scope (a standalone launch in all but name): run it with `launch` added.
+- Method: Inferno's EHR wait is the test `…2.01` (here `2.2.01` and `3.6.2.01`), its launch uri
+  `{wait_outputs.launch_uri}`; `ehr.sh` posts `/ehr-launch` and follows the redirect, then
+  `authorize.sh` at the redirect wait (`…2.04`) as before. A capability app is R6: an Encounter's
+  period is `actualPeriod` there (the EHR page's label reads either).
