@@ -409,7 +409,10 @@ an interaction no scope grants is 403, and a search under a scope restricted by 
 answers only what that search finds. A @tt{patient/} scope sees only that patient's data: the
 resources in the patient's compartment, as FHIR's own definition of the Patient compartment says.
 Types in no patient's compartment (Medication, Organization, Practitioner) are not limited by it.
-A write under a @tt{patient/} scope is refused. A transaction is held entry by entry. Tokens,
+A write under a @tt{patient/} scope is refused. A token granted @tt{openid fhirUser} may read
+the resource its @tt{fhirUser} names (the person who signed in) whatever its other scopes say:
+SMART calls that pair "permission to retrieve information about the current logged-in user".
+A transaction is held entry by entry. Tokens,
 codes and refresh tokens live in the server's process: a restart ends them.
 
 @section[#:tag "build"]{A server compiled from the whole guide}

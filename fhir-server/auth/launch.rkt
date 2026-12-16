@@ -275,9 +275,14 @@
            (failure 400 "invalid_grant" "PKCE: the code_verifier does not match the code_challenge")]
           [else (values 200 (issued a c (code-scopes cd) (code-others cd) (code-patient cd) (code-user cd) (code-nonce cd) base))])])]))
 
+;; own-user : (listof string) user -> user | #f   the user a token may read as its fhirUser: only
+;; when `openid` and `fhirUser` were granted (auth/enforce.rkt)
+(define (own-user others user)
+  (and user (member openid others) (member fhir-user others) user))
+
 ;; issued : … -> jsexpr   the access token response, with its launch context
 (define (issued a c scopes others patient user nonce base)
-  (define token (issue! a (client-id c) scopes #:patient patient #:user user))
+  (define token (issue! a (client-id c) scopes #:patient patient #:user (own-user others user)))
   (define refresh-token
     (and (ormap (lambda (o) (member o refreshing-scopes)) others)
          (let ([r (random-id)])
@@ -314,7 +319,8 @@
           [(and (f "scope") (< (+ (length scopes) (length others)) (+ (length asked) (length asked-others))))
            (failure 400 "invalid_scope" "a refresh may ask for the scopes it was granted, or fewer")]
           [else
-           (define token (issue! a (client-id c) scopes #:patient (refresh-patient rf) #:user (refresh-user rf)))
+           (define token (issue! a (client-id c) scopes #:patient (refresh-patient rf)
+                                 #:user (own-user others (refresh-user rf))))
            (define-syntax-rule (k name) (field-sym (row refreshed-table name)))
            (values 200 (hasheq (k "access_token") token
                                (k "token_type") (row-fixed token-table "token_type")

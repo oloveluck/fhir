@@ -193,7 +193,19 @@ with Inferno's redirect urls):
   `introspection_endpoint` alone), US Core's group 4 one failure fewer (its TLS test). TLS 1.2 and
   1.3 accepted, 1.0 and 1.1 refused, by the proxy's OpenSSL. TLS stays the proxy's: the server
   itself speaks plain HTTP.
-- `tests/smart-launch-test.rkt` (28 checks): the page, allow, the code exchanged once, the
+- Granular scopes and the terminology server (the owner: "Continue", after the list of what was
+  left). With `tx.fhir.org` allowed, Inferno's validator checks codes online; US Core's group 6
+  (SMART granular scopes: tokens of `patient/Condition.rs?category=…` and
+  `patient/Observation.rs?category=…`, nothing of Patient) is **82 pass, 4 skip (data), 0 fail**.
+  It was 78 and 4 fail: the app's read of its own fhirUser resource was refused. `auth/enforce.rkt`
+  now lets a token granted `openid fhirUser` read (`GET /Type/id` only) the resource its fhirUser
+  names, which SMART's scopes table calls "Permission to retrieve information about the current
+  logged-in user"; `auth/launch.rkt` records the user on the grant only then. US Core's group 4
+  over patients 85 and 355 with a system token: **528 pass, 14 skip, 2 fail** (experiment U: 520,
+  17, 7): the TLS test (that run was over http) and the reference data's own Immunizations (a
+  CVX display that CVX no longer gives). Inferno's token refresh sends a `jku`; the client must
+  register that JWK Set url (`jwks_uri`), as the asymmetric-client page says.
+- `tests/smart-launch-test.rkt` (32 checks): the page, allow, the code exchanged once, the
   `id_token` verified with the published key, the compartment (another patient's read 403, their
   Observation left out of a search), a write 403, a refresh. `auth/launch.rkt`'s tests refuse an
   unknown client and an unregistered redirect on the page, send plain PKCE, another `aud` and a

@@ -114,4 +114,29 @@
   (check-equal? (response-status refreshed) 200)
   (define t2 (hash-ref (json refreshed) 'access_token))
   (check-equal? (ids (ask "GET" "/Observation" (with-token t2))) '("o85"))
+
+  ;; `openid fhirUser`: "permission to retrieve information about the current logged-in user" —
+  ;; a token with no Patient scope reads its own user's resource, and nothing else of Patient
+  (define (launch-token scope)
+    (define q (alist->form-urlencoded
+               (list (cons 'response_type "code") (cons 'client_id "app") (cons 'redirect_uri "http://app.example/cb")
+                     (cons 'scope scope) (cons 'state "s") (cons 'aud base)
+                     (cons 'code_challenge challenge) (cons 'code_challenge_method "S256"))))
+    (define rid (cadr (regexp-match #rx"name=\"request\" value=\"([^\"]+)\""
+                                    (bytes->string/utf-8 (response-body (ask "GET" (string-append "/authorize?" q)))))))
+    (define back (string->url (header (ask "POST" "/authorize" '(("content-type" . "application/x-www-form-urlencoded"))
+                                           (alist->form-urlencoded (list (cons 'request rid) (cons 'user "Patient/85")
+                                                                         (cons 'patient "85") (cons 'decision "allow"))))
+                                      "Location")))
+    (hash-ref (json (ask "POST" "/token" '(("content-type" . "application/x-www-form-urlencoded"))
+                         (alist->form-urlencoded (list (cons 'grant_type "authorization_code") (cons 'code (cdr (assq 'code (url-query back))))
+                                                       (cons 'redirect_uri "http://app.example/cb") (cons 'code_verifier verifier)
+                                                       (cons 'client_id "app")))))
+              'access_token))
+  (define t-user (launch-token "launch/patient openid fhirUser patient/Observation.rs"))
+  (check-equal? (response-status (ask "GET" "/Patient/85" (with-token t-user))) 200 "the user's own resource")
+  (check-equal? (response-status (ask "GET" "/Patient/86" (with-token t-user))) 403)
+  (check-equal? (response-status (ask "GET" "/Patient?_id=85" (with-token t-user))) 403 "a search is no read of the user")
+  (define t-no-user (launch-token "launch/patient openid patient/Observation.rs"))
+  (check-equal? (response-status (ask "GET" "/Patient/85" (with-token t-no-user))) 403 "without fhirUser, no")
   (delete-directory/files dir))

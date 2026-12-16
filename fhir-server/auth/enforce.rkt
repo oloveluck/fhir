@@ -21,6 +21,11 @@
 ;;; compartment (Medication, Organization, Practitioner) is not limited by it: decided here, as the
 ;;; reference server does; a write under a patient/ scope to a type in the compartment is refused,
 ;;; as any restricted write is.
+;;; The user's own resource: scopes-and-launch-context.md's table says `openid fhirUser` is
+;;; "Permission to retrieve information about the current logged-in user", and the app is to
+;;; "treat the `fhirUser` claim as the URL of a FHIR resource representing the current user". So a
+;;; token granted both may read (`GET /Type/id`, nothing else) the resource its fhirUser names
+;;; (the grant's user, which auth/launch.rkt records only then), whatever its resource scopes say.
 ;;;
 ;;; A Need is (need type letter)   type: a resource type, or "*" for the system level
 ;;; A Decision is one of
@@ -117,6 +122,7 @@
         ;; RFC 6750 section 3: a WWW-Authenticate challenge; invalid_token when one was given
         (refuse 401 (outcome (code:issue-type "login") (if token "the access token is not valid, or has expired" "an access token is required"))
                 (list (cons "WWW-Authenticate" (if token "Bearer error=\"invalid_token\"" "Bearer"))))]
+       [(own-user-read? g method path) (permit g needs (authority-compartment a))]
        [else
         (define c (authority-compartment a))
         (define missing
@@ -135,6 +141,13 @@
                                                         (format "~a on ~a" (need-letter n) (need-type n)))
                                                       ", ")))
                     '()))])]))
+
+;; own-user-read? : Grant method path -> boolean   a read of the resource the token's fhirUser names
+(define (own-user-read? g method path)
+  (and (grant-user g) (equal? method (code:http-verb "GET"))
+       (match (segments path)
+         [(list (? type-name? t) id) (equal? (grant-user g) (string-append t "/" id))]
+         [_ #f])))
 
 ;; allowing : (listof Scope) Need -> (listof Scope)   a system-level need wants a wildcard scope
 (define (allowing scopes n)
@@ -207,6 +220,7 @@
      (define type (hash-ref js 'resourceType))
      (define rs (restrictions g type "r" (permit-compartment p)))
      (cond
+       [(own-user-read? g method path) (values status bs)]
        [(eq? rs 'all) (values status bs)]
        [(pair? (meeting ask type (list (hash-ref js 'id)) rs)) (values status bs)]
        ;; a system-level read (an operation's answer) is the operation's own: nothing to hold

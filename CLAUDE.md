@@ -6517,6 +6517,16 @@ person uses:
   proxy (Racket's `openssl`). Over it: SMART group 1 26 of 26, group 3 10 of 10, US Core's 3.5 23 of
   24 (`introspection_endpoint`, not built). Inferno trusts a test CA through `SSL_CERT_FILE` (Puma's
   environment too: it runs the tests); curl through `CURL_CA_BUNDLE`.
+- **The user's own resource; granular scopes** (the owner: "Continue"): a token granted `openid
+  fhirUser` may read (`GET /Type/id` only) the resource its fhirUser names, whatever its resource
+  scopes (`auth/enforce.rkt` `own-user-read?`; SMART's scopes table: "Permission to retrieve
+  information about the current logged-in user"); `auth/launch.rkt` puts the user on the grant
+  only when both were granted. With `tx.fhir.org` allowed (the validator online): US Core's group
+  6, granular scopes, 82 pass, 4 skip, 0 fail (78 and 4 fail before the rule); group 4 over
+  patients 85 and 355 with a system token 528 pass, 14 skip, 2 fail (U: 520, 17, 7), the two the
+  TLS test of an http run and the reference data's CVX display. Inferno's backend-services refresh
+  sends `jku: <inferno>/jwks.json`: register it as the client's `jwks_uri`, or every refresh is
+  401 (the spec's rule, which the server follows).
 - Method: Inferno's redirect urls are `http://localhost:4567/custom/<suite id>/redirect`; Puma
   wants a UTF-8 locale (`LANG=C.UTF-8`); the browser step of `execute_script` is a command at the
   wait (`authorize.sh`, which posts the page's own form).
