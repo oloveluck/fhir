@@ -16,9 +16,13 @@
 ;;;                        `* <Level> level [interaction](…)` items
 ;;;   v1 as v2             the same page: `* v1 \`.read\` ⇒ v2 \`.rs\``
 ;;;   the tables           every `<table class="table">` of the pages, a row each `<tr>`: the
-;;;                        name in `<code>`, required when its label says so, a `Fixed value:` kept
+;;;                        name in `<code>`, required when its label says so, a `Fixed value:` kept;
+;;;                        and every Markdown grid table (`a | b`), a row each code its first
+;;;                        cell writes in backticks (the scopes page's launch, identity and
+;;;                        refresh scopes, its launch context parameters)
 ;;;
-;;; A table is named `<page>/<level-3 heading>/<level-4 heading>`, slugged; a name two tables of a
+;;; A table is named `<page>/<level-3 heading>/<level-4 heading>` (an absent level-4 heading left
+;;; out), slugged; a name two tables of a
 ;;; page would share takes the table's own title after it. It is the identifier `table:<name>`.
 
 (require racket/contract racket/file racket/list racket/match racket/path racket/string
@@ -53,7 +57,8 @@
 
 ;; plain : string -> string   text without tags, code marks, emphasis, links
 (define (plain s)
-  (let* ([t (regexp-replace* #rx"<[^>]*>" s "")]
+  (let* ([t (regexp-replace* #rx"{%[^%]*%}" s "")]
+         [t (regexp-replace* #rx"<[^>]*>" t "")]
          [t (regexp-replace* #rx"\\[([^]]*)\\]\\([^)]*\\)" t "\\1")]
          [t (regexp-replace* #rx"[*`]" t "")])
     (string-trim t)))
@@ -148,12 +153,30 @@
                  (define-values (body after) (splitf-at more (lambda (x) (not (regexp-match? #rx"</table>" x)))))
                  (define html (string-join body "\n"))
                  (define title (match (regexp-match #rx"<th[^>]*>([^<]*)</th>" html) [(list _ t) t] [_ ""]))
-                 (loop (if (pair? after) (cdr after) after) h3 h4 (cons (list h3 h4 title html) acc))]
+                 (loop (if (pair? after) (cdr after) after) h3 h4 (cons (list h3 h4 title (rows-of html)) acc))]
+                [(and (pair? more) (regexp-match? #px"\\|" l) (regexp-match? #px"^-+(\\|-+)+\\s*$" (car more)))
+                 (define-values (body after) (splitf-at (cdr more) grid-row?))
+                 (define rows (grid-rows-of body))
+                 (loop after h3 h4 (if (null? rows) acc (cons (list h3 h4 (string-trim (car (string-split l "|"))) rows) acc)))]
                 [else (loop more h3 h4 acc)])])])))
-  (define base (for/list ([f (in-list found)]) (string-join (list name (slug (car f)) (slug (cadr f))) "/")))
+  (define base (for/list ([f (in-list found)])
+                 (string-join (cons name (filter (lambda (s) (> (string-length s) 0)) (list (slug (car f)) (slug (cadr f))))) "/")))
   (for/list ([f (in-list found)] [b (in-list base)])
     (cons (if (> (count (lambda (x) (equal? x b)) base) 1) (string-append b "/" (slug (caddr f))) b)
-          (smart-table (plain (caddr f)) (rows-of (cadddr f))))))
+          (smart-table (plain (caddr f)) (cadddr f)))))
+
+;; A Markdown grid table (the pages' `a | b` tables, ended by a blank line or `{:.grid}`): a row
+;; each line, named by the code(s) its first cell writes in backticks (`openid fhirUser` is two);
+;; a row with none (prose, an experimental "Others") names nothing. Neither required nor fixed:
+;; these tables list scopes and context parameters, not a request's parameters.
+;; grid-row? : string -> boolean
+(define (grid-row? l) (and (regexp-match? #px"\\|" l) (not (regexp-match? #px"^\\s*\\{:" l))))
+;; grid-rows-of : (listof string) -> (listof Row)
+(define (grid-rows-of body)
+  (for*/list ([l (in-list body)]
+              [code (in-list (regexp-match* #px"`([^`]*)`" (car (string-split l "|" #:trim? #f)) #:match-select cadr))]
+              [name (in-list (string-split code))])
+    (smart-row name #f #f)))
 
 ;; rows-of : html -> (listof Row)
 (define (rows-of html)
@@ -167,7 +190,7 @@
                (match (regexp-match #px"Fixed value:\\s*<code>([^<]*)</code>" tr) [(list _ v) v] [_ #f]))))
 
 ;; ---- the file ----------------------------------------------------------------------------------------
-(define table-pages '("app-launch" "backend-services" "client-confidential-asymmetric"))
+(define table-pages '("app-launch" "backend-services" "client-confidential-asymmetric" "scopes-and-launch-context"))
 
 (define (source-commit)
   (match (regexp-match #px"(?m:^Commit:\\s+([0-9a-f]{40}))" (file->string (input "SOURCE.txt")))

@@ -48,7 +48,14 @@
    (pack-project! p tgz)
    (define-values (srv n rejected) (serve-and-load tgz))
    (check-equal? (ig-server-gaps srv) '())
-   (check-equal? (length (ig-server-sd-packages srv)) 4)                ; mCODE, its 2 dependencies, R4 core
+   ;; mCODE, its 2 dependencies, R4 core; and whatever those declare that a machine has fetched
+   ;; (the extensions package and others, under ~/.cache: none on a fresh machine)
+   (let ([names (map (lambda (p) (let-values ([(d f _) (split-path p)]) (path->string f)))
+                     (ig-server-sd-packages srv))])
+     (for ([want (in-list '("hl7.fhir.us.core-6.1.0.tgz" "hl7.fhir.uv.genomics-reporting-2.0.0.tgz"
+                            "hl7.fhir.r4.core.tgz"))])
+       (check-not-false (member want names) want))
+     (check-equal? (last names) "hl7.fhir.r4.core.tgz"))
    (printf "  FSH -> package -> server (mCODE): 0 unmet requirements; ~a/~a of our compiled examples validate against our compiled profiles (published package: ~a/~a)\n"
            n (+ n (length rejected)) pn (+ pn (length prejected)))
    (check-true (>= n 283) "fewer of our examples validate than the floor")

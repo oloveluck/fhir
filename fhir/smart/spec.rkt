@@ -17,7 +17,13 @@
          table:backend-services/obtain-access-token/response
          table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/authentication-jwt-header-values
          table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/authentication-jwt-claims
-         table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/parameters)
+         table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/parameters
+         table:scopes-and-launch-context/quick-start
+         table:scopes-and-launch-context/scopes-for-requesting-fhir-resources/wildcard-scopes
+         table:scopes-and-launch-context/scopes-for-requesting-context-data
+         table:scopes-and-launch-context/scopes-for-requesting-context-data/launch-context-arrives-with-your-access-token
+         table:scopes-and-launch-context/scopes-for-requesting-context-data/fhircontext
+         table:scopes-and-launch-context/scopes-for-requesting-a-refresh-token)
 
 (define capabilities
   (list
@@ -116,6 +122,24 @@
 
 (define table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/parameters
   #s(smart-table "Parameters" (#s(smart-row "client_assertion_type" #t "urn:ietf:params:oauth:client-assertion-type:jwt-bearer") #s(smart-row "client_assertion" #t #f))))
+
+(define table:scopes-and-launch-context/quick-start
+  #s(smart-table "Scope" (#s(smart-row "patient/*.rs" #f #f) #s(smart-row "user/*.cruds" #f #f) #s(smart-row "openid" #f #f) #s(smart-row "fhirUser" #f #f) #s(smart-row "launch" #f #f) #s(smart-row "launch/patient" #f #f) #s(smart-row "offline_access" #f #f) #s(smart-row "online_access" #f #f))))
+
+(define table:scopes-and-launch-context/scopes-for-requesting-fhir-resources/wildcard-scopes
+  #s(smart-table "Granted Scope" (#s(smart-row "patient/AllergyIntolerance.cruds" #f #f) #s(smart-row "patient/AllergyIntolerance.rs" #f #f) #s(smart-row "patient/AllergyIntolerance.cud" #f #f) #s(smart-row "patient/AllergyIntolerance.rs" #f #f) #s(smart-row "patient/AllergyIntolerance.cud" #f #f) #s(smart-row "patient/*.rs" #f #f) #s(smart-row "patient/*.cruds" #f #f) #s(smart-row "patient/Observation.rs" #f #f) #s(smart-row "\"\"" #f #f))))
+
+(define table:scopes-and-launch-context/scopes-for-requesting-context-data
+  #s(smart-table "Requested Scope" (#s(smart-row "launch/patient" #f #f) #s(smart-row "launch/encounter" #f #f))))
+
+(define table:scopes-and-launch-context/scopes-for-requesting-context-data/launch-context-arrives-with-your-access-token
+  #s(smart-table "Launch context parameter" (#s(smart-row "patient" #f #f) #s(smart-row "encounter" #f #f) #s(smart-row "fhirContext" #f #f) #s(smart-row "need_patient_banner" #f #f) #s(smart-row "intent" #f #f) #s(smart-row "smart_style_url" #f #f) #s(smart-row "tenant" #f #f))))
+
+(define table:scopes-and-launch-context/scopes-for-requesting-context-data/fhircontext
+  #s(smart-table "Style Property" (#s(smart-row "color_background" #f #f) #s(smart-row "color_error" #f #f) #s(smart-row "color_highlight" #f #f) #s(smart-row "color_modal_backdrop" #f #f) #s(smart-row "color_success" #f #f) #s(smart-row "color_text" #f #f) #s(smart-row "dim_border_radius" #f #f) #s(smart-row "dim_font_size" #f #f) #s(smart-row "dim_spacing_size" #f #f) #s(smart-row "font_family_body" #f #f) #s(smart-row "font_family_heading" #f #f))))
+
+(define table:scopes-and-launch-context/scopes-for-requesting-a-refresh-token
+  #s(smart-table "Scope" (#s(smart-row "online_access" #f #f) #s(smart-row "offline_access" #f #f))))
 ;; every table by its identifier
 (define tables
   (list
@@ -130,4 +154,10 @@
    (cons 'table:backend-services/obtain-access-token/response table:backend-services/obtain-access-token/response)
    (cons 'table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/authentication-jwt-header-values table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/authentication-jwt-header-values)
    (cons 'table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/authentication-jwt-claims table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/authentication-jwt-claims)
-   (cons 'table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/parameters table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/parameters)))
+   (cons 'table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/parameters table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/parameters)
+   (cons 'table:scopes-and-launch-context/quick-start table:scopes-and-launch-context/quick-start)
+   (cons 'table:scopes-and-launch-context/scopes-for-requesting-fhir-resources/wildcard-scopes table:scopes-and-launch-context/scopes-for-requesting-fhir-resources/wildcard-scopes)
+   (cons 'table:scopes-and-launch-context/scopes-for-requesting-context-data table:scopes-and-launch-context/scopes-for-requesting-context-data)
+   (cons 'table:scopes-and-launch-context/scopes-for-requesting-context-data/launch-context-arrives-with-your-access-token table:scopes-and-launch-context/scopes-for-requesting-context-data/launch-context-arrives-with-your-access-token)
+   (cons 'table:scopes-and-launch-context/scopes-for-requesting-context-data/fhircontext table:scopes-and-launch-context/scopes-for-requesting-context-data/fhircontext)
+   (cons 'table:scopes-and-launch-context/scopes-for-requesting-a-refresh-token table:scopes-and-launch-context/scopes-for-requesting-a-refresh-token)))

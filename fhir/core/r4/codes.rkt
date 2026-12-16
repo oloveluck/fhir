@@ -12,6 +12,7 @@
          codes:bundle-type code:bundle-type
          codes:capability-statement-kind code:capability-statement-kind
          codes:codesystem-content-mode code:codesystem-content-mode
+         codes:compartment-type code:compartment-type
          codes:concept-map-equivalence code:concept-map-equivalence
          codes:concept-properties code:concept-properties
          codes:concept-subsumption-outcome code:concept-subsumption-outcome
@@ -142,6 +143,14 @@
   ("http://hl7.org/fhir/codesystem-content-mode" "fragment" "Fragment")
   ("http://hl7.org/fhir/codesystem-content-mode" "complete" "Complete")
   ("http://hl7.org/fhir/codesystem-content-mode" "supplement" "Supplement"))
+(define-code-set compartment-type
+  "http://hl7.org/fhir/ValueSet/compartment-type"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://hl7.org/fhir/compartment-type" "Patient" "Patient")
+  ("http://hl7.org/fhir/compartment-type" "Encounter" "Encounter")
+  ("http://hl7.org/fhir/compartment-type" "RelatedPerson" "RelatedPerson")
+  ("http://hl7.org/fhir/compartment-type" "Practitioner" "Practitioner")
+  ("http://hl7.org/fhir/compartment-type" "Device" "Device"))
 (define-code-set concept-map-equivalence
   "http://hl7.org/fhir/ValueSet/concept-map-equivalence"
   "hl7.fhir.r4.core#4.0.1"
@@ -564,6 +573,7 @@
    codes:bundle-type
    codes:capability-statement-kind
    codes:codesystem-content-mode
+   codes:compartment-type
    codes:concept-map-equivalence
    codes:concept-properties
    codes:concept-subsumption-outcome

@@ -29,4 +29,10 @@
               "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
 (check-equal? (table-required table:client-confidential-asymmetric/authenticating-to-the-token-endpoint/request/authentication-jwt-claims)
               '("iss" "sub" "aud" "exp" "jti"))
-(check-equal? (length tables) 12)
+(check-equal? (length tables) 18)
+;; the scopes page's grid tables: the launch, identity and refresh scopes, the launch context
+(check-equal? (table-names table:scopes-and-launch-context/scopes-for-requesting-context-data) '("launch/patient" "launch/encounter"))
+(check-equal? (table-names table:scopes-and-launch-context/scopes-for-requesting-a-refresh-token) '("online_access" "offline_access"))
+(check-not-false (member "fhirUser" (table-names table:scopes-and-launch-context/quick-start)))
+(check-equal? (take (table-names table:scopes-and-launch-context/scopes-for-requesting-context-data/launch-context-arrives-with-your-access-token) 4)
+              '("patient" "encounter" "fhirContext" "need_patient_banner"))

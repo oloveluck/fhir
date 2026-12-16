@@ -53,7 +53,13 @@
   (held "store/rule-kit.rkt" '() #:sets r4:code-sets)
   ;; SMART (fhir/auth): its names are the generated tables' (fhir/smart/spec, checked by auth/names.rkt)
   (held "auth/authority.rkt"
-        `(("capabilities" . "a .well-known/smart-configuration field, checked by config-field against SMART's generated list"))
+        `(("none" . "RFC 7591 2's token_endpoint_auth_method of a public client, not a map group mode"))
         #:sets r4:code-sets)
+  (held "auth/launch.rkt"
+        `(("none" . "RFC 7591 2's token_endpoint_auth_method of a public client, not a map group mode")
+          ("capabilities" . "a .well-known/smart-configuration field, checked by config-field against SMART's generated list")
+          ("error" . "RFC 6749 4.1.2.1's redirect parameter naming an authorization error, not an issue severity"))
+        #:sets r4:code-sets)
+  (held "auth/compartment.rkt" '() #:sets r4:code-sets)
   (held "auth/enforce.rkt" '() #:sets r4:code-sets)
   (held "auth/scopes.rkt" '() #:sets r4:code-sets))

@@ -155,12 +155,12 @@
      (printf "~a IG requirement(s) not met (raco fhir-server serve-ig ~a --gaps); ~a of them SHALL\n"
              (length gaps) ig (length (filter (lambda (g) (equal? (list-ref (gap->list g) 3) "SHALL")) gaps)))
      (define bearer (opt "--bearer" #f))
-     (define authority (smart-authority (opt "--auth" #f)))
+     (define authority (smart-authority (opt "--auth" #f) ((dynamic-require 'fhir/store/ig-plan 'ig-plan-core-tgz) (srv-plan srv))))
      (define stop (listening serve-app (srv-app srv) port #:bearer bearer #:authority authority
                              #:on-listen (lambda (p) (set! port p))))
      (when bearer (printf "requests need: Authorization: Bearer ~a  (GET /metadata is public)\n" bearer))
      (when authority
-       (printf "SMART: requests need an access token from /token (Backend Services; clients: ~a); /metadata and /.well-known/smart-configuration are public\n"
+       (printf "SMART: requests need an access token from /token (Backend Services, or an app launched at /authorize; clients: ~a); /metadata and /.well-known/ are public\n"
                (opt "--auth" #f)))
      ;; heartbeats are owed on a clock: asked each second (nothing is sent unless one is due)
      (when (pair? topics)
@@ -218,13 +218,16 @@
   (flush-output)                                          ; said at once, even when the output is a file
   (with-handlers ([exn:break? (lambda (_) (stop))]) (sync/enable-break never-evt)))
 
-;; smart-authority : path | #f -> Authority | #f   the clients file of `--auth`, read (fhir/auth/authority)
-(define (smart-authority file)
+;; smart-authority : path | #f core-package -> Authority | #f   the clients file of `--auth`, read
+;; (fhir/auth/authority), with the core package's Patient compartment (fhir/auth/compartment)
+(define (smart-authority file core)
   (and file
        (let ([read-clients (dynamic-require 'fhir/auth/authority 'read-clients)]
-             [make-authority (dynamic-require 'fhir/auth/authority 'make-authority)])
+             [make-authority (dynamic-require 'fhir/auth/authority 'make-authority)]
+             [patient-compartment (dynamic-require 'fhir/auth/compartment 'patient-compartment)])
          (unless (file-exists? file) (raise-user-error 'fhir-server "--auth: no such file: ~a" file))
-         (make-authority (read-clients (call-with-input-file file read-json))))))
+         (make-authority (read-clients (call-with-input-file file read-json))
+                         #:compartment (if core (patient-compartment core) (hash))))))
 
 ;; listening : serve-app app port … -> stop   serve, or say in one line why not: a port in use was a
 ;; stack trace through tcp-listen (port 0 picks a free one, and the banner prints it)

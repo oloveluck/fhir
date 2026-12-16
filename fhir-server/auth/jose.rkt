@@ -36,6 +36,9 @@
   [jwk-fits? (-> hash? string? boolean?)]
   ;; jwk-public : jwk -> jwk   the key without its private members
   [jwk-public (-> hash? hash?)]
+  ;; rsa-generate : [bits] -> jwk   a new RSA private key, made by libcrypto (the server's own
+  ;;   signing key: SMART's id_token is RS256)
+  [rsa-generate (->* () (exact-positive-integer?) hash?)]
   [algorithms (listof string?)]))
 
 ;; ---- base64url ----------------------------------------------------------------------------------
@@ -174,6 +177,20 @@
 
 (define (digest name) ((hash-ref digests name)))
 
+;; rsa-generate: the RSAPrivateKey DER libcrypto writes (RFC 8017 A.1.2: a SEQUENCE of version, n,
+;; e, d, p, q, dp, dq, qi) read into a JWK's members
+(define (rsa-generate [bits 2048])
+  (define d (and (available?) (rsa-private-der bits)))
+  (unless d (raise-arguments-error 'rsa-generate "libcrypto made no RSA key"))
+  (define-values (_t seq _n) (der-read d 0))
+  (define ints
+    (let loop ([i 0] [acc '()])
+      (if (>= i (bytes-length seq))
+          (reverse acc)
+          (let-values ([(_t body next) (der-read seq i)]) (loop next (cons body acc))))))
+  (for/fold ([jwk (hasheq 'kty "RSA")]) ([m (in-list '(n e d p q dp dq qi))] [v (in-list (cdr ints))])
+    (hash-set jwk m (base64url-encode (let strip ([v v]) (if (and (> (bytes-length v) 1) (zero? (bytes-ref v 0))) (strip (subbytes v 1)) v))))))
+
 ;; ---- JWS ----------------------------------------------------------------------------------------
 (define (json-of bs)
   (with-handlers ([exn:fail? (lambda (_) #f)])
@@ -290,6 +307,14 @@
       (define der-file (build-path dir "k.der"))
       (call-with-output-file der-file #:exists 'replace (lambda (o) (write-bytes (private-der key) o)))
       (check-true (system* openssl "pkey" "-inform" "DER" "-in" (path->string der-file) "-noout") alg))
+    ;; a key made here: it signs RS256, and the command line reads it
+    (define made (rsa-generate))
+    (check-equal? (hash-ref made 'kty) "RSA")
+    (define made-key made)
+    (check-true (jws-verify (jws-sign (hasheq 'iss "s") made-key #:alg "RS256") (jwk-public made-key)))
+    (define made-file (build-path dir "made.der"))
+    (call-with-output-file made-file #:exists 'replace (lambda (o) (write-bytes (private-der made-key) o)))
+    (check-true (system* openssl "pkey" "-inform" "DER" "-in" (path->string made-file) "-noout"))
     ;; an alg the key cannot make, a JWS that is none
     (check-false (jwk-fits? ec "RS384"))
     (check-false (jws-verify "a.b" (jwk-public ec)))

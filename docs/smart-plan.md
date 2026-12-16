@@ -149,3 +149,47 @@ validator offline; US Core 8.0.0 served with `--auth`, the reference data loaded
   answering only what its restriction finds, a read outside it 403. `auth/authority.rkt`'s tests
   refuse an assertion for every way one can be wrong (an unknown client, another audience,
   expired, too far ahead, a replayed `jti`, a key not registered).
+
+**Step 2** (2026-12-16; the owner chose the standalone launch, and not introspection, client
+secrets, TLS, EHR launch or `$export`). Built: `/authorize` (code flow, PKCE S256 only, `aud` must
+be this server, `state` returned), its page, `/token` for codes and refresh tokens (a refresh may
+narrow the scopes, never widen them), the launch context (`patient`, `need_patient_banner`), an
+`id_token` (RS256, the server's own RSA key, published at `/.well-known/jwks.json`;
+`/.well-known/openid-configuration`), public clients (`token_endpoint_auth_method: none`), and the
+patient compartment. Differences from the plan, said:
+- No auto-approve setting: Inferno's run posts the page's own form (`authorize.sh`), as a person
+  would. Fewer settings to get wrong.
+- No `/introspect`, no client secrets, no `encounter` context: not chosen.
+- The scopes and launch-context page's grid tables are generated too (`codegen/smart-spec.rkt`
+  reads Markdown grid tables now: `launch/patient`, `online_access`, `offline_access`, the
+  context parameters).
+- The compartment is read from the R4 core package's CompartmentDefinition for Patient
+  (`fhir-server/auth/compartment.rkt`; `compartment-type` joined the core-r4 code sets). A
+  `patient/` scope's queries are each compartment parameter set to the patient (`_id` for the
+  Patient itself); a type in no compartment is not limited; a write under a `patient/` scope to a
+  compartment type is refused; a search that leaves a parameter out (an OperationOutcome entry in
+  its answer) finds nothing (fail closed).
+- CORS (`Access-Control-Allow-Origin: *`) on every answer under `--auth`, not only discovery: a
+  browser app reads the API too, and Inferno's fhirUser read needs it.
+- Tokens, codes and refresh tokens are in the process, as step 1's: a restart ends them.
+
+Measured (Inferno as in step 1; US Core 8.0.0 served with `--auth`, a public client registered
+with Inferno's redirect urls):
+- SMART STU2.2 suite, group 1, Standalone Launch (discovery, the launch, OpenID Connect, the two
+  refresh groups): **24 of 26**; the two not passed are the TLS tests.
+- Group 3, Backend Services, again: **9 of 10** (8 at step 1: the well-known test passes now);
+  TLS is the one.
+- US Core v8, option `smart_app_launch_2_2`, 3.5 Standalone Launch: **21 of 24**. The two TLS
+  tests, and "Well-known configuration does not include `introspection_endpoint`" (US Core's kit
+  asks for introspection; not chosen).
+- US Core v8 FHIR API group for patient 85 with the launched app's `patient/*.read` token: 331
+  pass, 207 skip, 6 fail; and the same 544 results, test for test, as with a `system/*.rs` token
+  for the same patient. The compartment hides nothing US Core asks of a patient's data. (The six
+  failures are those of U: four validation, the capability statement's TLS, one data absent
+  reason not in the reference data.)
+- `tests/smart-launch-test.rkt` (28 checks): the page, allow, the code exchanged once, the
+  `id_token` verified with the published key, the compartment (another patient's read 403, their
+  Observation left out of a search), a write 403, a refresh. `auth/launch.rkt`'s tests refuse an
+  unknown client and an unregistered redirect on the page, send plain PKCE, another `aud` and a
+  denial back to the app, and refuse a wrong verifier, a code used twice and a refresh asking for
+  more scopes.

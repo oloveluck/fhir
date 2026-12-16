@@ -11,14 +11,20 @@
 ;;; property name, and every fixed value, is a row of the specification's generated tables
 ;;; (auth/names.rkt checks them when this module compiles).
 ;;;
-;;; A Client is (client id jwks jwks-uri scopes)   from the file a server is started with, in RFC
-;;;   7591's client metadata names: {"clients": [{"client_id", "jwks" | "jwks_uri", "scope"}]}
-;;; A Grant is (grant client-id scopes expires)   what a token stands for; scopes: (listof Scope)
-;;; An Authority is (authority clients tokens seen lifetime now fetch)
+;;; A Client is (client id jwks jwks-uri scopes others redirect-uris public?)   from the file a
+;;;   server is started with, in RFC 7591's client metadata names: {"clients": [{"client_id",
+;;;   "jwks" | "jwks_uri", "scope", "redirect_uris", "token_endpoint_auth_method"}]}; `scope` holds
+;;;   resource scopes (scopes) and the others (launch/patient, openid, offline_access …); a client
+;;;   whose method is "none" is public (an app launch with PKCE, no key)
+;;; A Grant is (grant client-id scopes expires patient user)   what a token stands for; scopes:
+;;;   (listof Scope); patient: the id of the patient in context, or #f; user: "Type/id" or #f
+;;; An Authority is (authority clients tokens seen lifetime now fetch launches compartment)
 ;;;   tokens : mutable hash token -> Grant
 ;;;   seen   : mutable hash (cons iss jti) -> exp      the assertions already used
 ;;;   now    : -> seconds                               the clock (a parameter for tests)
 ;;;   fetch  : url -> jsexpr | #f                       a JWK Set read from its url
+;;;   launches : mutable hash                           what an app launch keeps (auth/launch.rkt)
+;;;   compartment : Compartment                         the Patient compartment (auth/compartment.rkt)
 ;;;
 ;;; The OAuth errors (RFC 6749 section 5.2) are its prose: `oauth-errors`.
 
@@ -42,7 +48,7 @@
   [authority? (-> any/c boolean?)]
   ;; make-authority : (listof Client) -> Authority
   [make-authority (->* ((listof client?)) (#:lifetime exact-positive-integer? #:now (-> real?)
-                                          #:fetch (-> string? (or/c hash? #f)))
+                                          #:fetch (-> string? (or/c hash? #f)) #:compartment hash?)
                        authority?)]
   ;; read-clients : jsexpr -> (listof Client)   the registry file's content; raises on a bad entry
   [read-clients (-> any/c (listof client?))]
@@ -50,15 +56,21 @@
   [token-request (-> authority? (listof (cons/c string? string?)) string? (values exact-integer? hash?))]
   ;; grant-of : Authority token -> Grant | #f   a live token's grant
   [grant-of (-> authority? string? (or/c grant? #f))]
-  ;; smart-configuration : Authority base-url -> jsexpr   the .well-known/smart-configuration document
-  [smart-configuration (-> authority? string? hash?)]
-  ;; issue! : Authority client-id (listof Scope) -> string   a token for a grant made elsewhere (tests, a loader)
-  [issue! (-> authority? string? (listof scope?) string?)]
+  ;; issue! : Authority client-id (listof Scope) -> string   a token for a grant made elsewhere
+  ;;   (an app launch, tests); #:patient and #:user its launch context
+  [issue! (->* (authority? string? (listof scope?)) (#:patient (or/c string? #f) #:user (or/c string? #f)) string?)]
+  ;; authenticate : Authority assertion token-url -> Client | string   a client's signed assertion
+  [authenticate (-> authority? string? string? (or/c client? string?))]
+  [authority-clients (-> authority? hash?)]
+  [authority-now (-> authority? (-> real?))]
+  [authority-lifetime (-> authority? exact-positive-integer?)]
+  [authority-launches (-> authority? hash?)]
+  [authority-compartment (-> authority? hash?)]
   [oauth-errors (listof string?)]))
 
-(struct client (id jwks jwks-uri scopes) #:transparent)
-(struct grant (client-id scopes expires) #:transparent)
-(struct authority (clients tokens seen lifetime now fetch))
+(struct client (id jwks jwks-uri scopes others redirect-uris public?) #:transparent)
+(struct grant (client-id scopes expires patient user) #:transparent)
+(struct authority (clients tokens seen lifetime now fetch launches compartment))
 
 ;; RFC 6749 section 5.2's error codes (prose, not a package)
 (define oauth-errors '("invalid_request" "invalid_client" "invalid_grant" "unauthorized_client"
@@ -73,8 +85,10 @@
 ;; the assertion's lifetime: "no more than five minutes in the future" (client-confidential-asymmetric.md)
 (define max-assertion-seconds 300)
 
-(define (make-authority clients #:lifetime [lifetime 300] #:now [now current-seconds] #:fetch [fetch fetch-jwks])
-  (authority (for/hash ([c (in-list clients)]) (values (client-id c) c)) (make-hash) (make-hash) lifetime now fetch))
+(define (make-authority clients #:lifetime [lifetime 300] #:now [now current-seconds] #:fetch [fetch fetch-jwks]
+                        #:compartment [compartment (hash)])
+  (authority (for/hash ([c (in-list clients)]) (values (client-id c) c)) (make-hash) (make-hash) lifetime now fetch
+             (make-hash) compartment))
 
 ;; ---- the registry ----------------------------------------------------------------------------------
 (define (read-clients js)
@@ -86,10 +100,14 @@
     (unless (string? id) (bad "no client_id"))
     (define jwks (hash-ref e 'jwks #f))
     (define uri (hash-ref e 'jwks_uri #f))
-    (unless (or (hash? jwks) (string? uri)) (bad "neither jwks nor jwks_uri"))
-    (define-values (rs _others badscopes) (read-scopes (hash-ref e 'scope "")))
+    ;; RFC 7591 2: "none" is a public client, which has no key (it proves itself with PKCE)
+    (define public? (equal? (hash-ref e 'token_endpoint_auth_method #f) "none"))
+    (unless (or public? (hash? jwks) (string? uri)) (bad "neither jwks nor jwks_uri (and its token_endpoint_auth_method is not \"none\")"))
+    (define redirects (hash-ref e 'redirect_uris '()))
+    (unless (and (list? redirects) (andmap string? redirects)) (bad "redirect_uris is not a list of urls"))
+    (define-values (rs others badscopes) (read-scopes (hash-ref e 'scope "")))
     (unless (null? badscopes) (bad (format "no SMART scope: ~a" (string-join badscopes " "))))
-    (client id (and (hash? jwks) (hash-update jwks 'keys (lambda (ks) (map jwk-public ks)) '())) uri rs)))
+    (client id (and (hash? jwks) (hash-update jwks 'keys (lambda (ks) (map jwk-public ks)) '())) uri rs others redirects public?)))
 
 (define (fetch-jwks u)
   (with-handlers ([exn:fail? (lambda (_) #f)])
@@ -133,9 +151,9 @@
                                (string->symbol (row response-table "scope"))
                                (string-join (map scope-text granted) " ")))])])]))
 
-(define (issue! a client-id scopes)
+(define (issue! a client-id scopes #:patient [patient #f] #:user [user #f])
   (define token (base64url-encode (crypto-random-bytes 32)))
-  (hash-set! (authority-tokens a) token (grant client-id scopes (+ ((authority-now a)) (authority-lifetime a))))
+  (hash-set! (authority-tokens a) token (grant client-id scopes (+ ((authority-now a)) (authority-lifetime a)) patient user))
   token)
 
 (define (grant-of a token)
@@ -206,18 +224,6 @@
   (for ([(k exp) (in-hash (hash-copy (authority-seen a)))] #:when (< exp now))
     (hash-remove! (authority-seen a) k)))
 
-;; ---- discovery -------------------------------------------------------------------------------------
-(define (smart-configuration a base)
-  (hasheq (string->symbol (config-field "token_endpoint")) (string-append base "/token")
-          (string->symbol (config-field "grant_types_supported")) (list client-credentials)
-          (string->symbol (config-field "token_endpoint_auth_methods_supported")) '("private_key_jwt")
-          (string->symbol (config-field "scopes_supported"))
-          (remove-duplicates (append* (for/list ([c (in-hash-values (authority-clients a))]) (map scope-text (client-scopes c)))))
-          (string->symbol (config-field "capabilities"))
-          (list (capability "client-confidential-asymmetric") (capability "permission-v1") (capability "permission-v2"))
-          ;; REQUIRED whatever the server offers; S256 SHALL be included, plain SHALL NOT
-          (string->symbol (config-field "code_challenge_methods_supported")) '("S256")))
-
 (module+ test
   (require rackunit racket/system racket/port racket/file)
   ;; a client's key, made by the openssl command line, read back as a JWK
@@ -274,7 +280,10 @@
     ;; a token outlives nothing: past its lifetime it is no token
     (set-box! clock 2000)
     (check-false (grant-of a (hash-ref js 'access_token)))
-    ;; discovery
-    (define conf (smart-configuration a "http://example.org/fhir"))
-    (check-equal? (hash-ref conf 'token_endpoint) url)
-    (check-equal? (hash-ref conf 'grant_types_supported) '("client_credentials"))))
+    ;; a public client: no key, its redirect urls and its other scopes kept
+    (match-define (list public-app) (read-clients (hasheq 'clients (list (hasheq 'client_id "app" 'token_endpoint_auth_method "none"
+                                                                          'redirect_uris '("http://app/cb")
+                                                                          'scope "launch/patient openid fhirUser patient/*.rs")))))
+    (check-true (client-public? public-app))
+    (check-equal? (client-others public-app) '("launch/patient" "openid" "fhirUser"))
+    (check-equal? (client-redirect-uris public-app) '("http://app/cb"))))

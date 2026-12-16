@@ -6482,3 +6482,34 @@ aren't implemented." The plan has four steps, each judged by Inferno's SMART tes
   file registers their public halves, and a token for the US Core group was signed with the private
   ES384 key the kit publishes for this purpose. Inferno's `auth_info` refreshes a Backend Services
   token by itself once given `token_url`, `client_id` and `encryption_algorithm`.
+
+## SMART on FHIR, step 2: the standalone launch (2026-12-16; `docs/smart-plan.md`, "As built")
+The owner chose the standalone launch of what was left (not EHR launch, `$export`, introspection,
+client secrets, TLS). With `--auth` the server is now also the authorization server for an app a
+person uses:
+- **`fhir-server/auth/launch.rkt`**: `/authorize` (code flow; PKCE S256 only; `aud` must be this
+  server; an unknown client or unregistered redirect is said on the page, any other mistake sent
+  back to the app with RFC 6749's codes), its page (who signs in, among the Patients and
+  Practitioners the store holds, and which patient is in context: a stand-in for a login, said on
+  the page and in the manual), `/token` for `authorization_code` (once, with the verifier, the
+  same redirect) and `refresh_token` (narrower scopes or the same), the launch context
+  (`patient`, `need_patient_banner`), an `id_token` (RS256 by the server's own RSA key:
+  `auth/libcrypto.rkt` `rsa-private-der`, `auth/jose.rkt` `rsa-generate`), `/.well-known/jwks.json`
+  and `/.well-known/openid-configuration`. Clients may be public (`token_endpoint_auth_method:
+  none`, `redirect_uris`: RFC 7591's names).
+- **The patient compartment** (`auth/compartment.rkt`), read from the R4 core package's
+  CompartmentDefinition for Patient: a `patient/` scope's queries are each compartment parameter
+  set to the patient; types in no compartment are not limited; a write under a `patient/` scope to
+  a compartment type is refused; a search answer that left a parameter out finds nothing.
+- `codegen/smart-spec.rkt` reads the scopes page's Markdown grid tables too (launch/patient,
+  online_access, offline_access, the launch context parameters); `compartment-type` joined the
+  core-r4 code sets.
+- CORS on every answer under `--auth` (a browser app reads the API).
+- Inferno (as at step 1): SMART STU2.2 Standalone Launch 24 of 26, Backend Services 9 of 10 (8),
+  US Core v8's Standalone Launch 21 of 24 (TLS twice and the introspection endpoint its kit asks
+  for), and US Core's FHIR API group for patient 85 with the launched app's patient token: the
+  same 544 results, test for test, as with a system token. fhir-examples'
+  `value-experiment/results/2026-12-16-smart-step2/` has the runs.
+- Method: Inferno's redirect urls are `http://localhost:4567/custom/<suite id>/redirect`; Puma
+  wants a UTF-8 locale (`LANG=C.UTF-8`); the browser step of `execute_script` is a command at the
+  wait (`authorize.sh`, which posts the page's own form).

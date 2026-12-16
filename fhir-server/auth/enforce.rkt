@@ -14,16 +14,23 @@
 ;;;   - a write under a scope with `?param=value` restrictions is refused (whether a resource not
 ;;;     yet stored meets a search is not asked);
 ;;;   - a read under restricted scopes is answered 403 when the resource meets none of them.
+;;; A patient/ scope is held to its token's patient (scopes-and-launch-context.md: patient-specific
+;;; scopes "allow access to specific data about a single patient"): what it grants on a type is
+;;; what it grants restricted to the Patient compartment (auth/compartment.rkt, FHIR's own
+;;; CompartmentDefinition), so it is a restricted scope like any other. A type in no patient's
+;;; compartment (Medication, Organization, Practitioner) is not limited by it: decided here, as the
+;;; reference server does; a write under a patient/ scope to a type in the compartment is refused,
+;;; as any restricted write is.
 ;;;
 ;;; A Need is (need type letter)   type: a resource type, or "*" for the system level
 ;;; A Decision is one of
 ;;;   (pass)                                   no token is needed (the CapabilityStatement, discovery)
 ;;;   (refuse status outcome headers)          401 or 403, with an OperationOutcome
-;;;   (permit grant needs)                     go on; `screen` holds the answer to the grant
+;;;   (permit grant needs compartment)         go on; `screen` holds the answer to the grant
 
 (require racket/contract racket/list racket/match racket/string json
          (only-in fhir/core/r4/codes code:issue-severity code:issue-type code:restful-interaction code:bundle-type code:http-verb)
-         "scopes.rkt" "authority.rkt")
+         "scopes.rkt" "authority.rkt" "compartment.rkt")
 
 (provide
  (struct-out need) (struct-out pass) (struct-out refuse) (struct-out permit)
@@ -41,7 +48,7 @@
 (struct need (type letter) #:transparent)
 (struct pass () #:transparent)
 (struct refuse (status outcome headers) #:transparent)
-(struct permit (grant needs) #:transparent)
+(struct permit (grant needs compartment) #:transparent)
 
 ;; ---- what a request needs --------------------------------------------------------------------------
 (define (segments path) (filter (lambda (s) (not (string=? s ""))) (string-split path "/")))
@@ -111,15 +118,17 @@
         (refuse 401 (outcome (code:issue-type "login") (if token "the access token is not valid, or has expired" "an access token is required"))
                 (list (cons "WWW-Authenticate" (if token "Bearer error=\"invalid_token\"" "Bearer"))))]
        [else
+        (define c (authority-compartment a))
         (define missing
           (for/list ([n (in-list needs)]
                      #:unless (let ([gs (allowing (grant-scopes g) n)])
                                 (and (pair? gs)
                                      ;; a write: only an unrestricted scope grants it
-                                     (or (member (need-letter n) '("r" "s")) (ormap (lambda (s) (null? (scope-query s))) gs)))))
+                                     (or (member (need-letter n) '("r" "s"))
+                                         (ormap (lambda (s) (member '() (queries-of g s (need-type n) c))) gs)))))
             n))
         (if (null? missing)
-            (permit g needs)
+            (permit g needs c)
             (refuse 403 (outcome (code:issue-type "forbidden")
                                  (format "the access token grants no ~a"
                                          (string-join (for/list ([n (in-list missing)])
@@ -134,12 +143,26 @@
       (granting scopes (need-type n) (need-letter n))))
 
 ;; ---- holding an answer to its grant ------------------------------------------------------------------
-;; restrictions : Grant type letter -> 'all | (listof query)   what the grant lets one see of a type
-(define (restrictions g type letter)
-  (define gs (granting (grant-scopes g) type letter))
-  (cond [(null? gs) '()]
-        [(ormap (lambda (s) (null? (scope-query s))) gs) 'all]
-        [else (map scope-query gs)]))
+;; queries-of : Grant Scope type Compartment -> (listof query)   the searches, any of which finds
+;; what the scope grants of the type: its own restriction, and for a patient/ scope that and the
+;; patient's compartment (a query each compartment parameter); '() of them when a patient/ scope
+;; has no patient to hold it to
+(define (queries-of g s type c)
+  (cond
+    [(not (equal? (scope-context s) patient-context)) (list (scope-query s))]
+    [(not (grant-patient g)) '()]
+    [(and (not (equal? type "*")) (in-compartment c type (grant-patient g)))
+     => (lambda (ps) (for/list ([p (in-list ps)]) (append (scope-query s) (list p))))]
+    [else (list (scope-query s))]))
+
+(define patient-context "patient")   ; a scope context (fhir/smart/spec's `scope-contexts`)
+
+;; restrictions : Grant type letter Compartment -> 'all | (listof query)   what the grant lets one see of a type
+(define (restrictions g type letter c)
+  (define qs (append* (for/list ([s (in-list (granting (grant-scopes g) type letter))]) (queries-of g s type c))))
+  (cond [(null? qs) '()]
+        [(member '() qs) 'all]
+        [else qs]))
 
 ;; meeting : ask type ids queries -> (listof id)   the ids some query finds among them
 (define (meeting ask type ids queries)
@@ -166,7 +189,7 @@
              h)))
      (define visible
        (for/hash ([(type ids) (in-hash by-type)])
-         (define rs (restrictions g type "s"))
+         (define rs (restrictions g type "s" (permit-compartment p)))
          (values type (cond [(eq? rs 'all) 'all]
                             [else (meeting ask type ids rs)]))))
      (define kept
@@ -182,7 +205,7 @@
          (values status (jsexpr->bytes (hash-remove (hash-set js 'entry kept) 'total))))]
     [(and (string? (hash-ref js 'resourceType #f)) (string? (hash-ref js 'id #f)) (equal? method (code:http-verb "GET")))
      (define type (hash-ref js 'resourceType))
-     (define rs (restrictions g type "r"))
+     (define rs (restrictions g type "r" (permit-compartment p)))
      (cond
        [(eq? rs 'all) (values status bs)]
        [(pair? (meeting ask type (list (hash-ref js 'id)) rs)) (values status bs)]
@@ -242,4 +265,24 @@
   (define-values (st2 _o2) (screen p "GET" "/Observation/vital" 200 (jsexpr->bytes (hasheq 'resourceType "Observation" 'id "vital")) ask))
   (check-equal? st2 403)
   (define-values (st3 _o3) (screen p "GET" "/Observation/lab" 200 (jsexpr->bytes (hasheq 'resourceType "Observation" 'id "lab")) ask))
-  (check-equal? st3 200))
+  (check-equal? st3 200)
+  ;; a patient/ scope: held to the token's patient through the compartment given
+  (define c (hash "Observation" '("subject" "performer")))
+  (define pa (make-authority '() #:compartment c))
+  (define ptok (issue! pa "app" (list (read-scope "patient/*.rs")) #:patient "85"))
+  (define pp (decide pa (h ptok) "GET" "/Observation" ""))
+  (check-pred permit? pp)
+  (define asked '())
+  (define (pask type q) (set! asked (cons q asked)) (if (member '("subject" . "Patient/85") q) '("mine") '()))
+  (define obs (hasheq 'resourceType "Bundle" 'type "searchset"
+                      'entry (list (hasheq 'resource (hasheq 'resourceType "Observation" 'id "mine"))
+                                   (hasheq 'resource (hasheq 'resourceType "Observation" 'id "theirs"))
+                                   (hasheq 'resource (hasheq 'resourceType "Medication" 'id "m1")))))
+  (define-values (pst pout) (screen pp "GET" "/Observation" 200 (jsexpr->bytes obs) pask))
+  (check-equal? (for/list ([e (hash-ref (bytes->jsexpr pout) 'entry)]) (hash-ref (hash-ref e 'resource) 'id)) '("mine" "m1")
+                "another patient's Observation is left out; a Medication is in no compartment")
+  (check-equal? (length asked) 2 "one search a compartment parameter")
+  (define-values (pst2 _po2) (screen pp "GET" "/Observation/theirs" 200 (jsexpr->bytes (hasheq 'resourceType "Observation" 'id "theirs")) pask))
+  (check-equal? pst2 403)
+  (check-equal? (refuse-status (decide pa (h (issue! pa "app" (list (read-scope "patient/Observation.cruds")) #:patient "85")) "POST" "/Observation" "")) 403
+                "a write under a patient/ scope to a type in the compartment"))

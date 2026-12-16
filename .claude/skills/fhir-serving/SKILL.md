@@ -92,13 +92,17 @@ raco fhir-server serve-ig path/to/package.tgz --db store.db --no-examples
 raco fhir-server serve-ig guide/ --port 0 --no-examples    # a guide's FSH directory: compiled, packed, served
 raco fhir-server serve-ig guide/ --operation '$sql-run' --operation '$sql-export'   # also SQL on FHIR's queries over the store (raco sql-on-fhir run q.sql --server <url>)
 raco fhir fetch hl7.fhir.au.core 2.0.0                     # a guide that is not installed, with what it depends on
-raco fhir-server serve-ig hl7.fhir.us.core --auth clients.json   # SMART Backend Services: /token, scopes enforced
+raco fhir-server serve-ig hl7.fhir.us.core --auth clients.json   # SMART: /authorize, /token, scopes enforced
 ```
-`--auth clients.json` (`{"clients": [{"client_id", "jwks" | "jwks_uri", "scope"}]}`): the server issues
-five-minute access tokens at `/token` to a client that posts a JWT signed with its key
-(`client_credentials`, SMART Backend Services), serves `/.well-known/smart-configuration`, and holds
-every other request to the token's scopes (401 without one, 403 for what no scope grants). The SMART
-app launch (`/authorize`, patient scopes) is not done yet (the fhir repository's `docs/smart-plan.md`).
+`--auth clients.json` (`{"clients": [{"client_id", "jwks" | "jwks_uri", "scope"}, {"client_id",
+"token_endpoint_auth_method": "none", "redirect_uris", "scope"}]}`): the server issues five-minute
+access tokens at `/token` to a service that posts a JWT signed with its key (`client_credentials`,
+SMART Backend Services) and to an app a person allows at `/authorize` (the standalone launch: code
+and PKCE S256, `aud`, the patient in context, an `id_token` for `openid fhirUser`, refresh tokens
+for `offline_access`); serves `/.well-known/smart-configuration`, `openid-configuration` and
+`jwks.json`; and holds every other request to the token's scopes (401 without one, 403 for what no
+scope grants; a `patient/` scope sees the patient's compartment). The authorize page is a stand-in
+for a login. Not done: EHR launch, introspection, client secrets (`docs/smart-plan.md`).
 A dependency the guide declares that is not installed is said on stderr when the server starts
 (what it defines is not checked); `raco fhir fetch <guide> <version>` gets it.
 Everything comes from the package: FHIR version, resource types, interactions, search parameters

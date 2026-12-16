@@ -266,7 +266,9 @@
                          ;; reads it from a server statement's expectations and from its prose)
                          "http://hl7.org/fhir/ValueSet/conformance-expectation"
                          ;; the security service a CapabilityStatement names (SMART-on-FHIR)
-                         "http://hl7.org/fhir/ValueSet/restful-security-service"))
+                         "http://hl7.org/fhir/ValueSet/restful-security-service"
+                         ;; a patient/ scope is held to the Patient compartment (fhir-server auth/)
+                         "http://hl7.org/fhir/ValueSet/compartment-type"))
                '("http://hl7.org/fhir/StructureDefinition/elementdefinition-bestpractice"
                  "http://hl7.org/fhir/StructureDefinition/minValue"
                  "http://hl7.org/fhir/StructureDefinition/maxValue"

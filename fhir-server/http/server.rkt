@@ -8,6 +8,8 @@
 ;;; connection served on its own thread. `serve-app` returns a shutdown thunk.
 
 (require racket/tcp
+         racket/match
+         (only-in racket/list append*)
          racket/string
          racket/port
          racket/contract
@@ -22,7 +24,8 @@
          (only-in net/uri-codec form-urlencoded->alist)
          (only-in fhir/core/r4/codes codes:restful-security-service)
          (only-in fhir/kernel/code-set concept-of)
-         (only-in fhir/auth/authority authority? token-request smart-configuration)
+         (only-in fhir/auth/authority authority?)
+         (only-in fhir/auth/launch authorize token-endpoint smart-configuration openid-configuration jwks)
          (only-in fhir/auth/enforce decide pass? refuse? refuse-status refuse-outcome refuse-headers permit? screen))
 
 (provide
@@ -106,28 +109,38 @@
       (answer/authorized authority app method target headers body)
       (answer/open app method target headers body)))
 
-;; answer/authorized : SMART (fhir/auth). The discovery document and the token endpoint, which
-;; need no token, are answered here; every other request is decided first (fhir/auth/enforce:
+;; answer/authorized : SMART (fhir/auth). The discovery documents (SMART's, OpenID Connect's, the
+;; server's key set), the authorization endpoint and the token endpoint, which need no token, are
+;; answered here (fhir/auth/launch); every other request is decided first (fhir/auth/enforce:
 ;; 401 without a valid token, 403 for what its scopes do not grant), then answered as it would be
 ;; and screened (a search's entries the token may not see left out). The CapabilityStatement
 ;; names SMART as its security service, and the three public documents allow any origin (CORS).
 (define (answer/authorized a app method target headers body)
-  (define-values (path _query) (split-target target))
+  (define-values (path query) (split-target target))
+  (define (alist s) (for/list ([p (in-list (form-urlencoded->alist s))]) (cons (symbol->string (car p)) (or (cdr p) ""))))
   (define base (or (base-of headers) ""))
   (define cors '(("Access-Control-Allow-Origin" . "*")))
   (define (json-response status js extra) (response status (string->bytes/utf-8 (jsexpr->string js)) "application/json" extra))
   (cond
     [(and (equal? method "GET") (regexp-match? #rx"^/?[.]well-known/smart-configuration/?$" path))
      (json-response 200 (smart-configuration a base) cors)]
+    [(and (equal? method "GET") (regexp-match? #rx"^/?[.]well-known/openid-configuration/?$" path))
+     (json-response 200 (openid-configuration a base) cors)]
+    [(and (equal? method "GET") (regexp-match? #rx"^/?[.]well-known/jwks[.]json$" path))
+     (json-response 200 (jwks a) cors)]
+    [(and (member method '("GET" "POST")) (regexp-match? #rx"^/?authorize/?$" path))
+     ;; app-launch.md: the request by GET, or by POST as a form (`authorize-post`)
+     (match (authorize a method (append (alist query) (if (equal? method "POST") (alist body) '())) base (lambda () (people app)))
+       [(list 'redirect url) (response 302 #"" "text/plain" (list (cons "Location" url)))]
+       [(list 'page status html) (response status (string->bytes/utf-8 html) "text/html; charset=utf-8" '())])]
     [(and (equal? method "POST") (regexp-match? #rx"^/?token/?$" path))
-     (define form (for/list ([p (in-list (form-urlencoded->alist body))]) (cons (symbol->string (car p)) (or (cdr p) ""))))
-     (define-values (status js) (token-request a form (string-append base "/token")))
+     (define-values (status js) (token-endpoint a (alist body) base))
      ;; RFC 6749 section 5.1: a token response is not cached
      (json-response status js (append cors '(("Cache-Control" . "no-store") ("Pragma" . "no-cache"))))]
     [else
      (define d (decide a headers method path body))
      (cond
-       [(refuse? d) (response (refuse-status d) (json-bytes (refuse-outcome d)) fhir-json (refuse-headers d))]
+       [(refuse? d) (response (refuse-status d) (json-bytes (refuse-outcome d)) fhir-json (append cors (refuse-headers d)))]
        [(pass? d)
         (define r (answer/open app method target headers body))
         (if (and (= (response-status r) 200) (regexp-match? #rx"^/?metadata/?$" path))
@@ -139,16 +152,40 @@
           (define-values (status bs _ct) (handle/raw app "GET" (string-append "/" type)
                                                      (for/list ([p (in-list pairs)]) (cons (string->symbol (car p)) (cdr p))) ""))
           (define js (and (= status 200) (with-handlers ([exn:fail? (lambda (_) #f)]) (bytes->jsexpr bs))))
-          (if (hash? js)
+          ;; a search that left a parameter out (an OperationOutcome entry says so) finds nothing
+          ;; here: the restriction it was asked for was not applied
+          (if (and (hash? js) (not (left-out? js)))
               (for*/list ([e (in-list (hash-ref js 'entry '()))]
                           [res (in-value (and (hash? e) (hash-ref e 'resource #f)))]
                           #:when (and (hash? res) (equal? (hash-ref res 'resourceType #f) type)))
                 (hash-ref res 'id))
               '()))
         (define-values (status bs) (screen d method path (response-status r) (response-body r) ask))
-        (if (and (= status (response-status r)) (eq? bs (response-body r)))
-            r
-            (response status bs (response-content-type r) (if (= status (response-status r)) (response-headers r) '())))])]))
+        ;; a public client is an app in a browser (app-launch.md): the API's answers allow its origin
+        (response status bs (response-content-type r) (append cors (if (= status (response-status r)) (response-headers r) '())))])]))
+
+;; left-out? : searchset -> boolean   whether the server says it did not apply part of the search
+(define (left-out? js)
+  (for/or ([e (in-list (hash-ref js 'entry '()))])
+    (and (hash? e) (hash? (hash-ref e 'resource #f)) (equal? (hash-ref (hash-ref e 'resource) 'resourceType #f) "OperationOutcome"))))
+
+;; people : app -> (listof (list type id label))   who the authorization page offers to sign in as:
+;; the Patients and Practitioners the server holds (their first name's text, or family and given)
+(define (people app)
+  (append*
+   (for/list ([type (in-list '("Patient" "Practitioner"))])
+     (define-values (status bs _ct) (handle/raw app "GET" (string-append "/" type) '((_count . "100")) ""))
+     (define js (and (= status 200) (with-handlers ([exn:fail? (lambda (_) #f)]) (bytes->jsexpr bs))))
+     (for*/list ([e (in-list (if (hash? js) (hash-ref js 'entry '()) '()))]
+                 [r (in-value (and (hash? e) (hash-ref e 'resource #f)))]
+                 #:when (and (hash? r) (equal? (hash-ref r 'resourceType #f) type) (string? (hash-ref r 'id #f))))
+       (list type (hash-ref r 'id) (name-of r))))))
+
+(define (name-of r)
+  (define n (let ([ns (hash-ref r 'name '())]) (and (pair? ns) (hash? (car ns)) (car ns))))
+  (cond [(not n) ""]
+        [(string? (hash-ref n 'text #f)) (hash-ref n 'text)]
+        [else (string-join (append (filter string? (hash-ref n 'given '())) (let ([f (hash-ref n 'family #f)]) (if (string? f) (list f) '()))) " ")]))
 
 ;; with-security : bytes -> bytes   a CapabilityStatement whose server rests name SMART-on-FHIR
 (define (with-security bs)
@@ -320,7 +357,7 @@
 
 (define (reason status)
   (case status
-    [(200) "OK"] [(201) "Created"] [(204) "No Content"] [(304) "Not Modified"] [(400) "Bad Request"]
+    [(200) "OK"] [(201) "Created"] [(204) "No Content"] [(302) "Found"] [(304) "Not Modified"] [(400) "Bad Request"]
     [(401) "Unauthorized"] [(403) "Forbidden"] [(404) "Not Found"] [(405) "Method Not Allowed"]
     [(409) "Conflict"] [(410) "Gone"] [(412) "Precondition Failed"] [(422) "Unprocessable Entity"]
     [(500) "Internal Server Error"] [else "OK"]))
