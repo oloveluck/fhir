@@ -288,9 +288,28 @@
 
 ;; base-of : headers -> string|#f   the server's base url as the client reached it (its Host header);
 ;; absolute : base location -> location   FHIR's Location is [base]/Type/id/_history/vid
+;; The scheme is http unless a proxy in front says the client came by https: RFC 7239's
+;; `Forwarded: proto=https` (its first element), else the older `X-Forwarded-Proto`. Only "http"
+;; and "https" are taken: a proxy that ends TLS makes every url a client is given (Location, the
+;; SMART discovery document, a searchset's links) one it can follow.
 (define (base-of headers)
   (define h (assoc "host" headers))
-  (and h (not (string=? (cdr h) "")) (format "http://~a" (cdr h))))
+  (and h (not (string=? (cdr h) "")) (format "~a://~a" (scheme-of headers) (cdr h))))
+
+;; scheme-of : headers -> "http" | "https"
+(define (scheme-of headers)
+  (define (named k) (let ([h (assoc k headers)]) (and h (cdr h))))
+  (define (first-of s) (string-trim (car (string-split (string-append s ",") ","))))
+  (define forwarded
+    (let ([f (named "forwarded")])
+      (and f (for/or ([pair (in-list (string-split (first-of f) ";"))])
+               (match (string-split (string-trim pair) "=")
+                 [(list k v) (and (string-ci=? (string-trim k) "proto")
+                                  (string-downcase (string-trim (string-trim v) "\"")))]
+                 [_ #f])))))
+  (define proto (or forwarded
+                    (let ([x (named "x-forwarded-proto")]) (and x (string-downcase (first-of x))))))
+  (if (member proto '("http" "https")) proto "http"))
 (define (absolute base location)
   (and location (if base (string-append base "/" location) location)))
 

@@ -56,6 +56,12 @@
   (define keys (hash-ref (json (ask "GET" "/.well-known/jwks.json")) 'keys))
   (check-equal? (hash-ref (car keys) 'kty) "RSA")
   (check-false (hash-ref (car keys) 'd #f) "the key set publishes no private part")
+  ;; behind a proxy that ends TLS: the urls are https (RFC 7239's Forwarded, else X-Forwarded-Proto)
+  (define (endpoint-via headers) (hash-ref (json (ask "GET" "/.well-known/smart-configuration" headers)) 'token_endpoint))
+  (check-equal? (endpoint-via '(("forwarded" . "for=192.0.2.1;proto=https"))) "https://localhost:8080/token")
+  (check-equal? (endpoint-via '(("forwarded" . "Proto=\"HTTPS\", proto=http"))) "https://localhost:8080/token")
+  (check-equal? (endpoint-via '(("x-forwarded-proto" . "https, http"))) "https://localhost:8080/token")
+  (check-equal? (endpoint-via '(("x-forwarded-proto" . "gopher"))) "http://localhost:8080/token")
 
   ;; the app sends the user to /authorize
   (define verifier "the-app-s-verifier-0123456789-0123456789-abcdef")

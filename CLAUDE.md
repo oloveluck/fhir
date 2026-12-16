@@ -6510,6 +6510,13 @@ person uses:
   for), and US Core's FHIR API group for patient 85 with the launched app's patient token: the
   same 544 results, test for test, as with a system token. fhir-examples'
   `value-experiment/results/2026-12-16-smart-step2/` has the runs.
+- **TLS by a proxy** (the owner: no introspection; the TLS tests by a proxy): `http/server.rkt`'s
+  `base-of` takes the scheme from RFC 7239's `Forwarded: proto=…` (its first element), else
+  `X-Forwarded-Proto`, http or https only, so `Location`, the SMART discovery document and a
+  search's links are https behind a proxy that ends TLS. fhir-examples' `tls-proxy.rkt` is such a
+  proxy (Racket's `openssl`). Over it: SMART group 1 26 of 26, group 3 10 of 10, US Core's 3.5 23 of
+  24 (`introspection_endpoint`, not built). Inferno trusts a test CA through `SSL_CERT_FILE` (Puma's
+  environment too: it runs the tests); curl through `CURL_CA_BUNDLE`.
 - Method: Inferno's redirect urls are `http://localhost:4567/custom/<suite id>/redirect`; Puma
   wants a UTF-8 locale (`LANG=C.UTF-8`); the browser step of `execute_script` is a command at the
   wait (`authorize.sh`, which posts the page's own form).

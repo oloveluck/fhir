@@ -980,7 +980,10 @@ the search parameters, includes, interactions and operations it cannot do as gap
 reported anywhere but here.
 
 @itemlist[
-@item{@bold{Not for production.} There is no TLS. Access control is one fixed token
+@item{@bold{Not for production.} The server speaks plain HTTP. For TLS, put a proxy in front that
+ends it and sends @tt{Forwarded: proto=https} (RFC 7239; @tt{X-Forwarded-Proto} is read too): the
+urls the server hands out (@tt{Location}, the SMART discovery document, a search's links) are then
+@tt{https}. Access control is one fixed token
 (@litchar{--bearer}) or SMART (@litchar{--auth}, @secref["smart"]), whose sign-in page is a
 stand-in for a login. The EHR launch, token introspection and client secrets are not done. Run
 these servers on your own machine or a trusted network.}

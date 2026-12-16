@@ -187,6 +187,12 @@ with Inferno's redirect urls):
   for the same patient. The compartment hides nothing US Core asks of a patient's data. (The six
   failures are those of U: four validation, the capability statement's TLS, one data absent
   reason not in the reference data.)
+- Behind a proxy that ends TLS (fhir-examples' `tls-proxy.rkt`, `Forwarded: proto=https`, which
+  `http/server.rkt` now reads, RFC 7239, else `X-Forwarded-Proto`, so the urls it hands out are
+  https): group 1 **26 of 26**, group 3 **10 of 10**, US Core's 3.5 **23 of 24** (the
+  `introspection_endpoint` alone), US Core's group 4 one failure fewer (its TLS test). TLS 1.2 and
+  1.3 accepted, 1.0 and 1.1 refused, by the proxy's OpenSSL. TLS stays the proxy's: the server
+  itself speaks plain HTTP.
 - `tests/smart-launch-test.rkt` (28 checks): the page, allow, the code exchanged once, the
   `id_token` verified with the published key, the compartment (another patient's read 403, their
   Observation left out of a search), a write 403, a refresh. `auth/launch.rkt`'s tests refuse an
