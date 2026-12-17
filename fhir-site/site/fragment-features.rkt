@@ -38,6 +38,7 @@
     ("shex" "the IG Publisher's own placeholder") ("json-schema" "the IG Publisher's own placeholder")
     ("summary" "a canonical resource's metadata (a profile's: its counts, the profiles and extensions it names, its slicings and maturity; not an extension's; not for a resource with an OID or a code system that supplements or names its value set)")
     ("grid" "a profile's must-support elements under its root as a grid: name, cardinality, type, constraints and usage")
+    ("maps" "a profile's mappings: to the guide's own structures, to others, and to what no structure stands for")
     ("pseudo-json" "a profile as annotated JSON: each element a member linked to its definition, its type, flags and short")
     ("summary-all" "a profile's summary, under the page's second anchor")
     ("summary-table" "the same, for a profile too")

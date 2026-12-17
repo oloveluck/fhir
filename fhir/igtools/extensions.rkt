@@ -13,6 +13,7 @@
          ext:implied-type-slice
          ext:inherit-obligations
          ext:logical-target
+         ext:mapping-reference
          ext:no-binding
          ext:obligation
          ext:obligation-profile
@@ -79,6 +80,13 @@
                         '("boolean")
                         (list)
                         '("StructureDefinition")
+                        "hl7.fhir.uv.tools.r4"))
+(define ext:mapping-reference
+  (extension-definition "mapping-reference"
+                        "http://hl7.org/fhir/tools/StructureDefinition/mapping-reference"
+                        '("url")
+                        (list)
+                        '("StructureDefinition.mapping")
                         "hl7.fhir.uv.tools.r4"))
 (define ext:no-binding
   (extension-definition "no-binding"
@@ -162,6 +170,7 @@
    ext:implied-type-slice
    ext:inherit-obligations
    ext:logical-target
+   ext:mapping-reference
    ext:no-binding
    ext:obligation
    ext:obligation-profile

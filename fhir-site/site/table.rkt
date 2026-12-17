@@ -15,8 +15,10 @@
 ;;;     classes the named styles (a set: written in a Java HashSet's order); style a string or #f;
 ;;;     attrs (listof (cons string string)) — a "class" among them adds to the classes; children
 ;;;     xhtml nodes written after the text.
-;;;   A Cell is (cell pieces span attrs id): pieces in order; span the columns it takes.
-;;;   A Title is a Cell with (width filter? checkboxes): checkboxes (listof (cons label value)).
+;;;   A Cell is (cell pieces span attrs id left-line?): pieces in order; span the columns it takes;
+;;;     left-line? a line on its left (the mapping columns); set after it is made.
+;;;   A Title is a Cell with (width filter? checkboxes anchor): checkboxes (listof (cons label value));
+;;;     anchor a name on the heading (no prefix: Title.getAnchor), set after it is made.
 ;;;   A Row is (row cells sub-rows icon hint anchor id color line-color transparent?):
 ;;;     line-color 0 an element, 1 a slicer, 2 a slice.
 ;;;   A Model is (model id titles rows doco-ref doco-img alternating? prefix xhtml? separator):
@@ -31,15 +33,15 @@
          make-piece make-cell text-cell make-row
          piece-style-as! cell-add! cell-add-text! row-add-cell! row-add-sub!
          style-names
-         normal-table custom-table generate prefix-anchor set-model-active?!
+         normal-table custom-table generate prefix-anchor set-model-active?! set-column-toggles!
          (contract-out
           [java-hash-order (-> (listof string?) (listof string?))]))
 
 ;; ---- the builders -------------------------------------------------------------------------------
 (struct piece (tag ref text hint classes style tag-img attrs children underived? symbol?)
   #:mutable #:transparent)
-(struct cell (pieces span attrs id) #:mutable #:transparent)
-(struct title cell (width filter? checkboxes) #:mutable #:transparent)
+(struct cell (pieces span attrs id [left-line? #:auto]) #:mutable #:transparent #:auto-value #f)
+(struct title cell (width filter? checkboxes [anchor #:auto]) #:mutable #:transparent #:auto-value #f)
 (struct row (cells sub-rows icon hint anchor id color line-color transparent?) #:mutable #:transparent)
 (struct model (id titles rows doco-ref doco-img alternating? prefix xhtml? separator [active? #:auto]) #:mutable #:transparent
   #:auto-value #t)
@@ -98,14 +100,27 @@
                (t "GENERAL_CARD" "SD_HEAD_CARD_DESC") (t "GENERAL_TYPE" "SD_GRID_HEAD_TYPE_DESC" 100) desc)
          '() doco-ref (string-append (secure-ref core-path) "help16.png") #t prefix #t "."))
 
-;; custom-table : string string (listof (cons string string)) #:prefix -> Model   initCustomTable: the
-;; Name column, then a column for each (title . hint) — the bindings, obligations and mappings views
+;; A Column is (cons title hint), or (list title hint link anchor): a heading linked to `link` (else
+;; to the legend) with a name `anchor` on it (StructureDefinitionRenderer.Column)
+;; custom-table : string string (listof Column) #:prefix -> Model   initCustomTable: the Name column,
+;; then a column each — the bindings, obligations and mappings views
 (define (custom-table id core-path columns #:prefix [prefix #f])
-  (define (t text hint) (title (list (make-piece #:ref doco-ref #:text text #:hint hint)) 1 '() #f 0 #f '()))
+  (define (t text hint [link #f] [anchor #f])
+    (define h (title (list (make-piece #:ref (or link doco-ref) #:text text #:hint hint)) 1 '() #f 0 #f '()))
+    (set-title-anchor! h anchor)
+    h)
   (model id
          (cons (t (phrase "GENERAL_NAME") (phrase "GENERAL_LOGICAL_NAME"))
-               (for/list ([c (in-list columns)]) (t (car c) (cdr c))))
+               (for/list ([c (in-list columns)])
+                 (if (pair? (cdr c)) (apply t c) (t (car c) (cdr c)))))
          '() doco-ref (string-append core-path "help16.png") #t prefix #f " / "))
+
+;; A table's column toggles (TableModel.columnToggles): a label and the (key . label) of each column
+;; that can be shown and hidden; kept beside the model
+(define toggles (make-weak-hasheq))
+;; set-column-toggles! : Model string (listof (cons string string)) -> void
+(define (set-column-toggles! m label keys) (hash-set! toggles m (cons label keys)))
+(define (column-toggles m) (hash-ref toggles m #f))
 
 ;; secure-ref : string -> string   ManagedWebAccess.makeSecureRef: an http address as https
 (define (secure-ref u) (if (string-prefix? u "http://") (string-append "https://" (substring u 7)) u))
@@ -156,7 +171,7 @@
   (add-classes! htr (if border? "xhtRowBorder2" "xhtRowBorder1"))
   (define last-th
     (for/last ([t (in-list (model-titles m))])
-      (define th (render-cell! htr t "th" #f #f #f #f #f "white" 0 image-path m #t (and active? (title-filter? t)) (title-checkboxes t) #f border?))
+      (define th (render-cell! htr t "th" #f #f #f #f (title-anchor t) "white" 0 image-path m #t (and active? (title-filter? t)) (title-checkboxes t) #f border?))
       (set-attr! th "scope" "col")
       (unless (zero? (title-width t)) (add-style! th (format "width: ~apx" (title-width t))))
       th))
@@ -189,7 +204,29 @@
   (when (and checkboxes active?)
     (set-attr! table "data-fhir-ht-table" (model-id m))
     (set-attr! table "data-fhir-ht-filters" (string-join (sort (map cdr checkboxes) string<?) " ")))
-  (freeze table))
+  (define ct (and active? (column-toggles m)))
+  (if (and ct (pair? (cdr ct)))
+      (el "div" '() (list (toggle-fieldset m ct) (freeze table)))
+      (freeze table)))
+
+;; toggle-fieldset : Model (cons string (listof (cons string string))) -> el   addColumnToggles: a
+;; checkbox a column above the table, every one checked
+(define (toggle-fieldset m ct)
+  (define fs (new-node "fieldset"))
+  (set-attr! fs "id" (string-append "ct" (model-id m)))
+  (set-attr! fs "data-fhir-ht-col-toggles" "true")
+  (add-style! fs "border: none; padding: 0; margin: 0 0 4px 0; font-size: 11px; font-family: verdana")
+  (define lg (add-tag! fs "legend"))
+  (add-style! lg "float: left; padding: 0 6px 0 0; font-weight: bold")
+  (add-text! lg (or (car ct) (phrase "GENERAL_SHOW")))
+  (for ([k (in-list (cdr ct))])
+    (define lbl (add-tag! fs "label"))
+    (add-style! lbl "margin-right: 12px; white-space: nowrap")
+    (define input (add-tag! lbl "input"))
+    (set-attr! input "type" "checkbox") (set-attr! input "checked" "checked")
+    (set-attr! input "data-col-toggle" (car k)) (set-attr! input "data-fhir-action" "ht-col-toggle")
+    (add-text! lbl (string-append " " (cdr k))))
+  (freeze fs))
 
 ;; identify! : Model -> void   checkModel: each row's id is its place (a letter each level when a
 ;; level has 26 rows or fewer, else its number and a dot)
@@ -254,7 +291,7 @@
   (cond
     [indents
      (img! tc "tbl_spacer.png")
-     (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") "xhtCellNoWrap")
+     (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") "xhtCellNoWrap" (and (cell-left-line? c) "xhtCellLeftLine"))
      (add-style! tc (string-append "background-image: url(" image-path (background-name indents has-children? line-color) ")"))
      (for ([i (in-list (if (null? indents) '() (drop-right indents 1)))])
        (img! tc (cond [(memv i (list new-regular new-slicer new-slice)) "tbl_blank.png"]
@@ -274,7 +311,7 @@
                            sfx ".png")))
        (when (and has-children? (model-active? m)) (set-attr! im "data-fhir-action" "ht-row")))]
     [else
-     (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0"))
+     (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") (and (cell-left-line? c) "xhtCellLeftLine"))
      (add-style! tc "")])
   (when (non-blank? icon)
     (define i (add-tag! tc "img"))

@@ -354,6 +354,15 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    handled yet" twice; a pinned core target is plain text, since the look-up of a type by name
    reads no version). A value set counts as found when the guide's context holds it or the
    guide's txcache does (the run asked a server for DICOM's CID 29). 64 of 64 (as first run, 8).
+   *A profile's mappings* (`maps`: StructureDefinitionRenderer.mappings over core's mappings mode,
+   `fhir/site/profile-mappings`): three tables — to the guide's own structures, to others the context
+   holds, to what no structure stands for — each the profile table in its mappings mode: a column a
+   mapping with a line on its left, named and linked by the mapping space the core package
+   describes (or the tools package's `mapping-reference`, generated), checkboxes above the table
+   when there are several, a row of the mappings' comments, a cell's map with its line breaks. The
+   tables (`fhir/site/table`) gained what that needs: a cell's left line, a heading's anchor,
+   column toggles. 64 of 64 at the first run. Not drawn: mappings a ConceptMap states, and
+   reversed, those a structure outside the guide states to it (none in a guide compared here).
    Not yet: the grouped element view, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.

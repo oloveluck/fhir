@@ -34,7 +34,8 @@
           [classic-mappings (-> string? hash? boolean? boolean? string?)]
           [package-file (-> path-string? (listof string?) (or/c string? #f))]
           [spec-links (-> string? set? (-> string? string?))]
-          [spec-targets (-> hash? set?)]))
+          [spec-targets (-> hash? set?)]
+          [mapping-spaces (-> hash? hash?)]))
 
 (define (ref h k [d #f]) (if (hash? h) (hash-ref h k d) d))
 (define (str h k) (let ([v (ref h k)]) (and (string? v) v)))

@@ -355,6 +355,8 @@
                 '("http://hl7.org/fhir/tools/StructureDefinition/ig-parameter"
                   "http://hl7.org/fhir/tools/StructureDefinition/implementationguide-resource-logical"
                   "http://hl7.org/fhir/tools/StructureDefinition/resource-sort"
+                  ;; where a mapping's target is described (the mappings view's column links)
+                  "http://hl7.org/fhir/tools/StructureDefinition/mapping-reference"
                   ;; what the site's data says of a definition: its maturity, its obligations
                   "http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm"
                   "http://hl7.org/fhir/StructureDefinition/obligation"

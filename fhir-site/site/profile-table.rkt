@@ -31,14 +31,16 @@
                   code:binding-strength codes:binding-strength code:type-characteristics-code)
          (only-in fhir/kernel/code-set code-set-systems)
          fhir/site/table fhir/site/phrases fhir/site/definitions fhir/site/xhtml
+         (only-in fhir/site/profile-mappings mapping-column mapping-key mapping-comment mapping-nodes)
          (only-in fhir/site/commonmark commonmark-safe-document commonmark->html)
          (only-in fhir/site/commonmark/node node-kind node-literal prop children))
 
 (provide (contract-out
           [profile-table (->* (hash? (-> string? (or/c def? #f)) string?)
                               (#:diff? boolean? #:prefix (or/c string? #f) #:id-suffix string?
-                               #:mode (or/c 'summary 'bindings 'obligations)
+                               #:mode (or/c 'summary 'bindings 'obligations 'mappings)
                                #:actors (listof string?) #:inner-prefix (or/c string? #f)
+                               #:mappings list? #:mapping-spaces hash?
                                #:opaque (-> hash? any/c) #:all-invariants? boolean?
                                #:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
                                #:fetched-value-set (-> string? (or/c (cons/c hash? string?) #f)))
@@ -201,7 +203,9 @@
                        #:all-invariants? [all-invariants? (not diff?)]
                        #:mode [mode 'summary]
                        #:actors [actors '()]
-                       #:inner-prefix [inner-prefix #f])
+                       #:inner-prefix [inner-prefix #f]
+                       #:mappings [mappings '()]
+                       #:mapping-spaces [spaces (hash)])
   ;; the elements drawn: the differential (supplemented), or the snapshot (the key-element and
   ;; must-support views give a copy of the profile whose snapshot is their selection of it)
   (define elements (if diff? (supplemented-differential sd) (lst (ref sd 'snapshot) 'element)))
@@ -209,6 +213,7 @@
     (case mode
       [(bindings) (if (pair? elements) (binding-columns elements) '())]
       [(obligations) (if (pair? elements) (obligation-columns elements) '())]
+      [(mappings) mappings]
       [else '()]))
   (define cx (ctx sd defs core (format "StructureDefinition-~a-definitions.html" (str sd 'id)) prefix (make-hash)
                   (and (equal? (str sd 'derivation) (code:type-derivation-rule "constraint")) (uses-must-support? elements)) diff?
@@ -220,12 +225,58 @@
   (define id (string-append (str sd 'id) id-suffix))
   (define m (if (eq? mode 'summary)
                 (normal-table id core #:prefix prefix)
-                (custom-table id core (for/list ([c (in-list columns)]) (column-title cx c)) #:prefix prefix)))
+                (custom-table id core (for/list ([c (in-list columns)])
+                                        (if (eq? mode 'mappings) (mapping-column c spaces) (column-title cx c)))
+                              #:prefix prefix)))
+  (define comments (if (eq? mode 'mappings) (mapping-comments-row! cx m) '()))
   (when (pair? elements)
     (define rows (box '()))
     (gen-element! cx rows (car elements) elements diff? #t #f)
-    (set-model-rows! m (unbox rows)))
+    (set-model-rows! m (append comments (unbox rows))))
   (generate m))
+
+;; mapping-toggles? : ctx -> boolean   whether the mapping columns can be hidden (more than one)
+(define (mapping-toggles? cx) (> (length (ctx-columns cx)) 1))
+
+;; mapping-comments-row! : ctx Model -> (listof Row)   the mapping columns' headings set (a line on
+;; their left; a key and a checkbox above when there are several), and the row of the mappings'
+;; comments when one has a comment (addMappingCommentsRow)
+(define (mapping-comments-row! cx m)
+  (define ms (ctx-columns cx))
+  (for ([t (in-list (cdr (model-titles m)))]) (set-cell-left-line?! t #t))
+  (when (mapping-toggles? cx)
+    (set-column-toggles! m (phrase "STRUC_DEF_SHOW_MAPPINGS")
+                         (for/list ([mp (in-list ms)] [t (in-list (cdr (model-titles m)))] #:when (mapping-key mp))
+                           (set-cell-attrs! t (append (cell-attrs t) (list (cons "data-col" (mapping-key mp)))))
+                           (cons (mapping-key mp) (car (mapping-column mp (hash)))))))
+  (cond
+    [(for/or ([mp (in-list ms)]) (non-empty-string? (or (mapping-comment mp) "")))
+     (define r (make-row))
+     (row-add-cell! r (make-cell (bold (make-piece #:text (phrase "STRUC_DEF_MAPPING_COMMENTS")))))
+     (for ([mp (in-list ms)])
+       (define c (mapping-cell cx mp))
+       (row-add-cell! r c)
+       (when (non-empty-string? (or (mapping-comment mp) "")) (cell-add-text! c (mapping-comment mp))))
+     (list r)]
+    [else '()]))
+
+;; mapping-cell : ctx Mapping -> Cell   a cell of a mapping's column (a line on its left, its key)
+(define (mapping-cell cx mp)
+  (define c (make-cell))
+  (set-cell-left-line?! c #t)
+  (when (and (mapping-toggles? cx) (mapping-key mp))
+    (set-cell-attrs! c (append (cell-attrs c) (list (cons "data-col" (mapping-key mp))))))
+  c)
+
+;; mapping-cells! : ctx Row Element -> void   genElementMappings: a cell a mapping, its div
+(define (mapping-cells! cx r e)
+  (define (resolve* u) (let ([d ((ctx-defs cx) u)]) (and d (cons (def-resource d) (def-path d)))))
+  (for ([mp (in-list (ctx-columns cx))])
+    (define c (mapping-cell cx mp))
+    (row-add-cell! r c)
+    (define p (make-piece #:text ""))
+    (set-piece-children! p (list (el "div" '() (mapping-nodes mp e resolve*))))
+    (cell-add! c p)))
 
 (define (uses-must-support? es) (for/or ([e (in-list es)]) (eq? (ref e 'mustSupport) #t)))
 
@@ -464,6 +515,7 @@
   (case (ctx-mode cx)
     [(bindings) (binding-cells! cx r e)]
     [(obligations) (obligation-cells! cx r e)]
+    [(mappings) (mapping-cells! cx r e)]
     [else (element-cells! cx e r root? used ext? types-row? (pair? children) nc)])
   (define slicing-row*
     (cond
@@ -1742,7 +1794,7 @@
        code-display fetched-value-set (λ (e) #f) #t (λ (e) #f) 'summary '() #f '() #f))
 
 (module+ test
-  (require rackunit)
+  (require rackunit (only-in fhir/site/profile-mappings profile-mappings))
   ;; markdown as the table's pieces: a paragraph's inlines, a link, code, emphasis as bold
   (define ps (markdown-pieces "See [the rfc](http://x.org/a \"t\") and `code` *here*"))
   (check-equal? (map piece-text ps) '("See " "the rfc" " and " "code" " " "here"))
@@ -1809,6 +1861,21 @@
   (check-false (string-contains? gh "Patient.active"))
   (check-false (string-contains? gh "xhtPieceBold\">&nbsp;&nbsp;gender"))
   (check-true (string-contains? gh "One.<br/><br/><br/><br/>Two.<br/><br/>"))
+  ;; the mappings view: a column a mapping, a line on its left; with two, checkboxes above the table
+  ;; and a key on every cell of the column; a row of the mappings' comments when one has one
+  (define mapped (hasheq 'resourceType "StructureDefinition" 'id "mp" 'type "Patient" 'url "http://example.org/mp"
+                         'mapping (list (hasheq 'identity "rim" 'uri "urn:rim" 'name "RIM" 'comment "Roughly")
+                                        (hasheq 'identity "v2" 'uri "urn:v2" 'name "V2"))
+                         'snapshot (hasheq 'element (list (hasheq 'id "Patient" 'path "Patient"
+                                                                  'mapping (list (hasheq 'identity "rim" 'map "Person")
+                                                                                 (hasheq 'identity "v2" 'map "PID")))))))
+  (define mps (profile-mappings mapped 'other (λ (u) #f)))
+  (define mh (compose-xhtml (profile-table mapped (λ (u) #f) "http://hl7.org/fhir/R4/" #:mode 'mappings #:mappings mps
+                                           #:prefix "o" #:id-suffix "Mo")))
+  (check-true (string-contains? mh "<legend style=\"float: left; padding: 0 6px 0 0; font-weight: bold\">Show Mappings:</legend>"))
+  (check-true (string-contains? mh "data-col=\"map-rim\" class=\"hierarchy xhtCellBorder0 xhtCellLeftLine\""))
+  (check-true (string-contains? mh "Mapping Comments"))
+  (check-true (string-contains? mh "<div>PID</div>"))
   ;; the obligations view: a column an actor; an element with no obligation, itself or below, no row
   (define (obligation actor code)
     (hasheq 'url (extension-definition-url ext:obligation)

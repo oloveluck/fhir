@@ -59,6 +59,8 @@
          (only-in fhir/site/profile-dictionary spec-links spec-targets)
          (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
          (only-in fhir/site/pseudo-json pseudo-json)
+         (only-in fhir/site/profile-mappings profile-mappings)
+         (only-in fhir/site/profile-dictionary mapping-spaces)
          (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
          (only-in fhir/site/profile-invariants invariants-table)
          (only-in fhir/site/profile-terminology terminology-table tx)
@@ -1015,6 +1017,34 @@
   (define sd ((site-snapshot s) r))
   (and sd (pseudo-json sd (site-definitions s) (site-spec-path s) #:fetched-value-set (site-fetched-value-set s))))
 
+;; maps : Maker   a profile's mappings (StructureDefinitionRenderer.mappings): three tables — to
+;; the guide's own structures, to others, to what no structure stands for — each the profile table in
+;; its mappings mode; "No Mappings" when all three are empty
+(define (maps p r s)
+  (define sd ((site-snapshot s) r))
+  (define defs (site-definitions s))
+  (define (resolve u) (let ([d (defs u)]) (and d (cons (def-resource d) (def-path d)))))
+  (define own (filter structure-definition? (site-guide-resources s)))
+  (define own-urls (for/hash ([x (in-list own)]) (values (hash-ref x 'url #f) #t)))
+  (define spaces (mapping-spaces sd))
+  (define (table mode letter)
+    (define ms (profile-mappings sd mode resolve #:local? (lambda (u) (hash-ref own-urls u #f)) #:locals own))
+    (and (pair? ms)
+         (compose-xhtml
+          (profile-table sd defs (string-append (site-spec-path s) "/")
+                         #:mode 'mappings #:mappings ms #:mapping-spaces spaces
+                         #:prefix letter #:id-suffix (string-append "M" letter) #:all-invariants? #f
+                         #:code-display (site-code-display s) #:fetched-value-set (site-fetched-value-set s)))))
+  (and sd (hash-ref sd 'snapshot #f)
+       (let ([in (table 'in-list "i")] [ex (table 'not-in-list "e")] [other (table 'other "o")])
+         (if (not (or in ex other))
+             (string-append "<p>" (phrase "STRUC_DEF_NO_MAPPINGS") "</p>")
+             (apply string-append
+                    (for/list ([h (in-list '("Mappings to Structures in this Implementation Guide"
+                                             "Mappings to other Structures" "Other Mappings"))]
+                               [t (in-list (list in ex other))])
+                      (string-append "<h3>" h "</h3>\r\n" (or t "<p>No Mappings Found</p>\r\n"))))))))
+
 ;; change-summary : Maker   the changes since an earlier version (CanonicalRenderer.changeSummary):
 ;; written only when the guide names a version to compare with, which no option here does
 (define (change-summary p r s) "")
@@ -1111,6 +1141,7 @@
         (cons "summary-all" (sd-only (profile-summary #t)))
         (cons "grid" (sd-only grid-view))
         (cons "pseudo-json" (sd-only pseudo-json-view))
+        (cons "maps" (sd-only maps))
         (cons "changes" (lambda (p r s) (and (member (hash-ref r 'resourceType #f) '("ValueSet" "CodeSystem"))
                                              (change-summary p r s))))))
 

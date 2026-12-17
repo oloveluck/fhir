@@ -198,4 +198,10 @@
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed '(("0" . "an element's max that prohibits it")))
+     '()))
+  (test-case "site/profile-mappings.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/profile-mappings.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '())
      '())))
