@@ -282,6 +282,12 @@
                  "http://hl7.org/fhir/StructureDefinition/valueset-expansion-parameter"
                  "http://hl7.org/fhir/StructureDefinition/valueset-unclosed"
                  "http://hl7.org/fhir/StructureDefinition/valueset-concept-definition"
+                 ;; an expansion the server could not finish, or would not make (the site's
+                 ;; expansion fragment), and a translation of a code's display
+                 "http://hl7.org/fhir/StructureDefinition/valueset-toocostly"
+                 "http://hl7.org/fhir/StructureDefinition/translation"
+                 ;; a code system whose definitions are Markdown
+                 "http://hl7.org/fhir/StructureDefinition/codesystem-use-markdown"
                  "http://hl7.org/fhir/StructureDefinition/structuredefinition-type-characteristics"
                  "http://hl7.org/fhir/StructureDefinition/elementdefinition-bindingName"
                  "http://hl7.org/fhir/StructureDefinition/structuredefinition-explicit-type-name"

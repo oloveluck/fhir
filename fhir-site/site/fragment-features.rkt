@@ -82,6 +82,8 @@
     ("changes" "a value set's or code system's changes since an earlier version: empty, as sd-changes")
     ("search-params" "the search parameters of a profile's type, one a code, as a table: name, type, description, expression")
     ("cld" "a value set's logical definition: its narrative with no expansion — the header, then each include and exclude with its code system, version, codes, filters and imported value sets (valueset-render.rkt)")
+    ("expansion" "a value set's expansion for its page (valueset-render.rkt): the server's answer the guide's cache keeps (hierarchical, in the page's language), else expanded here, rendered as the publisher renders it for an end user — the systems and versions used, its notes, how many codes, the codes with their level, definitions, other displays and copy buttons; a retired value set is said not to be expanded. Not yet: a profile's expansion of its elements (PEBuilder)")
+    ("expansion-oids" "the same with each code system's OID for its url")
     ("xref" "what in the guide uses a value set: value sets that include or exclude it, profiles that bind it, questionnaires and plans")
     ("sd-changes" "empty: no earlier version is named to compare with")
     ("adl" "empty: no profile is made from an ADL archetype") ("adl-all" "empty, as adl")

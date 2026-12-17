@@ -10,15 +10,20 @@
 ;;; message): the value set could not be expanded (an expansion that is not every code of the value
 ;;; set is one: the packages lack a code system's content and the server was not asked).
 ;;; An Expander is a procedure (url -> Expansion), each url expanded once.
+;;; A Page-Expander is a procedure (url language -> (cons ValueSet source)|#f): a value set as
+;;; expanded for its page — the server's answer the cache keeps (its source the server), else
+;;; expanded here (its source "internal", as the IG Publisher marks its own expansions), else #f.
 
-(require racket/contract racket/string
+(require racket/contract racket/string racket/list
          fhir/site/definitions
          (only-in fhir/core/r4/extensions ext:valueset-unclosed)
          (only-in fhir/kernel/extension-definition extension-definition-url))
 
 (provide (contract-out
           [make-expander (-> (-> string? (or/c (listof hash?) #f)) (-> string? (or/c def? #f))
-                             (-> string? (or/c (listof hash?) (cons/c 'error string?))))]))
+                             (-> string? (or/c (listof hash?) (cons/c 'error string?))))]
+          [make-page-expander (-> (-> string? string? (or/c (cons/c hash? (or/c string? #f)) #f)) (-> string? (or/c def? #f))
+                                  (-> string? string? (or/c (cons/c hash? (or/c string? #f)) #f)))]))
 
 (define-namespace-anchor here)
 (define unclosed-url (extension-definition-url ext:valueset-unclosed))
@@ -57,6 +62,39 @@
   (lambda (url)
     (define u (car (string-split url "|")))
     (hash-ref! done u (lambda () (or (cached u) (local u))))))
+
+;; make-page-expander : (url language -> (cons ValueSet source)|#f) Definitions -> Page-Expander
+(define (make-page-expander cached defs)
+  (define done (make-hash))
+  (define (resolver u [v #f])
+    (define d (or (and v (defs (string-append u "|" v))) (defs u)))
+    (and d (def-resource d)))
+  (define (local url lang)
+    (define expand (expand/json))
+    (and expand
+         (with-handlers ([exn:fail? (lambda (e) #f)])
+           (define vs (expand resolver url))
+           (define ex (hash-ref vs 'expansion (hash)))
+           (and (not (for/or ([x (in-list (hash-ref ex 'extension '()))]) (equal? (hash-ref x 'url #f) unclosed-url)))
+                ;; the publisher's own expansion names each code system's version once, as a
+                ;; parameter, and none on a code
+                (let* ([cs (hash-ref ex 'contains '())]
+                       [used (remove-duplicates
+                              (for/list ([c (in-list (flat cs))] #:when (and (hash-ref c 'system #f) (hash-ref c 'version #f)))
+                                (string-append (hash-ref c 'system) "|" (hash-ref c 'version))))])
+                  (cons (hash-set vs 'expansion
+                                  (hash-set (hash-set ex 'contains (unversioned cs))
+                                            'parameter (cons (hasheq 'name "displayLanguage" 'valueCode lang)
+                                                             (for/list ([u (in-list used)]) (hasheq 'name "used-codesystem" 'valueUri u)))))
+                        "internal"))))))
+  (lambda (url lang)
+    (hash-ref! done (cons url lang) (lambda () (or (cached url lang) (local url lang))))))
+
+;; unversioned : (listof Contains) -> (listof Contains)   no version on a code, at any depth
+(define (unversioned cs)
+  (for/list ([c (in-list cs)])
+    (define c* (hash-remove c 'version))
+    (if (hash-has-key? c 'contains) (hash-set c* 'contains (unversioned (hash-ref c 'contains))) c*)))
 
 ;; flat : (listof Contains) -> (listof Contains)   nested codes listed after their parent
 (define (flat cs)

@@ -223,7 +223,18 @@
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed '(("none" . "the class of the table of a value set's codes (an HTML class, no code)")
-                                   ("generated" . "the value of the data-fhir attribute the IG Publisher marks generated narrative with")))
+                                   ("generated" . "the value of the data-fhir attribute the IG Publisher marks generated narrative with")
+                                   ("copy" . "the aria-label of the publisher's copy button (HTML, no code)")
+                                   ("warning" . "a bootstrap panel's class suffix (panel-warning, text-warning: HTML, no code)")
+                                   ("value" . "the prefix of a choice element's JSON keys (value[x]), read to find a parameter's value")
+                                   ("http://hl7.org/fhir/StructureDefinition/valueset-unclosed-reason"
+                                    . "an extension the terminology server writes that no package defines (tx.fhir.org's), read as the IG Publisher reads it")
+                                   ("http://hl7.org/fhir/StructureDefinition/expansion-issue"
+                                    . "an extension the terminology server writes that no package defines (tx.fhir.org's), read as the IG Publisher reads it")
+                                   ("http://hl7.org/fhir/sid/icd-9"
+                                    . "a system the renderer names in words of its own (DataRenderer.displaySystem's table)")
+                                   ("http://hl7.org/fhir/ValueSet/languages"
+                                    . "the value set the renderer reads a language's name from (ValueSetRenderer.describeVSLang)")))
      '()))
   (test-case "site/expansions.rkt"
     (check-equal?

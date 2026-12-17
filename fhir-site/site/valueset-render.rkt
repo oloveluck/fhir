@@ -22,10 +22,11 @@
 ;;; and expansion-group extensions, a filter value computed by an expression, the comparison
 ;;; annotations of a version diff, the summary table.
 
-(require racket/contract racket/list racket/string
+(require racket/contract racket/list racket/string racket/set racket/match
          fhir/kernel/extension-definition
-         (only-in fhir/core/r4/extensions ext:valueset-concept-definition)
-         (only-in fhir/core/r4/codes code:codesystem-content-mode code:filter-operator)
+         (only-in fhir/core/r4/extensions ext:valueset-concept-definition ext:valueset-unclosed ext:valueset-toocostly ext:translation ext:codesystem-use-markdown)
+         (only-in fhir/core/r4/codes code:codesystem-content-mode code:filter-operator code:issue-severity)
+         (only-in fhir/site/commonmark commonmark->html)
          fhir/site/xhtml fhir/site/phrases fhir/site/definitions)
 
 (provide (contract-out
@@ -38,7 +39,10 @@
                              (#:fetched (-> string? (or/c (cons/c hash? string?) #f))
                               #:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
                               #:pin (-> string? string?))
-                             (or/c string? #f))]))
+                             (or/c string? #f))]
+          [valueset-expansion (->* (hash? (or/c string? #f) (-> string? (or/c def? #f)))
+                                   (#:fetched (-> string? (or/c (cons/c hash? string?) #f)) #:oids? any/c)
+                                   el?)]))
 
 (define (str r k) (let ([v (and (hash? r) (hash-ref r k #f))]) (and (string? v) v)))
 (define (lst r k) (let ([v (and (hash? r) (hash-ref r k #f))]) (if (list? v) v '())))
@@ -379,6 +383,499 @@
                     (compose-xhtml (valueset-narrative vs defs #:fetched fetched #:code-display code-display #:pin pin)))]
     [else (string-append "<h3>" (phrase "VSR_LOGICAL") "</h3>\r\n<p>" (phrase "VSR_NO_DEF") "</p>\r\n")]))
 
+;; ---- the expansion ---------------------------------------------------------------------------------
+;; What ValueSetRenderer.generateExpansion writes for a copy of the value set with no compose and no
+;; text, made by the IG Publisher's expandVS (hierarchical, in the page's language) and rendered for
+;; an end user with the local anchor prefix "x" (PublisherGenerator, the `expansion` fragment).
+;;
+;; Data: an Expansion is the expanded ValueSet's `expansion` (jsexpr); a Contains one of its
+;; `contains`, nested by `contains`; a Source is the server that made it ("tx.fhir.org"), the word
+;; "internal" for one the build made, or #f.
+
+;; two extensions the IG Publisher reads that no package defines: the terminology server's own
+;; (tx.fhir.org writes them on an expansion it could not close, or that has notes)
+(define unclosed-reason-url "http://hl7.org/fhir/StructureDefinition/valueset-unclosed-reason")
+(define expansion-issue-url "http://hl7.org/fhir/StructureDefinition/expansion-issue")
+
+;; copy-button : string string -> el   the publisher's button that copies a text
+(define (copy-button text title)
+  (el "span" '(("class" . "copy-text-inline"))
+      (list (el "button" (list (cons "data-clipboard-text" text) (cons "title" title)
+                               (cons "class" "btn-copy") (cons "aria-label" "copy"))
+                (list (txt " "))))))
+
+;; anchor-name : string string -> string   DataRenderer.makeAnchor: system-code, a character no
+;; anchor holds written "|" and its code in hex
+(define anchor-chars (string->list "!$&'()*+,-./:;=?@_~"))
+(define (anchor-name system code)
+  (apply string-append
+         (for/list ([c (in-string (string-append system "-" code))])
+           (if (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (memv c anchor-chars))
+               (string c)
+               (string-append "|" (number->string (char->integer c) 16))))))
+
+;; display-system : Definitions Fetched string -> string   DataRenderer.displaySystem: the name some
+;; systems are known by, else the code system's title or name, else the url's last part
+(define known-systems
+  (list (cons loinc "DATA_REND_LOINC") (cons "http://www.nlm.nih.gov/research/umls/rxnorm" "DATA_REND_RXNORM")
+        (cons "http://hl7.org/fhir/sid/icd-9" "DATA_REND_ICD") (cons "http://dicom.nema.org/resources/ontology/DCM" "DATA_REND_DICOM")
+        (cons "http://unitsofmeasure.org" "GENERAL_UCUM") (cons "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl" "GENERAL_NCI_THES")
+        (cons "urn:iso:std:iso:3166" "DATA_REND_ISO_COUNTRY") (cons "http://unstats.un.org/unsd/methods/m49/m49.htm" "DATA_REND_UN_REGIONS")))
+(define (display-system defs fetched u)
+  (cond
+    [(not u) (phrase "DATA_REND_NOT_STAT")]
+    [(assoc u known-systems) => (λ (p) (phrase (cdr p)))]
+    [(string-prefix? u "http://snomed.info") (phrase "DATA_REND_SNOMED")]
+    [(code-system defs fetched u) => (λ (cs) (present (found-resource cs)))]
+    [else (last (string-split u "/" #:trim? #f))]))
+
+;; the editions of SNOMED CT by module (ValueSetRenderer.describeModule)
+(define snomed-modules
+  '(("900000000000207008" . "VALUE_SET_INT") ("449081005" . "VALUE_SET_SPAN") ("11000221109" . "VALUE_SET_AR")
+    ("32506021000036107" . "VALUE_SET_AUS") ("11000234105" . "VALUE_SET_AT") ("11000172109" . "VALUE_SET_BE")
+    ("20621000087109" . "VALUE_SET_CA_EN") ("20611000087101" . "VALUE_SET_CA") ("554471000005108" . "VALUE_SET_DANISH")
+    ("11000229106" . "VALUE_SET_FI") ("11000274103" . "VALUE_SET_DE") ("1121000189102" . "VALUE_SET_IN")
+    ("11000220105" . "VALUE_SET_IE") ("11000146104" . "VALUE_SET_DUTCH") ("21000210109" . "VALUE_SET_NZ")
+    ("11000267109" . "VALUE_SET_KR") ("900000001000122104" . "VALUE_ES_ES") ("45991000052106" . "VALUE_SET_SWEDISH")
+    ("2011000195101" . "VALUE_SET_CH") ("83821000000107" . "VALUE_SET_UK") ("999000021000000109" . "VALUE_SET_UK_CLIN")
+    ("5631000179106" . "VALUE_SET_UY")))
+(define (describe-module m) (let ([p (assoc m snomed-modules)]) (if p (phrase (cdr p)) m)))
+
+;; sct-date : string -> string   "20260701" as "01-Jul 2026" (formatSCTDate)
+(define months '#("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"))
+(define (sct-date d)
+  (match (regexp-match #rx"^([0-9][0-9][0-9][0-9])([0-9][0-9])([0-9][0-9])$" d)
+    [(list _ y m dd) #:when (<= 1 (string->number m) 12)
+     (string-append dd "-" (vector-ref months (sub1 (string->number m))) " " y)]
+    [_ d]))
+
+;; the LOINC releases the renderer dates (describeLoincVer)
+(define loinc-releases
+  '(("2.67" . "Dec 2019") ("2.66" . "Jun 2019") ("2.65" . "Dec 2018") ("2.64" . "Jun 2018") ("2.63" . "Dec 2017")
+    ("2.61" . "Jun 2017") ("2.59" . "Feb 2017") ("2.58" . "Dec 2016") ("2.56" . "Jun 2016") ("2.54" . "Dec 2015")
+    ("2.52" . "Jun 2015") ("2.50" . "Dec 2014") ("2.48" . "Jun 2014") ("2.46" . "Dec 2013") ("2.44" . "Jun 2013")
+    ("2.42" . "Dec 2012") ("2.40" . "Jun 2012") ("2.38" . "Dec 2011") ("2.36" . "Jun 2011") ("2.34" . "Dec 2010")
+    ("2.32" . "Jun 2010") ("2.30" . "Feb 2010") ("2.29" . "Dec 2009") ("2.27" . "Jul 2009") ("2.26" . "Jan 2009")
+    ("2.24" . "Jul 2008") ("2.22" . "Dec 2007") ("2.21" . "Jun 2007") ("2.19" . "Dec 2006") ("2.17" . "Jun 2006")
+    ("2.16" . "Dec 2005") ("2.15" . "Jun 2005") ("2.14" . "Dec 2004") ("2.13" . "Aug 2004")))
+
+;; resource-at : Definitions Fetched string -> (cons resource web|#f) | #f   fetchResource(url): a
+;; definition of any kind in the context, else one a terminology server supplied
+(define (resource-at defs fetched u)
+  (cond [(defs u) => (λ (d) (cons (def-resource d) (def-path d)))]
+        [(fetched u) => values]
+        [else #f]))
+
+;; versioned : Definitions Fetched string string -> (cons resource web|#f) | #f   fetchResource(url,
+;; version): a definition of exactly that version in the context
+(define (versioned defs fetched u v)
+  (define r (resource-at defs fetched u))
+  (and r (equal? (str (car r) 'version) v) r))
+
+;; exp-ref : Definitions Fetched string string -> (listof Node)   expRef: what a system and version
+;; an expansion used are, with a button that copies them; `key` is the kind and the system
+(define (exp-ref defs fetched key v)
+  (define t (car (string-split key "|" #:trim? #f)))
+  (define u (substring key (add1 (string-length t))))
+  (define words
+    (cond
+      [(equal? u snomed)
+       (define parts (string-split v "/" #:trim? #f))
+       (if (>= (length parts) 5)
+           (let ([m (describe-module (list-ref parts 4))])
+             (list (txt (if (= (length parts) 7)
+                            (phrase "VALUE_SET_SNOMED_ADD" m (sct-date (list-ref parts 6)))
+                            (phrase "VALUE_SET_SNOMED" m)))))
+           (list (txt (string-append (display-system defs fetched u) " " (phrase "GENERAL_VER_LOW") " " v))))]
+      [(equal? u loinc)
+       (define d (assoc v loinc-releases))
+       (list (txt (string-append (phrase "VALUE_SET_LOINCV") v (if d (string-append " (" (cdr d) ")") ""))))]
+      [(equal? v "")
+       (define cr (resource-at defs fetched u))
+       (cond
+         [(and cr (cdr cr))
+          (list (el "a" (list (cons "href" (cdr cr)))
+                    (list (txt (string-append t " " (present (car cr)) " " (phrase "VALUE_SET_NO_VERSION") (str (car cr) 'resourceType) ")")))))]
+         [cr (list (txt (string-append t " " (display-system defs fetched u) " " (phrase "VALUE_SET_NO_VERSION") (str (car cr) 'resourceType) ")")))]
+         [else (list (txt (string-append t " " (display-system defs fetched u) " " (phrase "VALUE_SET_NO_VER"))))])]
+      [else
+       (define cr (versioned defs fetched u v))
+       (cond
+         [(and cr (cdr cr))
+          (list (el "a" (list (cons "href" (cdr cr)))
+                    (list (txt (string-append t " " (present (car cr)) " v" v " (" (str (car cr) 'resourceType) ")")))))]
+         [cr (list (txt (string-append t " " (display-system defs fetched u) " v" v " (" (str (car cr) 'resourceType) ")")))]
+         [else (list (txt (string-append t " " (display-system defs fetched u) " " (phrase "GENERAL_VER_LOW") " " v)))])]))
+  (append words (list (copy-button (if (equal? v "") u (string-append u "|" v)) (phrase "STRUC_DEF_COPY_URL")))))
+
+;; parameter-text : Parameter -> string|#f   a parameter's value as text
+(define (parameter-text p)
+  (for/or ([(k v) (in-hash p)])
+    (and (string-prefix? (symbol->string k) "value")
+         (cond [(string? v) v] [(boolean? v) (if v "true" "false")] [(number? v) (number->string v)] [else #f]))))
+
+;; version-notice : Expansion Source Definitions Fetched -> (listof Node)   generateVersionNotice:
+;; the systems and versions the expansion used (each `used-` parameter, and `version`), once each
+(define notice-style "border: black 1px dotted; background-color: #EEEEEE; padding: 8px; margin-bottom: 8px")
+(define (version-notice expansion source defs fetched)
+  ;; a multimap of kind|system -> versions, a value seen once only
+  (define-values (versions _)
+    (for/fold ([m (hash)] [seen (set)]) ([p (in-list (lst expansion 'parameter))])
+      (define name (or (str p 'name) ""))
+      (define value (parameter-text p))
+      (cond
+        [(and value (or (string-prefix? name "used-") (equal? name "version")) (not (set-member? seen value)))
+         (define kind (if (equal? name "version") "system" (substring name 5)))
+         (define parts (string-split value "|" #:trim? #f))
+         (values (if (and (= (length parts) 2) (not (equal? (car parts) "")))
+                     (hash-update m (string-append kind "|" (car parts)) (λ (vs) (if (member (cadr parts) vs) vs (append vs (list (cadr parts))))) '())
+                     m)
+                 (set-add seen value))]
+        [else (values m seen)])))
+  (define entries (for*/list ([k (in-list (sort (hash-keys versions) string<?))] [v (in-list (hash-ref versions k))]) (cons k v)))
+  (define (lead plural?)
+    (cond [(not source) (phrase (if plural? "VALUE_SET_EXPANSIONS" "VALUE_SET_EXPANSION"))]
+          [(equal? source "internal") (phrase (if plural? "VALUE_SET_EXPANSIONS_INTERNAL" "VALUE_SET_EXPANSION_INTERNAL"))]
+          [else (phrase (if plural? "VALUE_SET_EXPANSIONS_SRVR" "VALUE_SET_EXPANSION_SRVR") source)]))
+  (cond
+    [(null? entries) '()]
+    [(= (length entries) 1)
+     (list (el "p" (list (cons "style" notice-style))
+               (cons (txt (string-append (lead #f) " ")) (exp-ref defs fetched (caar entries) (cdar entries)))))]
+    [else
+     (list (el "div" (list (cons "style" notice-style))
+               (list (el "p" '() (list (txt (lead #t))))
+                     (el "ul" '() (for/list ([e (in-list entries)]) (el "li" '() (exp-ref defs fetched (car e) (cdr e))))))))]))
+
+;; expansion-issues : ValueSet -> (listof Node)   generateExpansionIssues: the notes an expansion
+;; carries (an OperationOutcome it contains, named by the expansion-issue extension; that it is
+;; not closed, and why), the most serious first, in a panel of that level
+(define severity-rank (hash (code:issue-severity "fatal") 0 (code:issue-severity "error") 1 (code:issue-severity "warning") 2))
+(define (expansion-issues vs)
+  (define expansion (hash-ref vs 'expansion))
+  (define (ext-of url) (for/first ([e (in-list (lst expansion 'extension))] #:when (equal? (str e 'url) url)) e))
+  (define from-outcomes
+    (for*/list ([e (in-list (lst expansion 'extension))]
+                #:when (equal? (str e 'url) expansion-issue-url)
+                [ref (in-value (str (hash-ref e 'valueReference (hasheq)) 'reference))]
+                #:when (and ref (string-prefix? ref "#"))
+                [oo (in-list (lst vs 'contained))]
+                #:when (equal? (str oo 'id) (substring ref 1))
+                [iss (in-list (lst oo 'issue))]
+                [text (in-value (or (str (hash-ref iss 'details (hasheq)) 'text) (str iss 'diagnostics)))]
+                #:when (and text (not (equal? text ""))))
+      (cons (or (str iss 'severity) (code:issue-severity "information")) text)))
+  (define unclosed (ext-of (extension-definition-url ext:valueset-unclosed)))
+  (define closing
+    (if (and unclosed (eq? #t (hash-ref unclosed 'valueBoolean #f)))
+        (let* ([r (ext-of unclosed-reason-url)] [t (and r (str r 'valueString))])
+          (list (cons (code:issue-severity "information") (if (and t (not (equal? t ""))) t (phrase "VALUE_SET_UNCLOSED")))))
+        '()))
+  (define issues (sort (append from-outcomes closing) < #:key (λ (i) (hash-ref severity-rank (car i) 3))))
+  (define (suffix i) (case (hash-ref severity-rank (car i) 3) [(0 1) "danger"] [(2) "warning"] [else "info"]))
+  (define (label i) (phrase (case (hash-ref severity-rank (car i) 3) [(0 1) "VALUE_SET_EXP_ISSUE_ERROR"] [(2) "VALUE_SET_EXP_ISSUE_WARNING"] [else "VALUE_SET_EXP_ISSUE_INFO"])))
+  (cond
+    [(null? issues) '()]
+    [else
+     (define body
+       (if (= (length issues) 1)
+           (list (txt (cdar issues)))
+           (list (el "p" '() (list (txt (phrase "VALUE_SET_EXP_ISSUES"))))
+                 (el "ul" '() (for/list ([i (in-list issues)])
+                                (el "li" '() (list (el "span" (list (cons "class" (string-append "text-" (suffix i))))
+                                                       (list (el "b" '() (list (txt (string-append (label i) ":"))))))
+                                                   (txt " ") (txt (cdr i)))))))))
+     (list (el "div" (list (cons "class" (string-append "panel panel-" (suffix (car issues)))))
+               (list (el "div" '(("class" . "panel-body")) body))))]))
+
+;; probably-markdown? : string -> boolean   MarkDownProcessor.isProbablyMarkdown(text, true): a
+;; text of several lines, or one with a list item, a heading, code, a link or emphasis
+(define (probably-markdown? s)
+  (or (string-contains? s "\n")
+      (for/or ([l (in-list (regexp-split #rx"\r?\n" s))])
+        (or (string-prefix? l "* ") (string-prefix? l "1. ") (string-prefix? l "    ")
+            (regexp-match? #rx"^#{2,6} [^ \t\r\n]" l)
+            (string-contains? l "```") (string-contains? l "~~~") (string-contains? l "[[[")
+            (has-link? l) (has-text-special? l #\*) (has-text-special? l #\_)))))
+
+;; has-link? : string -> boolean   [text](url), or an autolink <scheme:…>
+(define (has-link? s)
+  (or (let loop ([i 0] [left -1] [mid -1])
+        (and (< i (string-length s))
+             (let ([c (string-ref s i)])
+               (cond
+                 [(char=? c #\[) (loop (add1 i) i -1)]
+                 [(and (> left -1) (< i (sub1 (string-length s))) (char=? c #\]) (char=? (string-ref s (add1 i)) #\())
+                  (loop (add1 i) left i)]
+                 [(and (> left -1) (char=? c #\])) (loop (add1 i) -1 mid)]
+                 [(and (> left -1) (> mid -1) (char=? c #\))) #t]
+                 [(or (and (> mid -1) (char=? c #\[)) (char=? c #\]) (and (char=? c #\() (> i (add1 mid))))
+                  (loop (add1 i) -1 -1)]
+                 [else (loop (add1 i) left mid)]))))
+      (regexp-match? #px"<[a-z]+:\\S+>" s)))
+
+;; has-text-special? : string char -> boolean   the character opening and closing emphasis
+(define (has-text-special? s ch)
+  (define (punct? c) (memv c '(#\. #\, #\! #\?)))
+  (define n (string-length s))
+  (let loop ([i 0] [second? #f])
+    (and (< i n)
+         (let ([prev (if (zero? i) #\space (string-ref s (sub1 i)))]
+               [next (if (< i (sub1 n)) (string-ref s (add1 i)) #\space)])
+           (cond
+             [(not (char=? (string-ref s i) ch)) (loop (add1 i) second?)]
+             [second? (or (and (char-whitespace? next) (or (punct? prev) (char-alphabetic? prev) (char-numeric? prev)))
+                          (loop (add1 i) #f))]
+             [else (loop (add1 i) (and (char-whitespace? prev) (or (punct? next) (char-alphabetic? next) (char-numeric? next)) #t))])))))
+
+;; markdown-definitions? : CodeSystem -> boolean   hasMarkdownInDefinitions: the code system says so
+;; (codesystem-use-markdown), else one of its definitions is probably Markdown
+(define (markdown-definitions? cs)
+  (define stated (extension-values cs ext:codesystem-use-markdown))
+  (if (pair? stated)
+      (eq? #t (car stated))
+      (let walk ([cs (lst cs 'concept)])
+        (for/or ([c (in-list cs)])
+          (or (let ([d (str c 'definition)]) (and d (probably-markdown? d))) (walk (lst c 'concept)))))))
+
+;; relative-urls : string string|#f -> string   processRelativeUrls: a link `](url)` that is not
+;; absolute (and does not climb with ..) made relative to the page the text belongs to
+(define (relative-urls md path)
+  (cond
+    [(not (and path (regexp-match? #rx"^[a-zA-Z][a-zA-Z0-9+.-]*:" path))) md]
+    [else
+     (define base (let ([i (for/last ([c (in-string path)] [k (in-naturals)] #:when (char=? c #\/)) k)])
+                    (if i (substring path 0 (add1 i)) (string-append path "/"))))
+     (regexp-replace* #rx"\\]\\(([^)]*)\\)" md
+                      (λ (all url)
+                        (if (or (regexp-match? #rx"^[a-zA-Z][a-zA-Z0-9+.-]*:" url) (string-prefix? url ".."))
+                            all
+                            (string-append "](" base url ")"))))]))
+
+;; markdown-cell : string string|#f -> (listof Node)   addMarkdown: CommonMark's HTML read back in a
+;; div, its relative links resolved against the page given
+(define (markdown-cell md [path #f])
+  (define html (or (commonmark->html (relative-urls md path)) ""))
+  (list (el "div" '() (or (parse-xhtml-fragment html) (list (txt html))))))
+
+;; contents : Contains|Expansion -> (listof Contains)
+(define (contents c) (lst c 'contains))
+
+;; count-expansion : (listof Contains) -> integer   every code, at any depth
+(define (count-expansion cs) (for/sum ([c (in-list cs)]) (+ (if (str c 'code) 1 0) (count-expansion (contents c)))))
+
+;; any-contains? : (Contains -> boolean) (listof Contains) -> boolean   at any depth
+(define (any-contains? p cs) (for/or ([c (in-list cs)]) (or (p c) (any-contains? p (contents c)))))
+
+;; translations : Contains -> (listof (cons lang text))   the translation extensions on its display
+(define (translations c)
+  (for*/list ([e (in-list (lst (hash-ref c '_display (hasheq)) 'extension))]
+              #:when (equal? (str e 'url) (extension-definition-url ext:translation))
+              [lang (in-value (for/first ([p (in-list (lst e 'extension))] #:when (equal? (str p 'url) "lang")) (str p 'valueCode)))]
+              [content (in-value (for/first ([p (in-list (lst e 'extension))] #:when (equal? (str p 'url) "content")) (str p 'valueString)))]
+              #:when lang)
+    (cons lang content)))
+
+;; languages-seen : ValueSet (listof Contains) -> (listof string)   scanForDesignations: the
+;; languages of the translations and designations, in the order met (a translation in the value
+;; set's own language is not another one)
+(define (languages-seen vs cs)
+  (define (base-lang? l) (or (and (member l '("en" "en-US")) (member (str vs 'language) (list #f "en" "en-US")) #t)
+                             (equal? l (str vs 'language))))
+  (let walk ([cs cs] [acc '()])
+    (for/fold ([acc acc]) ([c (in-list cs)])
+      (define a1 (for/fold ([a acc]) ([t (in-list (translations c))])
+                   (if (or (member (car t) a) (base-lang? (car t))) a (append a (list (car t))))))
+      (define a2 (for/fold ([a a1]) ([d (in-list (lst c 'designation))])
+                   (define l (str d 'language))
+                   (if (and l (not (equal? l "")) (not (member l a))) (append a (list l)) a)))
+      (walk (contents c) a2))))
+
+;; describe-vs-lang : Definitions string string|#f -> string   describeVSLang: "Other Display
+;; (English)" for another display in the page's language, else "Display (…)", from the languages
+;; value set of the context
+(define (describe-vs-lang defs lang displang)
+  (define d (defs "http://hl7.org/fhir/ValueSet/languages"))
+  (define concepts (if d (lst (car (append (lst (hash-ref (def-resource d) 'compose (hasheq)) 'include) (list (hasheq)))) 'concept) '()))
+  (define (base l) (car (string-split l "-" #:trim? #f)))
+  (define l (or (for/first ([c (in-list concepts)] #:when (equal? (str c 'code) lang)) c)
+                (for/first ([c (in-list concepts)] #:when (equal? (str c 'code) (base lang))) c)
+                (for/first ([c (in-list concepts)] #:when (string-prefix? (or (str c 'code) "") (string-append (base lang) "-"))) c)))
+  (define (langs-match? a b) (or (equal? a b) (and a b (equal? (base a) (base b)))))
+  (cond
+    [(equal? lang "fr-CA") "French (Canadian)"]
+    [l (define native (for/last ([dd (in-list (lst l 'designation))] #:when (equal? (str dd 'language) (base lang))) (str dd 'value)))
+       (phrase (if (langs-match? (base lang) displang) "VALUE_SET_OTHER_DISPLAY" "TX_DISPLAY_LANG") (or native (str l 'display) ""))]
+    [else lang]))
+
+;; coding-json, coding-xml : Contains string|#f -> string   what the copy buttons copy
+(define (json-escape s) (regexp-replace* #rx"[\"\\\\]" s "\\\\&"))
+(define (xml-escape s) (regexp-replace* #rx"\"" (regexp-replace* #rx">" (regexp-replace* #rx"<" (regexp-replace* #rx"&" s "\\&amp;") "\\&lt;") "\\&gt;") "\\&quot;"))
+(define (coding-json c version)
+  (define v (or (str c 'version) version))
+  (string-append "{\"system\": \"" (json-escape (or (str c 'system) "")) "\""
+                 (if v (string-append ", \"version\": \"" (json-escape v) "\"") "")
+                 (if (str c 'code) (string-append ", \"code\": \"" (json-escape (str c 'code)) "\"") "")
+                 (if (str c 'display) (string-append ", \"display\": \"" (json-escape (str c 'display)) "\"") "")
+                 "}"))
+(define (coding-xml c version)
+  (define v (or (str c 'version) version))
+  (string-append "<coding><system value=\"" (xml-escape (or (str c 'system) "")) "\"/>"
+                 (if v (string-append "<version value=\"" (xml-escape v) "\"/>") "")
+                 (if (str c 'code) (string-append "<code value=\"" (xml-escape (str c 'code)) "\"/>") "")
+                 (if (str c 'display) (string-append "<display value=\"" (xml-escape (str c 'display)) "\"/>") "")
+                 "</coding>"))
+
+;; system-version : Expansion string -> string|#f   getVersionForSystem: the version a parameter
+;; names for the system
+(define (system-version expansion system)
+  (for/or ([p (in-list (lst expansion 'parameter))])
+    (define t (parameter-text p))
+    (and t (string-prefix? t (string-append system "|")) (substring t (add1 (string-length system))))))
+
+;; oid-of : Found|#f string -> string   getOid: the code system's OID, else its url
+(define (oid-of cs system)
+  (or (and cs (for/or ([i (in-list (let ([v (hash-ref (found-resource cs) 'identifier '())]) (if (list? v) v (list v))))])
+                (define v (str i 'value))
+                (and v (string-prefix? v "urn:oid:") (substring v 8))))
+      system))
+
+;; expansion-table : ValueSet Definitions Fetched code-display boolean -> (listof Node)
+(define (expansion-rows vs defs fetched oids?)
+  (define expansion (hash-ref vs 'expansion))
+  (define top (contents expansion))
+  (define cs-of (let ([memo (make-hash)]) (λ (system) (hash-ref! memo system (λ () (and system (code-system defs fetched system)))))))
+  (define do-level? (for/or ([c (in-list top)]) (pair? (contents c))))
+  (define do-inactive? (any-contains? (λ (c) (hash-has-key? c 'inactive)) top))
+  (define (definition-of c)
+    (define cs (cs-of (str c 'system)))
+    (define cc (and cs (concept-of (lst (found-resource cs) 'concept) (or (str c 'code) ""))))
+    (and cc (str cc 'definition)))
+  (define do-definition? (any-contains? (λ (c) (and (definition-of c) #t)) top))
+  (define do-version? (any-contains? (λ (c) (and (str c 'version) #t)) top))
+  (define displang (or (str vs 'language)
+                       (for/first ([p (in-list (lst expansion 'parameter))] #:when (equal? (str p 'name) "displayLanguage")) (parameter-text p))))
+  (define langs (languages-seen vs top))
+  ;; scanForProperties: the properties the expansion declares (a code and a uri) that a code has
+  (define properties
+    (sort (for/list ([pp (in-list (lst expansion 'property))]
+                     #:when (and (str pp 'code) (str pp 'uri)
+                                 (any-contains? (λ (c) (for/or ([cp (in-list (lst c 'property))]) (equal? (str cp 'code) (str pp 'code)))) top)))
+            (cons (str pp 'code) (str pp 'uri)))
+          string<? #:key car))
+  (define (property-of c code)
+    (for/first ([cp (in-list (lst c 'property))] #:when (equal? (str cp 'code) code)) (parameter-text cp)))
+  (define do-designations? (and (not do-definition?) (< (+ (length langs) (length properties)) 5)))
+  (define (head-cell s) (el "td" '() (list (el "b" '() (list (txt s))))))
+  (define head
+    (el "tr" '()
+        (append
+         (if do-level? (list (head-cell (phrase "VALUE_SET_LEVEL"))) '())
+         (list (head-cell (phrase "VALUE_SET_SYSTEM")))
+         (if do-version? (list (head-cell (phrase "GENERAL_VER"))) '())
+         (list (el "td" '(("style" . "white-space:nowrap")) (list (el "b" '() (list (txt (phrase "GENERAL_CODE"))))))
+               (head-cell (if displang (phrase "TX_DISPLAY_LANG" displang) (phrase "TX_DISPLAY"))))
+         (if do-inactive? (list (head-cell (phrase "VALUE_SET_INACTIVE"))) '())
+         (if do-definition? (list (head-cell (phrase "GENERAL_DEFINITION"))) '())
+         (for/list ([p (in-list properties)])
+           (el "td" '() (list (el "b" '() (list (el "a" (list (cons "href" (cdr p))) (list (txt (car p)))))))))
+         (if do-designations? (for/list ([l (in-list langs)]) (head-cell (describe-vs-lang defs l displang))) '())
+         (list (head-cell (phrase "CANON_REND_JSON")) (head-cell (phrase "GENERAL_XML"))))))
+  (define (row c i)
+    (define system (or (str c 'system) ""))
+    (define code (or (str c 'code) ""))
+    (define cs (cs-of (str c 'system)))
+    (define version (system-version expansion system))
+    (define first-cell-lead (list (el "a" (list (cons "name" (string-append "x-" (anchor-name system code)))) (list (txt " ")))))
+    (define system-cell (if oids? (txt (oid-of cs system)) (el "code" '() (list (txt system)))))
+    (define cells
+      (append
+       (if do-level?
+           (list (el "td" '() (append first-cell-lead (list (txt (number->string i))))) (el "td" '() (list system-cell)))
+           (list (el "td" '() (append first-cell-lead (list system-cell)))))
+       (if do-version? (list (el "td" '() (list (txt (or (str c 'version) ""))))) '())
+       (list (el "td" '(("style" . "white-space:nowrap"))
+                 (cons (txt (make-string (* 2 i) #\u00A0))
+                       (if (eq? #t (hash-ref c 'abstract #f))
+                           (list (el "i" (list (cons "title" (phrase "VS_ABSTRACT_CODE_HINT"))) (list (txt code))))
+                           (code-cell cs system (str c 'version) code))))
+             (el "td" '() (if (str c 'display) (list (txt (str c 'display))) '())))
+       (if do-inactive? (list (el "td" '() (if (eq? #t (hash-ref c 'inactive #f)) (list (txt (phrase "VALUE_SET_INACT"))) '()))) '())
+       (if do-definition?
+           (list (el "td" '() (let ([d (definition-of c)])
+                                (cond [(not d) '()]
+                                      [(markdown-definitions? (found-resource cs)) (markdown-cell d (found-web cs))]
+                                      [else (list (txt d))]))))
+           '())
+       (for/list ([p (in-list properties)])
+         (el "td" '() (let ([v (property-of c (car p))]) (if (and v (not (equal? v ""))) (list (txt v)) '()))))
+       (if do-designations?
+           (for/list ([l (in-list langs)])
+             (define d (or (for/last ([t (in-list (translations c))] #:when (equal? (car t) l)) (cdr t))
+                           (for/last ([dd (in-list (lst c 'designation))] #:when (equal? (str dd 'language) l)) (str dd 'value))))
+             (el "td" '() (list (if d (txt d) (empty-text)))))
+           '())
+       (list (el "td" '() (list (copy-button (coding-json c version) (phrase "STRUC_DEF_COPY_CODING"))))
+             (el "td" '() (list (copy-button (coding-xml c version) (phrase "STRUC_DEF_COPY_CODING")))))))
+    (cons (el "tr" '() cells) (append* (for/list ([cc (in-list (contents c))]) (row cc (add1 i))))))
+  (el "table" '(("class" . "codes") ("data-fhir" . "generated"))
+      (cons head (append* (for/list ([c (in-list top)]) (row c 1))))))
+
+;; expansion-count : ValueSet -> (listof Node)   how many codes, or that only some are shown
+(define maroon-style "border: maroon 1px solid; background-color: #FFCCCC; font-weight: bold; padding: 8px")
+(define (expansion-count vs fragment?)
+  (define expansion (hash-ref vs 'expansion))
+  (define (ext? url) (for/or ([e (in-list (lst expansion 'extension))]) (equal? (str e 'url) url)))
+  (define count (count-expansion (contents expansion)))
+  (define total (let ([t (hash-ref expansion 'total #f)]) (and (exact-integer? t) t)))
+  (cond
+    [(ext? (extension-definition-url ext:valueset-toocostly))
+     (list (el "p" (list (cons "style" maroon-style))
+               (list (txt (if (null? (contents expansion)) (phrase "VALUE_SET_TOO_COSTLY") (phrase "VALUE_SET_CODE_SELEC" count))))))]
+    [(and total (not (= count total)))
+     (list (el "p" (list (cons "style" maroon-style)) (list (txt (phrase (if fragment? "VALUE_SET_HAS_AT_LEAST" "VALUE_SET_HAS") total count)))))]
+    [total (list (el "p" '() (list (txt (phrase (if fragment? "VALUE_SET_CONTAINS_AT_LEAST" "VALUE_SET_CONTAINS") total)))))]
+    [(= count 1000) (list (el "p" (list (cons "style" maroon-style)) (list (txt (phrase "VALUE_SET_SEL")))))]
+    [else (list (el "p" '() (list (txt (phrase "VALUE_SET_NUMBER_CONCEPTS" count)))))]))
+
+;; content-mode-notices : Expansion Definitions Fetched -> (values (listof Node) boolean)
+;; generateContentModeNotices: the example and fragment code systems the expansion was made from
+(define (content-mode-notices expansion defs fetched)
+  (define (notice mode text)
+    (define vs (for*/list ([p (in-list (lst expansion 'parameter))]
+                           #:when (equal? (str p 'name) mode)
+                           [t (in-value (parameter-text p))] #:when t
+                           [parts (in-value (string-split t "|" #:trim? #f))]
+                           #:when (and (= (length parts) 2) (not (equal? (car parts) ""))))
+                 parts))
+    (cond
+      [(null? vs) '()]
+      [(= (length vs) 1)
+       (list (el "p" '(("style" . "border: black 1px dotted; background-color: #ffcccc; padding: 8px; margin-bottom: 8px"))
+                 (cons (txt (string-append text " ")) (exp-ref defs fetched (string-append mode "|" (car (car vs))) (cadr (car vs))))))]
+      [else (list (el "div" (list (cons "style" notice-style))
+                      (list (el "p" '() (list (txt (string-append text "s: "))))
+                            (el "ul" '() (for/list ([p (in-list vs)]) (el "li" '() (exp-ref defs fetched (string-append mode "|" (car p)) (cadr p))))))))]))
+  ;; a parameter named by the content mode of the code systems it lists
+  (define fragments (notice (code:codesystem-content-mode "fragment") (phrase "VALUE_SET_EXP_FRAG")))
+  (values (append (notice (code:codesystem-content-mode "example") (phrase "VALUE_SET_EXP")) fragments) (pair? fragments)))
+
+;; valueset-expansion : ValueSet Source Definitions #:fetched #:oids? -> el   the expansion
+;; fragment's div: a value set as expanded, rendered as the IG Publisher renders its expansion
+(define (valueset-expansion vs source defs #:fetched [fetched (λ (u) #f)] #:oids? [oids? #f])
+  (define expansion (hash-ref vs 'expansion (hasheq)))
+  (define vs* (hash-set vs 'expansion expansion))
+  (define-values (mode-notices fragment?) (content-mode-notices expansion defs fetched))
+  (el "div" (if oids? '(("data-fhir" . "generated")) '(("xmlns" . "http://www.w3.org/1999/xhtml") ("data-fhir" . "generated")))
+      ;; for an end user the header holds no anchors and no technical box
+      (append (list (el "p" '(("class" . "res-header-id")) '()))
+              mode-notices
+              (version-notice expansion source defs fetched)
+              (expansion-issues vs*)
+              (expansion-count vs* fragment?)
+              (list (expansion-rows vs* defs fetched oids?)))))
+
+
 (module+ test
   (require rackunit)
   (define vs (hasheq 'resourceType "ValueSet" 'id "v" 'meta (hasheq 'profile '("http://x/p"))
@@ -394,4 +891,24 @@
   (check-equal? (code-cell (found (hasheq 'content "complete" 'id "c") "p.html" "p.html" #t) "s" #f "x")
                 (list (el "a" '(("href" . "p.html#c-x")) (list (txt "x"))))
                 "a code of a code system at hand that holds its codes links to its definition")
-  (check-equal? (code-cell #f loinc #f "1-2") (list (el "a" '(("href" . "https://loinc.org/1-2/")) (list (txt "1-2"))))))
+  (check-equal? (code-cell #f loinc #f "1-2") (list (el "a" '(("href" . "https://loinc.org/1-2/")) (list (txt "1-2")))))
+  ;; the expansion
+  (check-equal? (anchor-name "http://s" "a b") "http://s-a|20b")
+  (check-true (probably-markdown? "use [Provenance](provenance.html) here"))
+  (check-true (probably-markdown? "two\nlines"))
+  (check-false (probably-markdown? "plain text, no marks"))
+  (check-equal? (relative-urls "see [P](provenance.html) and [Q](http://q)" "http://hl7.org/fhir/R4/cs.html")
+                "see [P](http://hl7.org/fhir/R4/provenance.html) and [Q](http://q)")
+  (check-equal? (sct-date "20260701") "01-Jul 2026")
+  (define ex (hasheq 'resourceType "ValueSet" 'url "http://x/vs"
+                     'expansion (hasheq 'total 2 'parameter (list (hasheq 'name "displayLanguage" 'valueCode "en")
+                                                                  (hasheq 'name "used-codesystem" 'valueUri "http://loinc.org|2.83"))
+                                        'contains (list (hasheq 'system loinc 'code "1-2" 'display "One"
+                                                                'contains (list (hasheq 'system loinc 'code "3-4" 'display "Two")))))))
+  (define html (compose-xhtml (valueset-expansion ex "tx.example" (λ (u) #f)) #:xml? #t))
+  (check-true (string-contains? html "Expansion from tx.example based on Loinc v2.83"))
+  (check-true (string-contains? html "<p>This value set contains 2 concepts</p>"))
+  (check-true (string-contains? html "<td><b>Level</b></td>") "nested codes are shown with their level")
+  (check-true (string-contains? html "<a name=\"x-http://loinc.org-3-4\"> </a>2</td>"))
+  (check-true (string-contains? html "&quot;version&quot;: &quot;2.83&quot;") "a coding copied with the version the expansion used")
+  (check-false (string-contains? (compose-xhtml (valueset-expansion ex #f (λ (u) #f) #:oids? #t) #:xml? #t) "xmlns")))

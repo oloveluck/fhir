@@ -23,7 +23,8 @@
           [txcache-displays (-> path-string? (-> string? (or/c string? #f) string? (or/c string? #f)))]
           [txcache-entries (-> string? (listof (cons/c hash? hash?)))]
           [txcache-value-sets (-> path-string? (-> string? (or/c (cons/c hash? string?) #f)))]
-          [txcache-expansions (-> path-string? (-> string? (or/c (listof hash?) #f)))]))
+          [txcache-expansions (-> path-string? (-> string? (or/c (listof hash?) #f)))]
+          [txcache-expanded-value-sets (-> path-string? (-> string? string? (or/c (cons/c hash? (or/c string? #f)) #f)))]))
 
 ;; txcache-entries : string -> (listof (cons Request Answer))   a cache file's answered entries
 (define (txcache-entries text)
@@ -95,8 +96,40 @@
         (unless (hash-has-key? table u) (hash-set! table u cs)))))
   (λ (url) (hash-ref table url #f)))
 
+;; expansion-answers : path -> (listof (list Request ValueSet source))   every entry of the cache
+;; whose answer is an expanded ValueSet ("e: " and its `valueSet`, with the server that made it), in
+;; the files' order
+(define (expansion-answers dir)
+  (if (directory-exists? dir)
+      (for*/list ([f (in-list (sort (directory-list dir #:build? #t) string<? #:key path->string))]
+                  #:when (regexp-match? #rx"[.]cache$" (path->string f))
+                  [chunk (in-list (regexp-split #rx"(?m:^-+\r?$)" (file->string f)))]
+                  [parts (in-value (regexp-match #rx"^(.*)####\r?\ne: (.*)$" (string-trim chunk)))]
+                  #:when parts
+                  [req (in-value (parse (cadr parts)))]
+                  [ans (in-value (parse (regexp-replace #rx"\"source\" : ([^\",\r\n]+)," (caddr parts) "\"source\" : \"\\1\",")))]
+                  #:when (and (hash? req) (hash? ans) (hash? (hash-ref ans 'valueSet #f))))
+        (list req (hash-ref ans 'valueSet) (let ([v (hash-ref ans 'source #f)]) (and (string? v) v))))
+      '()))
+
+;; txcache-expanded-value-sets : path -> (url language -> (cons ValueSet source|#f) | #f)   the
+;; expansion a page shows, and the server that made it: the IG Publisher asks the server for a value set by url, hierarchical, in the page's
+;; language (ExpansionOptions withHierarchical(true).withLanguage(lang)); the answer it kept
+(define (txcache-expanded-value-sets dir)
+  (define table
+    (for/fold ([t (hash)]) ([e (in-list (expansion-answers dir))])
+      (define req (car e))
+      (define u (hash-ref req 'url #f))
+      (define lang (hash-ref req 'language #f))
+      (if (and (string? u) (string? lang) (eq? #t (hash-ref req 'hierarchical #f))
+               (not (hash-has-key? t (cons u lang))))
+          (hash-set t (cons u lang) (cons (cadr e) (caddr e)))
+          t)))
+  (λ (url lang) (hash-ref table (cons url lang) #f)))
+
 (module+ test
   (require rackunit)
+  (define (call-with-output-file* p f) (void (call-with-output-file p f)))
   (define text (string-append
                 "-------------------------------------------------------------------------------------\n"
                 "{\"code\" : {\"system\" : \"http://loinc.org\", \"code\" : \"74013-4\"}, \"valueSet\" :null}####\n"
@@ -106,16 +139,28 @@
                 "e: {\"error\" : \"no\"}\n"))
   (check-equal? (length (txcache-entries text)) 1)
   (define dir (make-temporary-directory))
-  (call-with-output-file (build-path dir "loinc.cache") (λ (o) (write-string text o)))
+  (call-with-output-file* (build-path dir "loinc.cache") (λ (o) (write-string text o)))
   (define d (txcache-displays dir))
   (check-equal? (d "http://loinc.org" #f "74013-4") "Alcoholic drinks per day")
   (check-equal? (d "http://loinc.org" "2.83" "74013-4") "Alcoholic drinks per day")
   (check-false (d "http://x" #f "y"))
-  (call-with-output-file (build-path dir "vs-externals.json")
+  (call-with-output-file* (build-path dir "vs-externals.json")
     (λ (o) (write-string "{\"http://x/vs\": {\"server\": \"http://tx.example/r4\", \"filename\": \"vs-1.json\"}, \"http://y\": null}" o)))
-  (call-with-output-file (build-path dir "vs-1.json")
+  (call-with-output-file* (build-path dir "vs-1.json")
     (λ (o) (write-string "{\"resourceType\": \"ValueSet\", \"id\": \"x\", \"url\": \"http://x/vs\"}" o)))
   (define f (txcache-value-sets dir))
   (check-equal? (cdr (f "http://x/vs")) "http://tx.example/r4/ValueSet/x")
   (check-false (f "http://y"))
+  (call-with-output-file* (build-path dir "x.cache")
+    (λ (o) (write-string (string-append
+                          "-------------------------------------------------------------------------------------\n"
+                          "{\"hierarchical\" : false, \"language\": \"en\", \"url\": \"http://x/vs\"}####\n"
+                          "e: {\"valueSet\" : {\"resourceType\": \"ValueSet\", \"id\": \"flat\"}}\n"
+                          "-------------------------------------------------------------------------------------\n"
+                          "{\"hierarchical\" : true, \"language\": \"en\", \"url\": \"http://x/vs\"}####\n"
+                          "e: {\"valueSet\" : {\"resourceType\": \"ValueSet\", \"id\": \"tree\"}, \"source\" : tx.example,\n\"x\": 1}\n") o)))
+  (define ex (txcache-expanded-value-sets dir))
+  (check-equal? (hash-ref (car (ex "http://x/vs" "en")) 'id) "tree")
+  (check-equal? (cdr (ex "http://x/vs" "en")) "tx.example")
+  (check-false (ex "http://x/vs" "fr"))
   (delete-directory/files dir))

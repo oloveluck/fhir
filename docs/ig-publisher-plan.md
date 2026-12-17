@@ -403,6 +403,32 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    for a listed code's definition is generated. 72 of 72 (as first run, 4: the pins, then the
    definitions column, then a server's code system linked at its address and its codes at its
    page).
+   *A value set's expansion* (`expansion`, `expansion-oids`: PublisherGenerator asks
+   `expandVS(hierarchical, the page's language)` and renders a copy with no compose for an end
+   user, the local anchors prefixed `x`; `fhir/site/valueset-render` `valueset-expansion`). The
+   expansion is the server's answer the guide's cache keeps for exactly that request
+   (`txcache-expanded-value-sets`: hierarchical, the language, the url) with the server's name,
+   else expanded here by fhir-tx and marked as the publisher marks its own ("performed
+   internally": `expansions.rkt` `make-page-expander`, each code system's version said once as a
+   `used-codesystem` parameter). The renderer's parts, each from its source: what the expansion
+   used (expRef: SNOMED CT's edition by module and date, LOINC's release, a definition at hand by
+   title and version linked to its page, else a system's name — DataRenderer.displaySystem — and
+   version; each with its copy button), its notes (the unclosed mark and reason, an
+   OperationOutcome it contains, in a bootstrap panel by severity), how many codes (the total, or
+   that only a selection is shown), then the table — a level column when codes nest, each row
+   anchored `x-<system>-<code>` (makeAnchor's escaping), the code linked as the code-system
+   renderer links it, a definition column when the code system defines one (as Markdown when the
+   code system says so or a definition probably is: MarkDownProcessor.isProbablyMarkdown, its
+   relative links resolved against the code system's page), the expansion's properties, another
+   display in the page's language ("Other Display (English)", from the languages value set), and
+   the coding to copy as JSON and XML with the version the expansion used. The composer gained
+   text that is empty and kept (`empty-text`: `<td></td>`, as addText("") writes it). Three
+   extensions are generated (toocostly, translation, codesystem-use-markdown); two the server
+   writes are in no package and are read by their urls (allowed, with that reason). 70 of the 72
+   value-set files (as first run, 54): every value set but one — results-radiology-component,
+   which the server expanded in a request the cache does not keep and which cannot be expanded
+   here (LOINC and SNOMED CT). A profile's expansion (PEBuilder, the other 64 files of the kind)
+   is not made yet.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

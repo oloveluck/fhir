@@ -23,7 +23,7 @@
 
 (require (prefix-in x: xml) racket/contract racket/list racket/string)
 
-(provide not-pretty (struct-out el) (struct-out txt) (struct-out comment) hash-map-order
+(provide not-pretty empty-text (struct-out el) (struct-out txt) (struct-out comment) hash-map-order
          (contract-out
           [compose-xhtml (->* ((or/c el? txt? comment? (listof (or/c el? txt? comment?)))) (#:xml? any/c #:pretty? any/c #:breaks? any/c) string?)]
           [attr (-> el? string? (or/c string? #f) el?)]
@@ -155,6 +155,11 @@
 (define (not-pretty e) (hash-set! marked e #t) e)
 (define (not-pretty? e) (or (hash-ref marked e #f) (and (member (el-name e) not-pretty-names) #t)))
 
+;; empty-text : -> txt   text with nothing in it that the element holding it keeps, as a Java
+;; renderer's addText("") is kept: such an element is written open and closed (`<td></td>`)
+(define kept (make-weak-hasheq))
+(define (empty-text) (let ([t (txt "")]) (hash-set! kept t #t) t))
+
 ;; the inline elements XhtmlNode.makeTag writes without layout inside them
 (define not-pretty-names
   '("b" "big" "i" "small" "tt" "abbr" "acronym" "cite" "code" "dfn" "em" "kbd" "strong" "samp" "var" "a" "bdo"
@@ -168,7 +173,7 @@
   (cond
     ;; in XML an element holding nothing but empty text closes itself, as the publisher's output has it
     [(or (and (null? children) (member name void-names))
-         (and xml? (andmap (lambda (c) (and (txt? c) (equal? (txt-content c) ""))) children)))
+         (and xml? (andmap (lambda (c) (and (txt? c) (equal? (txt-content c) "") (not (hash-ref kept c #f)))) children)))
      (write-string (string-append ind "<" name (attributes e) "/>" nl) out)]
     [else
      (define all-text? (andmap txt? children))

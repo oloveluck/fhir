@@ -37,6 +37,9 @@
 ;;;   `search-parameters` (-> (listof (list SearchParameter web-path|#f package-id))): every search
 ;;;   parameter in the build's context — the guide's, its dependencies', the core's — with its page
 ;;;   (none for the core's: its package gives them none) and the package it came from.
+;;;   `expanded` (url language -> (cons ValueSet source)|#f): a value set expanded as the IG
+;;;   Publisher asks for a page (hierarchical, in the page's language), with the server that made it
+;;;   (txcache.rkt's `txcache-expanded-value-sets`).
 ;;;   A Maker is (Published Resource Site -> string|#f): #f when the IG Publisher writes no such
 ;;;   fragment for the resource.
 ;;;   A Fragment is (cons file-name text), the name relative to `_includes`.
@@ -60,7 +63,7 @@
          (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
          (only-in fhir/site/pseudo-json pseudo-json)
          (only-in fhir/site/element-table element-table)
-         (only-in fhir/site/valueset-render valueset-cld)
+         (only-in fhir/site/valueset-render valueset-cld valueset-expansion)
          (only-in fhir/site/profile-mappings profile-mappings)
          (only-in fhir/site/profile-dictionary mapping-spaces)
          (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
@@ -87,7 +90,7 @@
           [escape-xml (-> (or/c string? #f) string?)]))
 
 (struct site (ig package-id spec-path version example? readable? languages definitions run-date guide-resources formats property
-              snapshot code-display fetched-value-set search-parameters expand) #:transparent)
+              snapshot code-display fetched-value-set search-parameters expand expanded) #:transparent)
 
 ;; wrap-liquid : string -> string   a fragment's text kept from Liquid (wrapLiquid)
 (define (wrap-liquid s) (string-append "{% raw %}" s "{% endraw %}"))
@@ -591,6 +594,22 @@
 ;; filter by it — each kind by url — else the sentence that it is not used here. Read among the
 ;; guide's own resources (the IG Publisher reads its whole context for profiles too; no package's
 ;; profile binds a guide's value set).
+;; value-set-expansion : boolean -> Maker   the `expansion` fragment (and `-oids`): a value set as
+;; expanded for its page (PublisherGenerator: expandVS, hierarchical, in the page's language),
+;; rendered for an end user; a retired value set is said not to be expanded. A value set the cache
+;; holds no expansion of is not made here yet.
+(define ((value-set-expansion oids?) p r s)
+  (and (equal? (hash-ref r 'resourceType #f) "ValueSet")
+       (cond
+         [(equal? (hash-ref r 'status #f) (code:publication-status "retired"))
+          "<p style=\"color: maroon\">Expansions are not generated for retired value sets</p>"]
+         [((site-expanded s) (hash-ref r 'url "") (let ([ls (site-languages s)]) (if (pair? ls) (car ls) "en")))
+          => (lambda (e)
+               (compose-xhtml (valueset-expansion (hash-remove (hash-remove (car e) 'compose) 'text) (cdr e)
+                                                  (site-definitions s) #:fetched (site-fetched-value-set s) #:oids? oids?)
+                              #:xml? #t #:pretty? #f))]
+         [else #f])))
+
 (define (value-set-xref p r s)
   (define urls (filter string? (list (hash-ref r 'url #f)
                                      (and (hash-ref r 'url #f) (hash-ref r 'version #f)
@@ -1213,6 +1232,8 @@
                                                        #:code-display (site-code-display s)
                                                        #:pin (let ([pin (ig-parameter (site-ig s) (code:ig-parameters "pin-canonicals"))])
                                                                (lambda (u) (pinned (site-definitions s) pin u)))))))
+        (cons "expansion" (value-set-expansion #f))
+        (cons "expansion-oids" (value-set-expansion #t))
         (cons "search-params" (sd-only search-params))
         (cons "summary-all" (sd-only (profile-summary #t)))
         (cons "grid" (sd-only grid-view))
@@ -1366,7 +1387,7 @@
   (define ig (hasheq 'resourceType "ImplementationGuide" 'id "g" 'url "http://x/ImplementationGuide/g"
                      'version "1.0" 'packageId "x.y"))
   (define s (site ig "x.y" "http://hl7.org/fhir/R4" "dev" (lambda (r) (equal? (hash-ref r 'id) "ex")) (lambda (r) #t) '("en") (lambda (u) #f) "2026-01-02T03:04:05+00:00" '() '("json") (lambda (r n) #f)
-                  (lambda (r) #f) (lambda (sys v c) #f) (lambda (u) #f) (lambda () '()) (lambda (u) (cons 'error "none"))))
+                  (lambda (r) #f) (lambda (sys v c) #f) (lambda (u) #f) (lambda () '()) (lambda (u) (cons 'error "none")) (lambda (u l) #f)))
   (define ex (hasheq 'resourceType "Patient" 'id "ex"))
   ;; search-params: one a code — the guide's own, else the one of fewer bases — sorted by code
   (let* ([sp (lambda (code bases [d "d"]) (hasheq 'resourceType "SearchParameter" 'url (string-append "http://x/" code (number->string (length bases)))

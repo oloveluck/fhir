@@ -6,6 +6,7 @@
 ;; and the package it was read from (#f: a dependency that was not read; only the url is known).
 (require fhir/kernel/extension-definition)
 (provide extension-definitions
+         ext:codesystem-use-markdown
          ext:cqf-expansionParameters
          ext:elementdefinition-allowedUnits
          ext:elementdefinition-bestpractice
@@ -29,10 +30,19 @@
          ext:structuredefinition-summary
          ext:structuredefinition-type-characteristics
          ext:structuredefinition-wg
+         ext:translation
          ext:valueset-concept-definition
          ext:valueset-expansion-parameter
          ext:valueset-supplement
+         ext:valueset-toocostly
          ext:valueset-unclosed)
+(define ext:codesystem-use-markdown
+  (extension-definition "codesystem-use-markdown"
+                        "http://hl7.org/fhir/StructureDefinition/codesystem-use-markdown"
+                        '("boolean")
+                        (list)
+                        '("CodeSystem")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:cqf-expansionParameters
   (extension-definition "cqf-expansionParameters"
                         "http://hl7.org/fhir/StructureDefinition/cqf-expansionParameters"
@@ -204,6 +214,15 @@
                         (list)
                         '("Element")
                         "hl7.fhir.r4.core"))
+(define ext:translation
+  (extension-definition "translation"
+                        "http://hl7.org/fhir/StructureDefinition/translation"
+                        '()
+                        (list
+                         (extension-part "lang" '("code") 1 "1")
+                         (extension-part "content" '("markdown" "string") 1 "1"))
+                        '("string" "code" "markdown")
+                        "hl7.fhir.r4.core"))
 (define ext:valueset-concept-definition
   (extension-definition "valueset-concept-definition"
                         "http://hl7.org/fhir/StructureDefinition/valueset-concept-definition"
@@ -227,6 +246,13 @@
                         (list)
                         '("ValueSet")
                         "hl7.fhir.r4.core"))
+(define ext:valueset-toocostly
+  (extension-definition "valueset-toocostly"
+                        "http://hl7.org/fhir/StructureDefinition/valueset-toocostly"
+                        '("boolean")
+                        (list)
+                        '("ValueSet.expansion")
+                        "hl7.fhir.r4.core"))
 (define ext:valueset-unclosed
   (extension-definition "valueset-unclosed"
                         "http://hl7.org/fhir/StructureDefinition/valueset-unclosed"
@@ -236,6 +262,7 @@
                         "hl7.fhir.r4.core"))
 (define extension-definitions
   (list
+   ext:codesystem-use-markdown
    ext:cqf-expansionParameters
    ext:elementdefinition-allowedUnits
    ext:elementdefinition-bestpractice
@@ -259,7 +286,9 @@
    ext:structuredefinition-summary
    ext:structuredefinition-type-characteristics
    ext:structuredefinition-wg
+   ext:translation
    ext:valueset-concept-definition
    ext:valueset-expansion-parameter
    ext:valueset-supplement
+   ext:valueset-toocostly
    ext:valueset-unclosed))
