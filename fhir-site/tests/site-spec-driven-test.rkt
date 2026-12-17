@@ -45,5 +45,6 @@
                        '(("http://hl7.org/fhir/StructureDefinition/Base"
                           . "the type a logical model is built on, which R4 defines no StructureDefinition for: the IG Publisher makes one")
                          ("types.html#Base" . "where the IG Publisher puts that Base on the core specification's web site")
-                         ("http://hl7.org/fhir" . "the core specification's canonical, which tells its package from a guide's")))
+                         ("http://hl7.org/fhir" . "the core specification's canonical, which tells its package from a guide's")
+                         ("0" . "a maturity level (structuredefinition-fmm's integer), which the IG Publisher colours as draft")))
      '())))

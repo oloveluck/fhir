@@ -15,7 +15,13 @@
 
 (require racket/contract racket/list racket/string racket/match racket/date
          fhir/kernel/extension-definition
-         (only-in fhir/igtools/extensions ext:structuredefinition-fmm ext:obligation))
+         (only-in fhir/igtools/extensions ext:structuredefinition-fmm ext:obligation)
+         (only-in fhir/igtools/codes code:ig-parameters)
+         (only-in fhir/core/r4/codes codes:publication-status codes:standards-status code:standards-status
+                  code:publication-status code:contact-point-system)
+         (only-in fhir/kernel/code-set coding-of code-set-codeds)
+         (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status)
+         (only-in fhir/site/template ig-parameter))
 
 (provide (struct-out base)
          (contract-out
@@ -29,7 +35,14 @@
           [structure-definitions (->* ((listof hash?) hash? (-> string? (or/c base? #f)))
                                       (#:languages (listof string?) #:generated string?)
                                       hash?)]
-          [java-date (-> string? string?)]))
+          [java-date (-> string? string?)]
+          [languages-json (-> hash? (or/c hash? #f) hash?)]
+          [published-resource (->* (hash? hash?) (#:example? boolean? #:run-date string?) hash?)]
+          [resources-json (->* ((listof (cons/c string? hash?)) hash?)
+                               (#:example? (-> hash? boolean?) #:run-date string?
+                                #:html (-> string? string?) #:languages (listof string?)
+                                #:modelled? (-> string? boolean?))
+                               (listof (cons/c string? hash?)))]))
 
 (struct base (name version path) #:transparent)
 
@@ -50,15 +63,13 @@
 ;; canonicals.json
 
 ;; canonicals : (listof Resource) IG -> (listof json)   each resource with a url: its id, type,
-;; url, version (the guide's) and name, by type then id
+;; url, version (the guide's) and name, by url (the IG Publisher's CanonicalResourceSortByUrl)
 (define (canonicals resources ig)
   (define rows
     (for/list ([r0 (in-list resources)] #:when (str r0 'url) [r (in-value (with-guide-defaults r0 ig))])
       (hasheq 'id (hash-ref r 'id) 'type (hash-ref r 'resourceType) 'url (hash-ref r 'url)
               'version (hash-ref r 'version 'null) 'name (hash-ref r 'name 'null))))
-  (sort rows (lambda (a b)
-               (define ta (hash-ref a 'type)) (define tb (hash-ref b 'type))
-               (or (string<? ta tb) (and (string=? ta tb) (string<? (hash-ref a 'id) (hash-ref b 'id)))))))
+  (sort rows string<? #:key (lambda (row) (hash-ref row 'url))))
 
 ;; ---------------------------------------------------------------------------------------------
 ;; where definitions are on the web
@@ -171,6 +182,251 @@
             (format "~a" m))))
 
 ;; ---------------------------------------------------------------------------------------------
+;; languages.json
+
+;; the IG Publisher's own test for a language written right to left (its PublisherGenerator)
+(define right-to-left
+  #px"^(ar|dv|he|iw|fa|nqo|ps|sd|ug|ur|yi|.*[-_](Arab|Hebr|Thaa|Nkoo|Tfng))(?!.*[-_](Latn|Cyrl)($|-|_))($|-|_)")
+
+;; ig-parameters : IG string -> (listof string)   every value of the definition parameter of a code
+(define (ig-parameters ig code)
+  (for/list ([p (in-list (hash-ref (hash-ref ig 'definition (hasheq)) 'parameter '()))]
+             #:when (equal? (let ([c (hash-ref p 'code #f)]) (if (hash? c) (hash-ref c 'code #f) c)) code))
+    (hash-ref p 'value)))
+
+;; languages-json : IG ValueSet|#f -> json   the guide's language, whether it is translated, its
+;; default translation language, and each language it is written in (the default, then the
+;; translations) with whether it is written right to left and its name, in itself and in English,
+;; as FHIR's `languages` value set gives them (#f: no names)
+(define (languages-json ig languages)
+  (define default (ig-parameter ig (code:ig-parameters "i18n-default-lang")))
+  (define more (ig-parameters ig (code:ig-parameters "i18n-lang")))
+  (define translated?
+    (for/or ([c (in-list (list (code:ig-parameters "i18n-default-lang") (code:ig-parameters "i18n-lang")
+                               (code:ig-parameters "translation-supplements") (code:ig-parameters "translation-sources")))])
+      (pair? (ig-parameters ig c))))
+  (define (concept code)
+    (and languages
+         (for*/first ([inc (in-list (hash-ref (hash-ref languages 'compose (hasheq)) 'include '()))]
+                      [c (in-list (hash-ref inc 'concept '()))] #:when (equal? (hash-ref c 'code #f) code))
+           c)))
+  (define (name code lang)
+    (define c (concept code))
+    (and c (or (for/first ([d (in-list (hash-ref c 'designation '()))] #:when (equal? (hash-ref d 'language #f) lang))
+                 (hash-ref d 'value))
+               (hash-ref c 'display #f))))
+  (define langs (remove-duplicates (append (if default (list default) '()) more)))
+  (for/fold ([h (hasheq 'hasTranslations translated? 'defLang (or default 'null)
+                        'langs (for/list ([l (in-list langs)])
+                                 (hasheq 'code l 'rtl (regexp-match? right-to-left l)
+                                         'display (or (name l l) 'null) 'display-en (or (name l "en") 'null))))])
+            ([k (in-list (if (str ig 'language) '(ig) '()))])
+    (hash-set h 'ig (hash-ref ig 'language))))
+
+;; ---------------------------------------------------------------------------------------------
+;; a definition as the IG Publisher publishes it
+
+(define (canonical? r) (and (str r 'url) #t))
+(define (parameter-true? ig code) (equal? (ig-parameter ig code) "true"))
+(define (fmm-of r) (for/first ([v (in-list (extension-values r ext:structuredefinition-fmm))]) v))
+(define (standards-status-of r)
+  (for/first ([v (in-list (extension-values r ext:structuredefinition-standards-status))]) v))
+
+;; Kinds of resource whose status the IG Publisher never takes from the guide: they are not
+;; implementable (its PublisherProcessor.updateResourceStatus)
+(define informative-types
+  '("ChargeItemDefinition" "Citation" "ConditionDefinition" "EvidenceReport" "EvidenceVariable"
+    "ExampleScenario" "ObservationDefinition"))
+
+;; A Published is a Resource with what the IG Publisher adds as it loads it: the guide's metadata
+;; (by its apply-* parameters), a date and status where it states none, and the guide's maturity
+;; and standards status (by propagate-status), each marked as inherited (the key
+;; `inherited` lists which: fmm, standards-status).
+
+;; published-resource : Resource IG #:example? #:run-date -> Published
+(define (published-resource r ig #:example? [example? #f] #:run-date [run-date ""])
+  (cond
+    [(not (canonical? r)) r]
+    [else
+     (define (apply? c) (parameter-true? ig c))
+     (define (from-guide r k c #:only-absent? [absent? #f])
+       (if (and (apply? c) (hash-has-key? ig k) (not (and absent? (hash-has-key? r k))))
+           (hash-set r k (hash-ref ig k)) r))
+     (let* ([r (if (and (apply? (code:ig-parameters "apply-version")) (str ig 'version)) (hash-set r 'version (hash-ref ig 'version)) r)]
+            [r (from-guide r 'contact (code:ig-parameters "apply-contact"))]
+            [r (from-guide r 'useContext (code:ig-parameters "apply-context"))]
+            [r (from-guide r 'copyright (code:ig-parameters "apply-copyright") #:only-absent? #t)]
+            [r (from-guide r 'jurisdiction (code:ig-parameters "apply-jurisdiction"))]
+            [r (from-guide r 'publisher (code:ig-parameters "apply-publisher"))]
+            [r (if (hash-has-key? r 'date) r (hash-set r 'date run-date))]
+            [r (if (hash-has-key? r 'status) r
+                   (hash-set r 'status (match (standards-status-of r)
+                                         [(or (code:standards-status "trial-use") (code:standards-status "normative"))
+                                          (code:publication-status "active")]
+                                         [(or "withdrawn" (code:standards-status "deprecated"))
+                                          (code:publication-status "retired")]
+                                         [_ (code:publication-status "draft")])))])
+       (propagated r ig example?))]))
+
+;; propagated : Resource IG boolean -> Published   the guide's maturity and standards status
+;; carried to a definition that states none (an example, an experimental definition and the kinds
+;; that are not implementable get `informative` instead)
+(define (propagated r ig example?)
+  (define ig-fmm (fmm-of ig))
+  (define ig-ss (standards-status-of ig))
+  (cond
+    [(not (parameter-true? ig (code:ig-parameters "propagate-status"))) r]
+    [(and (not ig-fmm) (not ig-ss)) r]
+    [example? r]
+    [(or (eq? (hash-ref r 'experimental #f) #t) (member (hash-ref r 'resourceType) informative-types))
+     (if (standards-status-of r) r
+         (hash-set* r 'standards-status (code:standards-status "informative") 'inherited '(standards-status)))]
+    [else
+     (define inherit-fmm? (and ig-fmm (not (fmm-of r))))
+     (define inherit-ss? (and ig-ss (not (standards-status-of r))))
+     (hash-set* r
+                'fmm (if inherit-fmm? ig-fmm (or (fmm-of r) 'null))
+                'standards-status (if inherit-ss? ig-ss (or (standards-status-of r) 'null))
+                'inherited (append (if inherit-fmm? '(fmm) '()) (if inherit-ss? '(standards-status) '())))]))
+
+(define (published-fmm r) (let ([f (hash-ref r 'fmm 'null)]) (if (eq? f 'null) (fmm-of r) f)))
+(define (published-ss r) (let ([s (hash-ref r 'standards-status 'null)]) (if (eq? s 'null) (standards-status-of r) s)))
+(define (inherited? r k) (memq k (hash-ref r 'inherited '())))
+
+;; ---------------------------------------------------------------------------------------------
+;; resources.json
+
+;; colour-class : status|#f standards-status|#f fmm|#f -> string   the IG Publisher's colour for a
+;; status (its StatusRenderer.getColor)
+(define (colour-class status sstatus fmm)
+  (define fmm0? (equal? fmm "0"))
+  (cond
+    [(and sstatus (member (string-downcase sstatus) (code-set-codes* codes:standards-status)))
+     (match (string-downcase sstatus)
+       [(== (code:standards-status "draft")) "colsd"]
+       [(== (code:standards-status "trial-use")) (if fmm0? "colsd" "colstu")]
+       [(== (code:standards-status "normative")) "colsn"]
+       [(== (code:standards-status "informative")) "colsi"]
+       [(== (code:standards-status "deprecated")) "colsdp"]
+       [(== (code:standards-status "external")) "colse"]
+       [_ (fmm-or-status status fmm)])]
+    [else (fmm-or-status status fmm)]))
+(define (fmm-or-status status fmm)
+  (cond [fmm (if (equal? fmm "0") "colsd" "colstu")]
+        [(and status (string-ci=? status (code:publication-status "draft"))) "colsd"]
+        [(and status (string-ci=? status (code:publication-status "retired"))) "colsdp"]
+        [else "colsi"]))
+(define (code-set-codes* s) (map (lambda (c) (vector-ref c 1)) (code-set-codeds s)))
+
+;; status-object : Published IG -> json|#f   resources.json's `status` (its StatusRenderer.analyse)
+(define (status-object r ig)
+  (define canonical (canonical? r))
+  (define fmm (let ([f (and canonical (published-fmm r))]) (and f (format "~a" f))))
+  (define ss (and canonical (published-ss r)))
+  (define status (and canonical (str r 'status)
+                      (hash-ref (coding-of codes:publication-status (hash-ref r 'status)) 'display)))
+  (define owner (and canonical (str r 'publisher)))
+  (define link (and canonical
+                    (for*/first ([c (in-list (hash-ref r 'contact '()))]
+                                 [t (in-list (hash-ref c 'telecom '()))] #:when (equal? (hash-ref t 'system #f) (code:contact-point-system "url")))
+                      (hash-ref t 'value #f))))
+  (define support (format "Inherited from ~a" (hash-ref ig 'url)))
+  (define entries
+    (filter cdr
+            (list (cons 'class (colour-class status ss fmm))
+                  (cons 'owner owner) (cons 'link link)
+                  (cons 'standards-status (or ss (and (standards-status-of ig) (code:standards-status "informative"))))
+                  (cons 'standards-status-support (and ss (inherited? r 'standards-status) support))
+                  (cons 'fmm fmm)
+                  (cons 'fmm-support (and fmm (inherited? r 'fmm) support))
+                  (cons 'status status))))
+  (for/hasheq ([e (in-list entries)]) (values (car e) (cdr e))))
+
+;; resources-json : (listof (file . Resource)) IG #:example? #:run-date #:html #:languages
+;;                  -> (listof ("Type/id" . json))
+;; each resource of the guide, in the order its files were read, as the site's data describes it
+;; (the IG Publisher's PublisherGenerator.populateResourceEntry). #:html renders a description's
+;; Markdown as the publisher does (its CommonMark processor); files are named as given.
+;; #:modelled? says whether the IG Publisher's own model of resources (R5's types, whatever the
+;; guide's version) has a type: a resource it cannot read into that model (an R4 DeviceUseStatement,
+;; renamed in R5) has no status.
+(define (resources-json files ig
+                        #:modelled? [modelled? (lambda (t) #t)]
+                        #:example? [example? (lambda (r) #f)]
+                        #:run-date [run-date ""]
+                        #:html [html (lambda (md) md)]
+                        #:languages [languages '("en")])
+  (define (per-language v) (for/hasheq ([l (in-list languages)]) (values (string->symbol l) v)))
+  (for/list ([f (in-list files)] [i (in-naturals)])
+    (define r0 (cdr f))
+    (define r (published-resource r0 ig #:example? (example? r0) #:run-date run-date))
+    (define type (hash-ref r 'resourceType))
+    (define base
+      (list (cons 'history #f) (cons 'testplan #f) (cons 'testscript #f) (cons 'index i)
+            (cons 'source (car f)) (cons 'sourceTail (last (string-split (car f) "/")))
+            (cons 'path (if (equal? type "ImplementationGuide") "index.html"
+                            (format "~a-~a.html" type (hash-ref r 'id))))))
+    (define canonical-part
+      (if (not (canonical? r)) '()
+          (append
+           (list (cons 'url (hash-ref r 'url)))
+           (let ([ids (for/list ([id (in-list (hash-ref r 'identifier '()))] #:when (str id 'value))
+                        (identifier-text id))])
+             (if (null? ids) '() (list (cons 'identifiers (string-join ids ", ")))))
+           (opt r 'version) (opt r 'name)
+           (if (str r 'title) (list (cons 'title (hash-ref r 'title)) (cons 'titlelang (per-language (hash-ref r 'title)))) '())
+           (opt r 'experimental) (opt r 'date)
+           (if (str r 'description)
+               (let ([d (string-trim (hash-ref r 'description))])
+                 (list (cons 'description d) (cons 'descriptionlang (per-language d))
+                       (cons 'descriptionHtml (html d)) (cons 'descriptionHtmllang (per-language (html d)))))
+               '())
+           (if (pair? (hash-ref r 'jurisdiction '()))
+               (list (cons 'jurisdictions (map jurisdiction-json (hash-ref r 'jurisdiction))))
+               '())
+           (opt r 'purpose)
+           (if (str r 'copyright)
+               (list (cons 'copyright (hash-ref r 'copyright)) (cons 'copyrightlang (per-language (hash-ref r 'copyright))))
+               '())
+           (let ([fmm (published-fmm r)])
+             (if fmm
+                 (append (list (cons 'fmm (format "~a" fmm)))
+                         (if (inherited? r 'fmm)
+                             (list (cons 'fmmSource (format "FMM derived from: \r\n~a" (hash-ref ig 'url))))
+                             '()))
+                 '())))))
+    (define status (and (not (member type not-domain-resources)) (modelled? type) (status-object r ig)))
+    (cons (format "~a/~a" type (hash-ref r 'id))
+          (for/hasheq ([e (in-list (append base canonical-part (if (and status (positive? (hash-count status)))
+                                                                    (list (cons 'status status)) '())))])
+            (values (car e) (cdr e))))))
+
+;; the kinds of resource that are no DomainResource: they have no status
+(define not-domain-resources '("Bundle" "Binary" "Parameters"))
+
+(define (opt r k) (if (hash-has-key? r k) (list (cons k (hash-ref r k))) '()))
+
+;; identifier-text : Identifier -> string   as the IG Publisher writes an identifier in its data
+;; (non-breaking spaces around the use)
+(define (identifier-text id)
+  (string-append (if (str id 'system) (format "~a#" (hash-ref id 'system)) "")
+                 (hash-ref id 'value)
+                 (if (str id 'use) (format "\u00A0(use:\u00A0~a)" (hash-ref id 'use)) "")))
+
+;; the code the m49 system gives the world, which the IG Publisher names "International" (and
+;; shows with that flag)
+(define m49 "http://unstats.un.org/unsd/methods/m49/m49.htm")
+
+;; jurisdiction-json : CodeableConcept -> json
+(define (jurisdiction-json cc)
+  (define c (for/first ([c (in-list (hash-ref cc 'coding '()))]) c))
+  (cond
+    [(and c (equal? (hash-ref c 'system #f) m49) (equal? (hash-ref c 'code #f) "001"))
+     (hasheq 'code "001" 'name "International" 'flag "001")]
+    [c (hasheq 'code (hash-ref c 'code 'null) 'name (hash-ref c 'display (hash-ref cc 'text 'null)))]
+    [else (hasheq 'name (hash-ref cc 'text 'null))]))
+
+;; ---------------------------------------------------------------------------------------------
 ;; dates as Java writes them
 
 (define days #("Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"))
@@ -233,4 +489,27 @@
   (check-equal? (hash-ref e 'publisher) "P")
   (check-equal? (hash-ref e 'date) "now")
   (check-equal? (map (lambda (r) (hash-ref r 'id)) (canonicals (list p1 ig lm) ig))
-                '("g" "LM" "p1")))
+                '("g" "LM" "p1"))
+  ;; resources.json: a definition inherits the guide's maturity and standards status (marked so),
+  ;; its publisher and version; an example that is no definition is informative
+  (define ig* (hash-set* ig 'publisher "P" 'contact (list (hasheq 'telecom (list (hasheq 'system "url" 'value "http://p"))))
+                         'extension (append (hash-ref ig 'extension)
+                                            (list (hasheq 'url (extension-definition-url ext:structuredefinition-standards-status)
+                                                          'valueCode "trial-use")))
+                         'definition (hasheq 'parameter
+                                             (for/list ([c '("apply-publisher" "apply-contact" "apply-version" "propagate-status")])
+                                               (hasheq 'code c 'value "true")))))
+  (define rows (resources-json (list (cons "ig.json" ig*) (cons "p1.json" p1)
+                                     (cons "pat.json" (hasheq 'resourceType "Patient" 'id "x")))
+                               ig* #:run-date "now"))
+  (define e1 (cdr (second rows)))
+  (check-equal? (map car rows) '("ImplementationGuide/g" "StructureDefinition/p1" "Patient/x"))
+  (check-equal? (hash-ref e1 'fmm) "2")
+  (check-equal? (hash-ref e1 'fmmSource) "FMM derived from: \r\nhttp://x/ImplementationGuide/g")
+  (check-equal? (hash-ref e1 'status)
+                (hasheq 'class "colstu" 'owner "P" 'link "http://p" 'standards-status "trial-use"
+                        'standards-status-support "Inherited from http://x/ImplementationGuide/g"
+                        'fmm "2" 'fmm-support "Inherited from http://x/ImplementationGuide/g" 'status "Active"))
+  (check-equal? (hash-ref e1 'version) "1.0")
+  (check-equal? (hash-ref (cdr (third rows)) 'status) (hasheq 'class "colsi" 'standards-status "informative"))
+  (check-equal? (hash-ref (cdr (third rows)) 'path) "Patient-x.html"))
