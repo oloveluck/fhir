@@ -1,0 +1,73 @@
+#lang racket/base
+;;; fragment-features.rkt — what of the IG Publisher's fragments this toolkit writes: a row for EVERY
+;;; fragment its generator writes into `_includes` (fragments/publisher-fragments.rktd, read from its
+;;; source), so what is not made is a list. `racket -l fhir/site/fragment-features` prints it; the
+;;; test holds it both ways: a row for each fragment the IG Publisher writes and none for anything
+;;; else, and a resource kind that says it is made is one fragments.rkt's `kinds` makes (and every
+;;; kind made has a row that says so).
+;;;
+;;; A Row is (row group name state note)
+;;;   group : 'resource — `<Type>-<id>-<name>` | 'before-id — `<Type>-<name>-<id>` | 'guide — a
+;;;           fragment of the guide, not of one resource (`<…>` stands for a part computed when written)
+;;;   state : 'yes | 'no | 'out (XML and Turtle: not made, by decision — the owner, "Start with the
+;;;           json and fsh only")
+;;;   note  : a line; "" when the state says it
+
+(require racket/contract racket/list racket/runtime-path racket/string)
+
+(provide (struct-out row)
+         (contract-out [fragment-rows (listof row?)]
+                       [publisher-fragments (list/c (listof string?) (listof string?) (listof string?))]))
+
+(struct row (group name state note) #:transparent)
+
+(define-runtime-path publisher-file "fragments/publisher-fragments.rktd")
+(define publisher-fragments (call-with-input-file publisher-file read))
+
+;; the resource kinds made here (fragments.rkt's `kinds`), with what each covers
+(define made
+  '(("maturity" "a resource's maturity banner")
+    ("status" "its status table")
+    ("validate" "how to validate against it")
+    ("history" "empty: the guide's Provenance history is not read yet")
+    ("contained-index" "empty when it contains nothing; an index of contained resources is not made")
+    ("header" "a profile's url, description, base and publication (its [[[links]]] are not resolved)")
+    ("crumbs" "") ("typename" "") ("experimental-warning" "")
+    ("other-versions" "empty: no other FHIR version of a definition is made")
+    ("uses" "the guide's own definitions scanned") ("ctxts" "") ("sd-use-context" "")
+    ("shex" "the IG Publisher's own placeholder") ("json-schema" "the IG Publisher's own placeholder")))
+
+;; XML and Turtle, not made by decision
+(define out (quote ("xml-html" "ttl-html" "pseudo-xml" "pseudo-ttl" "template-xml" "template-ttl")))
+
+(define fragment-rows
+  (append
+   (for/list ([k (in-list (first publisher-fragments))])
+     (cond
+       [(assoc k made) => (lambda (m) (row 'resource k 'yes (cadr m)))]
+       [(member k out) (row 'resource k 'out "")]
+       [else (row 'resource k 'no "")]))
+   (for/list ([k (in-list (second publisher-fragments))]) (row 'before-id k 'no ""))
+   (for/list ([k (in-list (third publisher-fragments))]) (row 'guide k 'no ""))))
+
+(module+ main
+  (for ([r (in-list fragment-rows)])
+    (printf "~a ~a ~a~a\n"
+            (string-append (symbol->string (row-group r)) (make-string (max 1 (- 10 (string-length (symbol->string (row-group r))))) #\space))
+            (string-append (row-name r) (make-string (max 1 (- 42 (string-length (row-name r)))) #\space))
+            (row-state r)
+            (if (string=? (row-note r) "") "" (string-append "  — " (row-note r)))))
+  (define (n s) (count (lambda (r) (eq? (row-state r) s)) fragment-rows))
+  (printf "~a fragments: ~a made, ~a not yet, ~a XML or Turtle (not made by decision)\n"
+          (length fragment-rows) (n 'yes) (n 'no) (n 'out)))
+
+(module+ test
+  (require rackunit (only-in fhir/site/fragments kinds))
+  ;; a row for each fragment the IG Publisher writes, and none for anything else
+  (check-equal? (map row-name (filter (lambda (r) (eq? (row-group r) 'resource)) fragment-rows)) (first publisher-fragments))
+  (check-equal? (length fragment-rows) (apply + (map length publisher-fragments)))
+  ;; the kinds made are the rows that say so
+  (check-equal? (sort (map car kinds) string<?)
+                (sort (map row-name (filter (lambda (r) (eq? (row-state r) 'yes)) fragment-rows)) string<?))
+  (for ([m (in-list made)]) (check-not-false (member (car m) (first publisher-fragments)) (car m)))
+  (for ([o (in-list out)]) (check-not-false (member o (first publisher-fragments)) o)))

@@ -156,6 +156,26 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    the dictionary; value sets and code systems; the rest. Each held to the official fragment
    in normal form, every difference fixed or named; a coverage table (`fhir/kernel/feature-table`)
    with a row for every fragment kind the official tool writes.
+   *As built so far* (2026-12-17; `fhir/site/fragments`, `fhir/site/fragment-features`,
+   `fhir/site/definitions`, `fhir/site/phrases`, `fhir/site/xhtml`; fhir-examples
+   `ig-site/fragments-compare.rkt`). The words are the publisher's own (its
+   rendering-phrases.properties, vendored as its jar carries them, formatted as
+   java.text.MessageFormat formats them) and its HTML is written as HL7's XhtmlComposer writes it.
+   The coverage table has a row for each of the 181 fragments the publisher's generator writes
+   (111 per resource, 9 named before the resource's id, 61 of the guide), read from its source
+   (`fragments/publisher-fragments.rktd`, by fhir-examples' `ig-site/publisher-fragments.rkt`):
+   15 made, 160 not yet, 6 XML or Turtle views not made by decision. Made, for IPS 2.0.1 each the
+   official file byte for byte, 1,804 files in about 60 ms: maturity, status, validate, history
+   and contained-index (every resource); and for each profile its header, crumbs, typename,
+   experimental-warning, other-versions, uses, ctxts and sd-use-context, and the publisher's own
+   placeholders for shex and json-schema. `uses` turned on how the publisher holds a definition:
+   IPS asks it to pin every canonical (`pin-canonicals: pin-all`), so a profile's `type.profile`
+   carries `|2.0.1` and never names a profile's bare url — the publisher writes no "refer to this
+   profile" line at all, and neither does this (`definitions.rkt` `pinned`). What these do not do
+   yet: a description's `[[[links]]]` and links relative to the core specification (a header with
+   one is not made), an index of contained resources, the guide's Provenance history, an
+   extension's context limited to FHIR versions. Every IPS kind not made is a row of the table
+   (`fragments-compare` checks it).
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

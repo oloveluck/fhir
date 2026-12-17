@@ -12,6 +12,7 @@
          ext:maxValue
          ext:minValue
          ext:obligation
+         ext:obligation-profile-flag
          ext:structuredefinition-explicit-type-name
          ext:structuredefinition-standards-status
          ext:structuredefinition-type-characteristics
@@ -70,6 +71,13 @@
                          (extension-part "process" '("canonical" "uri") 0 "*"))
                         '("ElementDefinition" "StructureDefinition" "ElementDefinition.type")
                         "hl7.fhir.uv.extensions.r4"))
+(define ext:obligation-profile-flag
+  (extension-definition "obligation-profile-flag"
+                        "http://hl7.org/fhir/StructureDefinition/obligation-profile-flag"
+                        '("boolean")
+                        (list)
+                        '("StructureDefinition")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:structuredefinition-explicit-type-name
   (extension-definition "structuredefinition-explicit-type-name"
                         "http://hl7.org/fhir/StructureDefinition/structuredefinition-explicit-type-name"
@@ -122,6 +130,7 @@
    ext:maxValue
    ext:minValue
    ext:obligation
+   ext:obligation-profile-flag
    ext:structuredefinition-explicit-type-name
    ext:structuredefinition-standards-status
    ext:structuredefinition-type-characteristics

@@ -1,0 +1,11 @@
+publisher-fragments.rktd — every fragment the IG Publisher's generator writes into _includes, as
+(resource-kinds kinds-named-before-the-id guide-fragments).
+
+Read from HL7/fhir-ig-publisher's PublisherGenerator.java at the commit its 3.0.11 jar was built
+from, by fhir-examples' ig-site/publisher-fragments.rkt (each `fragment(` / `fragmentError(`
+call's file-name argument; comments left out). A part computed at run time is written <actor> (an
+actor's id) or <…>. Made again by:
+
+  racket ig-site/publisher-fragments.rkt <publisher source>/org.hl7.fhir.publisher.core/src/main/java/org/hl7/fhir/igtools/publisher/PublisherGenerator.java
+
+fragment-features.rkt has a row for each, and its test holds the two equal.

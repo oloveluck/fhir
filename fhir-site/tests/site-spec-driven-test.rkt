@@ -53,6 +53,27 @@
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed
+                       '(("history" . "a kind of fragment the IG Publisher writes (its file name's part)")
+                         ("http://hl7.org/fhir/StructureDefinition/"
+                          . "a core type's definition named from the type (the IG Publisher's fetchTypeDefinition)")))
+     '()))
+  (test-case "site/definitions.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/definitions.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("http://hl7.org/fhir/StructureDefinition/Base"
+                          . "the type a logical model is built on, which R4 defines no StructureDefinition for: the IG Publisher makes one")
+                         ("types.html#Base" . "where the IG Publisher puts that Base on the core specification's web site")
+                         ("http://hl7.org/fhir" . "the core specification's canonical, which tells its package from a guide's")))
+     '()))
+  (test-case "site/fragment-features.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/fragment-features.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
                        '(("history" . "a kind of fragment the IG Publisher writes (its file name's part)")))
      '()))
   (test-case "site/xhtml.rkt"

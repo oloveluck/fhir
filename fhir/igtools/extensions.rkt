@@ -9,6 +9,7 @@
          ext:ig-parameter
          ext:implementationguide-resource-logical
          ext:obligation
+         ext:obligation-profile
          ext:resource-sort
          ext:structuredefinition-fmm)
 (define ext:ig-parameter
@@ -44,6 +45,13 @@
                          (extension-part "process" '("canonical" "uri") 0 "*"))
                         '("ElementDefinition" "StructureDefinition" "ElementDefinition.type")
                         "hl7.fhir.uv.extensions.r4"))
+(define ext:obligation-profile
+  (extension-definition "obligation-profile"
+                        "http://hl7.org/fhir/tools/StructureDefinition/obligation-profile"
+                        '("boolean")
+                        (list)
+                        '("StructureDefinition")
+                        "hl7.fhir.uv.tools.r4"))
 (define ext:resource-sort
   (extension-definition "resource-sort"
                         "http://hl7.org/fhir/tools/StructureDefinition/resource-sort"
@@ -63,5 +71,6 @@
    ext:ig-parameter
    ext:implementationguide-resource-logical
    ext:obligation
+   ext:obligation-profile
    ext:resource-sort
    ext:structuredefinition-fmm))

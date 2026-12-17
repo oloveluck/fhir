@@ -22,6 +22,10 @@
 ;;;   guide's version for a publication), whether a resource is an example, and whether the IG
 ;;;   Publisher can read a resource into its own model (R5's types: a resource holding one R5 lacks
 ;;;   is not read, and gets no fragment that needs it).
+;;;   It also holds the definitions the guide's pages name (definitions.rkt: a canonical to its Def,
+;;;   with its web path and source package) and the time the build ran (`run-date`, a FHIR
+;;;   dateTime: what a definition that states no date is published as), and the guide's resources
+;;;   (what a definition's "uses" fragment scans).
 ;;;   A Maker is (Published Resource Site -> string|#f): #f when the IG Publisher writes no such
 ;;;   fragment for the resource.
 ;;;   A Fragment is (cons file-name text), the name relative to `_includes`.
@@ -30,8 +34,14 @@
          fhir/kernel/extension-definition
          (only-in fhir/igtools/extensions ext:structuredefinition-fmm)
          (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status)
-         (only-in fhir/core/r4/codes code:standards-status code:structure-definition-kind)
-         fhir/site/phrases
+         (only-in fhir/core/r4/extensions ext:obligation-profile-flag)
+         (only-in fhir/igtools/extensions ext:obligation-profile)
+         (only-in fhir/core/r4/codes code:standards-status code:structure-definition-kind
+                  code:type-derivation-rule code:publication-status code:extension-context-type)
+         fhir/site/phrases fhir/site/xhtml fhir/site/definitions
+         (only-in fhir/site/commonmark commonmark->html)
+         (only-in fhir/site/template ig-parameter)
+         (only-in fhir/igtools/codes code:ig-parameters)
          (only-in fhir/site/data published-resource status-object published-fmm published-ss
                   not-domain-resources))
 
@@ -42,7 +52,7 @@
           [wrap-liquid (-> string? string?)]
           [escape-xml (-> (or/c string? #f) string?)]))
 
-(struct site (ig package-id spec-path version example? readable? languages) #:transparent)
+(struct site (ig package-id spec-path version example? readable? languages definitions run-date guide-resources) #:transparent)
 
 ;; wrap-liquid : string -> string   a fragment's text kept from Liquid (wrapLiquid)
 (define (wrap-liquid s) (string-append "{% raw %}" s "{% endraw %}"))
@@ -144,18 +154,219 @@
 (define (contained-index p r s)
   (and (null? (hash-ref r 'contained '())) ""))
 
+;; ---------------------------------------------------------------------------------------------
+;; a StructureDefinition's own fragments (StructureDefinitionRenderer)
+
+(define (sd-only f) (lambda (p r s) (and (structure-definition? r) (f p r s))))
+
+;; display-date-time : string -> string   a date or dateTime as the IG Publisher's renderers write
+;; one (DataRenderer.displayDateTime, technical mode, the publisher's formats "yyyy-MM-dd" and
+;; "yyyy-MM-dd HH:mm:ssZZZ"): a year or a month as written, a time in its own zone
+(define (display-date-time v)
+  (match v
+    [(pregexp #px"^(\\d{4}-\\d{2}-\\d{2})T(\\d{2}:\\d{2}:\\d{2})(?:[.]\\d+)?(Z|[+-]\\d{2}:\\d{2})$" (list _ d t z))
+     (string-append d " " t (if (equal? z "Z") "+0000" (string-replace z ":" "")))]
+    [_ v]))
+
+;; md : Published string -> string   a markdown element as the renderers write it
+;; (BaseRenderer.processMarkdown: `||` is a paragraph break, then CommonMark). Its `[[[links]]]`
+;; and links relative to the core specification are not resolved here.
+(define (md text)
+  (if (not text) "" (or (commonmark->html (string-replace text "||" "\r\n\r\n")) "")))
+
+;; md-unsupported? : string|#f -> boolean   markdown with what `md` does not do
+(define (md-unsupported? text) (and text (string-contains? text "[[[")))
+
+;; header : Maker   the profile's url, description, what it builds on, when it was published
+(define (header p r s)
+  (and (not (md-unsupported? (hash-ref p 'description #f)))
+       (string-append
+        "<p class=\"profile-url-label\">\r\n" (phrase "SDR_OFF_URL") ":\r\n" "</p>\r\n"
+        "<pre class=\"profile-url\">" (hash-ref p 'url "null") "</pre>\r\n"
+        "<div class=\"profile-description\">\r\n" (md (hash-ref p 'description #f)) "</div>\r\n"
+        (if (equal? (hash-ref p 'derivation #f) (code:type-derivation-rule "constraint"))
+            (string-append
+             "<p class=\"profile-derivation\">\r\n"
+             (let* ([b (hash-ref p 'baseDefinition #f)] [d (and b ((site-definitions s) b))])
+               (if d
+                   (string-append (phrase "STRUC_DEF_PROFILE_BUILDS") " <a href=\"" (escape-xml (def-path d)) "\">"
+                                  (or (hash-ref (def-resource d) 'name #f) "null") "</a>.")
+                   (string-append (phrase "STRUC_DEF_PROFILE_BUILDS") " " (or b "null") ".")))
+             "</p>\r\n")
+            "")
+        "<p class=\"profile-publication\">\r\n"
+        (phrase "SD_SUMMARY_PUBLICATION" (display-date-time (hash-ref p 'date "")) (hash-ref p 'status "null")
+                (hash-ref p 'publisher "null"))
+        "\r\n</p>\r\n")))
+
+;; dense : string -> string   a package's id with "hl7.fhir." taken off
+(define (dense id) (if (string-prefix? id "hl7.fhir") (substring id 9) id))
+
+;; crumbs : Maker   the profile and what it builds on, each with the package it came from, down to
+;; the first specialization
+(define (crumbs p r s)
+  (define defs (site-definitions s))
+  (string-join
+   (cons (hash-ref p 'name "null")
+         (let loop ([d (let ([b (hash-ref p 'baseDefinition #f)]) (and b (defs b)))])
+           (if (not d) '()
+               (let ([t (def-resource d)])
+                 (cons (string-append
+                        (if (def-package-id d)
+                            (format "<a href=\"~a\">~a</a>:" (or (def-package-web d) "null") (dense (def-package-id d)))
+                            "")
+                        (format "<a href=\"~a\">~a</a>" (or (def-path d) "null") (hash-ref t 'name "null")))
+                       (if (equal? (hash-ref t 'derivation #f) (code:type-derivation-rule "specialization"))
+                           '()
+                           (loop (let ([b (hash-ref t 'baseDefinition #f)]) (and b (defs b))))))))))
+   " -&lt; "))
+
+;; typename : Maker   what kind of definition this is
+(define (typename p r s)
+  (define constraint? (equal? (hash-ref p 'derivation #f) (code:type-derivation-rule "constraint")))
+  (cond
+    [(or (eq? (extension-value p ext:obligation-profile-flag) #t) (eq? (extension-value p ext:obligation-profile) #t))
+     (phrase "SDT_OBLIGATION_PROFILE")]
+    [(equal? (hash-ref p 'type #f) "Extension") (phrase "SDT_EXTENSION")]
+    [else
+     (match (hash-ref p 'kind #f)
+       [(== (code:structure-definition-kind "complex-type")) (phrase (if constraint? "SDT_DT_PROF" "SDT_DT"))]
+       [(== (code:structure-definition-kind "logical")) (phrase (if constraint? "SDT_LM_PROF" "SDT_LM"))]
+       [(== (code:structure-definition-kind "primitive-type")) (phrase (if constraint? "SDT_PT_PROF" "SDT_PT"))]
+       [(== (code:structure-definition-kind "resource")) (phrase (if constraint? "SDT_RES_PROF" "SDT_RES"))]
+       [_ (phrase "SDT_DEF")])]))
+
+;; experimental-warning : Maker   a banner for an experimental or draft definition
+(define (experimental-warning p r s)
+  (cond
+    [(eq? (hash-ref p 'experimental #f) #t)
+     (string-append "<div><div style=\"border: 1px solid maroon; padding: 10px; background-color: #fffbf7; min-height: 160px;\">\r\n"
+                    "<img src=\"assets/images/dragon.png\" width=\"150\" style=\"float:left; mix-blend-mode: multiply; margin-right: 10px;\" title=\"Here Be Dragons!\" height=\"150\"/>\r\n"
+                    "<p><b>" (phrase "SDR_EXPERIMENTAL") "</b></p></div></div>")]
+    [(equal? (hash-ref p 'status #f) (code:publication-status "draft"))
+     (string-append "<div><div style=\"border: 1px solid maroon; padding: 10px; background-color: #efefef; min-height: 60px;\">\r\n"
+                    "<p><b>" (phrase "SDR_DRAFT") "</b></p></div></div>")]
+    [else ""]))
+
+;; other-versions : Maker   the definition in other FHIR versions: none are made here
+(define (other-versions p r s) "")
+
+;; present : Resource -> string   a canonical resource's title, else its name
+(define (present r) (or (hash-ref r 'title #f) (hash-ref r 'name #f) ""))
+
+;; uses : Maker   the guide's structures built on this one, and those that use it as a type's
+;; profile (scanned among the guide's own definitions, in url order). A profile named there is
+;; compared as the IG Publisher holds it by then: pinned to its version when the guide asks
+(define (uses p r s)
+  (define pin (ig-parameter (site-ig s) (code:ig-parameters "pin-canonicals")))
+  (define url (hash-ref p 'url #f))
+  (define (this? u) (and (string? u) (equal? (car (string-split u "|")) url)))
+  (define others
+    (sort (filter structure-definition? (site-guide-resources s)) string<? #:key (lambda (x) (hash-ref x 'url ""))))
+  (define (listed rs)
+    (string-join
+     (for/list ([x (in-list rs)])
+       (format "<a href=\"~a\">~a</a>" (escape-xml (format "StructureDefinition-~a.html" (hash-ref x 'id))) (escape-xml (present x))))
+     ", "))
+  (define derived (filter (lambda (x) (this? (hash-ref x 'baseDefinition #f))) others))
+  (define users
+    (filter (lambda (x)
+              (for*/or ([e (in-list (hash-ref (hash-ref x 'differential (hasheq)) 'element '()))]
+                        [t (in-list (hash-ref e 'type '()))])
+                (member url (map (lambda (u) (pinned (site-definitions s) pin u)) (hash-ref t 'profile '())))))
+            others))
+  (string-append
+   (if (null? derived) "" (string-append "<p>\r\n" (phrase "STRUC_DEF_DERIVED_PROFILE") " " (listed derived) "</p>\r\n"))
+   (if (null? users) "" (string-append "<p>\r\n" (phrase "STRUC_DEF_REFER_PROFILE") " " (listed users) "</p>\r\n"))))
+
+;; ctxts : Maker   where an extension may be used, as a list
+(define (ctxts p r s)
+  (and (for/and ([c (in-list (hash-ref p 'context '()))]) (not (hash-has-key? c 'extension)))
+       (compose-xhtml
+        (el "ul" '()
+            (for/list ([c (in-list (hash-ref p 'context '()))])
+              (el "li" '() (list (txt (hash-ref c 'type "")) (txt " ") (txt (hash-ref c 'expression "")))))))))
+
+;; sd-use-context : Maker   the same, in words (useContext); a deprecated or modifier extension,
+;; and a context restricted to some FHIR versions, are not written here
+(define (sd-use-context p r s)
+  (define cs (hash-ref p 'context '()))
+  (define defs (site-definitions s))
+  (and (not (equal? (extension-value p ext:structuredefinition-standards-status) (code:standards-status "deprecated")))
+       (not (modifier-extension? p))
+       (for/and ([c (in-list cs)]) (not (hash-has-key? c 'extension)))
+       (compose-xhtml
+        #:pretty? #t
+        (append
+         (if (null? cs)
+             (list (el "p" '() (list (txt (phrase "SDR_EXT_ANY")))))
+             (list (el "p" '() (list (txt (phrase "SDR_EXT_ELEM"))))
+                   (el "ul" '() (for/list ([c (in-list cs)]) (context-item c defs (site-spec-path s))))))
+         (let ([inv (hash-ref p 'contextInvariant '())])
+           (cond
+             [(null? inv) '()]
+             [(null? (cdr inv))
+              (list (el "p" '() (list (txt (phrase "SDR_EXT_CTXT_PATH")) (txt ": ")))
+                    (el "p" '() (list (el "code" '() (list (txt (car inv)))))))]
+             [else
+              (list (el "p" '() (list (txt (phrase "SDR_EXT_CTXT_PATHS")) (txt ": ")))
+                    (el "ul" '() (for/list ([i (in-list inv)]) (el "li" '() (list (el "code" '() (list (txt i))))))))]))))))
+
+(define (modifier-extension? p)
+  (for/or ([e (in-list (hash-ref (hash-ref p 'snapshot (hash-ref p 'differential (hasheq))) 'element '()))])
+    (and (equal? (hash-ref e 'path #f) "Extension") (eq? (hash-ref e 'isModifier #f) #t))))
+
+;; context-item : json Definitions string -> Node   one place an extension may be used
+(define (context-item c defs spec-path)
+  (define expr (hash-ref c 'expression ""))
+  (match (hash-ref c 'type #f)
+    [(== (code:extension-context-type "element"))
+     (define tn (car (string-split expr ".")))
+     (define t (defs (string-append "http://hl7.org/fhir/StructureDefinition/" tn)))
+     (define root? (and (not (string-contains? expr ".")) t
+                        (equal? (hash-ref (def-resource t) 'kind #f) (code:structure-definition-kind "resource"))))
+     (el "li" '()
+         (list (el "code" '() (list (if (and t (def-path t)) (el "a" (list (cons "href" (def-path t))) (list (txt expr))) (txt expr))))
+               (txt (string-append " " (phrase (if root? "SDR_EXT_ROOT_ELEMENTS" "SDR_EXT_ELEMENTS"))))))]
+    [(== (code:extension-context-type "extension"))
+     (define t (defs expr))
+     (el "li" '()
+         (list (txt (phrase "SDR_EXT_EXT")) (txt ": ")
+               (if (and t (def-path t))
+                   (el "a" (list (cons "href" (def-path t))) (list (txt (present (def-resource t)))))
+                   (el "code" '() (list (txt expr))))))]
+    [(== (code:extension-context-type "fhirpath"))
+     (el "li" '() (list (el "a" (list (cons "href" (string-append spec-path "/fhirpath.html"))) (list (txt (phrase "SDR_EXT_PATH")))) (txt expr)))]
+    [_ (el "li" '() (list (txt "?type?: ") (txt expr)))]))
+
+;; not-yet : string -> Maker   what the IG Publisher itself writes for a view it does not make yet
+;; (fragmentError: its words in maroon)
+(define ((not-yet words) p r s)
+  (string-append "<p><span style=\"color: maroon; font-weight: bold\">" (escape-xml words) "</span></p>\r\n"))
+
 ;; kinds : (listof (kind . Maker))   in the order the IG Publisher writes them
 (define kinds
   (list (cons "maturity" maturity)
         (cons "status" status)
         (cons "validate" validate)
         (cons "history" history)
-        (cons "contained-index" contained-index)))
+        (cons "contained-index" contained-index)
+        (cons "header" (sd-only header))
+        (cons "crumbs" (sd-only crumbs))
+        (cons "typename" (sd-only typename))
+        (cons "experimental-warning" (sd-only experimental-warning))
+        (cons "other-versions" (sd-only other-versions))
+        (cons "uses" (sd-only uses))
+        (cons "ctxts" (sd-only ctxts))
+        (cons "sd-use-context" (sd-only sd-use-context))
+        (cons "shex" (sd-only (not-yet "yet to be done: shex as html")))
+        (cons "json-schema" (sd-only (not-yet "yet to be done: json schema as html")))))
 
 ;; resource-fragments : Resource Site -> (listof Fragment)   every fragment of `kinds` the IG
 ;; Publisher writes for the resource
 (define (resource-fragments r s)
-  (define p (published-resource r (site-ig s) #:example? (and ((site-example? s) r) #t)))
+  (define p (published-resource r (site-ig s) #:example? (and ((site-example? s) r) #t)
+                                #:run-date (site-run-date s)))
   (define base (format "~a-~a" (hash-ref r 'resourceType) (hash-ref r 'id)))
   (append*
    (for/list ([k (in-list kinds)])
@@ -170,7 +381,7 @@
   (require rackunit)
   (define ig (hasheq 'resourceType "ImplementationGuide" 'id "g" 'url "http://x/ImplementationGuide/g"
                      'version "1.0" 'packageId "x.y"))
-  (define s (site ig "x.y" "http://hl7.org/fhir/R4" "dev" (lambda (r) (equal? (hash-ref r 'id) "ex")) (lambda (r) #t) '("en")))
+  (define s (site ig "x.y" "http://hl7.org/fhir/R4" "dev" (lambda (r) (equal? (hash-ref r 'id) "ex")) (lambda (r) #t) '("en") (lambda (u) #f) "2026-01-02T03:04:05+00:00" '()))
   (define ex (hasheq 'resourceType "Patient" 'id "ex"))
   (define fr (resource-fragments ex s))
   (check-equal? (map car fr)

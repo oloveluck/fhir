@@ -286,7 +286,9 @@
                  ;; the extensions package's (a guide's pins, as CRMI writes them)
                  "http://hl7.org/fhir/StructureDefinition/cqf-expansionParameters"
                  ;; an actor's obligation on an element (a guide's scaffold lists them)
-                 "http://hl7.org/fhir/StructureDefinition/obligation")
+                 "http://hl7.org/fhir/StructureDefinition/obligation"
+                 ;; a profile that only states obligations (the site names its kind)
+                 "http://hl7.org/fhir/StructureDefinition/obligation-profile-flag")
                (list (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
                            "hl7.fhir.uv.extensions.r4"))))
 (define target-core-r5
@@ -331,7 +333,9 @@
                   "http://hl7.org/fhir/tools/StructureDefinition/resource-sort"
                   ;; what the site's data says of a definition: its maturity, its obligations
                   "http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm"
-                  "http://hl7.org/fhir/StructureDefinition/obligation")
+                  "http://hl7.org/fhir/StructureDefinition/obligation"
+                  ;; the older name of the extensions package's obligation-profile-flag
+                  "http://hl7.org/fhir/tools/StructureDefinition/obligation-profile")
                 "raco fhir check"
                 ;; the codes of an IG's definition parameters
                 #:codes '("http://hl7.org/fhir/tools/CodeSystem/ig-parameters")
