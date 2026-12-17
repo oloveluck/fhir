@@ -1,0 +1,20 @@
+markdown-corpus.json — texts and the HTML Jekyll writes for them (the truth fhir/site/markdown is
+held to by markdown-test.rkt). Each case: name, text, html.
+
+Texts
+- ips/NNN (114): every distinct text IPS 2.0.1's pages pass through Liquid's `markdownify` when the
+  IG Publisher 3.0.11 site source (temp/pages) of HL7/fhir-ips at tag 2.0.1 is rendered (found by
+  rendering it with fhir/site/build and recording each text). IPS is published under CC0-1.0.
+- kramdown/<dir>/<name> (211): every test/testcases/**/*.text of the kramdown 2.6.1 gem, except
+  man/ (the man page converter). MIT licence, Copyright (C) 2009-2013 Thomas Leitner.
+- gfm/<name> (13): every test/testcases/*.text of the kramdown-parser-gfm 1.1.0 gem. MIT licence,
+  Copyright (C) 2019 Thomas Leitner and contributors.
+The expected HTML is NOT the .html files beside kramdown's texts (those are kramdown's own parser
+with each test's options): it is what Jekyll writes for the text with the IG Publisher's settings.
+
+HTML
+Written by kramdown-oracle.rb: Jekyll 4.4.1's Markdown converter (kramdown 2.6.1,
+kramdown-parser-gfm 1.1.0, Rouge 4.7.0, Ruby 3.3.6) with kramdown-config.yml, the kramdown part of
+the configuration the IG Publisher 3.0.11 writes for Jekyll (read from its PublisherGenerator class:
+toc_levels 1..3, smart_quotes apos apos quot quot, typographic_symbols laquo "<<" raquo ">>").
+Regenerate: ruby kramdown-oracle.rb markdown-corpus.json
