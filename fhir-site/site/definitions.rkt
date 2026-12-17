@@ -11,10 +11,10 @@
 ;;; IG Publisher makes one, from no package, at the core specification's page for it.
 ;;;
 ;;; Data:
-;;;   A Def is (def resource path package-id package-web): the definition (its JSON as published:
-;;;   a guide's own with the guide's defaults), its web path, and its source package's id and web
-;;;   address (#f where the IG Publisher has none: the guide being built has no web address, the
-;;;   made Base no package).
+;;;   A Def is (def resource path package-id package-web package): the definition (its JSON as
+;;;   published: a guide's own with the guide's defaults), its web path, and its source package's id
+;;;   and web address (#f where the IG Publisher has none: the guide being built has no web address,
+;;;   the made Base no package), and that package's manifest (#f for the guide's own and Base).
 ;;;   A Package is (list manifest internals definitions): its package.json, its other/spec.internals
 ;;;   and its definitions by url (hash url -> jsexpr).
 ;;;   A Definitions is (string -> Def|#f), a canonical (a `|version` ignored) to its Def.
@@ -28,7 +28,7 @@
           [definition-index (->* ((listof hash?) hash?) (#:packages (listof list?)) (-> string? (or/c def? #f)))]
           [pinned (-> (-> string? (or/c def? #f)) (or/c string? #f) string? string?)]))
 
-(struct def (resource path package-id package-web) #:transparent)
+(struct def (resource path package-id package-web package) #:transparent)
 
 (define (str r k) (let ([v (hash-ref r k #f)]) (and (string? v) v)))
 
@@ -84,7 +84,7 @@
       (values (hash-ref r 'url)
               (def (with-guide-defaults r ig)
                    (format "~a-~a.html" (hash-ref r 'resourceType) (hash-ref r 'id))
-                   own-id #f))))
+                   own-id #f #f))))
   ;; every package's definition of a url, in the order the packages are given
   (define from-packages
     (for*/fold ([h (hash)]) ([p (in-list (reverse packages))]
@@ -99,7 +99,7 @@
                             (let ([web (package-paths (first p) (hasheq 'paths (hasheq (string->symbol u) override)))])
                               (hash-ref web u)))
                        (hash-ref paths u #f)))
-      (hash-update h u (lambda (ds) (cons (def d path (str (first p) 'name) (str (first p) 'url)) ds)) '())))
+      (hash-update h u (lambda (ds) (cons (def d path (str (first p) 'name) (str (first p) 'url) (first p)) ds)) '())))
   (define core-id
     (for/or ([p (in-list packages)])
       (and (equal? (hash-ref (first p) 'canonical #f) core-canonical) (str (first p) 'name))))
@@ -109,7 +109,7 @@
   (define base
     (and core-web
          (def (hasheq 'resourceType "StructureDefinition" 'url base-url 'name "Base" 'derivation (code:type-derivation-rule "specialization"))
-              (string-append core-web base-page) #f #f)))
+              (string-append core-web base-page) #f #f #f)))
   ;; a canonical with `|version` names that version where a package holds it, else the first
   (lambda (u)
     (define parts (string-split u "|"))
@@ -145,7 +145,7 @@
   (check-equal? (hash-ref (def-resource (d "http://x/StructureDefinition/p")) 'version) "2.0")
   (check-equal? (def-package-web (d "http://x/StructureDefinition/p")) #f)
   (check-equal? (d "http://hl7.org/fhir/StructureDefinition/Patient")
-                (def core-sd "http://hl7.org/fhir/R4/patient.html" "hl7.fhir.r4.core" "http://hl7.org/fhir/R4"))
+                (def core-sd "http://hl7.org/fhir/R4/patient.html" "hl7.fhir.r4.core" "http://hl7.org/fhir/R4" (first core)))
   (check-equal? (def-path (d "http://hl7.org/fhir/StructureDefinition/Base")) "http://build.fhir.org/types.html#Base")
   (check-false (d "http://nowhere"))
   (check-equal? (pinned d "pin-all" "http://x/StructureDefinition/p") "http://x/StructureDefinition/p|2.0")

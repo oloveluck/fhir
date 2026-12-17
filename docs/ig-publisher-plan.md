@@ -250,8 +250,20 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    ConstraintKeyComparator as written — the comparator drops a character before comparing two
    keys' stems). `inv`, `inv-key`, `inv-diff`: 384 of 384 fragments the same on the first run. A
    constraint's requirements are written as text (the publisher renders them as markdown; no IPS
-   constraint has any). Not yet: the terminology bindings tables (`tx`), the dictionary, and
-   drawing from this toolkit's own snapshot.
+   constraint has any).
+   *The terminology bindings* (`fhir/site/profile-terminology`: tx, txDiff, txItem,
+   txValueSetCells, additionalBindings, showVersion through ResourceRenderer's
+   renderVersionReference, getSourcePackageName and presentVersion, read from their source). A
+   row a binding and one for each additional binding (the max and min value set extensions, the
+   additional-binding extension); a value set's version as stated (`|v`), as this guide's, as a
+   package's or as the terminology server answered; its source as the core specification, this
+   guide, a package by its name and major.minor version, or the server's host; the
+   documentation's markdown read back into the table as the publisher's XhtmlNode.markdown does
+   (`parse-xhtml-fragment`). A definition now keeps its package's manifest, which the source cell
+   reads. In the differential view an element points at what it derives from, so its value set's
+   link is in the unchanged style. `tx`, `tx-key`, `tx-must-support`, `tx-diff`,
+   `tx-diff-must-support`: 320 of 320 the same (as first run, 254; the 66 others were that style). Not
+   yet: the dictionary, the grid, the mappings, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

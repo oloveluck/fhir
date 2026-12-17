@@ -43,7 +43,8 @@
                                #:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
                                #:fetched-value-set (-> string? (or/c (cons/c hash? string?) #f)))
                               any/c)]
-          [supplemented-differential (-> hash? (listof hash?))]))
+          [supplemented-differential (-> hash? (listof hash?))]
+          [purpose-node (-> string? (or/c string? #f) el?)]))
 
 (struct ctx (sd defs core defs-file prefix anchors constraint-mode? diff? code-display fetched-value-set pointer
              all-invariants? opaque mode columns ob-lists? actors inner-prefix))
@@ -1302,7 +1303,7 @@
              (list (td (if url
                            (el "a" (append (list (cons "href" url)) (if uri (list (cons "title" uri)) '())) (list (txt display)))
                            (el "span" (list (cons "title" (cadr x))) (list (txt display)))))
-                   (td (purpose-node cx (car x))))
+                   (td (purpose-node (ctx-core cx) (car x))))
              (if any? (list (td (txt (phrase (if (cadddr x) "ADD_BIND_ANY_REP" "ADD_BIND_ALL_REP"))))) '())
              ;; the documentation as innerHTML: parsed inside a div, which stays
              (if doco? (list (if (caddr x) (td (el "div" '() (list (txt (caddr x))))) (td))) '())))))
@@ -1311,9 +1312,8 @@
     (set-piece-children! p (cons head rows))
     (cell-add! c p)))
 
-;; purpose-node : ctx string -> Node   renderPurpose, as an R4 guide writes it
-(define (purpose-node cx purpose)
-  (define core (ctx-core cx))
+;; purpose-node : string string -> Node   renderPurpose, as an R4 guide writes it
+(define (purpose-node core purpose)
   (define (a href title text) (el "a" (list (cons "href" href) (cons "title" title)) (list (txt text))))
   (define (span title text) (el "span" (list (cons "title" title)) (list (txt text))))
   (match purpose

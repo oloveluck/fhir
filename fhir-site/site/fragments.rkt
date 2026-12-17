@@ -50,8 +50,9 @@
          fhir/site/phrases fhir/site/xhtml fhir/site/definitions
          (only-in fhir/site/commonmark commonmark->html)
          (only-in fhir/site/profile-table profile-table supplemented-differential)
-         (only-in fhir/site/profile-views key-elements must-support-elements view-elements view-opaque)
+         (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
          (only-in fhir/site/profile-invariants invariants-table)
+         (only-in fhir/site/profile-terminology terminology-table tx)
          (only-in fhir/site/template ig-parameter)
          (only-in fhir/site/stubs replaced)
          (only-in fhir/igtools/codes code:ig-parameters)
@@ -545,7 +546,31 @@
         (cons "obligations-actor-<actor>-all" (sd-only (lambda (p r s) (obligations-for-actors p r s #t))))
         (cons "inv" (sd-only (lambda (p r s) (invariants-view p r s 'snapshot))))
         (cons "inv-key" (sd-only (lambda (p r s) (invariants-view p r s 'key))))
-        (cons "inv-diff" (sd-only (lambda (p r s) (invariants-view p r s 'diff))))))
+        (cons "inv-diff" (sd-only (lambda (p r s) (invariants-view p r s 'diff))))
+        (cons "tx" (sd-only (lambda (p r s) (terminology-view p r s 'snapshot))))
+        (cons "tx-key" (sd-only (lambda (p r s) (terminology-view p r s 'key))))
+        (cons "tx-must-support" (sd-only (lambda (p r s) (terminology-view p r s 'must-support))))
+        (cons "tx-diff" (sd-only (lambda (p r s) (terminology-view p r s 'diff))))
+        (cons "tx-diff-must-support" (sd-only (lambda (p r s) (terminology-view p r s 'diff-must-support))))))
+
+;; terminology-view : Published Resource Site View -> string|#f   tx and txDiff: the bindings of the
+;; snapshot's elements (all, the key elements', the must-support ones) or of the differential's (all,
+;; those it marks must-support)
+(define (terminology-view p r s view)
+  (define sd ((site-snapshot s) r))
+  (define (snapshot) (hash-ref (hash-ref sd 'snapshot (hasheq)) 'element '()))
+  (define (differential) (hash-ref (hash-ref sd 'differential (hasheq)) 'element '()))
+  (and sd
+       (terminology-table
+        (tx (site-definitions s) (site-fetched-value-set s) (string-append (site-spec-path s) "/"))
+        sd
+        (case view
+          [(key) (view-elements (key-elements sd (lambda (u) (let ([d ((site-definitions s) u)]) (and d (def-resource d))))))]
+          [(must-support) (filter (lambda (e) (must-support-element? sd e)) (snapshot))]
+          [(diff) (differential)]
+          [(diff-must-support) (filter (lambda (e) (eq? (hash-ref e 'mustSupport #f) #t)) (differential))]
+          [else (snapshot)])
+        #:diff? (and (memq view '(diff diff-must-support)) #t))))
 
 ;; invariants-view : Published Resource Site View -> string|#f   invOldMode: the constraints of the
 ;; elements a view shows (the snapshot's, the key elements', the differential's with what it implies)

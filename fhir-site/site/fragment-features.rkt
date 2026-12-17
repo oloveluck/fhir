@@ -65,7 +65,10 @@
     ("obligations-actor-<actor>" "the same for each actor the guide defines: only that actor's obligations drawn")
     ("obligations-actor-<actor>-all" "")
     ("inv" "the constraints of the snapshot's elements, by key (profile-invariants.rkt)")
-    ("inv-key" "of the key elements") ("inv-diff" "of the differential's elements")))
+    ("inv-key" "of the key elements") ("inv-diff" "of the differential's elements")
+    ("tx" "the bindings of the snapshot's elements, with their additional bindings, versions and sources (profile-terminology.rkt)")
+    ("tx-key" "of the key elements") ("tx-must-support" "of the must-support elements")
+    ("tx-diff" "of the differential's elements") ("tx-diff-must-support" "of those the differential marks must-support")))
 
 ;; XML and Turtle, not made by decision
 (define out (quote ("xml-html" "ttl-html" "pseudo-xml" "pseudo-ttl" "template-xml" "template-ttl")))

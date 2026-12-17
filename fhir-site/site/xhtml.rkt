@@ -21,15 +21,45 @@
 ;;;   A Node is (el name attrs children) | (txt string) | (comment string).
 ;;;   attrs: (listof (cons string (or/c string #f))), in order; children: (listof Node).
 
-(require racket/contract racket/list racket/string)
+(require (prefix-in x: xml) racket/contract racket/list racket/string)
 
 (provide (struct-out el) (struct-out txt) (struct-out comment) hash-map-order
          (contract-out
           [compose-xhtml (->* ((or/c el? txt? comment? (listof (or/c el? txt? comment?)))) (#:xml? any/c #:pretty? any/c) string?)]
           [attr (-> el? string? (or/c string? #f) el?)]
-          [add (-> el? (or/c el? txt? comment?) el?)]))
+          [add (-> el? (or/c el? txt? comment?) el?)]
+          [parse-xhtml-fragment (-> string? (or/c (listof (or/c el? txt? comment?)) #f))]))
 
 (struct el (name attrs children) #:transparent)
+;; parse-xhtml-fragment : string -> (listof Node)|#f   XhtmlParser over "<div>…</div>": the nodes
+;; inside, whitespace kept; #f when the text is not well-formed
+(define (parse-xhtml-fragment s)
+  (define doc
+    (with-handlers ([exn:fail? (lambda (e) #f)])
+      (parameterize ([x:collapse-whitespace #f] [x:read-comments #t])
+        (x:read-xml (open-input-string (string-append "<div>" s "</div>"))))))
+  (and doc (merge-text (map from-xml (x:element-content (x:document-element doc))))))
+(define named-entities (hash 'nbsp "\u00A0" 'amp "&" 'lt "<" 'gt ">" 'quot "\"" 'apos "'"))
+(define (from-xml n)
+  (cond
+    [(x:element? n)
+     (el (symbol->string (x:element-name n))
+         (for/list ([a (in-list (x:element-attributes n))]) (cons (symbol->string (x:attribute-name a)) (x:attribute-value a)))
+         (merge-text (map from-xml (x:element-content n))))]
+    [(x:pcdata? n) (txt (x:pcdata-string n))]
+    [(x:cdata? n) (txt (x:cdata-string n))]
+    [(x:entity? n)
+     (define v (x:entity-text n))
+     (txt (if (number? v) (string (integer->char v)) (hash-ref named-entities v (format "&~a;" v))))]
+    [(x:comment? n) (comment (x:comment-text n))]
+    [else (txt "")]))
+;; merge-text : (listof Node) -> (listof Node)   adjacent text as one node, as the parser keeps it
+(define (merge-text ns)
+  (let loop ([ns ns] [acc '()])
+    (cond [(null? ns) (reverse acc)]
+          [(and (txt? (car ns)) (pair? acc) (txt? (car acc)))
+           (loop (cdr ns) (cons (txt (string-append (txt-content (car acc)) (txt-content (car ns)))) (cdr acc)))]
+          [else (loop (cdr ns) (cons (car ns) acc))])))
 (struct txt (content) #:transparent)
 (struct comment (content) #:transparent)
 
@@ -142,6 +172,10 @@
 
 (module+ test
   (require rackunit)
+  ;; markdown's HTML read back: elements, an entity, the text between them
+  (check-equal? (parse-xhtml-fragment "<p>a <code>b[x]</code> &quot;c&quot;.</p>\n")
+                (list (el "p" '() (list (txt "a ") (el "code" '() (list (txt "b[x]"))) (txt " \"c\"."))) (txt "\n")))
+  (check-false (parse-xhtml-fragment "<p>unclosed"))
   (check-equal? (compose-xhtml (el "ul" '() '())) "<ul></ul>")
   (check-equal? (compose-xhtml (el "ul" '() '()) #:xml? #t) "<ul/>")
   (check-equal? (compose-xhtml (el "br" '() '())) "<br/>")
