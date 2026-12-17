@@ -37,6 +37,15 @@
                          ("fcp-approved-specification"
                           . "a parameter the template's stylesheet reads that the tools package does not list")))
      '()))
+  (test-case "site/snapshot.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/snapshot.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("pattern" . "the JSON key a pattern[x] begins with")
+                         ("id" . "a FHIR type's name: the id primitive's definition, which names its type")))
+     '()))
   (test-case "site/stubs.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/stubs.rkt" "fhir")

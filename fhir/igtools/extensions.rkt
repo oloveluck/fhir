@@ -18,6 +18,7 @@
          ext:obligation
          ext:obligation-profile
          ext:resource-sort
+         ext:snapshot-base-version
          ext:snapshot-source
          ext:structuredefinition-compliesWithProfile
          ext:structuredefinition-conformance-derivedFrom
@@ -129,6 +130,13 @@
                         (list)
                         '("ImplementationGuide.definition.resource")
                         "hl7.fhir.uv.tools.r4"))
+(define ext:snapshot-base-version
+  (extension-definition "snapshot-base-version"
+                        "http://hl7.org/fhir/tools/StructureDefinition/snapshot-base-version"
+                        '("string")
+                        (list)
+                        '("StructureDefinition.snapshot")
+                        "hl7.fhir.uv.tools.r4"))
 (define ext:snapshot-source
   (extension-definition "snapshot-source"
                         "http://hl7.org/fhir/tools/StructureDefinition/snapshot-source"
@@ -201,6 +209,7 @@
    ext:obligation
    ext:obligation-profile
    ext:resource-sort
+   ext:snapshot-base-version
    ext:snapshot-source
    ext:structuredefinition-compliesWithProfile
    ext:structuredefinition-conformance-derivedFrom

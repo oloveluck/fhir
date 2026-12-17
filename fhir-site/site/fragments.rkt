@@ -629,12 +629,12 @@
 ;; the definitions of the guide's own structures are read as the Site draws them (with their
 ;; snapshots), every other one as its package has it
 (define (structure-expansion p r s)
-  (define sd ((site-snapshot s) r))
+  (define sd (drawn-snapshot s r))
   (define defs (site-definitions s))
   (define own (for/hash ([x (in-list (site-guide-resources s))] #:when (structure-definition? x)) (values (hash-ref x 'url #f) x)))
   (define (structure u)
     (define c (canonical-url u))
-    (cond [(hash-ref own c #f) => (site-snapshot s)]
+    (cond [(hash-ref own c #f) => (lambda (x) (drawn-snapshot s x))]
           [(defs u) => (lambda (d) (let ([x (def-resource d)]) (and (equal? (hash-ref x 'resourceType #f) "StructureDefinition") x)))]
           [else #f]))
   (and sd (hash-ref sd 'snapshot #f)
@@ -698,7 +698,7 @@
 (define ((profile-summary all?) p r s)
   (define defs (site-definitions s))
   (define pin (ig-parameter (site-ig s) (code:ig-parameters "pin-canonicals")))
-  (define snapshot (let ([sd ((site-snapshot s) r)]) (if sd (hash-ref (hash-ref sd 'snapshot (hasheq)) 'element '()) '())))
+  (define snapshot (let ([sd (drawn-snapshot s r)]) (if sd (hash-ref (hash-ref sd 'snapshot (hasheq)) 'element '()) '())))
   (define elements (hash-ref (hash-ref p 'differential (hasheq)) 'element '()))
   (define (str e k) (let ([v (hash-ref e k #f)]) (and (string? v) v)))
   ;; core-type? : a type the specification defines, by its name alone (fetchTypeDefinition: a
@@ -940,7 +940,7 @@
   (define defs (site-definitions s))
   (define canonical (hash-ref (site-ig s) 'url ""))
   (define guide-base (regexp-replace #rx"/ImplementationGuide/.*$" canonical ""))
-  (define (snapshot-of sd) (let ([x ((site-snapshot s) sd)]) (and x (hash-ref (hash-ref x 'snapshot (hasheq)) 'element #f))))
+  (define (snapshot-of sd) (let ([x (drawn-snapshot s sd)]) (and x (hash-ref (hash-ref x 'snapshot (hasheq)) 'element #f))))
   (define (page-of sd) (let ([d (defs (hash-ref sd 'url ""))]) (if d (def-path d) (format "StructureDefinition-~a.html" (hash-ref sd 'id)))))
   (define constraint? (lambda (sd) (equal? (hash-ref sd 'derivation #f) (code:type-derivation-rule "constraint"))))
   (define processed (make-hash))
@@ -1029,7 +1029,7 @@
 ;; hl7.fhir.pubpack`).
 (define (element-view p r s #:prefix [prefix "e"])
   (define groupings (resource-groupings))
-  (define sd ((site-snapshot s) r))
+  (define sd (drawn-snapshot s r))
   (define specs (and groupings (hash-ref groupings (string->symbol (hash-ref p 'type "")) #f)))
   (cond
     [(not groupings) #f]
@@ -1059,7 +1059,7 @@
 ;; table's rows, flat (generateAttributeTable), and the box's style. Operations a type names
 ;; (the tools' type-operation extension) are not drawn.
 (define (class-table p r s #:all? [all? #f])
-  (define sd ((site-snapshot s) r))
+  (define sd (drawn-snapshot s r))
   (define defs (site-definitions s))
   (define (type-name x)
     (let* ([t (hash-ref x 'type #f)] [t (if (and (string? t) (not (equal? t ""))) t (hash-ref x 'name ""))])
@@ -1116,14 +1116,14 @@
 ;; (ip-statements.rkt): for a resource the IG Publisher can read
 (define (ip-statements-view p r s)
   (and ((site-readable? s) r)
-       (ip-statements p (and (structure-definition? r) ((site-snapshot s) r))
+       (ip-statements p (and (structure-definition? r) (drawn-snapshot s r))
                       (site-package-id s) ((site-example? s) r)
                       (site-definitions s) (site-fetched-value-set s))))
 
 ;; grid-view : Maker   grid: the snapshot's must-support elements under its root, as a grid of their
 ;; constraints and usage (empty for a snapshot with no elements)
 (define (grid-view p r s)
-  (define sd ((site-snapshot s) r))
+  (define sd (drawn-snapshot s r))
   (and sd (hash-ref sd 'snapshot #f)
        (if (null? (hash-ref (hash-ref sd 'snapshot) 'element '()))
            ""
@@ -1133,14 +1133,14 @@
 
 ;; pseudo-json-view : Maker   the profile as annotated JSON (StructureDefinitionRenderer.pseudoJson)
 (define (pseudo-json-view p r s)
-  (define sd ((site-snapshot s) r))
+  (define sd (drawn-snapshot s r))
   (and sd (pseudo-json sd (site-definitions s) (site-spec-path s) #:fetched-value-set (site-fetched-value-set s))))
 
 ;; maps : Maker   a profile's mappings (StructureDefinitionRenderer.mappings): three tables — to
 ;; the guide's own structures, to others, to what no structure stands for — each the profile table in
 ;; its mappings mode; "No Mappings" when all three are empty
 (define (maps p r s)
-  (define sd ((site-snapshot s) r))
+  (define sd (drawn-snapshot s r))
   (define defs (site-definitions s))
   (define (resolve u) (let ([d (defs u)]) (and d (cons (def-resource d) (def-path d)))))
   (define own (filter structure-definition? (site-guide-resources s)))
@@ -1284,7 +1284,7 @@
          [p (pinned-canonicals p s)]
          [text ((site-narrative s) r)]
          [p (if text (hash-set p 'text text) p)]
-         [sd (and (structure-definition? r) ((site-snapshot s) r))]
+         [sd (and (structure-definition? r) (drawn-snapshot s r))]
          [p (if (and sd (hash-ref sd 'snapshot #f))
                 (for/fold ([p p]) ([k (in-list '(mapping differential snapshot))] #:when (hash-has-key? sd k))
                   (hash-set p k (hash-ref sd k)))
@@ -1325,6 +1325,15 @@
                                      (pinned loaded policy v)
                                      v))))
      (if (equal? (hash-ref q 'resourceType #f) "ValueSet") (pinned-value-set loaded policy q) q)]))
+
+;; drawn-snapshot : Site Resource -> SD|#f   the StructureDefinition a profile's tables are drawn
+;; from: the Site's, its canonicals pinned as the IG Publisher pins the published resource (a
+;; snapshot is pinned too: the core's `targetProfile` of Organization is `Organization|4.0.1`
+;; there); made once a StructureDefinition
+(define drawn-cache (make-weak-hasheq))
+(define (drawn-snapshot s r)
+  (define sd ((site-snapshot s) r))
+  (and sd (hash-ref! drawn-cache sd (lambda () (pinned-canonicals sd s)))))
 
 ;; load-order : (listof string)   the order the IG Publisher loads definitions in, by type
 ;; (PublisherBase.metadataResourceNames; ConceptMap and SearchParameter are named twice there, so
@@ -1404,14 +1413,14 @@
 ;; classic-mappings-view : Resource Site boolean boolean -> string|#f   maps-classic: the mappings
 ;; of the snapshot the site draws, or of the differential
 (define (classic-mappings-view r s complete? diff?)
-  (define sd ((site-snapshot s) r))
+  (define sd (drawn-snapshot s r))
   (and sd (classic-mappings (string-append (site-spec-path s) "/") sd complete? diff?)))
 
 ;; dictionary-view : Published Resource Site View boolean -> string|#f   dict: the data dictionary of
 ;; the elements a view shows (the snapshot's, with or without what the profile prohibits; the
 ;; differential's with what it implies; the key elements'; the must-support ones')
 (define (dictionary-view p r s view profiled-out?)
-  (define sd ((site-snapshot s) r))
+  (define sd (drawn-snapshot s r))
   (and sd (hash-ref sd 'snapshot #f)
        (dictionary (table-context sd (site-definitions s) (string-append (site-spec-path s) "/")
                                   #:code-display (site-code-display s) #:fetched-value-set (site-fetched-value-set s))
@@ -1429,7 +1438,7 @@
 ;; snapshot's elements (all, the key elements', the must-support ones) or of the differential's (all,
 ;; those it marks must-support)
 (define (terminology-view p r s view)
-  (define sd ((site-snapshot s) r))
+  (define sd (drawn-snapshot s r))
   (define (snapshot) (hash-ref (hash-ref sd 'snapshot (hasheq)) 'element '()))
   (define (differential) (hash-ref (hash-ref sd 'differential (hasheq)) 'element '()))
   (and sd
@@ -1447,7 +1456,7 @@
 ;; invariants-view : Published Resource Site View -> string|#f   invOldMode: the constraints of the
 ;; elements a view shows (the snapshot's, the key elements', the differential's with what it implies)
 (define (invariants-view p r s view)
-  (define sd ((site-snapshot s) r))
+  (define sd (drawn-snapshot s r))
   (and sd
        (invariants-table sd
                          (case view
@@ -1491,7 +1500,7 @@
 ;; id suffix.
 (define (profile-view p r s view all? [mode 'summary] #:prefix [prefix* #f] #:id-suffix [suffix* #f]
                       #:actors [actors (guide-actor-urls s)] #:inner-prefix [inner-prefix #f])
-  (define sd ((site-snapshot s) r))
+  (define sd (drawn-snapshot s r))
   (define diff? (eq? view 'diff))
   (define-values (letter selection)
     (case view

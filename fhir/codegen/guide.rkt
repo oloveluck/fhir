@@ -391,6 +391,8 @@
                   "http://hl7.org/fhir/tools/StructureDefinition/type-profile-constraints"
                   ;; where an obligation a snapshot carries was stated (an obligation's Source)
                   "http://hl7.org/fhir/tools/StructureDefinition/snapshot-source"
+                  ;; the version of the definition a generated snapshot was built on
+                  "http://hl7.org/fhir/tools/StructureDefinition/snapshot-base-version"
                   ;; what a profile's page says uses it besides profiles and examples: profiles
                   ;; that draw in its obligations, impose it or comply with it; where it came from
                   ;; (the tools package's older copies of the first and last have the same ids)

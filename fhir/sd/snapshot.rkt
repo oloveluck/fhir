@@ -38,7 +38,9 @@
   [shipped-snapshot  (-> hash? (or/c #f (listof hash?)))]
   ;; the framework types no snapshot describes usefully (Resource, Element, Extension, …)
   [opaque-type?      (-> string? boolean?)]
-  [snapshot-paths    (-> list? list?)]))    ; elements -> their paths
+  [snapshot-paths    (-> list? list?)]     ; elements -> their paths
+  ;; how a differential element is laid over the element it starts from (below)
+  [current-differential-merger (parameter/c (-> hash? hash? boolean? (-> hash? hash? hash?) hash?))]))
 
 ;; sd-jsexpr -> (listof element-jsexpr)
 (define (generate-snapshot sd)
@@ -88,9 +90,16 @@
                           #:when (string-prefix? (element-id b) prefix)
                           #:unless (string-contains? (substring (element-id b) (string-length prefix)) ":"))
          (define kid-id (string-append sid "." (substring (element-id b) (string-length prefix))))
-         (if (index-of-id r kid-id)
-             r
-             (insert-under r (drop-last-segment kid-id) (hash-set b 'id kid-id))))])))
+         (define kid (hash-set b 'id kid-id))
+         (cond
+           [(index-of-id r kid-id) r]
+           ;; an element of extensions with a slice the differential names is sliced as every
+           ;; extension element is (ProfilePathProcessor's makeExtensionSlicing), and documented
+           ;; as one (`documented`)
+           [(and (extension-element? kid)
+                 (for/or ([x (in-list r)]) (string-prefix? (element-id x) (string-append kid-id ":"))))
+            (insert-under r (drop-last-segment kid-id) (hash-set (as-an-extension kid) 'slicing extension-slicing))]
+           [else (insert-under r (drop-last-segment kid-id) kid)]))])))
 
 ;; with-implied-type-slices : Result Result -> Result
 ;; A choice sliced by type has a slice for every type it allows (ProfilePathProcessor's
@@ -334,7 +343,8 @@
        ;; every element the type defines: its children, and the children of its backbone
        ;; elements (Dosage.doseAndRate.dose[x]) — a type's snapshot holds no deeper datatype, so
        ;; a datatype child stays unexpanded until the profile dives into it too
-       (for/fold ([r result]) ([k (in-list (cdr (base-type-snapshot t)))]   ; cdr drops the type's root
+       ;; (what a datatype's elements do not pass on is left out, as for a parent's: `inherited`)
+       (for/fold ([r result]) ([k (in-list (inherited (cdr (base-type-snapshot t)) #f))]   ; cdr drops the type's root
                                #:unless (string-contains? (hash-ref k 'id (hash-ref k 'path "")) ":"))
          (define seg (substring (hash-ref k 'path) (add1 (string-length t))))
          (define kid (hash-set* k 'path (string-append path "." seg) 'id (string-append id "." seg)))
@@ -343,8 +353,31 @@
            ;; the profile already constrains this child, but a DIFFERENTIAL element states only
            ;; what it changes — fill in the datatype's definition for every key it omits (notably
            ;; `type`, without which we could not dive further)
-           [at (list-set r at (fill-missing (based-on-definition (list-ref r at) k) kid))]
+           ;; (an element of extensions says nothing of extensions in general: `documented`)
+           [at (sliced-from (list-set r at (fill-missing (based-on-definition (list-ref r at) k)
+                                                        (if (extension-element? kid) (as-an-extension kid) kid)))
+                            kid k)]
            [else (insert-under r (drop-last-segment (hash-ref kid 'id)) (with-base kid))]))])))
+
+;; sliced-from : Result Element Element -> Result   the slices the differential names of an element
+;; inside a datatype (`Coding.display.extension:translation`) were placed before the datatype was
+;; read, from the differential alone: each is the datatype's element as its slice documents it
+;; (`documented`: an extension's root words), with what it does not state filled from there, and
+;; the conditions of the definition it is typed by
+(define (sliced-from r kid defn)
+  (define prefix (string-append (hash-ref kid 'id) ":"))
+  (for/list ([e (in-list r)])
+    (define id (element-id e))
+    (cond
+      [(and (string-prefix? id prefix) (not (string-contains? (substring id (string-length prefix)) ".")))
+       (define template (documented (hash-remove (hash-remove kid 'slicing) 'id) e))
+       (define filled (fill-missing (based-on-definition e defn) (hash-remove template 'min)))
+       (define profile (typed-profile filled e))
+       (define root (and profile (definition-root profile)))
+       (if (and root (pair? (hash-ref root 'condition '())) (not (hash-has-key? filled 'condition)))
+           (hash-set filled 'condition (hash-ref root 'condition))
+           filled)]
+      [else e])))
 
 ;; apply-slice-stub : result slice-id path -> result   a slice named only through its children
 ;; (`c:b.code` without `c:b`): the unsliced element's definition, optional, after the sliced element
@@ -472,7 +505,7 @@
       ;; (`component.code`): it is matched by id, and a new one is the unsliced element's definition
       ;; overlaid by the diff, placed under its slice — never merged into the unsliced element
       [(and id (inside-slice? id)) (apply-in-slice result d id base)]
-      [idx (list-set result idx (merge-element (documented (list-ref result idx) d) d))]
+      [idx (list-set result idx (merge-differential (documented (list-ref result idx) d) d))]
       ;; a named slice with no existing match: re-root from the base element at the same path so the
       ;; slice inherits the full base datatype definition (type/short/constraint), then overlay the diff
       ;; (the base's element, not what this profile says of the unsliced one: ProfilePathProcessor
@@ -485,7 +518,7 @@
             ;; SUM over slices, not each one). Without this a slice of a required element would
             ;; be reported as itself required.
             ;; nor its slicing: a slice is resliced only when the differential says so
-            (define merged (merge-element (documented (hash-remove template 'slicing) d) d))
+            (define merged (merge-differential (documented (hash-remove template 'slicing) d) d #t))
             (define sliced (if (hash-has-key? d 'min) merged (hash-set merged 'min 0)))
             (insert-element result (with-id sliced)))]
       [else
@@ -514,8 +547,17 @@
             [h (take h 'comment)]
             [h (take h 'requirements)]
             [h (if (pair? (hash-ref root 'alias '())) (hash-set h 'alias (hash-ref root 'alias)) (hash-remove h 'alias))]
-            [h (if (pair? (hash-ref root 'mapping '())) (hash-set h 'mapping (hash-ref root 'mapping)) (hash-remove h 'mapping))])
+            [h (if (pair? (hash-ref root 'mapping '())) (hash-set h 'mapping (hash-ref root 'mapping)) (hash-remove h 'mapping))]
+            ;; and the conditions its root is under (the root is the slice's template there)
+            [h (let ([mine (hash-ref h 'condition '())] [theirs (hash-ref root 'condition '())])
+                 (define both (remove-duplicates (append (if (list? mine) mine '()) (if (list? theirs) theirs '()))))
+                 (if (pair? both) (hash-set h 'condition both) h))])
        h)]))
+
+;; extension-slicing : Slicing   how an element of extensions is sliced when a slice is named
+;; and nothing states its slicing
+(define extension-slicing
+  (hasheq 'discriminator (list (hasheq 'type "value" 'path "url")) 'ordered #f 'rules "open"))
 
 ;; extension-element? : Element -> Boolean   `Extension`, or an element `extension`/`modifierExtension`
 (define (extension-element? e)
@@ -609,12 +651,12 @@
         result0))
   (define at (for/or ([e (in-list result)] [i (in-naturals)]) (and (equal? (hash-ref e 'id #f) id) i)))
   (cond
-    [at (list-set result at (merge-element (documented (list-ref result at) d) d))]
+    [at (list-set result at (merge-differential (documented (list-ref result at) d) d))]
     [else
      ;; the base's element (a slice's children are the base's: what this profile says of the
      ;; unsliced element is not said of a slice), else this profile's, else the differential's
      (define template (or (element-by-id base (strip-slices id)) (element-by-id result (strip-slices id)) (with-base d)))
-     (define merged (merge-element (documented template d) d))
+     (define merged (merge-differential (documented template d) d (and (hash-ref d 'sliceName #f) #t)))
      ;; a slice (of a choice, a reslice) is optional unless the diff says otherwise
      (define el (if (and (hash-ref d 'sliceName #f) (not (hash-has-key? d 'min))) (hash-set merged 'min 0) merged))
      (insert-under result parent-id el)]))
@@ -661,6 +703,16 @@
 ;; differential overrides the base for every key it sets; base keeps the rest. `constraint` is the
 ;; exception — a differential may add invariants without restating inherited ones, so it ACCUMULATES
 ;; (base ++ diff, order-preserving) rather than replacing.
+;; current-differential-merger : (parameter (Element DiffElement Boolean Merge -> Element))
+;; Where a differential element is laid over the element it starts from (its base's, or for a new
+;; slice the base's template), with whether it makes a new slice and the merge itself
+;; (`merge-element`). By default the merge alone: what this generator answers for validation. A
+;; publisher's snapshot does more there (the IG Publisher merges the root of a datatype profile
+;; first, and marks how much of it it merged: fhir/site/snapshot), which is a caller's to give.
+(define current-differential-merger (make-parameter (lambda (e d new-slice? merge) (merge e d))))
+(define (merge-differential e d [new-slice? #f])
+  ((current-differential-merger) e d new-slice? merge-element))
+
 (define (merge-element base diff)
   (for/fold ([b base]) ([(k v) (in-hash diff)])
     (if (and (eq? k 'constraint) (list? (hash-ref base 'constraint #f)))
@@ -764,4 +816,37 @@
         (and (member "DocumentReference.content.attachment.height" (snapshot-paths (generate-snapshot dives))) #t)))
     (check-true (has-height? r5))
     (check-false (has-height? r4))
-    (check-true (has-height? r5))))
+    (check-true (has-height? r5)))
+  (when r4
+    (define (profile type els)
+      (hasheq 'resourceType "StructureDefinition" 'type type 'derivation "constraint" 'url (string-append "http://x/" type)
+              'baseDefinition (string-append "http://hl7.org/fhir/StructureDefinition/" type)
+              'differential (hasheq 'element els)))
+    (define (by-id els id) (for/first ([e (in-list els)] #:when (equal? (hash-ref e 'id #f) id)) e))
+    (parameterize ([current-sd-packages (list r4)])
+      ;; a slice inside a dived datatype is the datatype's element as its extension documents it:
+      ;; it keeps the element's constraints (it had none: its template was the differential)
+      (define coding
+        (generate-snapshot
+         (profile "Coding"
+                  (list (hasheq 'id "Coding.display.extension" 'path "Coding.display.extension"
+                                'slicing (hasheq 'discriminator (list (hasheq 'type "value" 'path "url")) 'rules "open"))
+                        (hasheq 'id "Coding.display.extension:translation" 'path "Coding.display.extension"
+                                'sliceName "translation"
+                                'type (list (hasheq 'code "Extension" 'profile (list "http://hl7.org/fhir/StructureDefinition/translation"))))))))
+      (define tr (by-id coding "Coding.display.extension:translation"))
+      (check-true (pair? (hash-ref tr 'constraint '())))
+      (check-equal? (hash-ref (by-id coding "Coding.display.extension") 'short) "Extension")
+      ;; the element of extensions of a backbone slice, whose slice alone the differential names, is
+      ;; sliced by url and documented as an extension
+      (define comp
+        (generate-snapshot
+         (profile "Composition"
+                  (list (hasheq 'id "Composition.section" 'path "Composition.section"
+                                'slicing (hasheq 'discriminator (list (hasheq 'type "pattern" 'path "code")) 'rules "open"))
+                        (hasheq 'id "Composition.section:s" 'path "Composition.section" 'sliceName "s")
+                        (hasheq 'id "Composition.section:s.extension:note" 'path "Composition.section.extension" 'sliceName "note"
+                                'type (list (hasheq 'code "Extension" 'profile (list "http://hl7.org/fhir/StructureDefinition/narrativeLink"))))))))
+      (define slicer (by-id comp "Composition.section:s.extension"))
+      (check-equal? (hash-ref (car (hash-ref (hash-ref slicer 'slicing) 'discriminator)) 'path) "url")
+      (check-equal? (hash-ref slicer 'definition) "An Extension"))))

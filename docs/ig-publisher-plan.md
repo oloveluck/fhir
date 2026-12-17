@@ -379,7 +379,7 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    a row's silver top line. And the tools package's `view-hint` is generated (a type's hint that
    it is drawn as a leaf). 64 of 64 and 64 of 64 (as first run, 44 and 44: the unsupported
    sentence alone; then 60, the last four a code's display looked up in its code system).
-   Not yet: drawing from this toolkit's own snapshot.
+   Drawn from this toolkit's own snapshots too (below, after the JSON tab).
    *The class table* (`class-table`: the publisher's classTable): the profile's type in bold (in
    italics when abstract) beside the type it is built on, its description, and the differential's
    top elements flat (the tables' `generate-attribute`), written as XML. The composer
@@ -474,6 +474,44 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    the first run). What is left is step 4's: four Bundles whose entries get generated narratives,
    the `-en` copies whose generated narrative is made again in the language, and three
    ActorDefinitions, an R5 type the publisher shows through R5's definitions.
+   *Drawn from this toolkit's own snapshots* (`fhir/site/snapshot`, `published-snapshot` and
+   `snapshot-extensions`). Every table above was first drawn from the snapshot the official run
+   published; a profile's snapshot is now this toolkit's own, made from SUSHI's differential by
+   the generator the validator uses (`fhir/sd/snapshot`), with what the publisher adds over a
+   snapshot added here. Those rules were read from the publisher's core library at the version it
+   runs (org.hl7.fhir.r5 7.0.10: ProfileUtilities, ProfilePathProcessor, TypeProfileRootMerger,
+   PackageHackerR5, fetched at that tag), and enter the generator through one seam
+   (`current-differential-merger`, how a differential element is laid over the element it
+   constrains):
+   - a datatype profile's root is merged before the differential, and each type profile is
+     marked with how much of its root the element carries (`type-profile-constraints`);
+   - a new slice of a resource or extension element starts from the profile's root: for a
+     resource its cardinality (marked partial) and no invariants; for an extension the root's
+     own constraints;
+   - the loader's corrections: `Resource.id` typed `id`, a SimpleQuantity's sqty-1 in the
+     correction's own words, a type slicing on a choice closed and unordered, mapping maps
+     trimmed;
+   - a relative link inherited from a base made absolute at the base's web root;
+   - an extension element with slices inside a slice sliced by url and documented as "An
+     Extension"; a slice typed by an extension given the root's conditions;
+   - what a datatype's elements do not pass on (as for a parent's) left out of the elements
+     dived into;
+   - an additional binding kept as its parts alone (the publisher holds R4 as R5, where it has
+     no value);
+   - each obligation marked with the profile that stated it (`snapshot-source`);
+   - the snapshot naming its base's version (`snapshot-base-version`).
+
+   With them, from our own snapshots, every kind is the same as from the official run's: the
+   full census is identical kind for kind (`FRAGMENTS_SNAPSHOT=own` in fhir-examples'
+   `ig-site/fragments-compare.rkt`), the profile tables and dictionaries 64 of 64 and 96 of 96, the JSON tab
+   208 of 236. As first drawn, before these rules: the snapshot tables 6 of 64, the dictionaries
+   16 of 96, the JSON tab 157. Three gaps of the generator itself showed, and are fixed in
+   `fhir/sd/snapshot`: a slice named inside a datatype element dived into was built from the
+   differential alone (no constraints, no definition); an extension element with slices inside a
+   slice had no slicing; and dived elements kept the marks a datatype does not pass on. The
+   snapshot conformance suite compares more elements now (cardinality 556 of 558, types 275 of
+   276; it was 476 of 478 and 235 of 236), with the same misses. The whole census takes 116 s either way. Logical models are still drawn from the
+   official output (their snapshot is a specialization's, not a differential laid over a base).
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).
