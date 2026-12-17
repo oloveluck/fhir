@@ -20,7 +20,7 @@
 (require racket/contract racket/list racket/string racket/match (only-in json json-null)
          fhir/kernel/extension-definition
          (only-in fhir/canonical core-definition-url core-definition-type canonical-url)
-         (only-in fhir/igtools/extensions ext:implied-type-slice ext:additional-binding ext:logical-target
+         (only-in fhir/igtools/extensions ext:implied-type-slice ext:additional-binding ext:logical-target ext:snapshot-source
                   ext:type-profile-constraints)
          (only-in fhir/igtools/codes code:additional-binding-purpose code:type-profile-constraints)
          (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status ext:obligation
@@ -1295,12 +1295,17 @@
    [else
     (define (subs x name) (for/list ([y (in-list (lst x 'extension))] #:when (equal? (str y 'url) name)) (ext-value y)))
     (define (sub x name) (let ([v (subs x name)]) (and (pair? v) (car v))))
+    ;; an obligation's source: the definition a snapshot read it from, when not this profile
+    (define here (let ([sd (ctx-sd cx)]) (if (str sd 'version) (string-append (str sd 'url) "|" (str sd 'version)) (str sd 'url))))
+    (define (source-of x)
+      (define s (sub x (extension-definition-url ext:snapshot-source)))
+      (and s (not (equal? s here)) s))
     (define obs (for/list ([x (in-list exts)])
                   (hash 'codes (subs x "code") 'actors (subs x "actor") 'doco (sub x "shortDoco")
-                        'filter (sub x "filter") 'eids (subs x "elementId"))))
+                        'filter (sub x "filter") 'eids (subs x "elementId") 'source (source-of x))))
     (define (any? k) (for/or ([o (in-list obs)]) (let ([v (hash-ref o k)]) (and v (not (null? v))))))
     (define has-actor? (any? 'actors)) (define has-eid? (any? 'eids))
-    (define has-doco? (any? 'doco)) (define has-filter? (any? 'filter))
+    (define has-doco? (any? 'doco)) (define has-filter? (any? 'filter)) (define has-source? (any? 'source))
     (define (td . kids) (el "td" (list (cons "style" "font-size: 11px")) kids))
     (define (head key) (td (el "b" '() (list (txt (phrase key))))))
     (define header
@@ -1308,7 +1313,8 @@
                            (if has-actor? (list (head "OBLIG_ACT")) '())
                            (if has-eid? (list (head "OBLIG_ELE")) '())
                            (if has-doco? (list (head "GENERAL_DOCUMENTATION")) '())
-                           (if has-filter? (list (head "GENERAL_FILTER")) '()))))
+                           (if has-filter? (list (head "GENERAL_FILTER")) '())
+                           (if has-source? (list (head "GENERAL_SOURCE")) '()))))
     (define (codes-nodes codes) (obligation-code-nodes cx codes))
     (define rows
       (for/list ([o (in-list obs)])
@@ -1323,7 +1329,14 @@
                         (el "br" '() '()))))
              (if has-eid? (list (apply td (add-between (for/list ([e (in-list (hash-ref o 'eids))]) (el "code" '() (list (txt (substring e (add1 (or (string-index e #\.) -1))))))) (txt ", ")))) '())
              (if has-doco? (list (if (hash-ref o 'doco) (td (txt (hash-ref o 'doco))) (td))) '())
-             (if has-filter? (list (if (hash-ref o 'filter) (td (el "code" '() (list (txt (hash-ref o 'filter))))) (td))) '())))))
+             (if has-filter? (list (if (hash-ref o 'filter) (td (el "code" '() (list (txt (hash-ref o 'filter))))) (td))) '())
+             (if has-source?
+                 (list (match (hash-ref o 'source)
+                         [#f (td)]
+                         [u (let ([d (resolve cx u)])
+                              (td (txt "from ") (if d (el "a" (list (cons "href" (web-path cx u))) (list (txt (present d))))
+                                                    (el "code" '() (list (txt u))))))]))
+                 '())))))
     (cons header rows)]))
 
 ;; obligation-code-nodes : ctx (listof string) -> (listof Node)   ObligationsRenderer.renderCodes: each
@@ -1790,7 +1803,9 @@
            pattern-value icon tail path-of types-of first-type kind-of
            resolve-binding obligation? obligation-rows additional-binding-rows slicing-notes
            ordered-json json-nodes value-type escape-json split-canonical string-index
-           extension-value-definition core-definition-url))
+           extension-value-definition core-definition-url
+           ;; what a profile's expansion (profile-expansion.rkt) draws a row with
+           description-cell! styled-text! constraint-keys standards-status has-obligations?))
 
 ;; table-context : Profile Definitions string #:code-display #:fetched-value-set -> ctx   a context for
 ;; reading a profile's snapshot outside the hierarchical table

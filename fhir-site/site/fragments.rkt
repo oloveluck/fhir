@@ -61,6 +61,8 @@
          (only-in fhir/site/commonmark commonmark->html)
          (only-in fhir/site/profile-dictionary spec-links spec-targets)
          (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
+         (only-in fhir/site/profile-expansion profile-expansion)
+         (only-in fhir/canonical canonical-url)
          (only-in fhir/site/pseudo-json pseudo-json)
          (only-in fhir/site/element-table element-table)
          (only-in fhir/site/valueset-render valueset-cld valueset-expansion)
@@ -599,6 +601,10 @@
 ;; rendered for an end user; a retired value set is said not to be expanded. A value set the cache
 ;; holds no expansion of is not made here yet.
 (define ((value-set-expansion oids?) p r s)
+  (cond
+    [(and (not oids?) (structure-definition? r)) (structure-expansion p r s)]
+    [else (value-set-expansion* oids? p r s)]))
+(define (value-set-expansion* oids? p r s)
   (and (equal? (hash-ref r 'resourceType #f) "ValueSet")
        (cond
          [(equal? (hash-ref r 'status #f) (code:publication-status "retired"))
@@ -609,6 +615,22 @@
                                                   (site-definitions s) #:fetched (site-fetched-value-set s) #:oids? oids?)
                               #:xml? #t #:pretty? #f))]
          [else #f])))
+
+;; structure-expansion : Maker   a profile with every profiled type opened (profile-expansion.rkt):
+;; the definitions of the guide's own structures are read as the Site draws them (with their
+;; snapshots), every other one as its package has it
+(define (structure-expansion p r s)
+  (define sd ((site-snapshot s) r))
+  (define defs (site-definitions s))
+  (define own (for/hash ([x (in-list (site-guide-resources s))] #:when (structure-definition? x)) (values (hash-ref x 'url #f) x)))
+  (define (structure u)
+    (define c (canonical-url u))
+    (cond [(hash-ref own c #f) => (site-snapshot s)]
+          [(defs u) => (lambda (d) (let ([x (def-resource d)]) (and (equal? (hash-ref x 'resourceType #f) "StructureDefinition") x)))]
+          [else #f]))
+  (and sd (hash-ref sd 'snapshot #f)
+       (profile-expansion sd defs (string-append (site-spec-path s) "/") structure
+                          #:code-display (site-code-display s) #:fetched-value-set (site-fetched-value-set s))))
 
 (define (value-set-xref p r s)
   (define urls (filter string? (list (hash-ref r 'url #f)

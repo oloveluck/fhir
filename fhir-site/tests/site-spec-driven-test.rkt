@@ -241,4 +241,22 @@
      (literal-problems (collection-file-path "site/expansions.rkt" "fhir")
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '())
+     '()))
+  (test-case "site/profile-expansion.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/profile-expansion.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed '(("0" . "an element's max that prohibits it")
+                                   ("pattern" . "the prefix of an element's pattern[x] keys, read to see a value is assigned")
+                                   ("extension" . "an element's name (Extension.extension, as the profile model looks it up)")
+                                   ("value" . "an element's name (a primitive's value, as the profile model names it)")
+                                   ("url" . "an element's name (Extension.url, left out of an extension's children)")
+                                   ("C" . "the renderer's mark of an element with constraints (CONSTRAINT_CHAR)")))
+     '()))
+  (test-case "site/table-images.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/table-images.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '())
      '())))

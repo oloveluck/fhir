@@ -18,6 +18,7 @@
          ext:obligation
          ext:obligation-profile
          ext:resource-sort
+         ext:snapshot-source
          ext:structuredefinition-compliesWithProfile
          ext:structuredefinition-fmm
          ext:structuredefinition-imposeProfile
@@ -127,6 +128,13 @@
                         (list)
                         '("ImplementationGuide.definition.resource")
                         "hl7.fhir.uv.tools.r4"))
+(define ext:snapshot-source
+  (extension-definition "snapshot-source"
+                        "http://hl7.org/fhir/tools/StructureDefinition/snapshot-source"
+                        '("canonical")
+                        (list)
+                        '("Extension" "Extension.value")
+                        "hl7.fhir.uv.tools.r4"))
 (define ext:structuredefinition-compliesWithProfile
   (extension-definition "structuredefinition-compliesWithProfile"
                         "http://hl7.org/fhir/StructureDefinition/structuredefinition-compliesWithProfile"
@@ -185,6 +193,7 @@
    ext:obligation
    ext:obligation-profile
    ext:resource-sort
+   ext:snapshot-source
    ext:structuredefinition-compliesWithProfile
    ext:structuredefinition-fmm
    ext:structuredefinition-imposeProfile

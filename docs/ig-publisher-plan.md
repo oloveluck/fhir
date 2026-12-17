@@ -427,8 +427,29 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    writes are in no package and are read by their urls (allowed, with that reason). 70 of the 72
    value-set files (as first run, 54): every value set but one — results-radiology-component,
    which the server expanded in a request the cache does not keep and which cannot be expanded
-   here (LOINC and SNOMED CT). A profile's expansion (PEBuilder, the other 64 files of the kind)
-   is not made yet.
+   here (LOINC and SNOMED CT).
+   *A profile's expansion* (the other 64 files of the kind: the igtools renderer's `expansion`
+   and `genElement` over HL7's profile model, PEBuilder; `fhir/site/profile-expansion`). The
+   profile model is read as data over the snapshots: a node an element, each named slice, type
+   slice and extension a node of its own (an extension's children its definition's, a complex
+   extension's its sub-extensions), names made unique as the builder makes them, Element.id and
+   Element.extension left out (its NONE policy), the children of a node its own snapshot's else its
+   type's definition's — and a node is opened only when it was read from a definition that is not
+   FHIR's own (isProfiled), so the guide's datatype profiles and extensions are drawn inside the
+   profile. A row's flags, cardinality, type (a choice of several types a row for each, their
+   children under the element, as the renderer puts them) and the summary's description cell.
+   What stops the builder stops the table, and its message is the fragment ("Error: Unable to
+   resolve profile null" for a logical model of one element). The table draws its images inline
+   (`set-model-inline!`, `fhir/site/table-images`): the publisher's own from hl7.fhir.pubpack, the
+   tree lines made as its generator makes them (an 800 by 2 image, RGBA, unfiltered, deflated by
+   zlib at level 4: ImageIO's PNG writer) — byte for byte — and kept as it keeps them, by a row's
+   indents alone for the whole run (`current-tree-images`), so the first row drawn with an indent
+   list fixes its image. The publisher writes its own temporary folder before each tree image
+   (`url(<temp/pages>[/<lang>]data:…)`), which the comparison writes as `url(data:…)`. An
+   obligation drawn from another definition than the profile shows its Source (the published
+   snapshot's `snapshot-source`, generated in the tools catalogue): the expansion found it, and the
+   regular tables draw it too. 64 of the 64 profile files (6 at the first run), 134 of the 136 of
+   the kind.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

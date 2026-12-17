@@ -27,14 +27,14 @@
 ;;;     separator what joins a row's ancestors' names for a screen reader.
 
 (require racket/contract racket/list racket/string
-         "xhtml.rkt" "phrases.rkt")
+         "xhtml.rkt" "phrases.rkt" "table-images.rkt")
 
 (provide (struct-out piece) (struct-out cell) (struct-out title) (struct-out row) (struct-out model)
          make-piece make-cell text-cell make-row
          piece-style-as! cell-add! cell-add-text! row-add-cell! row-add-sub!
          style-names
          normal-table custom-table generate prefix-anchor set-model-active?! set-column-toggles!
-         set-model-layout! generate-attribute
+         set-model-layout! set-model-inline! current-tree-images generate-attribute
          (contract-out
           [java-hash-order (-> (listof string?) (listof string?))]))
 
@@ -134,6 +134,16 @@
 (define (model-border2? m) (car (hash-ref layouts m '(#f #t #t))))
 (define (model-headings? m) (cadr (hash-ref layouts m '(#f #t #t))))
 (define (model-treelines? m) (caddr (hash-ref layouts m '(#f #t #t))))
+
+;; A table whose images are inline (the generator's inLineGraphics): its static images as data
+;; (the publisher's, by file name) and its tree lines made as images, not named files. Kept beside
+;; the model.
+(define inline (make-weak-hasheq))
+;; set-model-inline! : Model -> void
+(define (set-model-inline! m) (hash-set! inline m #t))
+(define (model-inline? m) (hash-ref inline m #f))
+;; inline-src : string -> string|#f   srcFor: an image the publisher ships, as data
+(define (inline-src f) (let ([bs (static-image f)]) (and bs (data-uri bs))))
 
 ;; secure-ref : string -> string   ManagedWebAccess.makeSecureRef: an http address as https
 (define (secure-ref u) (if (string-prefix? u "http://") (string-append "https://" (substring u 7)) u))
@@ -338,7 +348,8 @@
           [else "tbl_blank.png"]))
   (define (img! where src)
     (define i (add-tag! where "img"))
-    (set-attr! i "src" (string-append image-path (src-for src))) (add-style! i "background-color: inherit")
+    (set-attr! i "src" (or (and (model-inline? m) (inline-src (src-for src))) (string-append image-path (src-for src))))
+    (add-style! i "background-color: inherit")
     (set-attr! i "class" "hierarchy") (set-attr! i "alt" "")
     i)
   (define line-class (and top-silver? "xhtRowTopSilver"))
@@ -352,7 +363,7 @@
     [indents
      (img! itc "tbl_spacer.png")
      (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") "xhtCellNoWrap" line-class (and (cell-left-line? c) "xhtCellLeftLine"))
-     (add-style! tc (styles (and treelines? (string-append "background-image: url(" image-path (background-name indents has-children? line-color) ")"))
+     (add-style! tc (styles (and treelines? (string-append "background-image: url(" image-path (background-src m indents has-children? line-color) ")"))
                             (and (cell-min-width c) (string-append "min-width: " (cell-min-width c)))))
      (for ([i (in-list (if (null? indents) '() (drop-right indents 1)))])
        (img! itc (cond [(memv i (list new-regular new-slicer new-slice)) "tbl_blank.png"]
@@ -377,7 +388,8 @@
   (let ([outer tc] [tc (if itr (add-tag! itr "td") tc)])
   (when (non-blank? icon)
     (define i (add-tag! tc "img"))
-    (set-attr! i "alt" "") (set-attr! i "src" (string-append image-path icon)) (set-attr! i "class" "hierarchy")
+    (set-attr! i "alt" "") (set-attr! i "src" (or (and (model-inline? m) (inline-src icon)) (string-append image-path icon)))
+    (set-attr! i "class" "hierarchy")
     (add-style! i (string-append "background-color: " color "; background-color: inherit"))
     (when hint (set-attr! i "title" hint))
     (add-text! tc " "))
@@ -478,6 +490,25 @@
   (when (non-blank? (piece-hint p)) (set-attr! n "title" (piece-hint p))))
 
 (define (nm-tokenize a) (string-replace (string-replace a "[" "_") "]" "_"))
+
+;; current-tree-images : (parameter (hash (listof int) -> string))   the generator's images made
+;; inline, kept by a row's indents alone and for the whole run (its static `files`, keyed
+;; "indents:…"): the first row drawn with an indent list fixes the image for every later row with
+;; that list, whatever its children and colour
+(define current-tree-images (make-parameter (make-hash)))
+
+;; background-src : Model (listof int) boolean int -> string   checkExists: the tree lines' image of a
+;; row, named, or made inline
+(define (background-src m indents has-children? line-color)
+  (cond
+    [(model-inline? m)
+     (define kept (current-tree-images))
+     (or (hash-ref kept indents #f)
+         (let ([made (tree-background indents has-children? line-color)])
+           (if made
+               (let ([u (data-uri made)]) (hash-set! kept indents u) u)
+               (background-name indents has-children? line-color))))]
+    [else (background-name indents has-children? line-color)]))
 
 ;; background-name : (listof int) boolean int -> string   the tree lines' image of a row
 (define (background-name indents has-children? line-color)

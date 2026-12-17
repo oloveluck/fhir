@@ -383,6 +383,8 @@
                   "http://hl7.org/fhir/tools/StructureDefinition/logical-target"
                   ;; how much of a type profile's root a snapshot applied (marked on the profile)
                   "http://hl7.org/fhir/tools/StructureDefinition/type-profile-constraints"
+                  ;; where an obligation a snapshot carries was stated (an obligation's Source)
+                  "http://hl7.org/fhir/tools/StructureDefinition/snapshot-source"
                   ;; what a profile's page says uses it besides profiles and examples: profiles
                   ;; that draw in its obligations, impose it or comply with it; where it came from
                   ;; (the tools package's older copies of the first and last have the same ids)
