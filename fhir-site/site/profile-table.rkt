@@ -31,7 +31,7 @@
                   code:binding-strength codes:binding-strength code:type-characteristics-code)
          (only-in fhir/kernel/code-set code-set-systems)
          fhir/site/table fhir/site/phrases fhir/site/definitions fhir/site/xhtml
-         (only-in fhir/site/commonmark commonmark-safe-document)
+         (only-in fhir/site/commonmark commonmark-safe-document commonmark->html)
          (only-in fhir/site/commonmark/node node-kind node-literal prop children))
 
 (provide (contract-out
@@ -43,6 +43,10 @@
                                #:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
                                #:fetched-value-set (-> string? (or/c (cons/c hash? string?) #f)))
                               any/c)]
+          [grid-table (->* (hash? (-> string? (or/c def? #f)) string?)
+                           (#:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
+                            #:fetched-value-set (-> string? (or/c (cons/c hash? string?) #f)))
+                           any/c)]
           [supplemented-differential (-> hash? (listof hash?))]
           [purpose-node (-> string? (or/c string? #f) el?)]))
 
@@ -224,6 +228,140 @@
   (generate m))
 
 (define (uses-must-support? es) (for/or ([e (in-list es)]) (eq? (ref e 'mustSupport) #t)))
+
+;; ---- the grid -------------------------------------------------------------------------------------
+;; grid-table : Profile Definitions string -> el   StructureDefinitionRenderer.generateGrid: the
+;; snapshot's root and, below each row, its must-support children, in a bordered table of four
+;; columns (name, cardinality, type, constraints and usage); the generator's anchors take `g`. Not
+;; read: an element's minimum length and a mapping's table name (extensions no guide compared here
+;; uses), an invariant's human words as markdown.
+(define (grid-table sd defs core
+                    #:code-display [code-display (λ (system version code) #f)]
+                    #:fetched-value-set [fetched-value-set (λ (url) #f)])
+  (define elements (lst (ref sd 'snapshot) 'element))
+  (define cx (ctx sd defs core (format "StructureDefinition-~a-definitions.html" (str sd 'id)) #f (make-hash)
+                  #f #f code-display fetched-value-set (λ (e) #f) #t (λ (e) #f) 'summary '() #f '() #f))
+  (define (t key desc-key [width 0])
+    (title (list (make-piece #:text (phrase key) #:hint (phrase desc-key))) 1 '() #f width #f '()))
+  (define m (model (str sd 'id)
+                   (list (t "GENERAL_NAME" "SD_GRID_HEAD_NAME_DESC") (t "GENERAL_CARD" "SD_GRID_HEAD_CARD_DESC")
+                         (t "GENERAL_TYPE" "SD_GRID_HEAD_TYPE_DESC" 100) (t "SD_GRID_HEAD_DESC" "SD_GRID_HEAD_DESC_DESC"))
+                   '() #f #f #f "g" #f " / "))
+  (set-model-active?! m #f)
+  (define anchors (make-hash))
+  (define (grid-row e)
+    (define s (tail (path-of e)))
+    (define r (make-row))
+    (define a (string-append "g-" (unique-grid-anchor anchors (path-of e))))
+    (set-row-anchor! r a)
+    (set-row-line-color! r (cond [(has? e 'slicing) 1] [(has? e 'sliceName) 2] [else 0]))
+    (define types (lst e 'type))
+    (define name (make-piece #:ref (string-append (ctx-defs-file cx) "#" (or (str e 'id) ""))
+                             #:text (string-append "\u00A0\u00A0" s) #:hint (str e 'definition)))
+    (define left (make-cell name))
+    (when (has? e 'sliceName)
+      (cell-add! left (make-piece #:tag "br"))
+      (cell-add-text! left (string-append (make-string (+ 1 (* 2 (length (string-split (path-of e) ".")))) #\u00A0)
+                                          "(" (str e 'sliceName) ")")))
+    (row-add-cell! r left)
+    (define used (box #t))
+    (cardinality-cell! cx e r used #f)
+    (if (equal? (str e 'max) "0") (row-add-cell! r (make-cell)) (types-cell! cx r e (eq? e (car elements))))
+    (grid-description! cx r e (unbox used))
+    (for ([c (in-list (children-of elements e))] #:when (eq? (ref c 'mustSupport) #t))
+      (row-add-sub! r (grid-row c)))
+    r)
+  (when (pair? elements) (set-model-rows! m (list (grid-row (car elements)))))
+  (generate m #:border? #t))
+
+;; unique-grid-anchor : (hash string -> natural) string -> string   makeAnchorUnique
+(define (unique-grid-anchor h a)
+  (cond [(hash-ref h a #f) => (lambda (c) (hash-set! h a (add1 c)) (format "~a.~a" a (add1 c)))]
+        [else (hash-set! h a 1) a]))
+
+;; grid-description! : ctx Row Element boolean -> void   generateGridDescription: the element's
+;; slicing, binding, invariants, fixed value or examples, maximum length, definition and comment
+(define (grid-description! cx r e used?)
+  (define c (make-cell))
+  (row-add-cell! r c)
+  (define (br) (unless (null? (cell-pieces c)) (cell-add! c (make-piece #:tag "br"))))
+  (when used?
+    (cond
+      [(and (string-suffix? (path-of e) "url") (fixed-value e))
+       (cell-add! c (piece-style-as! (make-piece #:text (format "\"~a\"" (build-json cx (car (fixed-value e)) (cdr (fixed-value e))))) 'dark-green))]
+      [else
+       (when (has? e 'slicing)
+         (br)
+         (cell-add! c (bold (make-piece #:text (phrase "STRUC_DEF_SLICES"))))
+         (cell-add-text! c (describe-slice (ref e 'slicing))))
+       (define b (ref e 'binding))
+       (when (and (hash? b) (positive? (hash-count b)))
+         (br)
+         (define-values (url display uri external?) (resolve-binding cx (or (str b 'valueSet) "")))
+         (cell-add! c (bold (make-piece #:text (phrase "STRUC_DEF_BINDINGS"))))
+         (define p (make-piece #:ref url #:text display #:hint uri))
+         (when external? (set-piece-tag-img! p "external.png"))
+         (cell-add! c p)
+         (when (str b 'strength)
+           (define st (str b 'strength))
+           (cell-add-text! c " (")
+           (cell-add! c (make-piece #:ref (string-append (ctx-core cx) "terminologies.html#" st) #:text st
+                                    #:hint (strength-definition cx st)))
+           (cell-add-text! c ")"))
+         (define d (str b 'description))
+         (when (and d (not (string-contains? d "\n")))
+           (cell-add-text! c ": ")
+           (for ([p (in-list (paragraph-pieces d))]) (cell-add! c p))))
+       (for ([inv (in-list (lst e 'constraint))])
+         (br)
+         (cell-add! c (bold (make-piece #:text (string-append (or (str inv 'key) "") ": "))))
+         (cell-add-text! c (or (str inv 'human) "")))
+       (define fp (or (fixed-value e) (pattern-value e)))
+       (cond
+         [fp (fixed-or-pattern! cx c e fp)]
+         [else
+          (for ([ex (in-list (lst e 'example))])
+            (define v (prefixed-value ex 'value))
+            (br)
+            (cell-add! c (bold (make-piece #:text (string-append (phrase "GENERAL_EXAMPLE") "' " (or (str ex 'label) "") "': "))))
+            (cell-add! c (piece-style-as! (make-piece #:text (if v (build-json cx (car v) (cdr v)) "")) 'dark-green)))])
+       (when (and (ref e 'maxLength) (not (eqv? (ref e 'maxLength) 0)))
+         (br)
+         (cell-add! c (bold (make-piece #:text (phrase "GENERAL_MAX_LENGTH"))))
+         (cell-add! c (piece-style-as! (make-piece #:text (number->string (ref e 'maxLength))) 'dark-green)))
+       (for ([k (in-list '(definition comment))] [label (in-list '("GENERAL_DEFINITION_COLON" "STRUC_DEF_COMMENT"))]
+             #:when (str e k))
+         (br)
+         (cell-add! c (bold (make-piece #:text (phrase label))))
+         (cell-add! c (make-piece #:tag "br"))
+         (for ([p (in-list (paragraph-pieces (str e k)))]) (cell-add! c p)))])))
+
+;; paragraph-pieces : string -> (listof Piece)   Cell.addMarkdown: the CommonMark html's nodes as
+;; htmlToParagraphPieces reads them — two breaks before each node after the first (the line breaks
+;; between blocks are nodes too), a paragraph as its inline pieces, any other block as itself
+(define (paragraph-pieces md)
+  (define nodes (or (parse-xhtml-fragment (or (commonmark->html md) "")) '()))
+  (define (all-text n) (cond [(txt? n) (txt-content n)] [(el? n) (apply string-append (map all-text (el-children n)))] [else ""]))
+  (define (inline n)
+    (cond
+      [(txt? n) (list (make-piece #:text (txt-content n)))]
+      [(not (el? n)) '()]
+      [else
+       (define (attr k) (cond [(assoc k (el-attrs n)) => cdr] [else #f]))
+       (match (el-name n)
+         ["a" (list (make-piece #:ref (attr "href") #:text (all-text n) #:hint (attr "title")))]
+         [(or "b" "em" "strong") (list (bold (make-piece #:text (all-text n))))]
+         ["code" (list (piece-style-as! (make-piece #:text (all-text n)) 'code))]
+         ["i" (list (piece-style-as! (make-piece #:text (all-text n)) 'italic))]
+         ["br" (list (make-piece #:tag "br"))]
+         [name (let ([p (make-piece #:tag name)]) (set-piece-children! p (el-children n)) (list p))])]))
+  (append*
+   (for/list ([n (in-list nodes)] [i (in-naturals)])
+     (append (if (zero? i) '() (list (make-piece #:tag "br") (make-piece #:tag "br")))
+             (cond [(txt? n) (if (string=? (string-trim (txt-content n)) "") '() (inline n))]
+                   [(and (el? n) (equal? (el-name n) "p")) (append-map inline (el-children n))]
+                   [(el? n) (let ([p (make-piece #:tag (el-name n))]) (set-piece-children! p (el-children n)) (list p))]
+                   [else '()])))))
 
 (define (prefix-anchor* cx a)
   (define inner (if (non-empty-string? (ctx-inner-prefix cx)) (string-append (ctx-inner-prefix cx) "-" a) a))
@@ -1659,6 +1797,18 @@
   (define bh (compose-xhtml (profile-table bound (λ (u) #f) "http://hl7.org/fhir/R4/" #:mode 'bindings #:prefix "bs" #:id-suffix "bS")))
   (check-true (string-contains? bh ">Required</a>"))
   (check-true (string-contains? bh "<a href=\"http://example.org/vs\" title=\"Genders\">http://example.org/vs</a>"))
+  ;; the grid: the root and its must-support children, bordered, no row actions, names never bold
+  (define g (hash-set p 'snapshot (hasheq 'element (list (hasheq 'id "Patient" 'path "Patient" 'min 0 'max "*")
+                                                         (hasheq 'id "Patient.gender" 'path "Patient.gender" 'min 0 'max "1"
+                                                                 'mustSupport #t 'type (list (hasheq 'code "code"))
+                                                                 'definition "One.\n\nTwo.")
+                                                         (hasheq 'id "Patient.active" 'path "Patient.active" 'min 0 'max "1")))))
+  (define gh (compose-xhtml (grid-table g (λ (u) #f) "http://hl7.org/fhir/R4/")))
+  (check-true (string-contains? gh "<table border=\"1\" cellpadding=\"0\" cellspacing=\"0\" class=\"xhtTableBorder1\""))
+  (check-true (string-contains? gh "<a name=\"g-Patient.gender\"> </a>"))
+  (check-false (string-contains? gh "Patient.active"))
+  (check-false (string-contains? gh "xhtPieceBold\">&nbsp;&nbsp;gender"))
+  (check-true (string-contains? gh "One.<br/><br/><br/><br/>Two.<br/><br/>"))
   ;; the obligations view: a column an actor; an element with no obligation, itself or below, no row
   (define (obligation actor code)
     (hasheq 'url (extension-definition-url ext:obligation)

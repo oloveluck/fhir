@@ -57,7 +57,7 @@
          fhir/site/phrases fhir/site/xhtml fhir/site/definitions
          (only-in fhir/site/commonmark commonmark->html)
          (only-in fhir/site/profile-dictionary spec-links spec-targets)
-         (only-in fhir/site/profile-table profile-table supplemented-differential)
+         (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
          (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
          (only-in fhir/site/profile-invariants invariants-table)
          (only-in fhir/site/profile-terminology terminology-table tx)
@@ -998,6 +998,17 @@
                       (site-package-id s) ((site-example? s) r)
                       (site-definitions s) (site-fetched-value-set s))))
 
+;; grid-view : Maker   grid: the snapshot's must-support elements under its root, as a grid of their
+;; constraints and usage (empty for a snapshot with no elements)
+(define (grid-view p r s)
+  (define sd ((site-snapshot s) r))
+  (and sd (hash-ref sd 'snapshot #f)
+       (if (null? (hash-ref (hash-ref sd 'snapshot) 'element '()))
+           ""
+           (compose-xhtml (grid-table sd (site-definitions s) (string-append (site-spec-path s) "/")
+                                      #:code-display (site-code-display s)
+                                      #:fetched-value-set (site-fetched-value-set s))))))
+
 ;; change-summary : Maker   the changes since an earlier version (CanonicalRenderer.changeSummary):
 ;; written only when the guide names a version to compare with, which no option here does
 (define (change-summary p r s) "")
@@ -1092,6 +1103,7 @@
         (cons "xref" value-set-xref)
         (cons "search-params" (sd-only search-params))
         (cons "summary-all" (sd-only (profile-summary #t)))
+        (cons "grid" (sd-only grid-view))
         (cons "changes" (lambda (p r s) (and (member (hash-ref r 'resourceType #f) '("ValueSet" "CodeSystem"))
                                              (change-summary p r s))))))
 

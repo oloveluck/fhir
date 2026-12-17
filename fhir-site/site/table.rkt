@@ -31,7 +31,7 @@
          make-piece make-cell text-cell make-row
          piece-style-as! cell-add! cell-add-text! row-add-cell! row-add-sub!
          style-names
-         normal-table custom-table generate prefix-anchor
+         normal-table custom-table generate prefix-anchor set-model-active?!
          (contract-out
           [java-hash-order (-> (listof string?) (listof string?))]))
 
@@ -41,7 +41,8 @@
 (struct cell (pieces span attrs id) #:mutable #:transparent)
 (struct title cell (width filter? checkboxes) #:mutable #:transparent)
 (struct row (cells sub-rows icon hint anchor id color line-color transparent?) #:mutable #:transparent)
-(struct model (id titles rows doco-ref doco-img alternating? prefix xhtml? separator) #:mutable #:transparent)
+(struct model (id titles rows doco-ref doco-img alternating? prefix xhtml? separator [active? #:auto]) #:mutable #:transparent
+  #:auto-value #t)
 
 ;; make-piece : [#:tag] [#:ref] [#:text] [#:hint] -> Piece
 (define (make-piece #:tag [tag #f] #:ref [ref #f] #:text [text #f] #:hint [hint #f])
@@ -139,22 +140,23 @@
   (if (node? n) (el (node-name n) (node-attrs n) (map freeze (node-children n))) n))
 
 ;; generate : Model -> el   the table (HierarchicalTableGenerator.generate, as the publisher runs it)
-(define (generate m #:image-path [image-path ""])
+(define (generate m #:image-path [image-path ""] #:border? [border? #f])
   (identify! m)
+  (define active? (model-active? m))
   (define table (new-node "table"))
-  (for ([kv '(("border" . "0") ("cellspacing" . "0") ("cellpadding" . "0") ("fhir" . "generated-heirarchy")
-              ("data-fhir" . "generated-heirarchy"))])
-    (set-attr! table (car kv) (cdr kv)))
-  (set-attr! table "id" (model-id m))
-  (add-classes! table "xhtTableBorder0")
+  (set-attr! table "border" (if border? "1" "0")) (set-attr! table "cellspacing" "0") (set-attr! table "cellpadding" "0")
+  (when active?
+    (set-attr! table "fhir" "generated-heirarchy") (set-attr! table "data-fhir" "generated-heirarchy")
+    (set-attr! table "id" (model-id m)))
+  (add-classes! table (if border? "xhtTableBorder1" "xhtTableBorder0"))
   (define checkboxes (for/or ([t (in-list (model-titles m))]) (and (pair? (title-checkboxes t)) (title-checkboxes t))))
   ;; the headings
   (define htr (add-tag! table "tr"))
-  (set-attr! htr "fhir" "generated-heirarchy") (set-attr! htr "data-fhir" "generated-heirarchy")
-  (add-classes! htr "xhtRowBorder1")
+  (when active? (set-attr! htr "fhir" "generated-heirarchy") (set-attr! htr "data-fhir" "generated-heirarchy"))
+  (add-classes! htr (if border? "xhtRowBorder2" "xhtRowBorder1"))
   (define last-th
     (for/last ([t (in-list (model-titles m))])
-      (define th (render-cell! htr t "th" #f #f #f #f #f "white" 0 image-path m #t (title-filter? t) (title-checkboxes t) #f))
+      (define th (render-cell! htr t "th" #f #f #f #f #f "white" 0 image-path m #t (and active? (title-filter? t)) (title-checkboxes t) #f border?))
       (set-attr! th "scope" "col")
       (unless (zero? (title-width t)) (add-style! th (format "width: ~apx" (title-width t))))
       th))
@@ -166,15 +168,15 @@
     (when (model-xhtml? m) (set-attr! a "no-external" "true") (set-attr! a "data-no-external" "true"))
     (define img (add-tag! a "img"))
     (set-attr! img "alt" "doco") (add-style! img "background-color: inherit") (set-attr! img "src" (model-doco-img m))
-    (set-attr! img "data-fhir-table-init" "true"))
+    (when active? (set-attr! img "data-fhir-table-init" "true")))
   ;; the rows
   (define counter (box -1))
   (for ([r (in-list (model-rows m))])
-    (render-row! table r '() image-path counter m '()))
+    (render-row! table r '() image-path counter m '() border?))
   ;; the legend
   (when (model-doco-ref m)
     (define tr (add-tag! table "tr"))
-    (set-attr! tr "fhir" "generated-heirarchy") (set-attr! tr "data-fhir" "generated-heirarchy")
+    (when active? (set-attr! tr "fhir" "generated-heirarchy") (set-attr! tr "data-fhir" "generated-heirarchy"))
     (define tc (add-tag! tr "td"))
     (set-attr! tc "class" "hierarchy")
     (set-attr! tc "colspan" (number->string (length (model-titles m))))
@@ -184,7 +186,7 @@
     (define img (add-tag! a "img"))
     (set-attr! img "alt" "doco") (add-style! img "background-color: inherit") (set-attr! img "src" (model-doco-img m))
     (add-text! a (string-append " " (phrase "SD_DOCO"))))
-  (when checkboxes
+  (when (and checkboxes active?)
     (set-attr! table "data-fhir-ht-table" (model-id m))
     (set-attr! table "data-fhir-ht-filters" (string-join (sort (map cdr checkboxes) string<?) " ")))
   (freeze table))
@@ -203,24 +205,25 @@
 (define (prefix-anchor m a) (if (non-blank? (model-prefix m)) (string-append (model-prefix m) "-" a) a))
 
 ;; render-row! : Node Row (listof int) string (boxof int) Model (listof string) -> void
-(define (render-row! table r indents image-path counter m path)
+(define (render-row! table r indents image-path counter m path [border? #f])
   (set-box! counter (add1 (unbox counter)))
+  (define active? (model-active? m))
   (define tr (add-tag! table "tr"))
-  (set-attr! tr "fhir" "generated-heirarchy") (set-attr! tr "data-fhir" "generated-heirarchy")
+  (when active? (set-attr! tr "fhir" "generated-heirarchy") (set-attr! tr "data-fhir" "generated-heirarchy"))
   (define-values (color color-class use-color?)
     (cond [(row-color r) (values (row-color r) "xhtRowEven" #t)]
           [(and (model-alternating? m) (odd? (unbox counter))) (values background-alt-color "xhtRowOdd" #f)]
           [else (values "white" "xhtRowEven" #f)]))
-  (add-classes! tr "xhtRowBorder0" color-class (and (row-transparent? r) "xhtRowGreyedOut"))
+  (add-classes! tr (if border? "xhtRowBorder1" "xhtRowBorder0") color-class (and (row-transparent? r) "xhtRowGreyedOut"))
   (when use-color? (add-style! tr (string-append "background-color: " color)))
-  (set-attr! tr "id" (row-id r))
-  (define sr-prefix (and (pair? path) (let ([sep (model-separator m)]) (string-append (string-join path sep) sep))))
+  (when active? (set-attr! tr "id" (row-id r)))
+  (define sr-prefix (and (pair? path) (model-separator m) (let ([sep (model-separator m)]) (string-append (string-join path sep) sep))))
   (for ([c (in-list (row-cells r))] [i (in-naturals)])
     (define first? (zero? i))
     (define tc (render-cell! tr c "td" (and first? (row-icon r)) (and first? (row-hint r)) (and first? indents)
                              (pair? (row-sub-rows r)) (and first? (row-anchor r)) color (row-line-color r)
-                             image-path m first? #f #f (and first? sr-prefix)))
-    (when first? (set-attr! tc "role" "rowheader")))
+                             image-path m first? #f #f (and first? sr-prefix) border?))
+    (when (and first? active?) (set-attr! tc "role" "rowheader")))
   (add-child! table (txt "\r\n"))
   (define name (if (null? (row-cells r)) "" (plain-text (car (row-cells r)))))
   (define child-path (if (string=? name "") path (append path (list name))))
@@ -228,7 +231,7 @@
   (for ([s (in-list subs)] [i (in-naturals)])
     (render-row! table s
                  (append indents (list (if (= i (sub1 (length subs))) (* 2 (row-line-color r)) (add1 (* 2 (row-line-color r))))))
-                 image-path counter m child-path)))
+                 image-path counter m child-path border?)))
 
 ;; plain-text : Cell -> string   its pieces' text but the symbols', trimmed
 (define (plain-text c)
@@ -237,7 +240,7 @@
 
 ;; render-cell! : … -> Node   renderCell
 (define (render-cell! tr c name icon hint indents has-children? anchor color line-color image-path m
-                      suppress-externals? filter? checkboxes sr-prefix)
+                      suppress-externals? filter? checkboxes sr-prefix [border? #f])
   (define tc (add-tag! tr name))
   (set-attr! tc "class" "hierarchy")
   (when (> (cell-span c) 1) (set-attr! tc "colspan" (number->string (cell-span c))))
@@ -251,7 +254,7 @@
   (cond
     [indents
      (img! tc "tbl_spacer.png")
-     (add-classes! tc "xhtCellBorder0" "xhtCellNoWrap")
+     (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") "xhtCellNoWrap")
      (add-style! tc (string-append "background-image: url(" image-path (background-name indents has-children? line-color) ")"))
      (for ([i (in-list (if (null? indents) '() (drop-right indents 1)))])
        (img! tc (cond [(memv i (list new-regular new-slicer new-slice)) "tbl_blank.png"]
@@ -259,7 +262,7 @@
                       [(= i continue-slicer) "tbl_vline_slicer.png"]
                       [else "tbl_vline_slice.png"])))
      (unless (null? indents)
-       (define sfx (if has-children? "-open" ""))
+       (define sfx (if (and (model-active? m) has-children?) "-open" ""))
        (define last-indent (last indents))
        (define im (img! tc (string-append
                            (cond [(= last-indent new-regular) "tbl_vjoin_end"]
@@ -269,9 +272,9 @@
                                  [(= last-indent continue-slicer) "tbl_vjoin_slicer"]
                                  [else "tbl_vjoin_slice"])
                            sfx ".png")))
-       (when has-children? (set-attr! im "data-fhir-action" "ht-row")))]
+       (when (and has-children? (model-active? m)) (set-attr! im "data-fhir-action" "ht-row")))]
     [else
-     (add-classes! tc "xhtCellBorder0")
+     (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0"))
      (add-style! tc "")])
   (when (non-blank? icon)
     (define i (add-tag! tc "img"))

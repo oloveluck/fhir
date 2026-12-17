@@ -340,7 +340,14 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    Observation.category"), and every required element of a specialization counts as nested (its
    differential's elements carry no snapshot pointer). 144 of 144 and 64 of 64 (as first run, 80
    and 0). An extension's own summary is not made: no guide compared here has one.
-   Not yet: the grid, the grouped element view, and drawing from this toolkit's own snapshot.
+   *The grid* (`grid`: StructureDefinitionRenderer.grid, HierarchicalTableGenerator.generateGrid):
+   the snapshot's root and, below each row, its must-support children, in a bordered table that is
+   not "active" (no row ids, roles or expand actions; the plain join images, not the `-open` ones)
+   with the screen-reader trail of ancestors. Two of the publisher's ways read from its code and
+   followed: a name is never bold (the test asks `isPrimitive()` of the type REFERENCE, which no
+   type reference is), and a binding's description is markdown cut into pieces as a definition is,
+   so it ends in two breaks. 64 of 64 (as first run, 6).
+   Not yet: the grouped element view, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).
