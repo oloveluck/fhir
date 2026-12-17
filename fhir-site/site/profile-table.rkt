@@ -37,11 +37,13 @@
 (provide (contract-out
           [profile-table (->* (hash? (-> string? (or/c def? #f)) string?)
                               (#:diff? boolean? #:prefix (or/c string? #f) #:id-suffix string?
+                               #:opaque (-> hash? any/c) #:all-invariants? boolean?
                                #:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
                                #:fetched-value-set (-> string? (or/c (cons/c hash? string?) #f)))
                               any/c)]))
 
-(struct ctx (sd defs core defs-file prefix anchors constraint-mode? diff? code-display fetched-value-set pointer))
+(struct ctx (sd defs core defs-file prefix anchors constraint-mode? diff? code-display fetched-value-set pointer
+             all-invariants? opaque))
 ;; pointer : Element -> Element|#f   SNAPSHOT_DERIVATION_POINTER: in the differential view, the
 ;; snapshot element a row's differential element became (what it inherits); #f in the snapshot view
 
@@ -175,12 +177,17 @@
 ;; profile-table : Profile Definitions string #:diff? #:prefix #:id-suffix -> el
 (define (profile-table sd defs core #:diff? [diff? #f] #:prefix [prefix #f] #:id-suffix [id-suffix ""]
                        #:code-display [code-display (λ (system version code) #f)]
-                       #:fetched-value-set [fetched-value-set (λ (url) #f)])
+                       #:fetched-value-set [fetched-value-set (λ (url) #f)]
+                       #:opaque [opaque (λ (e) #f)]
+                       #:all-invariants? [all-invariants? (not diff?)])
+  ;; the elements drawn: the differential (supplemented), or the snapshot (the key-element and
+  ;; must-support views give a copy of the profile whose snapshot is their selection of it)
   (define elements (if diff? (supplemented-differential sd) (lst (ref sd 'snapshot) 'element)))
   (define cx (ctx sd defs core (format "StructureDefinition-~a-definitions.html" (str sd 'id)) prefix (make-hash)
                   (and (equal? (str sd 'derivation) (code:type-derivation-rule "constraint")) (uses-must-support? elements)) diff?
                   code-display fetched-value-set
-                  (if diff? (derivation-pointer sd elements) (λ (e) #f))))
+                  (if diff? (derivation-pointer sd elements) (λ (e) #f))
+                  all-invariants? opaque))
   (define m (normal-table (string-append (str sd 'id) id-suffix) core #:prefix prefix))
   (when (pair? elements)
     (define rows (box '()))
@@ -257,6 +264,7 @@
       [(member (type-code t1) '("Base" "Element" "BackboneElement")) (icon "icon_element.gif" "TEXT_ICON_ELEMENT")]
       [else (icon "icon_resource.png" "GENERAL_RESOURCE")]))
   (set-row-icon! r (car the-icon)) (set-row-hint! r (cdr the-icon))
+  (when ((ctx-opaque cx) e) (set-row-transparent?! r #t))
   (define used (box #t))
   (define ref-link (string-append (ctx-defs-file cx) "#" (or (str e 'id) "")))
   (define s-name (if (has? e 'sliceName) (string-append ":" (str e 'sliceName)) (tail (path-of e))))
@@ -729,7 +737,7 @@
 ;; description-cell! : ctx Row Element Element|#f string|#f boolean Element|#f -> void   generateDescription
 (define (description-cell! cx r e fallback url root? value-defn)
   (define sd (ctx-sd cx))
-  (define all-invariants? (not (ctx-diff? cx)))
+  (define all-invariants? (ctx-all-invariants? cx))
   (define c (make-cell))
   (row-add-cell! r c)
   (cond

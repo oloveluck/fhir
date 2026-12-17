@@ -303,7 +303,12 @@
                  ;; binding's widest and narrowest value sets, the type a primitive's value has
                  "http://hl7.org/fhir/StructureDefinition/elementdefinition-maxValueSet"
                  "http://hl7.org/fhir/StructureDefinition/elementdefinition-minValueSet"
-                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-fhir-type")
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-fhir-type"
+                 ;; what makes an element a key element (the IG Publisher's SIGNIFICANT_EXTENSIONS:
+                 ;; the others it lists name no published extension — `elementdefinition-maxSize`
+                 ;; and the rest are `maxSize`…, bestPractice is spelled `bestpractice`)
+                 "http://hl7.org/fhir/StructureDefinition/elementdefinition-allowedUnits"
+                 "http://hl7.org/fhir/StructureDefinition/elementdefinition-graphConstraint")
                (list (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
                            "hl7.fhir.uv.extensions.r4"))))
 (define target-core-r5

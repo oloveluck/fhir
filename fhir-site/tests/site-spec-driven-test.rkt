@@ -98,6 +98,15 @@
                          ("pattern" . "the stem of an element's pattern[x] keys")
                          ("http://unitsofmeasure.org" . "UCUM's code system, which FHIR's Quantity names in prose (summariseRangeValue writes a UCUM code bare); no package here generates it")))
      '()))
+  (test-case "site/profile-views.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/profile-views.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("pattern" . "the stem of an element's pattern[x] keys")
+                         ("0" . "an element's max that prohibits it")))
+     '()))
   (test-case "site/txcache.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/txcache.rkt" "fhir")

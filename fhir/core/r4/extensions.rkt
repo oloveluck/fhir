@@ -7,8 +7,10 @@
 (require fhir/kernel/extension-definition)
 (provide extension-definitions
          ext:cqf-expansionParameters
+         ext:elementdefinition-allowedUnits
          ext:elementdefinition-bestpractice
          ext:elementdefinition-bindingName
+         ext:elementdefinition-graphConstraint
          ext:elementdefinition-isCommonBinding
          ext:elementdefinition-maxValueSet
          ext:elementdefinition-minValueSet
@@ -36,6 +38,13 @@
                         (list)
                         '("Library" "ImplementationGuide")
                         "hl7.fhir.uv.extensions.r4"))
+(define ext:elementdefinition-allowedUnits
+  (extension-definition "elementdefinition-allowedUnits"
+                        "http://hl7.org/fhir/StructureDefinition/elementdefinition-allowedUnits"
+                        '("CodeableConcept" "canonical")
+                        (list)
+                        '("ElementDefinition")
+                        "hl7.fhir.r4.core"))
 (define ext:elementdefinition-bestpractice
   (extension-definition "elementdefinition-bestpractice"
                         "http://hl7.org/fhir/StructureDefinition/elementdefinition-bestpractice"
@@ -50,6 +59,13 @@
                         (list)
                         '("ElementDefinition.binding")
                         "hl7.fhir.r4.core"))
+(define ext:elementdefinition-graphConstraint
+  (extension-definition "elementdefinition-graphConstraint"
+                        "http://hl7.org/fhir/StructureDefinition/elementdefinition-graphConstraint"
+                        '("canonical")
+                        (list)
+                        '("ElementDefinition.type.targetProfile")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:elementdefinition-isCommonBinding
   (extension-definition "elementdefinition-isCommonBinding"
                         "http://hl7.org/fhir/StructureDefinition/elementdefinition-isCommonBinding"
@@ -205,8 +221,10 @@
 (define extension-definitions
   (list
    ext:cqf-expansionParameters
+   ext:elementdefinition-allowedUnits
    ext:elementdefinition-bestpractice
    ext:elementdefinition-bindingName
+   ext:elementdefinition-graphConstraint
    ext:elementdefinition-isCommonBinding
    ext:elementdefinition-maxValueSet
    ext:elementdefinition-minValueSet

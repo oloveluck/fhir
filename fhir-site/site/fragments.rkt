@@ -50,6 +50,7 @@
          fhir/site/phrases fhir/site/xhtml fhir/site/definitions
          (only-in fhir/site/commonmark commonmark->html)
          (only-in fhir/site/profile-table profile-table)
+         (only-in fhir/site/profile-views key-elements must-support-elements view-elements view-opaque)
          (only-in fhir/site/template ig-parameter)
          (only-in fhir/site/stubs replaced)
          (only-in fhir/igtools/codes code:ig-parameters)
@@ -516,25 +517,41 @@
         (cons "snapshot" (sd-only (lambda (p r s) (profile-view p r s 'snapshot #f))))
         (cons "snapshot-all" (sd-only (lambda (p r s) (profile-view p r s 'snapshot #t))))
         (cons "diff" (sd-only (lambda (p r s) (profile-view p r s 'diff #f))))
-        (cons "diff-all" (sd-only (lambda (p r s) (profile-view p r s 'diff #t))))))
+        (cons "diff-all" (sd-only (lambda (p r s) (profile-view p r s 'diff #t))))
+        (cons "snapshot-by-key" (sd-only (lambda (p r s) (profile-view p r s 'key #f))))
+        (cons "snapshot-by-key-all" (sd-only (lambda (p r s) (profile-view p r s 'key #t))))
+        (cons "snapshot-by-mustsupport" (sd-only (lambda (p r s) (profile-view p r s 'must-support #f))))
+        (cons "snapshot-by-mustsupport-all" (sd-only (lambda (p r s) (profile-view p r s 'must-support #t))))))
 
-;; profile-view : Published Resource Site View boolean -> string|#f   a view of a profile
-;; (the IG Publisher's StructureDefinitionRenderer.snapshot and .diff over generateTable), drawn
-;; from the snapshot the Site gives: the differential view takes what a row inherits from it. A View
-;; is 'snapshot | 'diff; `all?` is the `-all` fragment, the same table under other anchors (the
-;; publisher's unique local prefix and table id suffix for it).
+;; profile-view : Published Resource Site View boolean -> string|#f   a view of a profile (the IG
+;; Publisher's StructureDefinitionRenderer.snapshot, .diff, .byKey and .byMustSupport over
+;; generateTable), drawn from the snapshot the Site gives: the differential view takes what a row
+;; inherits from it, the key-element and must-support views draw a copy of the profile whose snapshot
+;; is their selection of it (profile-views.rkt). A View is 'snapshot | 'diff | 'key | 'must-support;
+;; `all?` is the `-all` fragment, the same table under the publisher's other anchor prefix and table
+;; id suffix.
 (define (profile-view p r s view all?)
   (define sd ((site-snapshot s) r))
   (define diff? (eq? view 'diff))
+  (define-values (letter selection)
+    (case view
+      [(snapshot) (values "s" #f)]
+      [(diff) (values "" #f)]
+      [(key) (values "k" (and sd (key-elements sd (lambda (u) (let ([d ((site-definitions s) u)]) (and d (def-resource d)))))))]
+      [else (values "m" (and sd (must-support-elements sd)))]))
   (and sd (hash-ref sd 'snapshot #f)
        (if (null? (hash-ref (hash-ref sd (if diff? 'differential 'snapshot) (hasheq)) 'element '()))
            ""
-           (compose-xhtml (profile-table sd (site-definitions s) (string-append (site-spec-path s) "/")
-                                        #:diff? diff?
-                                        #:prefix (string-append (if diff? "" "s") (if all? "a" ""))
-                                        #:id-suffix (string-append (if diff? "D" "S") (if all? "A" ""))
-                                        #:code-display (site-code-display s)
-                                        #:fetched-value-set (site-fetched-value-set s))))))
+           (compose-xhtml
+            (profile-table (if selection (hash-set sd 'snapshot (hasheq 'element (view-elements selection))) sd)
+                           (site-definitions s) (string-append (site-spec-path s) "/")
+                           #:diff? diff?
+                           #:prefix (string-append letter (if all? "a" ""))
+                           #:id-suffix (string-append (if (string=? letter "") "D" (string-upcase letter)) (if all? "A" ""))
+                           #:all-invariants? (not (memq view '(diff must-support)))
+                           #:opaque (if selection (view-opaque selection) (lambda (e) #f))
+                           #:code-display (site-code-display s)
+                           #:fetched-value-set (site-fetched-value-set s))))))
 
 ;; resource-fragments : Resource Site -> (listof Fragment)   every fragment of `kinds` the IG
 ;; Publisher writes for the resource

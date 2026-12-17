@@ -213,8 +213,20 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    kinds of `fhir/site/fragments` now (the `-all` ones are the same tables under the publisher's
    other anchor prefix), drawn from the snapshot the Site gives (`site-snapshot`) with the
    terminology answers it gives (`site-code-display`, `site-fetched-value-set`): 256 of 256
-   fragments the same as the official run's. Not yet: the key-element, must-support, bindings and
-   obligations views, the dictionary, and drawing from this toolkit's own snapshot.
+   fragments the same as the official run's.
+   *The key-element and must-support views* (the same day; `fhir/site/profile-views`). The
+   publisher's selections, ported: the must-support elements and their ancestors (an ancestor
+   shown only for what it holds greyed out, with no binding or constraint; examples dropped; none
+   drawn as must-support), and the key elements (what a constraint says something about: required,
+   sliced, stated in the differential, a narrative, a bound changed from the base, a fixed,
+   pattern or range, a binding changed, two of the publisher's significant extensions — the others
+   it lists name no published extension). One rule found by reading a difference: the base the
+   publisher compares a binding with is the core definition as its loader holds it, which pins a
+   binding to one of the core's own value sets to `|4.0.1` (so a published profile's pinned copy is
+   no change) and leaves a terminology.hl7.org one unpinned (so `v2-0916|3.0.0` is). IPS: all
+   eight views (`snapshot`, `diff`, `snapshot-by-key`, `snapshot-by-mustsupport`, each with its
+   `-all`) 512 of 512 fragments the same. Not yet: the bindings and obligations views (tables of
+   other columns), the dictionary, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).
