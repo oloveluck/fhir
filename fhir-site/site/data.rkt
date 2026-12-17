@@ -18,7 +18,8 @@
          (only-in fhir/igtools/extensions ext:structuredefinition-fmm ext:obligation)
          (only-in fhir/igtools/codes code:ig-parameters)
          (only-in fhir/core/r4/codes codes:publication-status codes:standards-status code:standards-status
-                  code:publication-status code:contact-point-system)
+                  code:publication-status code:contact-point-system
+                  code:type-derivation-rule code:structure-definition-kind)
          (only-in fhir/kernel/code-set coding-of code-set-codeds)
          (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status)
          (only-in fhir/site/template ig-parameter))
@@ -38,6 +39,10 @@
           [java-date (-> string? string?)]
           [languages-json (-> hash? (or/c hash? #f) hash?)]
           [published-resource (->* (hash? hash?) (#:example? boolean? #:run-date string?) hash?)]
+          [questionnaires-json (->* ((listof hash?) hash?) (#:start exact-nonnegative-integer? #:run-date string? #:languages (listof string?)) hash?)]
+          [fhir-json (->* (hash? hash? hash? (listof hash?))
+                          (#:languages (listof string?) #:html (-> string? string?))
+                          hash?)]
           [resources-json (->* ((listof (cons/c string? hash?)) hash?)
                                (#:example? (-> hash? boolean?) #:run-date string?
                                 #:html (-> string? string?) #:languages (listof string?)
@@ -427,6 +432,99 @@
     [else (hasheq 'name (hash-ref cc 'text 'null))]))
 
 ;; ---------------------------------------------------------------------------------------------
+;; questionnaires.json
+
+;; questionnaires-json : (listof Resource) IG #:start #:run-date #:languages -> json
+;; each Questionnaire of the guide, by id, numbered on from #:start (the IG Publisher counts on from
+;; the StructureDefinitions it numbered for structuredefinitions.json)
+(define (questionnaires-json resources ig #:start [start 0] #:run-date [run-date ""] #:languages [languages '("en")])
+  (define (per-language v) (for/hasheq ([l (in-list languages)]) (values (string->symbol l) v)))
+  (for/fold ([h (hasheq)]) ([r0 (in-list (filter (lambda (r) (equal? (hash-ref r 'resourceType #f) "Questionnaire")) resources))]
+                            [i (in-naturals start)])
+    (define q (published-resource r0 ig #:run-date run-date))
+    (hash-set h (string->symbol (hash-ref q 'id))
+              (hasheq 'index i 'url (hash-ref q 'url 'null)
+                      'name (hash-ref q 'name 'null) 'namelang (per-language (hash-ref q 'name 'null))
+                      'path (format "Questionnaire-~a.html" (hash-ref q 'id))
+                      'status (hash-ref q 'status 'null)
+                      'date (let ([d (str q 'date)]) (if (and d (not (string=? d run-date))) (java-date d) run-date))
+                      'publisher (hash-ref q 'publisher 'null) 'publisherlang (per-language (hash-ref q 'publisher 'null))
+                      'copyright (hash-ref q 'copyright 'null) 'copyrightlang (per-language (hash-ref q 'copyright 'null))
+                      'description (let ([d (str q 'description)]) (if d (string-trim d) ""))
+                      'descriptionlang (per-language (let ([d (str q 'description)]) (if d (string-trim d) "")))))))
+
+;; ---------------------------------------------------------------------------------------------
+;; fhir.json
+
+;; The kinds of resource of a later FHIR release the IG Publisher reads in a guide of R4 (its
+;; SpecialTypeHandler.SPECIAL_TYPES_OTHER): they are listed among the resource types
+(define special-types '("ActorDefinition" "Requirements" "SubscriptionTopic" "TestPlan"))
+
+(define (slashed u) (if (string-suffix? u "/") u (string-append u "/")))
+
+;; fhir-json : IG json json (listof StructureDefinition) #:languages #:html -> json
+;; the site's facts about the guide and the FHIR it is built on (the IG Publisher's
+;; generateDataFile): the core package's manifest, spec.internals and definitions; what only the
+;; publisher's run knows (when, which tool, how many errors, the git remote, the dependencies its
+;; package cache resolved) is not here.
+(define (fhir-json ig core-manifest core-internals core-definitions
+                   #:languages [languages '("en")] #:html [html (lambda (md) md)])
+  (define (per-language v) (for/hasheq ([l (in-list languages)]) (values (string->symbol l) v)))
+  (define version (let ([v (hash-ref ig 'fhirVersion '())]) (if (pair? v) (car v) v)))
+  (define build (hash-ref core-internals 'tool-build 'null))
+  (define spec (string-trim (hash-ref core-manifest 'url) "/" #:left? #f))
+  (define (types kinds)
+    (sort (remove-duplicates
+           (for/list ([sd (in-list core-definitions)]
+                      #:when (member (hash-ref sd 'kind #f) kinds)
+                      #:when (equal? (hash-ref sd 'derivation #f) (code:type-derivation-rule "specialization")))
+             (hash-ref sd 'type)))
+          string<?))
+  (define resource-types (sort (remove-duplicates (append (types (list (code:structure-definition-kind "resource"))) special-types)) string<?))
+  (define release-label (ig-parameter ig (code:ig-parameters "releaselabel")))
+  (define (described d) (let ([s (str d 'description)]) (and s (string-trim s))))
+  (define (lang-html md) (let ([h (html md)]) (hash-set (per-language h) 'src h)))
+  (hasheq 'path (slashed spec)
+          'canonical (regexp-replace #rx"/ImplementationGuide/[^/]*$" (hash-ref ig 'url) "")
+          'igId (hash-ref ig 'id) 'igName (hash-ref ig 'name 'null) 'packageId (hash-ref ig 'packageId 'null)
+          'igVer (hash-ref ig 'version 'null) 'version version
+          'releaseLabel (or release-label "n/a") 'releaseLabellang (per-language (or release-label "n/a"))
+          'revision build 'versionFull (format "~a-~a" version build)
+          'resourceTypes resource-types
+          'dataTypes (filter (lambda (t) (not (member t resource-types))) (types (list (code:structure-definition-kind "complex-type") (code:structure-definition-kind "primitive-type"))))
+          'basespec spec
+          'ig (for/fold ([h (hasheq 'id (hash-ref ig 'id) 'name (hash-ref ig 'name 'null)
+                      'title (hash-ref ig 'title 'null) 'titlelang (per-language (hash-ref ig 'title 'null))
+                      'url (hash-ref ig 'url) 'version (hash-ref ig 'version 'null)
+                      'status (hash-ref ig 'status 'null) 'experimental (hash-ref ig 'experimental #f)
+                      'publisher (hash-ref ig 'publisher 'null) 'publisherlang (per-language (hash-ref ig 'publisher 'null))
+                      'contact (map contact-json (hash-ref ig 'contact '()))
+                      'description (or (described ig) "") 'descriptionlang (per-language (hash-ref ig 'description 'null))
+                      'copyright (hash-ref ig 'copyright 'null) 'copyrightlang (per-language (hash-ref ig 'copyright 'null))
+                      'fhirVersion version
+                      'artifactDescriptionsHtml
+                      (hasheq 'groupings
+                              (for/hasheq ([g (in-list (hash-ref (hash-ref ig 'definition (hasheq)) 'grouping '()))]
+                                           #:when (described g))
+                                (values (string->symbol (hash-ref g 'id)) (lang-html (described g))))
+                              'resources
+                              (for/hasheq ([r (in-list (hash-ref (hash-ref ig 'definition (hasheq)) 'resource '()))]
+                                           #:when (described r))
+                                (values (string->symbol (hash-ref (hash-ref r 'reference) 'reference))
+                                        (lang-html (described r))))))])
+                        ;; the contacts again for each language (the names as translated)
+                        ([l (in-list (if (pair? (hash-ref ig 'contact '())) languages '()))])
+                (hash-set h (string->symbol (string-append "contact" l)) (map contact-json (hash-ref ig 'contact))))))
+
+;; contact-json : ContactDetail -> json   a contact as the site's data writes it: its name and the
+;; values of its telecoms
+(define (contact-json c)
+  (define base (hasheq 'name (hash-ref c 'name 'null)))
+  (if (pair? (hash-ref c 'telecom '()))
+      (hash-set base 'telecom (map (lambda (t) (hash-ref t 'value 'null)) (hash-ref c 'telecom)))
+      base))
+
+;; ---------------------------------------------------------------------------------------------
 ;; dates as Java writes them
 
 (define days #("Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"))
@@ -512,4 +610,11 @@
                         'fmm "2" 'fmm-support "Inherited from http://x/ImplementationGuide/g" 'status "Active"))
   (check-equal? (hash-ref e1 'version) "1.0")
   (check-equal? (hash-ref (cdr (third rows)) 'status) (hasheq 'class "colsi" 'standards-status "informative"))
-  (check-equal? (hash-ref (cdr (third rows)) 'path) "Patient-x.html"))
+  (check-equal? (hash-ref (cdr (third rows)) 'path) "Patient-x.html")
+  (define qs (questionnaires-json (list (hasheq 'resourceType "Questionnaire" 'id "q" 'url "http://x/Questionnaire/q"
+                                                'date "2024-06-19T10:50:07-05:00" 'description " A form. "))
+                                  ig* #:start 33))
+  (check-equal? (hash-ref (hash-ref qs 'q) 'index) 33)
+  (check-equal? (hash-ref (hash-ref qs 'q) 'date) "Wed Jun 19 15:50:07 UTC 2024")
+  (check-equal? (hash-ref (hash-ref qs 'q) 'publisher) "P")
+  (check-equal? (hash-ref (hash-ref qs 'q) 'description) "A form."))
