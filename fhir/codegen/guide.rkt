@@ -337,7 +337,10 @@
                   "http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm"
                   "http://hl7.org/fhir/StructureDefinition/obligation"
                   ;; the older name of the extensions package's obligation-profile-flag
-                  "http://hl7.org/fhir/tools/StructureDefinition/obligation-profile")
+                  "http://hl7.org/fhir/tools/StructureDefinition/obligation-profile"
+                  ;; what a snapshot marks: a slice the generator made for a type no slice
+                  ;; named (fhir/sd/snapshot)
+                  "http://hl7.org/fhir/tools/StructureDefinition/implied-type-slice")
                 "raco fhir check"
                 ;; the codes of an IG's definition parameters
                 #:codes '("http://hl7.org/fhir/tools/CodeSystem/ig-parameters")

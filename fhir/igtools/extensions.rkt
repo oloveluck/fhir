@@ -8,6 +8,7 @@
 (provide extension-definitions
          ext:ig-parameter
          ext:implementationguide-resource-logical
+         ext:implied-type-slice
          ext:obligation
          ext:obligation-profile
          ext:resource-sort
@@ -27,6 +28,13 @@
                         '("canonical")
                         (list)
                         '("ImplementationGuide.definition.resource")
+                        "hl7.fhir.uv.tools.r4"))
+(define ext:implied-type-slice
+  (extension-definition "implied-type-slice"
+                        "http://hl7.org/fhir/tools/StructureDefinition/implied-type-slice"
+                        '("boolean")
+                        (list)
+                        '("ElementDefinition")
                         "hl7.fhir.uv.tools.r4"))
 (define ext:obligation
   (extension-definition "obligation"
@@ -70,6 +78,7 @@
   (list
    ext:ig-parameter
    ext:implementationguide-resource-logical
+   ext:implied-type-slice
    ext:obligation
    ext:obligation-profile
    ext:resource-sort

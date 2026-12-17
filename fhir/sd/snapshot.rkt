@@ -19,6 +19,8 @@
 (require racket/list
          racket/string
          racket/contract
+         fhir/kernel/extension-definition
+         (only-in fhir/igtools/extensions ext:implied-type-slice)
          "sd-index.rkt")
 
 (provide
@@ -43,7 +45,149 @@
        [(not parent) diff]                      ; parent unresolvable -> best effort
        [else
         (define base (reroot (snapshot-of parent) (hash-ref parent 'type) my-type))
-        (expand-dived-datatypes (apply-differential base (typed-choices diff base)))])]))
+        (with-implied-type-slices
+         (in-definition-order
+          (expand-dived-datatypes (with-slice-children (apply-differential base (typed-choices diff base)) base))
+          base)
+         base)])]))
+
+;; with-slice-children : Result Result -> Result
+;; A slice of an element that has children in the base (a backbone element: Bundle.entry,
+;; Composition.section) has those children too, each under the slice's id (ProfilePathProcessor
+;; walks the base's children for every slice the differential names): what the differential says
+;; of them is already there; the rest come from the base's definition, not from what this profile
+;; says of the unsliced element. A slice of a datatype has no children in the base: it gets them
+;; only when the profile dives into it (expand-dived-datatypes).
+(define (with-slice-children result base)
+  (for/fold ([r result]) ([e (in-list result)] #:when (hash-ref e 'sliceName #f))
+    (define sid (element-id e))
+    (define m (regexp-match #rx"^(.*):[^.:]+$" sid))
+    (define unsliced (and m (cadr m)))
+    (cond
+      [(not unsliced) r]
+      [else
+       (define prefix (string-append unsliced "."))
+       (for/fold ([r r]) ([b (in-list base)]
+                          #:when (string-prefix? (element-id b) prefix)
+                          #:unless (string-contains? (substring (element-id b) (string-length prefix)) ":"))
+         (define kid-id (string-append sid "." (substring (element-id b) (string-length prefix))))
+         (if (index-of-id r kid-id)
+             r
+             (insert-under r (drop-last-segment kid-id) (hash-set b 'id kid-id))))])))
+
+;; with-implied-type-slices : Result Result -> Result
+;; A choice sliced by type has a slice for every type it allows (ProfilePathProcessor's
+;; addImpliedTypeSlices): each type no slice of one type names gets one, made from the base's
+;; element (not from the slicer), named `<element><Type>`, min 0, that one type, without a binding
+;; its type cannot take, and marked with the tools' implied-type-slice extension — after the
+;; slices the differential made. They are not inherited: a parent's are dropped and made again for
+;; the types still uncovered.
+(define (with-implied-type-slices result base)
+  (define implied? (lambda (e) (for/or ([x (in-list (hash-ref e 'extension '()))])
+                                 (equal? (hash-ref x 'url #f) (extension-definition-url ext:implied-type-slice)))))
+  (define kept (filter (lambda (e) (not (implied? e))) result))
+  (define base-by-id (for/hash ([e (in-list base)]) (values (element-id e) e)))
+  (let loop ([es kept] [out '()])
+    (cond
+      [(null? es) (reverse out)]
+      [(type-slicer? (car es))
+       (define slicer (car es))
+       (define id (element-id slicer))
+       (define-values (subtree rest)
+         (splitf-at (cdr es) (lambda (e) (let ([i (element-id e)])
+                                           (or (string-prefix? i (string-append id "."))
+                                               (string-prefix? i (string-append id ":")))))))
+       (define named (for/list ([e (in-list subtree)]
+                                #:when (regexp-match? (regexp (string-append "^" (regexp-quote id) ":[^.:]+$"))
+                                                      (element-id e))
+                                #:when (= 1 (length (hash-ref e 'type '()))))
+                       (hash-ref (car (hash-ref e 'type)) 'code #f)))
+       (define template (hash-ref base-by-id id slicer))
+       (define made
+         (for/list ([t (in-list (hash-ref slicer 'type '()))]
+                    #:unless (member (hash-ref t 'code #f) named))
+           (implied-type-slice slicer template t)))
+       ;; the subtree is walked too (a slicer may stand inside it); the made slices follow it
+       (loop rest (append (reverse made) (reverse (with-implied-type-slices subtree base)) (list slicer) out))]
+      [else (loop (cdr es) (cons (car es) out))])))
+
+;; type-slicer? : Element -> Boolean   sliced by type, by `$this`, and not prohibited
+(define (type-slicer? e)
+  (define slicing (hash-ref e 'slicing #f))
+  (define ds (and slicing (hash-ref slicing 'discriminator '())))
+  (and (pair? ds) (null? (cdr ds))
+       (equal? (hash-ref (car ds) 'type #f) "type")
+       (equal? (hash-ref (car ds) 'path #f) "$this")
+       (not (equal? (hash-ref e 'max #f) "0"))))
+
+;; implied-type-slice : Element Element TypeRef -> Element
+(define (implied-type-slice slicer template t)
+  (define code (hash-ref t 'code))
+  (define root (regexp-replace #rx"\\[x\\]$" (last (string-split (hash-ref slicer 'path) ".")) ""))
+  (define name (string-append root (string-upcase (substring code 0 1)) (substring code 1)))
+  (define e0 (for/fold ([e template]) ([k '(slicing sliceName)]) (hash-remove e k)))
+  (define e1 (if (and (hash-has-key? e0 'binding) (not (bindable-type? code))) (hash-remove e0 'binding) e0))
+  (hash-set* e1
+             'id (string-append (element-id slicer) ":" name)
+             'path (hash-ref slicer 'path)
+             'sliceName name
+             'min 0
+             'type (list t)
+             'extension (append (hash-ref e1 'extension '())
+                                (list (hasheq 'url (extension-definition-url ext:implied-type-slice)
+                                              'valueBoolean #t)))))
+
+;; bindable-type? : String -> Boolean   the types the reference keeps a binding on (hasBindableType)
+(define (bindable-type? code)
+  (and (member code '("Coding" "CodeableConcept" "Quantity" "uri" "string" "code" "CodeableReference")) #t))
+
+;; in-definition-order : Result Result -> Result   the snapshot in the order the reference writes it
+;; (ProfileUtilities walks the base and the differential in step): an element, then its children in
+;; their definition's order — the base's for what the base has, the datatype's for the children of
+;; an element dived into —, then its slices in the order they were made, each followed by its own
+;; children. Elements were placed after their parent's subtree as they were met, so an extension
+;; slice the differential states after `identifier` came after it, and `subject.reference` before
+;; `subject.id`. Elements whose place nothing says (a logical model's own) keep their order.
+(define (in-definition-order result base)
+  (define base-rank (for/hash ([e (in-list base)] [i (in-naturals)]) (values (hash-ref e 'path) i)))
+  (define by-id (for/hash ([e (in-list result)]) (values (element-id e) e)))
+  (define position (for/hash ([e (in-list result)] [i (in-naturals)]) (values (element-id e) i)))
+  ;; an id's parent (its last segment taken off) and the element it slices (its last ":name" off)
+  (define (last-segment id) (last (string-split id ".")))
+  (define (slice-of id)
+    (define seg (last-segment id))
+    (define m (regexp-match #rx"^(.*)[:/][^:/]+$" seg))
+    (and m (string-append (let ([p (drop-last-segment id)]) (if (equal? p id) "" (string-append p "."))) (cadr m))))
+  (define children (make-hash)) (define slices (make-hash))
+  (for ([e (in-list result)])
+    (define id (element-id e))
+    (cond
+      [(slice-of id) => (lambda (s) (hash-update! slices s (lambda (l) (cons id l)) '()))]
+      [(string-contains? id ".") (hash-update! children (drop-last-segment id) (lambda (l) (cons id l)) '())]))
+  (define (child-rank parent-id id)
+    (define e (hash-ref by-id id))
+    (define path (hash-ref e 'path))
+    (cond
+      [(hash-ref base-rank path #f) => values]
+      [else
+       (define parent (hash-ref by-id parent-id #f))
+       (define t (and parent (element-type-code parent)))
+       (define seg (car (string-split (last-segment id) ":")))
+       (define defs (if t (base-type-snapshot t) '()))
+       (or (for/first ([k (in-list defs)] [i (in-naturals)]
+                       #:when (equal? (hash-ref k 'path #f) (string-append t "." seg)))
+             i)
+           (+ 1000000 (hash-ref position id)))]))
+  (define (emit id)
+    (cons (hash-ref by-id id)
+          (append
+           (append* (map emit (sort (reverse (hash-ref children id '())) < #:key (lambda (c) (child-rank id c)))))
+           (append* (map emit (reverse (hash-ref slices id '())))))))
+  (define roots (for/list ([e (in-list result)] #:unless (string-contains? (element-id e) ".")) (element-id e)))
+  (define ordered (append* (map emit roots)))
+  ;; anything the tree did not reach (an id whose parent is missing) keeps its place at the end
+  (if (= (length ordered) (length result)) ordered
+      (append ordered (remove* ordered result))))
 
 ;; typed-choices : (listof Element) Result -> (listof Element)
 ;; A differential may name a choice element by one of its types — `Observation.valueQuantity`,
@@ -166,13 +310,15 @@
              #:when (hash-ref dived (element-id e) #f))
     (define t (element-type-code e))
     (cond
-      [(or (not t) (not (complex-datatype? t))) result]
+      [(or (not t) (not (expandable-type? t))) result]
       [else
        (define path (hash-ref e 'path))
        (define id (element-id e))
+       ;; every element the type defines: its children, and the children of its backbone
+       ;; elements (Dosage.doseAndRate.dose[x]) — a type's snapshot holds no deeper datatype, so
+       ;; a datatype child stays unexpanded until the profile dives into it too
        (for/fold ([r result]) ([k (in-list (cdr (base-type-snapshot t)))]   ; cdr drops the type's root
-                               ;; only DIRECT children — deeper levels appear only if dived into
-                               #:when (and (direct-child? t (hash-ref k 'path "")) (not (hash-ref k 'sliceName #f))))
+                               #:unless (string-contains? (hash-ref k 'id (hash-ref k 'path "")) ":"))
          (define seg (substring (hash-ref k 'path) (add1 (string-length t))))
          (define kid (hash-set* k 'path (string-append path "." seg) 'id (string-append id "." seg)))
          (define at (index-of-id r (hash-ref kid 'id)))
@@ -181,7 +327,7 @@
            ;; what it changes — fill in the datatype's definition for every key it omits (notably
            ;; `type`, without which we could not dive further)
            [at (list-set r at (fill-missing (based-on-definition (list-ref r at) k) kid))]
-           [else (insert-under r id (with-base kid))]))])))
+           [else (insert-under r (drop-last-segment (hash-ref kid 'id)) (with-base kid))]))])))
 
 ;; apply-slice-stub : result slice-id path -> result   a slice named only through its children
 ;; (`c:b.code` without `c:b`): the unsliced element's definition, optional, after the sliced element
@@ -248,11 +394,13 @@
   (and (string-prefix? p (string-append parent "."))
        (not (string-contains? (substring p (add1 (string-length parent))) "."))))
 
-;; a complex datatype resolves to an SD whose own snapshot has children (primitives/opaques don't)
-(define (complex-datatype? t)
-  (and (regexp-match? #px"^[A-Z]" t)
-       (not (opaque-type? t))
-       (pair? (base-type-snapshot t))))
+;; expandable-type? : type-code -> Boolean   a type the profile may dive into: a datatype or a
+;; primitive (`text.extension` brings `text.id` and `text.value` with it, as the reference writes
+;; it) whose snapshot has elements; not a framework type
+(define (expandable-type? t)
+  (and (not (opaque-type? t))
+       (pair? (base-type-snapshot t))
+       (pair? (cdr (base-type-snapshot t)))))
 
 ;; opaque-type? : type-code -> boolean   a framework type: a jump into it finds nothing to check
 (define opaque-types '("Resource" "DomainResource" "Element" "BackboneElement" "Extension"))
@@ -316,7 +464,8 @@
             ;; optional unless the differential says otherwise (the base's min constrains the
             ;; SUM over slices, not each one). Without this a slice of a required element would
             ;; be reported as itself required.
-            (define merged (merge-element template d))
+            ;; nor its slicing: a slice is resliced only when the differential says so
+            (define merged (merge-element (hash-remove template 'slicing) d))
             (define sliced (if (hash-has-key? d 'min) merged (hash-set merged 'min 0)))
             (insert-element result (with-id sliced)))]
       [else
