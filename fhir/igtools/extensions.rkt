@@ -6,13 +6,39 @@
 ;; and the package it was read from (#f: a dependency that was not read; only the url is known).
 (require fhir/kernel/extension-definition)
 (provide extension-definitions
+         ext:additional-binding
+         ext:binding-definition
          ext:ig-parameter
          ext:implementationguide-resource-logical
          ext:implied-type-slice
+         ext:logical-target
+         ext:no-binding
          ext:obligation
          ext:obligation-profile
          ext:resource-sort
-         ext:structuredefinition-fmm)
+         ext:structuredefinition-fmm
+         ext:type-profile-constraints)
+(define ext:additional-binding
+  (extension-definition "additional-binding"
+                        "http://hl7.org/fhir/tools/StructureDefinition/additional-binding"
+                        '()
+                        (list
+                         (extension-part "key" '("id") 0 "1")
+                         (extension-part "purpose" '("code") 1 "1")
+                         (extension-part "valueSet" '("canonical") 1 "1")
+                         (extension-part "documentation" '("markdown") 0 "1")
+                         (extension-part "shortDoco" '("string") 0 "1")
+                         (extension-part "usage" '("UsageContext") 0 "*")
+                         (extension-part "any" '("boolean") 0 "1"))
+                        '("ElementDefinition.binding" "CodeSystem.property")
+                        "hl7.fhir.uv.tools.r4"))
+(define ext:binding-definition
+  (extension-definition "binding-definition"
+                        "http://hl7.org/fhir/tools/StructureDefinition/binding-definition"
+                        '("markdown")
+                        (list)
+                        '("ElementDefinition.binding")
+                        "hl7.fhir.uv.tools.r4"))
 (define ext:ig-parameter
   (extension-definition "ig-parameter"
                         "http://hl7.org/fhir/tools/StructureDefinition/ig-parameter"
@@ -35,6 +61,20 @@
                         '("boolean")
                         (list)
                         '("ElementDefinition")
+                        "hl7.fhir.uv.tools.r4"))
+(define ext:logical-target
+  (extension-definition "logical-target"
+                        "http://hl7.org/fhir/tools/StructureDefinition/logical-target"
+                        '("boolean")
+                        (list)
+                        '("StructureDefinition")
+                        "hl7.fhir.uv.tools.r4"))
+(define ext:no-binding
+  (extension-definition "no-binding"
+                        "http://hl7.org/fhir/tools/StructureDefinition/no-binding"
+                        '("boolean")
+                        (list)
+                        '("ElementDefinition" "ElementDefinition.type")
                         "hl7.fhir.uv.tools.r4"))
 (define ext:obligation
   (extension-definition "obligation"
@@ -74,12 +114,24 @@
                         (list)
                         '("Element")
                         "hl7.fhir.r4.core"))
+(define ext:type-profile-constraints
+  (extension-definition "type-profile-constraints"
+                        "http://hl7.org/fhir/tools/StructureDefinition/type-profile-constraints"
+                        '("code")
+                        (list)
+                        '("ElementDefinition.type.profile")
+                        "hl7.fhir.uv.tools.r4"))
 (define extension-definitions
   (list
+   ext:additional-binding
+   ext:binding-definition
    ext:ig-parameter
    ext:implementationguide-resource-logical
    ext:implied-type-slice
+   ext:logical-target
+   ext:no-binding
    ext:obligation
    ext:obligation-profile
    ext:resource-sort
-   ext:structuredefinition-fmm))
+   ext:structuredefinition-fmm
+   ext:type-profile-constraints))

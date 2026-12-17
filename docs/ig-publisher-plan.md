@@ -183,6 +183,24 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    one is not made), an index of contained resources, the guide's Provenance history, an
    extension's context limited to FHIR versions. Every IPS kind not made is a row of the table
    (`fragments-compare` checks it).
+   *The profile tables, first: the snapshot table* (2026-12-17; `fhir/site/profile-table`,
+   `fhir/site/table`, `fhir/site/txcache`; fhir-examples `ig-site/profile-tables-compare.rkt`).
+   The publisher's StructureDefinitionRenderer and HierarchicalTableGenerator, ported: drawn from
+   the snapshot the run published, IPS 2.0.1's 32 snapshot tables are the official files line for
+   line, 15,647 of 15,647 (as first measured 1,311). Read on the way, each a rule of the
+   publisher's: the element rows, flags, cardinality and types (a type is linked only when its
+   definition derives by specialization; a canonical with no target is still a reference type);
+   the description (markdown in a binding read through the publisher's CommonMark into pieces;
+   a binding's additional bindings and obligations as tables; a complex fixed or pattern value
+   as JSON in its type's order, a code's display as a flyover; min and max values; examples;
+   constraints by whose they are; slicing notes; a logical model's "can be the target" line; the
+   type-profile mark the snapshot carries). Two things the publisher asks a terminology server
+   (a code's display, a value set it fetched) are read from the guide's `input-cache/txcache`
+   when it is there: that folder is what a guide keeps so a build needs no server, and IPS's was
+   written by the official run, not committed by IPS. Every extension and code the table reads is
+   a generated name (`ext:`, `code:`); `fhir-site/tests/site-spec-driven-test.rkt` holds it, its
+   few allowed literals each with a reason. Not yet: the differential, key-elements and
+   must-support tables, the dictionary, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

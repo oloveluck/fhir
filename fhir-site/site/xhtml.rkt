@@ -7,7 +7,9 @@
 ;;;   - text: `&`, `<`, `>` escaped; in XML `"` too; in HTML a no-break space as `&nbsp;` and
 ;;;     § © ™ μ ® by name; a character outside the basic plane as `&#xHEX;`;
 ;;;   - an attribute's value: `<`, `>`, `"`, `&` escaped; an attribute whose value is #f is not
-;;;     written; attributes in the order they were set;
+;;;     written; attributes in the order a Java HashMap iterates them (XhtmlNode keeps them in one):
+;;;     by the bucket of the name's String.hashCode, spread, over a table of 16 doubled while more
+;;;     than three quarters full, and in the order they were set within a bucket;
 ;;;   - an element with no children: `<x/>` in XML; in HTML only the void elements (br, img …) close
 ;;;     themselves, the others are `<x></x>`;
 ;;;   - in HTML that is not pretty, a line break (CR LF) before a block element (li ul ol tr td th
@@ -21,7 +23,7 @@
 
 (require racket/contract racket/list racket/string)
 
-(provide (struct-out el) (struct-out txt) (struct-out comment)
+(provide (struct-out el) (struct-out txt) (struct-out comment) hash-map-order
          (contract-out
           [compose-xhtml (->* ((or/c el? txt? comment? (listof (or/c el? txt? comment?)))) (#:xml? any/c #:pretty? any/c) string?)]
           [attr (-> el? string? (or/c string? #f) el?)]
@@ -44,9 +46,10 @@
 (define void-names '("area" "base" "br" "col" "command" "embed" "hr" "img" "input" "keygen" "link"
                      "menuitem" "meta" "param" "source" "track" "wbr"))
 
-;; broken : (listof Node) -> (listof Node)   breakBlocksWithLines over a list and below it
+;; broken : (listof Node) -> (listof Node)   breakBlocksWithLines over a list and below it: as
+;; the Java, the first node of a list is not looked into (its loop stops at index 1)
 (define (broken nodes)
-  (define v (list->vector (map broken-node nodes)))
+  (define v (list->vector (for/list ([n (in-list nodes)] [i (in-naturals)]) (if (zero? i) n (broken-node n)))))
   (let loop ([i (sub1 (vector-length v))] [acc '()])
     (cond
       [(< i 0) acc]
@@ -63,7 +66,7 @@
 ;; compose-xhtml : Node|(listof Node) #:xml? #:pretty? -> string
 (define (compose-xhtml node #:xml? [xml? #f] #:pretty? [pretty? #f])
   (define nodes (if (list? node) node (list node)))
-  (define nodes* (if (and (not xml?) (not pretty?)) (broken nodes) nodes))
+  (define nodes* (if (and (not xml?) (not pretty?)) (map broken-node nodes) nodes))
   (define out (open-output-string))
   (for ([n (in-list nodes*)]) (write-node n "" xml? pretty? out))
   (get-output-string out))
@@ -97,8 +100,24 @@
 
 (define (attributes e)
   (apply string-append
-         (for/list ([a (in-list (el-attrs e))] #:when (cdr a))
+         (for/list ([a (in-list (hash-map-order (filter cdr (el-attrs e))))])
            (string-append " " (car a) "=\"" (escape-attribute (cdr a)) "\""))))
+
+;; hash-map-order : (listof (cons string any)) -> (listof (cons string any))
+;; the pairs as java.util.HashMap iterates its keys (none removed): bucket by bucket
+(define (hash-map-order pairs)
+  (define n (length pairs))
+  (define capacity (let loop ([c 16]) (if (> n (* c 3/4)) (loop (* c 2)) c)))
+  (define (bucket name)
+    (define h (java-string-hash name))
+    (bitwise-and (bitwise-xor h (arithmetic-shift h -16)) (sub1 capacity)))
+  (define keyed (for/list ([p (in-list pairs)] [i (in-naturals)]) (list (bucket (car p)) i p)))
+  (map caddr (sort keyed (lambda (a b) (or (< (car a) (car b)) (and (= (car a) (car b)) (< (cadr a) (cadr b))))))))
+
+;; java-string-hash : string -> exact-nonnegative-integer   String.hashCode as an unsigned 32-bit value
+(define (java-string-hash s)
+  (for/fold ([h 0]) ([c (in-string s)])
+    (bitwise-and (+ (* 31 h) (char->integer c)) #xFFFFFFFF)))
 
 (define (write-element e indent xml? pretty? out)
   (define ind (if pretty? indent ""))
@@ -126,6 +145,11 @@
   (check-equal? (compose-xhtml (el "ul" '() '())) "<ul></ul>")
   (check-equal? (compose-xhtml (el "ul" '() '()) #:xml? #t) "<ul/>")
   (check-equal? (compose-xhtml (el "br" '() '())) "<br/>")
+  ;; attributes as a HashMap holds them (the IG Publisher's own table of IPS's Flag profile)
+  (check-equal? (compose-xhtml (el "img" '(("src" . "a") ("style" . "b") ("class" . "c") ("alt" . "") ("title" . "t")) '()))
+                "<img src=\"a\" alt=\"\" style=\"b\" title=\"t\" class=\"c\"/>")
+  (check-equal? (map car (hash-map-order (map (lambda (n) (cons n "")) '("border" "cellspacing" "cellpadding" "fhir" "data-fhir" "id" "class" "data-fhir-ht-table" "data-fhir-ht-filters"))))
+                '("border" "fhir" "cellpadding" "cellspacing" "data-fhir-ht-filters" "id" "class" "data-fhir" "data-fhir-ht-table"))
   (check-equal? (compose-xhtml (el "p" '(("class" . "a\"b") ("x" . #f)) (list (txt "a<b & \"c\"\u00A0")))) "<p class=\"a&quot;b\">a&lt;b &amp; \"c\"&nbsp;</p>")
   (check-equal? (compose-xhtml (el "p" '() (list (txt "\"q\""))) #:xml? #t) "<p>&quot;q&quot;</p>")
   (check-equal? (compose-xhtml (el "div" '() (list (el "p" '() (list (txt "a"))) (el "ul" '() (list (el "li" '() (list (txt "x"))) (el "li" '() (list (txt "y"))))))))

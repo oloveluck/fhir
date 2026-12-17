@@ -24,7 +24,8 @@
 (provide (contract-out
           [commonmark->html (-> (or/c string? #f) (or/c string? #f))]
           [commonmark->safe-html (-> (or/c string? #f) string?)]
-          [commonmark-pre-process (-> string? string?)]))
+          [commonmark-pre-process (-> string? string?)]
+          [commonmark-safe-document (-> string? node?)]))
 
 ;; commonmark->html : string|#f -> string|#f   MarkDownProcessor.process
 (define (commonmark->html source)
@@ -38,15 +39,24 @@
       (java-trim (render source safe-url safe-url))
       ""))
 
-;; render : string (string -> string) (string -> string) -> string   renderCommonMark
-(define (render source link-url image-url)
-  (define doc (parse-document source))
+;; commonmark-safe-document : string -> Node   the document HierarchicalTableGenerator's Cell
+;; renders (addMarkdown…: HtmlRenderer with sanitizeUrls): links and images through safe-url
+(define (commonmark-safe-document source)
+  (sanitized (parse-document source) safe-url safe-url))
+
+;; sanitized : Node (string -> string) (string -> string) -> Node   its links' and images' urls
+(define (sanitized doc link-url image-url)
   (let walk ([n doc])
     (case (node-kind n)
       [(link) (prop! n 'destination (link-url (prop n 'destination)))]
       [(image) (prop! n 'destination (image-url (prop n 'destination)))]
       [else (void)])
     (for ([c (in-list (children n))]) (walk c)))
+  doc)
+
+;; render : string (string -> string) (string -> string) -> string   renderCommonMark
+(define (render source link-url image-url)
+  (define doc (sanitized (parse-document source) link-url image-url))
   (string-replace (render-html doc #t) "<table>" "<table class=\"grid\">"))
 
 ;; ---------------------------------------------------------------------------------------------

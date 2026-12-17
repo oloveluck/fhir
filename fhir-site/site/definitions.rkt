@@ -48,6 +48,30 @@
     [(defs url) => (lambda (d) (let ([v (hash-ref (def-resource d) 'version #f)]) (if (string? v) (string-append url "|" v) url)))]
     [else url]))
 
+;; the pages the IG Publisher gives some of the core specification's definitions in place of the
+;; package's paths (its LoaderUtils.getOverride: its own table, not published content)
+;; core-overrides : the IG Publisher's own pages for core types its paths do not name
+;; (LoaderUtils.getOverride), by the type a core StructureDefinition defines
+(define core-overrides
+  (hash "Reference" "references.html#Reference"
+        "DataRequirement" "metadatatypes.html#DataRequirement"
+        "ContactDetail" "metadatatypes.html#ContactDetail"
+        "Contributor" "metadatatypes.html#Contributor"
+        "ParameterDefinition" "metadatatypes.html#ParameterDefinition"
+        "RelatedArtifact" "metadatatypes.html#RelatedArtifact"
+        "TriggerDefinition" "metadatatypes.html#TriggerDefinition"
+        "UsageContext" "metadatatypes.html#UsageContext"
+        "Extension" "extensibility.html#Extension"))
+
+;; version<? : string|#f string|#f -> boolean   two versions compared part by part, numbers as numbers
+(define (version<? a b)
+  (define (parts v) (map (lambda (x) (or (string->number x) x)) (string-split (or v "") #rx"[.-]")))
+  (let loop ([x (parts a)] [y (parts b)])
+    (cond [(null? y) #f] [(null? x) #t]
+          [(equal? (car x) (car y)) (loop (cdr x) (cdr y))]
+          [(and (number? (car x)) (number? (car y))) (< (car x) (car y))]
+          [else (string<? (format "~a" (car x)) (format "~a" (car y)))])))
+
 ;; definition-index : (listof Resource) IG #:packages -> Definitions
 ;; the guide's own definitions first, then each package's in the order given, then Base
 (define (definition-index resources ig #:packages [packages '()])
@@ -58,12 +82,24 @@
               (def (with-guide-defaults r ig)
                    (format "~a-~a.html" (hash-ref r 'resourceType) (hash-ref r 'id))
                    own-id #f))))
+  ;; every package's definition of a url, in the order the packages are given
   (define from-packages
-    (for*/fold ([h (hash)]) ([p (in-list packages)]
+    (for*/fold ([h (hash)]) ([p (in-list (reverse packages))]
                              [paths (in-value (package-paths (first p) (second p)))]
-                             [(u d) (in-hash (third p))]
-                             #:unless (hash-has-key? h u))
-      (hash-set h u (def d (hash-ref paths u #f) (str (first p) 'name) (str (first p) 'url)))))
+                             [(u d) (in-hash (third p))])
+      (define core? (equal? (hash-ref (first p) 'canonical #f) "http://hl7.org/fhir"))
+      (define override
+        (and core? (equal? (str d 'resourceType) "StructureDefinition")
+             (equal? (str d 'derivation) (code:type-derivation-rule "specialization"))
+             (hash-ref core-overrides (or (str d 'type) "") #f)))
+      (define path (or (and override
+                            (let ([web (package-paths (first p) (hasheq 'paths (hasheq (string->symbol u) override)))])
+                              (hash-ref web u)))
+                       (hash-ref paths u #f)))
+      (hash-update h u (lambda (ds) (cons (def d path (str (first p) 'name) (str (first p) 'url)) ds)) '())))
+  (define core-id
+    (for/or ([p (in-list packages)])
+      (and (equal? (hash-ref (first p) 'canonical #f) "http://hl7.org/fhir") (str (first p) 'name))))
   (define core-web
     (for/or ([p (in-list packages)])
       (and (equal? (hash-ref (first p) 'canonical #f) "http://hl7.org/fhir") (str (second p) 'webUrl))))
@@ -71,10 +107,24 @@
     (and core-web
          (def (hasheq 'resourceType "StructureDefinition" 'url base-url 'name "Base" 'derivation (code:type-derivation-rule "specialization"))
               (string-append core-web base-page) #f #f)))
+  ;; a canonical with `|version` names that version where a package holds it, else the first
   (lambda (u)
-    (define url (car (string-split u "|")))
+    (define parts (string-split u "|"))
+    (define url (car parts))
+    (define version (and (pair? (cdr parts)) (cadr parts)))
+    (define ds (hash-ref from-packages url '()))
     (or (hash-ref own url #f)
-        (hash-ref from-packages url #f)
+        (and version (findf (lambda (d) (equal? (str (def-resource d) 'version) version)) ds))
+        ;; with no version: a value set or code system the core specification holds is its copy
+        ;; (the IG Publisher's terminology look-up, findTxResource, answers that one: IPS's
+        ;; bindings to http://hl7.org/fhir/ValueSet/ name R4's pages, never the extensions
+        ;; package's newer copies); anything else the newest a package holds
+        (and (pair? ds)
+             (member (str (def-resource (car ds)) 'resourceType) '("ValueSet" "CodeSystem"))
+             (findf (lambda (d) (equal? (def-package-id d) core-id)) ds))
+        (and (pair? ds)
+             (for/fold ([best (car ds)]) ([d (in-list (cdr ds))])
+               (if (version<? (str (def-resource best) 'version) (str (def-resource d) 'version)) d best)))
         (and (string=? url base-url) base))))
 
 (module+ test

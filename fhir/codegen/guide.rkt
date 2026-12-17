@@ -290,7 +290,20 @@
                  ;; a profile that only states obligations (the site names its kind)
                  "http://hl7.org/fhir/StructureDefinition/obligation-profile-flag"
                  ;; the work group responsible for a definition (the site's summary table)
-                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-wg")
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-wg"
+                 ;; what an element does not pass on to a profile of it (fhir/sd/snapshot,
+                 ;; the reference's NON_INHERITED_ED_URLS)
+                 "http://hl7.org/fhir/StructureDefinition/elementdefinition-isCommonBinding"
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-category"
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-security-category"
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-normative-version"
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status-reason"
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-summary"
+                 ;; what a profile's table shows of an element (fhir-site's profile-table): a
+                 ;; binding's widest and narrowest value sets, the type a primitive's value has
+                 "http://hl7.org/fhir/StructureDefinition/elementdefinition-maxValueSet"
+                 "http://hl7.org/fhir/StructureDefinition/elementdefinition-minValueSet"
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-fhir-type")
                (list (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
                            "hl7.fhir.uv.extensions.r4"))))
 (define target-core-r5
@@ -340,10 +353,22 @@
                   "http://hl7.org/fhir/tools/StructureDefinition/obligation-profile"
                   ;; what a snapshot marks: a slice the generator made for a type no slice
                   ;; named (fhir/sd/snapshot)
-                  "http://hl7.org/fhir/tools/StructureDefinition/implied-type-slice")
+                  "http://hl7.org/fhir/tools/StructureDefinition/implied-type-slice"
+                  ;; a binding's marks a profile does not inherit
+                  "http://hl7.org/fhir/tools/StructureDefinition/binding-definition"
+                  "http://hl7.org/fhir/tools/StructureDefinition/no-binding"
+                  ;; what a profile's table shows: an element's additional bindings, whether a
+                  ;; logical model's instances can be the target of a reference
+                  "http://hl7.org/fhir/tools/StructureDefinition/additional-binding"
+                  "http://hl7.org/fhir/tools/StructureDefinition/logical-target"
+                  ;; how much of a type profile's root a snapshot applied (marked on the profile)
+                  "http://hl7.org/fhir/tools/StructureDefinition/type-profile-constraints")
                 "raco fhir check"
                 ;; the codes of an IG's definition parameters
-                #:codes '("http://hl7.org/fhir/tools/CodeSystem/ig-parameters")
+                #:codes '("http://hl7.org/fhir/tools/CodeSystem/ig-parameters"
+                          ;; what an additional binding is for (fhir-site's profile tables)
+                          "http://hl7.org/fhir/tools/ValueSet/additional-binding-purpose"
+                          "http://hl7.org/fhir/tools/ValueSet/type-profile-constraints")
                 #:named-only? #t))
 
 (define guide-targets (list target-sdc target-cpg target-backport target-bulkdata target-tools target-core-r4 target-core-r5))

@@ -9,12 +9,21 @@
          ext:cqf-expansionParameters
          ext:elementdefinition-bestpractice
          ext:elementdefinition-bindingName
+         ext:elementdefinition-isCommonBinding
+         ext:elementdefinition-maxValueSet
+         ext:elementdefinition-minValueSet
          ext:maxValue
          ext:minValue
          ext:obligation
          ext:obligation-profile-flag
+         ext:structuredefinition-category
          ext:structuredefinition-explicit-type-name
+         ext:structuredefinition-fhir-type
+         ext:structuredefinition-normative-version
+         ext:structuredefinition-security-category
          ext:structuredefinition-standards-status
+         ext:structuredefinition-standards-status-reason
+         ext:structuredefinition-summary
          ext:structuredefinition-type-characteristics
          ext:structuredefinition-wg
          ext:valueset-expansion-parameter
@@ -38,6 +47,27 @@
   (extension-definition "elementdefinition-bindingName"
                         "http://hl7.org/fhir/StructureDefinition/elementdefinition-bindingName"
                         '("string")
+                        (list)
+                        '("ElementDefinition.binding")
+                        "hl7.fhir.r4.core"))
+(define ext:elementdefinition-isCommonBinding
+  (extension-definition "elementdefinition-isCommonBinding"
+                        "http://hl7.org/fhir/StructureDefinition/elementdefinition-isCommonBinding"
+                        '("boolean")
+                        (list)
+                        '("ElementDefinition.binding")
+                        "hl7.fhir.r4.core"))
+(define ext:elementdefinition-maxValueSet
+  (extension-definition "elementdefinition-maxValueSet"
+                        "http://hl7.org/fhir/StructureDefinition/elementdefinition-maxValueSet"
+                        '("canonical" "uri")
+                        (list)
+                        '("ElementDefinition.binding")
+                        "hl7.fhir.r4.core"))
+(define ext:elementdefinition-minValueSet
+  (extension-definition "elementdefinition-minValueSet"
+                        "http://hl7.org/fhir/StructureDefinition/elementdefinition-minValueSet"
+                        '("canonical" "uri")
                         (list)
                         '("ElementDefinition.binding")
                         "hl7.fhir.r4.core"))
@@ -79,6 +109,13 @@
                         (list)
                         '("StructureDefinition")
                         "hl7.fhir.uv.extensions.r4"))
+(define ext:structuredefinition-category
+  (extension-definition "structuredefinition-category"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-category"
+                        '("string")
+                        (list)
+                        '("StructureDefinition")
+                        "hl7.fhir.r4.core"))
 (define ext:structuredefinition-explicit-type-name
   (extension-definition "structuredefinition-explicit-type-name"
                         "http://hl7.org/fhir/StructureDefinition/structuredefinition-explicit-type-name"
@@ -86,12 +123,47 @@
                         (list)
                         '("ElementDefinition")
                         "hl7.fhir.r4.core"))
+(define ext:structuredefinition-fhir-type
+  (extension-definition "structuredefinition-fhir-type"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-fhir-type"
+                        '("url")
+                        (list)
+                        '("ElementDefinition.type.code")
+                        "hl7.fhir.r4.core"))
+(define ext:structuredefinition-normative-version
+  (extension-definition "structuredefinition-normative-version"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-normative-version"
+                        '("code")
+                        (list)
+                        '("StructureDefinition")
+                        "hl7.fhir.r4.core"))
+(define ext:structuredefinition-security-category
+  (extension-definition "structuredefinition-security-category"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-security-category"
+                        '("code")
+                        (list)
+                        '("StructureDefinition")
+                        "hl7.fhir.r4.core"))
 (define ext:structuredefinition-standards-status
   (extension-definition "structuredefinition-standards-status"
                         "http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status"
                         '("code")
                         (list)
                         '("Element")
+                        "hl7.fhir.r4.core"))
+(define ext:structuredefinition-standards-status-reason
+  (extension-definition "structuredefinition-standards-status-reason"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status-reason"
+                        '("markdown")
+                        (list)
+                        '("http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status")
+                        "hl7.fhir.uv.extensions.r4"))
+(define ext:structuredefinition-summary
+  (extension-definition "structuredefinition-summary"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-summary"
+                        '("markdown")
+                        (list)
+                        '("StructureDefinition")
                         "hl7.fhir.r4.core"))
 (define ext:structuredefinition-type-characteristics
   (extension-definition "structuredefinition-type-characteristics"
@@ -135,12 +207,21 @@
    ext:cqf-expansionParameters
    ext:elementdefinition-bestpractice
    ext:elementdefinition-bindingName
+   ext:elementdefinition-isCommonBinding
+   ext:elementdefinition-maxValueSet
+   ext:elementdefinition-minValueSet
    ext:maxValue
    ext:minValue
    ext:obligation
    ext:obligation-profile-flag
+   ext:structuredefinition-category
    ext:structuredefinition-explicit-type-name
+   ext:structuredefinition-fhir-type
+   ext:structuredefinition-normative-version
+   ext:structuredefinition-security-category
    ext:structuredefinition-standards-status
+   ext:structuredefinition-standards-status-reason
+   ext:structuredefinition-summary
    ext:structuredefinition-type-characteristics
    ext:structuredefinition-wg
    ext:valueset-expansion-parameter

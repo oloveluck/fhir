@@ -5,7 +5,25 @@
 ;; does not compile for a code the set lacks. Each set says the package it was read from.
 (require fhir/kernel/code-set)
 (provide code-sets
-         codes:ig-parameters code:ig-parameters)
+         codes:additional-binding-purpose code:additional-binding-purpose
+         codes:ig-parameters code:ig-parameters
+         codes:type-profile-constraints code:type-profile-constraints)
+(define-code-set additional-binding-purpose
+  "http://hl7.org/fhir/tools/ValueSet/additional-binding-purpose"
+  "hl7.fhir.uv.tools.r4#1.3.1"
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "maximum" "Maximum Binding")
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "minimum" "Minimum Binding")
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "required" "Required Binding")
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "extensible" "Conformance Binding")
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "candidate" "Candidate Binding")
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "current" "Current Binding (required)")
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "current-extensible" "Current Binding (extensible)")
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "best-practice" "Best practice Binding")
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "open" "Open Binding")
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "preferred" "Preferred Binding")
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "ui" "UI Suggested Binding")
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "starter" "Starter Binding")
+  ("http://hl7.org/fhir/tools/CodeSystem/additional-binding-purpose" "component" "Component Binding"))
 (define-code-set ig-parameters
   "http://hl7.org/fhir/tools/CodeSystem/ig-parameters"
   "hl7.fhir.uv.tools.r4#1.3.1"
@@ -148,6 +166,14 @@
   ("http://hl7.org/fhir/tools/CodeSystem/ig-parameters" "wcag-conformant" "WCAG Conformant")
   ("http://hl7.org/fhir/tools/CodeSystem/ig-parameters" "infer-resource-conformance" "Infer Resource Conformance")
   ("http://hl7.org/fhir/tools/CodeSystem/ig-parameters" "signatures-using-r6-method" "Signatures Use R6 Method"))
+(define-code-set type-profile-constraints
+  "http://hl7.org/fhir/tools/ValueSet/type-profile-constraints"
+  "hl7.fhir.uv.tools.r4#1.3.1"
+  ("http://hl7.org/fhir/tools/CodeSystem/type-profile-constraints" "full" "Fully merged")
+  ("http://hl7.org/fhir/tools/CodeSystem/type-profile-constraints" "partial" "Partially merged")
+  ("http://hl7.org/fhir/tools/CodeSystem/type-profile-constraints" "none" "Not merged"))
 (define code-sets
   (list
-   codes:ig-parameters))
+   codes:additional-binding-purpose
+   codes:ig-parameters
+   codes:type-profile-constraints))

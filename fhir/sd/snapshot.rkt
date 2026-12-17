@@ -20,7 +20,15 @@
          racket/string
          racket/contract
          fhir/kernel/extension-definition
-         (only-in fhir/igtools/extensions ext:implied-type-slice)
+         (only-in fhir/igtools/extensions ext:implied-type-slice ext:obligation-profile ext:structuredefinition-fmm
+                  ext:binding-definition ext:no-binding)
+         (prefix-in r4: (only-in fhir/core/r4/extensions
+                                 ext:elementdefinition-isCommonBinding ext:structuredefinition-standards-status
+                                 ext:structuredefinition-category
+                                 ext:structuredefinition-explicit-type-name ext:structuredefinition-security-category
+                                 ext:structuredefinition-wg ext:structuredefinition-normative-version
+                                 ext:structuredefinition-standards-status-reason ext:structuredefinition-summary))
+         fhir/canonical
          "sd-index.rkt")
 
 (provide
@@ -44,7 +52,16 @@
      (cond
        [(not parent) diff]                      ; parent unresolvable -> best effort
        [else
-        (define base (reroot (snapshot-of parent) (hash-ref parent 'type) my-type))
+        ;; rerooted by the root elements' paths: a logical model's type is its url, while its
+        ;; elements' paths begin with its name
+        (define parent-snapshot (snapshot-of parent))
+        (define from (if (pair? parent-snapshot) (hash-ref (car parent-snapshot) 'path) (hash-ref parent 'type)))
+        (define to (let ([d0 (elements-of sd 'differential)])
+                     (if (and (pair? d0) (not (string-contains? (hash-ref (car d0) 'path "") ".")))
+                         (hash-ref (car d0) 'path)
+                         my-type)))
+        (define base (inherited (reroot parent-snapshot from to)
+                                (hash-ref parent 'url base-url)))
         (with-implied-type-slices
          (in-definition-order
           (expand-dived-datatypes (with-slice-children (apply-differential base (typed-choices diff base)) base))
@@ -454,18 +471,21 @@
       ;; an element INSIDE a slice (`component:a.code`) shares its path with the unsliced element
       ;; (`component.code`): it is matched by id, and a new one is the unsliced element's definition
       ;; overlaid by the diff, placed under its slice — never merged into the unsliced element
-      [(and id (inside-slice? id)) (apply-in-slice result d id)]
-      [idx (list-set result idx (merge-element (list-ref result idx) d))]
+      [(and id (inside-slice? id)) (apply-in-slice result d id base)]
+      [idx (list-set result idx (merge-element (documented (list-ref result idx) d) d))]
       ;; a named slice with no existing match: re-root from the base element at the same path so the
       ;; slice inherits the full base datatype definition (type/short/constraint), then overlay the diff
-      [(and (hash-ref d 'sliceName #f) (base-elem-at result (hash-ref d 'path)))
+      ;; (the base's element, not what this profile says of the unsliced one: ProfilePathProcessor
+      ;; builds each slice from the base cursor)
+      [(and (hash-ref d 'sliceName #f)
+            (or (base-elem-at base (hash-ref d 'path)) (base-elem-at result (hash-ref d 'path))))
        => (lambda (template)
             ;; a slice inherits the base element's definition, but NOT its min: a slice is
             ;; optional unless the differential says otherwise (the base's min constrains the
             ;; SUM over slices, not each one). Without this a slice of a required element would
             ;; be reported as itself required.
             ;; nor its slicing: a slice is resliced only when the differential says so
-            (define merged (merge-element (hash-remove template 'slicing) d))
+            (define merged (merge-element (documented (hash-remove template 'slicing) d) d))
             (define sliced (if (hash-has-key? d 'min) merged (hash-set merged 'min 0)))
             (insert-element result (with-id sliced)))]
       [else
@@ -473,6 +493,101 @@
        (define r1 (insert-element result (with-id (with-base d))))
        (for/fold ([r r1]) ([kid (in-list (backbone-children (hash-ref d 'path) (element-type-code d)))])
          (insert-element r (with-id (with-base kid))))])))
+
+;; documented : Element DiffElement -> Element
+;; What an element the differential states starts from, before the differential is laid over it
+;; (ProfileUtilities' updateFromDefinition): an element of extensions says nothing of
+;; extensions in general (checkExtensionDoco: "there's no point copying across all the
+;; underlying definitional stuff"), and an element typed by one extension, or by a profile of a
+;; resource, takes that definition's own words (its root element's definition, short, comment,
+;; requirements, aliases and mappings).
+(define (documented e d)
+  (define e1 (if (extension-element? e) (as-an-extension e) e))
+  (define profile (typed-profile e1 d))
+  (define root (and profile (definition-root profile)))
+  (cond
+    [(not root) e1]
+    [else
+     (define (take h k) (if (hash-has-key? root k) (hash-set h k (hash-ref root k)) h))
+     (let* ([h (take e1 'definition)]
+            [h (if (hash-has-key? root 'short) (hash-set h 'short (hash-ref root 'short)) (hash-remove h 'short))]
+            [h (take h 'comment)]
+            [h (take h 'requirements)]
+            [h (if (pair? (hash-ref root 'alias '())) (hash-set h 'alias (hash-ref root 'alias)) (hash-remove h 'alias))]
+            [h (if (pair? (hash-ref root 'mapping '())) (hash-set h 'mapping (hash-ref root 'mapping)) (hash-remove h 'mapping))])
+       h)]))
+
+;; extension-element? : Element -> Boolean   `Extension`, or an element `extension`/`modifierExtension`
+(define (extension-element? e)
+  (define p (hash-ref e 'path ""))
+  (or (equal? p "Extension") (string-suffix? p ".extension") (string-suffix? p ".modifierExtension")))
+(define (as-an-extension e)
+  (for/fold ([h (hash-set* e 'definition "An Extension" 'short "Extension")])
+            ([k '(comment requirements alias mapping)])
+    (hash-remove h k)))
+
+;; typed-profile : Element DiffElement -> SD | #f   the definition a slice's one profile, else the
+;; differential's, names, when it is an extension's or a resource's
+(define (typed-profile e d)
+  (define (one-profile x)
+    (define ts (hash-ref x 'type '()))
+    (and (list? ts) (= 1 (length ts))
+         (let ([ps (hash-ref (car ts) 'profile '())]) (and (list? ps) (pair? ps) (car ps)))))
+  (define url (or (and (hash-ref e 'sliceName #f) (one-profile e)) (one-profile d)))
+  (define sd (and (string? url) (resolve-sd-raw url)))
+  (and sd (or (equal? (hash-ref sd 'type #f) "Extension") (equal? (hash-ref sd 'kind #f) "resource")) sd))
+;; definition-root : SD -> Element | #f
+(define (definition-root sd)
+  (define url (hash-ref sd 'url #f))
+  (define es
+    (cond
+      [(pair? (elements-of sd 'snapshot)) (elements-of sd 'snapshot)]
+      ;; a profile with no snapshot (a guide's own, as compiled) is read as its snapshot would
+      ;; be: its root's comment and mappings are its base's; one being made already is not
+      ;; made again (a profile that names itself, through a slice)
+      [(and url (not (member url (current-making))))
+       (parameterize ([current-making (cons url (current-making))]) (generate-snapshot sd))]
+      [else (elements-of sd 'differential)]))
+  (and (pair? es) (car es)))
+;; the profiles whose snapshot is being made (a guard against a profile that names itself)
+(define current-making (make-parameter '()))
+
+;; inherited : Result String -> Result
+;; The base as a profile inherits it: the extensions an element does not pass on removed
+;; (ProfileUtilities' NON_INHERITED_ED_URLS: a definition's standards status, maturity, work
+;; group …, and a binding's common-binding mark), a constraint with no source given its
+;; definition's url, and a `contentReference` to an element of the parent made absolute.
+(define (inherited elements parent-url)
+  (define (keep exts) (filter (lambda (x) (not (member (hash-ref x 'url #f) non-inherited-urls))) exts))
+  (for/list ([e (in-list elements)])
+    (let* ([e (if (pair? (hash-ref e 'extension '()))
+                  (let ([k (keep (hash-ref e 'extension))]) (if (null? k) (hash-remove e 'extension) (hash-set e 'extension k)))
+                  e)]
+           [b (hash-ref e 'binding #f)]
+           [e (if (and (hash? b) (pair? (hash-ref b 'extension '())))
+                  (let ([k (keep (hash-ref b 'extension))])
+                    (hash-set e 'binding (if (null? k) (hash-remove b 'extension) (hash-set b 'extension k))))
+                  e)]
+           [cs (hash-ref e 'constraint #f)]
+           [e (if (and (list? cs) parent-url)
+                  (hash-set e 'constraint (for/list ([c (in-list cs)])
+                                            (if (and (hash? c) (not (hash-has-key? c 'source))) (hash-set c 'source parent-url) c)))
+                  e)]
+           [cr (hash-ref e 'contentReference #f)]
+           [e (if (and (string? cr) (string-prefix? cr "#") parent-url)
+                  (hash-set e 'contentReference (string-append (canonical-url parent-url) cr))
+                  e)])
+      e)))
+
+;; the extensions an element does not pass on to a profile of it
+(define non-inherited-urls
+  (map extension-definition-url
+       (list r4:ext:elementdefinition-isCommonBinding r4:ext:structuredefinition-standards-status
+             r4:ext:structuredefinition-category ext:structuredefinition-fmm
+             r4:ext:structuredefinition-explicit-type-name r4:ext:structuredefinition-security-category
+             r4:ext:structuredefinition-wg r4:ext:structuredefinition-normative-version
+             r4:ext:structuredefinition-standards-status-reason r4:ext:structuredefinition-summary
+             ext:obligation-profile ext:binding-definition ext:no-binding)))
 
 ;; inside-slice? : id -> boolean   an ancestor segment of the id names a slice
 (define (inside-slice? id)
@@ -483,21 +598,23 @@
 ;; apply-in-slice : result diff-element id -> result
 ;; a differential may skip ancestors (`agent:X.who.identifier` without `agent:X.who`): those inside
 ;; the slice are created first, from the unsliced element, so the datatype expansion can descend
-(define (apply-in-slice result0 d id)
+(define (apply-in-slice result0 d id [base '()])
   (define parent-id (drop-last-segment id))
   (define result
     (if (and (regexp-match? #rx":" parent-id) (not (element-by-id result0 parent-id)))
         (let ([pp (drop-last-segment (hash-ref d 'path))])
           (if (inside-slice? parent-id)
-              (apply-in-slice result0 (hasheq 'id parent-id 'path pp) parent-id)
+              (apply-in-slice result0 (hasheq 'id parent-id 'path pp) parent-id base)
               (apply-slice-stub result0 parent-id pp)))
         result0))
   (define at (for/or ([e (in-list result)] [i (in-naturals)]) (and (equal? (hash-ref e 'id #f) id) i)))
   (cond
-    [at (list-set result at (merge-element (list-ref result at) d))]
+    [at (list-set result at (merge-element (documented (list-ref result at) d) d))]
     [else
-     (define template (or (element-by-id result (strip-slices id)) (with-base d)))
-     (define merged (merge-element template d))
+     ;; the base's element (a slice's children are the base's: what this profile says of the
+     ;; unsliced element is not said of a slice), else this profile's, else the differential's
+     (define template (or (element-by-id base (strip-slices id)) (element-by-id result (strip-slices id)) (with-base d)))
+     (define merged (merge-element (documented template d) d))
      ;; a slice (of a choice, a reslice) is optional unless the diff says otherwise
      (define el (if (and (hash-ref d 'sliceName #f) (not (hash-has-key? d 'min))) (hash-set merged 'min 0) merged))
      (insert-under result parent-id el)]))

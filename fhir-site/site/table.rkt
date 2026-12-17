@@ -1,0 +1,385 @@
+#lang racket/base
+;;; table.rkt — the IG Publisher's tables of elements: HL7's HierarchicalTableGenerator
+;;; (org.hl7.fhir.utilities 7.0.10, xhtml/HierarchicalTableGenerator), as the publisher runs it —
+;;; active tables, tree lines drawn as background images, no inline scripts (data-fhir-*
+;;; attributes in their place), links marked as not external — written as xhtml.rkt's nodes.
+;;;
+;;; A table is built as the renderers build one (StructureDefinitionRenderer: a row an element,
+;;; its cells made of pieces) and then written by `generate`. The builders are mutable, as the
+;;; renderers' are: a row is styled after its cells are made (a slicer's pieces in italics, an
+;;; unused one struck out).
+;;;
+;;; Data:
+;;;   A Piece is (piece tag ref text hint classes style tag-img attrs children underived? symbol?):
+;;;     tag a tag name or #f; ref a link or #f; text a string or #f; hint a title or #f;
+;;;     classes the named styles (a set: written in a Java HashSet's order); style a string or #f;
+;;;     attrs (listof (cons string string)) — a "class" among them adds to the classes; children
+;;;     xhtml nodes written after the text.
+;;;   A Cell is (cell pieces span attrs id): pieces in order; span the columns it takes.
+;;;   A Title is a Cell with (width filter? checkboxes): checkboxes (listof (cons label value)).
+;;;   A Row is (row cells sub-rows icon hint anchor id color line-color transparent?):
+;;;     line-color 0 an element, 1 a slicer, 2 a slice.
+;;;   A Model is (model id titles rows doco-ref doco-img alternating? prefix): prefix the
+;;;     generator's unique local prefix (a row's id, an anchor and a local link carry it), or #f.
+
+(require racket/contract racket/list racket/string
+         "xhtml.rkt" "phrases.rkt")
+
+(provide (struct-out piece) (struct-out cell) (struct-out title) (struct-out row) (struct-out model)
+         make-piece make-cell text-cell make-row
+         piece-style-as! cell-add! cell-add-text! row-add-cell! row-add-sub!
+         style-names
+         normal-table generate prefix-anchor
+         (contract-out
+          [java-hash-order (-> (listof string?) (listof string?))]))
+
+;; ---- the builders -------------------------------------------------------------------------------
+(struct piece (tag ref text hint classes style tag-img attrs children underived? symbol?)
+  #:mutable #:transparent)
+(struct cell (pieces span attrs id) #:mutable #:transparent)
+(struct title cell (width filter? checkboxes) #:mutable #:transparent)
+(struct row (cells sub-rows icon hint anchor id color line-color transparent?) #:mutable #:transparent)
+(struct model (id titles rows doco-ref doco-img alternating? prefix) #:mutable #:transparent)
+
+;; make-piece : [#:tag] [#:ref] [#:text] [#:hint] -> Piece
+(define (make-piece #:tag [tag #f] #:ref [ref #f] #:text [text #f] #:hint [hint #f])
+  (piece tag ref text hint '() #f #f '() '() #f #f))
+;; make-cell : Piece … -> Cell
+(define (make-cell . pieces) (cell pieces 1 '() #f))
+;; text-cell : prefix ref text hint suffix -> Cell   the generator's Cell(prefix, reference, text, hint, suffix)
+(define (text-cell prefix ref text hint suffix)
+  (cell (append (if (non-blank? prefix) (list (make-piece #:text prefix)) '())
+                (list (make-piece #:ref ref #:text text #:hint hint))
+                (if (non-blank? suffix) (list (make-piece #:text suffix)) '()))
+        1 '() #f))
+;; make-row : -> Row
+(define (make-row) (row '() '() #f #f #f #f #f 0 #f))
+
+(define (non-blank? s) (and (string? s) (not (string=? s ""))))
+
+;; the named styles a piece takes (addNamedStyle: a class, as the publisher uses CSS classes)
+(define style-names
+  (hash 'bold "xhtPieceBold" 'italic "xhtPieceItalic" 'code "xhtPieceCode" 'pre "xhtPiecePre"
+        'de-emphasized "xhtPieceDeEmphasized" 'strikeout "xhtPieceStrikeout"
+        'dark-green "xhtPieceDarkGreen" 'baseline "xhtPieceBaseline"))
+;; piece-style-as! : Piece symbol -> Piece
+(define (piece-style-as! p which)
+  (define c (hash-ref style-names which))
+  (unless (member c (piece-classes p)) (set-piece-classes! p (append (piece-classes p) (list c))))
+  p)
+;; cell-add! : Cell Piece -> Cell ; cell-add-text! : Cell string -> Piece
+(define (cell-add! c p) (set-cell-pieces! c (append (cell-pieces c) (list p))) c)
+(define (cell-add-text! c s) (define p (make-piece #:text s)) (cell-add! c p) p)
+;; row-add-cell! : Row Cell -> Row ; row-add-sub! : Row Row -> Row
+(define (row-add-cell! r c) (set-row-cells! r (append (row-cells r) (list c))) r)
+(define (row-add-sub! r s) (set-row-sub-rows! r (append (row-sub-rows r) (list s))) r)
+
+;; java-hash-order : (listof string) -> (listof string)   a Java HashSet's iteration order
+(define (java-hash-order names) (map car (hash-map-order (map (lambda (n) (cons n "")) names))))
+
+;; ---- the table of elements ----------------------------------------------------------------------
+(define doco-ref "https://build.fhir.org/ig/FHIR/ig-guidance/readingIgs.html#table-views")
+
+;; normal-table : string string -> Model   initNormalTable: Name, Flags, Card., Type, and the
+;; description with its filter (obligations, constraints, bindings)
+(define (normal-table id core-path #:prefix [prefix #f])
+  (define (t key desc-key [width 0])
+    (title (list (make-piece #:ref doco-ref #:text (phrase key) #:hint (phrase desc-key))) 1 '() #f width #f '()))
+  (define desc (t "GENERAL_DESC_CONST" "SD_HEAD_DESC_DESC"))
+  (set-title-filter?! desc #t)
+  (set-title-checkboxes! desc (list (cons (phrase "GENERAL_OBLIGATIONS") "obligation")
+                                    (cons (phrase "GENERAL_CONSTRAINTS") "constraint")
+                                    (cons (phrase "GENERAL_BINDINGS") "binding")))
+  (model id
+         (list (t "GENERAL_NAME" "GENERAL_LOGICAL_NAME") (t "GENERAL_FLAGS" "SD_HEAD_FLAGS_DESC")
+               (t "GENERAL_CARD" "SD_HEAD_CARD_DESC") (t "GENERAL_TYPE" "SD_GRID_HEAD_TYPE_DESC" 100) desc)
+         '() doco-ref (string-append (secure-ref core-path) "help16.png") #t prefix))
+
+;; secure-ref : string -> string   ManagedWebAccess.makeSecureRef: an http address as https
+(define (secure-ref u) (if (string-prefix? u "http://") (string-append "https://" (substring u 7)) u))
+
+;; ---- writing it ---------------------------------------------------------------------------------
+(define background-alt-color "#F7F7F7")
+(define sr-only-style "position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0")
+(define new-regular 0) (define continue-regular 1) (define new-slicer 2)
+(define continue-slicer 3) (define new-slice 4) (define continue-slice 5)
+
+;; An Element under construction is a mutable box of an el (name, attrs, children), so the
+;; generator's "set an attribute, add a child" reads as it does in Java.
+(struct node (name [attrs #:mutable] [children #:mutable]))
+(define (new-node name) (node name '() '()))
+(define (set-attr! n k v)
+  (set-node-attrs! n (if (assoc k (node-attrs n))
+                         (map (lambda (p) (if (equal? (car p) k) (cons k v) p)) (node-attrs n))
+                         (append (node-attrs n) (list (cons k v))))))
+(define (get-attr n k) (cond [(assoc k (node-attrs n)) => cdr] [else #f]))
+;; style: XhtmlNode.style appends to a style already there, with "; "
+(define (add-style! n s) (set-attr! n "style" (if (get-attr n "style") (string-append (get-attr n "style") "; " s) s)))
+;; clssList: the classes given (#f left out) added to the class there
+(define (add-classes! n . cs)
+  (define given (filter values cs))
+  (unless (null? given)
+    (define now (get-attr n "class"))
+    (set-attr! n "class" (string-join (if now (cons now given) given) " "))))
+(define (add-child! n c) (set-node-children! n (append (node-children n) (list c))) c)
+(define (add-tag! n name) (add-child! n (new-node name)))
+(define (add-text! n s) (add-child! n (txt s)))
+(define (freeze n)
+  (if (node? n) (el (node-name n) (node-attrs n) (map freeze (node-children n))) n))
+
+;; generate : Model -> el   the table (HierarchicalTableGenerator.generate, as the publisher runs it)
+(define (generate m #:image-path [image-path ""])
+  (identify! m)
+  (define table (new-node "table"))
+  (for ([kv '(("border" . "0") ("cellspacing" . "0") ("cellpadding" . "0") ("fhir" . "generated-heirarchy")
+              ("data-fhir" . "generated-heirarchy"))])
+    (set-attr! table (car kv) (cdr kv)))
+  (set-attr! table "id" (model-id m))
+  (add-classes! table "xhtTableBorder0")
+  (define checkboxes (for/or ([t (in-list (model-titles m))]) (and (pair? (title-checkboxes t)) (title-checkboxes t))))
+  ;; the headings
+  (define htr (add-tag! table "tr"))
+  (set-attr! htr "fhir" "generated-heirarchy") (set-attr! htr "data-fhir" "generated-heirarchy")
+  (add-classes! htr "xhtRowBorder1")
+  (define last-th
+    (for/last ([t (in-list (model-titles m))])
+      (define th (render-cell! htr t "th" #f #f #f #f #f "white" 0 image-path m #t (title-filter? t) (title-checkboxes t) #f))
+      (set-attr! th "scope" "col")
+      (unless (zero? (title-width t)) (add-style! th (format "width: ~apx" (title-width t))))
+      th))
+  (when (and last-th (model-doco-ref m))
+    (define span (add-tag! last-th "span"))
+    (add-style! span "float: right")
+    (define a (add-tag! span "a"))
+    (set-attr! a "title" "Legend for this format") (set-attr! a "href" (model-doco-ref m))
+    (set-attr! a "no-external" "true") (set-attr! a "data-no-external" "true")
+    (define img (add-tag! a "img"))
+    (set-attr! img "alt" "doco") (add-style! img "background-color: inherit") (set-attr! img "src" (model-doco-img m))
+    (set-attr! img "data-fhir-table-init" "true"))
+  ;; the rows
+  (define counter (box -1))
+  (for ([r (in-list (model-rows m))])
+    (render-row! table r '() image-path counter m '()))
+  ;; the legend
+  (when (model-doco-ref m)
+    (define tr (add-tag! table "tr"))
+    (set-attr! tr "fhir" "generated-heirarchy") (set-attr! tr "data-fhir" "generated-heirarchy")
+    (define tc (add-tag! tr "td"))
+    (set-attr! tc "class" "hierarchy")
+    (set-attr! tc "colspan" (number->string (length (model-titles m))))
+    (add-tag! tc "br")
+    (define a (add-tag! tc "a"))
+    (set-attr! a "title" (phrase "SD_LEGEND")) (set-attr! a "href" (model-doco-ref m))
+    (define img (add-tag! a "img"))
+    (set-attr! img "alt" "doco") (add-style! img "background-color: inherit") (set-attr! img "src" (model-doco-img m))
+    (add-text! a (string-append " " (phrase "SD_DOCO"))))
+  (when checkboxes
+    (set-attr! table "data-fhir-ht-table" (model-id m))
+    (set-attr! table "data-fhir-ht-filters" (string-join (sort (map cdr checkboxes) string<?) " ")))
+  (freeze table))
+
+;; identify! : Model -> void   checkModel: each row's id is its place (a letter each level when a
+;; level has 26 rows or fewer, else its number and a dot)
+(define (identify! m)
+  (let loop ([rows (model-rows m)] [path ""])
+    (define total (length rows))
+    (for ([r (in-list rows)] [i (in-naturals)])
+      (define id (if (<= total 26) (string (integer->char (+ 97 i))) (format "~a." i)))
+      (set-row-id! r (prefix-anchor m (string-append path id)))
+      (loop (row-sub-rows r) (string-append path id)))))
+
+;; prefix-anchor : Model string -> string   the generator's prefixAnchor
+(define (prefix-anchor m a) (if (non-blank? (model-prefix m)) (string-append (model-prefix m) "-" a) a))
+
+;; render-row! : Node Row (listof int) string (boxof int) Model (listof string) -> void
+(define (render-row! table r indents image-path counter m path)
+  (set-box! counter (add1 (unbox counter)))
+  (define tr (add-tag! table "tr"))
+  (set-attr! tr "fhir" "generated-heirarchy") (set-attr! tr "data-fhir" "generated-heirarchy")
+  (define-values (color color-class use-color?)
+    (cond [(row-color r) (values (row-color r) "xhtRowEven" #t)]
+          [(and (model-alternating? m) (odd? (unbox counter))) (values background-alt-color "xhtRowOdd" #f)]
+          [else (values "white" "xhtRowEven" #f)]))
+  (add-classes! tr "xhtRowBorder0" color-class (and (row-transparent? r) "xhtRowGreyedOut"))
+  (when use-color? (add-style! tr (string-append "background-color: " color)))
+  (set-attr! tr "id" (row-id r))
+  (define sr-prefix (and (pair? path) (string-append (string-join path ".") ".")))
+  (for ([c (in-list (row-cells r))] [i (in-naturals)])
+    (define first? (zero? i))
+    (define tc (render-cell! tr c "td" (and first? (row-icon r)) (and first? (row-hint r)) (and first? indents)
+                             (pair? (row-sub-rows r)) (and first? (row-anchor r)) color (row-line-color r)
+                             image-path m first? #f #f (and first? sr-prefix)))
+    (when first? (set-attr! tc "role" "rowheader")))
+  (add-child! table (txt "\r\n"))
+  (define name (if (null? (row-cells r)) "" (plain-text (car (row-cells r)))))
+  (define child-path (if (string=? name "") path (append path (list name))))
+  (define subs (row-sub-rows r))
+  (for ([s (in-list subs)] [i (in-naturals)])
+    (render-row! table s
+                 (append indents (list (if (= i (sub1 (length subs))) (* 2 (row-line-color r)) (add1 (* 2 (row-line-color r))))))
+                 image-path counter m child-path)))
+
+;; plain-text : Cell -> string   its pieces' text but the symbols', trimmed
+(define (plain-text c)
+  (string-trim (apply string-append (for/list ([p (in-list (cell-pieces c))] #:when (and (piece-text p) (not (piece-symbol? p))))
+                                      (piece-text p)))))
+
+;; render-cell! : … -> Node   renderCell
+(define (render-cell! tr c name icon hint indents has-children? anchor color line-color image-path m
+                      suppress-externals? filter? checkboxes sr-prefix)
+  (define tc (add-tag! tr name))
+  (set-attr! tc "class" "hierarchy")
+  (when (> (cell-span c) 1) (set-attr! tc "colspan" (number->string (cell-span c))))
+  (for ([kv (in-list (sort (cell-attrs c) string<? #:key car))]) (set-attr! tc (car kv) (cdr kv)))
+  (when (cell-id c) (set-attr! tc "id" (cell-id c)))
+  (define (img! where src)
+    (define i (add-tag! where "img"))
+    (set-attr! i "src" (string-append image-path src)) (add-style! i "background-color: inherit")
+    (set-attr! i "class" "hierarchy") (set-attr! i "alt" "")
+    i)
+  (cond
+    [indents
+     (img! tc "tbl_spacer.png")
+     (add-classes! tc "xhtCellBorder0" "xhtCellNoWrap")
+     (add-style! tc (string-append "background-image: url(" image-path (background-name indents has-children? line-color) ")"))
+     (for ([i (in-list (if (null? indents) '() (drop-right indents 1)))])
+       (img! tc (cond [(memv i (list new-regular new-slicer new-slice)) "tbl_blank.png"]
+                      [(= i continue-regular) "tbl_vline.png"]
+                      [(= i continue-slicer) "tbl_vline_slicer.png"]
+                      [else "tbl_vline_slice.png"])))
+     (unless (null? indents)
+       (define sfx (if has-children? "-open" ""))
+       (define last-indent (last indents))
+       (define im (img! tc (string-append
+                           (cond [(= last-indent new-regular) "tbl_vjoin_end"]
+                                 [(= last-indent new-slicer) "tbl_vjoin_end_slicer"]
+                                 [(= last-indent new-slice) "tbl_vjoin_end_slice"]
+                                 [(= last-indent continue-regular) "tbl_vjoin"]
+                                 [(= last-indent continue-slicer) "tbl_vjoin_slicer"]
+                                 [else "tbl_vjoin_slice"])
+                           sfx ".png")))
+       (when has-children? (set-attr! im "data-fhir-action" "ht-row")))]
+    [else
+     (add-classes! tc "xhtCellBorder0")
+     (add-style! tc "")])
+  (when (non-blank? icon)
+    (define i (add-tag! tc "img"))
+    (set-attr! i "alt" "") (set-attr! i "src" (string-append image-path icon)) (set-attr! i "class" "hierarchy")
+    (add-style! i (string-append "background-color: " color "; background-color: inherit"))
+    (when hint (set-attr! i "title" hint))
+    (add-text! tc " "))
+  (when sr-prefix
+    (define s (add-tag! tc "span"))
+    (set-attr! s "class" "sr-only") (add-style! s sr-only-style) (add-text! s sr-prefix))
+  (for ([p (in-list (cell-pieces c))])
+    (render-piece! tc p suppress-externals? (model-prefix m)))
+  (when (non-blank? anchor)
+    (define a (add-tag! tc "a"))
+    (set-attr! a "name" (nm-tokenize anchor)) (add-text! a " "))
+  (when filter?
+    (for ([_ 4]) (add-text! tc "\u00A0"))
+    (define mid (model-id m))
+    (define span (add-tag! tc "span"))
+    (add-style! span "font-weight: normal")
+    (add-text! span "Filter: ")
+    (define input (add-tag! span "input"))
+    (set-attr! input "name" "filter") (set-attr! input "type" "text") (set-attr! input "size" "10")
+    (add-style! input "border: 1px #F0F0F0 solid; background-color: rgb(254, 254, 231);")
+    (set-attr! input "aria-label" "Filter")
+    (set-attr! input "data-fhir-action" "ht-filter") (set-attr! input "data-fhir-table" mid)
+    (when (pair? checkboxes)
+      (add-text! span " ")
+      (define btn (add-tag! span "button"))
+      (set-attr! btn "type" "button") (set-attr! btn "aria-label" "Filters") (set-attr! btn "title" "Filters")
+      (set-attr! btn "aria-controls" (string-append "pp" mid))
+      (add-style! btn "background: none; border: 0; padding: 0; margin: 0; cursor: pointer")
+      (set-attr! btn "data-fhir-action" "ht-filter-panel") (set-attr! btn "data-fhir-table" mid)
+      (define bi (add-tag! btn "img"))
+      (set-attr! bi "src" "tree-filter.png") (set-attr! bi "alt" "")
+      (define panel (add-tag! span "div"))
+      (set-attr! panel "id" (string-append "pp" mid))
+      (add-style! panel "display: none; position: fixed; opacity : 1.0; background-color: rgb(254, 254, 231); border: 1px solid #ccc; padding: 10px; boxShadow: 0 2px 5px rgba(0,0,0,0.2); zIndex: 1000; borderRadius: 4px")
+      (for ([kv (in-list (sort checkboxes string<? #:key car))])
+        (define lbl (add-tag! panel "label"))
+        (add-text! lbl (car kv)) (add-text! lbl " ")
+        (define in (add-tag! lbl "input"))
+        (set-attr! in "name" (cdr kv)) (set-attr! in "type" "checkbox") (set-attr! in "size" "1")
+        (set-attr! in "id" (string-append "cb" mid "-" (cdr kv))) (set-attr! in "checked" "true")
+        (set-attr! in "aria-label" (cdr kv))
+        (for ([kv2 (list (cons "data-fhir-action" "ht-filter-desc") (cons "data-fhir-table" mid) (cons "data-fhir-value" (cdr kv)))])
+          (set-attr! in (car kv2) (cdr kv2)))
+        (add-tag! panel "br"))))
+  tc)
+
+;; render-piece! : Node Piece boolean -> void
+(define (render-piece! tc p suppress-externals? [prefix #f])
+  (cond
+    [(non-blank? (piece-tag p))
+     (define t (add-tag! tc (piece-tag p)))
+     (apply-piece-attributes! t p) (when (piece-style p) (add-style! t (piece-style p)))
+     (for ([c (in-list (piece-children p))]) (add-child! t c))]
+    [(non-blank? (piece-ref p))
+     (define a (add-tag! tc "a"))
+     (when (piece-style p) (add-style! a (piece-style p)))
+     (apply-piece-attributes! a p)
+     (set-attr! a "href" (local-href prefix (piece-ref p)))
+     (when suppress-externals? (set-attr! a "no-external" "true") (set-attr! a "data-no-external" "true"))
+     (when (and (non-blank? (piece-hint p)) (piece-symbol? p)) (set-attr! a "aria-label" (piece-hint p)))
+     (if (piece-text p) (add-text! a (piece-text p)) (for ([c (in-list (piece-children p))]) (add-child! a c)))
+     (when (piece-tag-img p) (add-text! a " ") (let ([i (add-tag! a "img")]) (set-attr! i "src" (piece-tag-img p)) (set-attr! i "alt" "")))
+     (when (and (piece-text p) (pair? (piece-children p))) (for ([c (in-list (piece-children p))]) (add-child! tc c)))]
+    [else
+     (cond
+       [(or (non-blank? (piece-hint p)) (pair? (piece-attrs p)))
+        (define s (add-tag! tc "span"))
+        (when (piece-style p) (add-style! s (piece-style p)))
+        (apply-piece-attributes! s p)
+        (add-text! s (or (piece-text p) ""))
+        (when (and (piece-symbol? p) (non-blank? (piece-hint p)))
+          (set-attr! s "aria-hidden" "true")
+          (define sr (add-tag! tc "span"))
+          (set-attr! sr "class" "sr-only") (add-style! sr sr-only-style)
+          (add-text! sr (string-append " " (piece-hint p) (if (string-suffix? (piece-hint p) ".") " " ". "))))]
+       [(or (piece-style p) (pair? (piece-classes p)))
+        (define s (add-tag! tc "span"))
+        (when (piece-style p) (add-style! s (piece-style p)))
+        (apply-piece-attributes! s p)
+        (add-text! s (or (piece-text p) ""))]
+       [(piece-text p) (add-text! tc (piece-text p))])
+     (for ([c (in-list (piece-children p))]) (add-child! tc c))
+     (when (piece-tag-img p) (add-text! tc " ") (let ([i (add-tag! tc "img")]) (set-attr! i "src" (piece-tag-img p)) (set-attr! i "alt" "")))]))
+
+;; local-href : string|#f string -> string   a link to an anchor of this table carries its prefix
+(define (local-href prefix ref)
+  (if (and (non-blank? prefix) (string-prefix? ref "#")) (string-append "#" prefix "-" (substring ref 1)) ref))
+
+;; apply-piece-attributes! : Node Piece -> void   classes (the named styles in a HashSet's order,
+;; then those the attributes give), the other attributes, the hint as the title
+(define (apply-piece-attributes! n p)
+  (define classes
+    (remove-duplicates
+     (append (java-hash-order (piece-classes p))
+             (append* (for/list ([kv (in-list (piece-attrs p))] #:when (equal? (car kv) "class")) (string-split (cdr kv)))))))
+  (for ([kv (in-list (piece-attrs p))] #:unless (equal? (car kv) "class")) (set-attr! n (car kv) (cdr kv)))
+  (unless (null? classes) (set-attr! n "class" (string-join classes " ")))
+  (when (non-blank? (piece-hint p)) (set-attr! n "title" (piece-hint p))))
+
+(define (nm-tokenize a) (string-replace (string-replace a "[" "_") "]" "_"))
+
+;; background-name : (listof int) boolean int -> string   the tree lines' image of a row
+(define (background-name indents has-children? line-color)
+  (string-append "tbl_bck" (apply string-append (map number->string indents))
+                 (number->string (+ (* 2 line-color) (if has-children? 1 0))) ".png"))
+
+(module+ test
+  (require rackunit)
+  (define m (normal-table "X" "http://hl7.org/fhir/R4/"))
+  (define r (make-row))
+  (set-row-icon! r "icon_resource.png") (set-row-hint! r "Resource") (set-row-anchor! r "Flag")
+  (row-add-cell! r (make-cell (make-piece #:ref "x.html#Flag" #:text "Flag")))
+  (for ([_ 4]) (row-add-cell! r (make-cell)))
+  (set-model-rows! m (list r))
+  (define html (compose-xhtml (generate m)))
+  (check-true (string-prefix? html "<table border=\"0\" fhir=\"generated-heirarchy\" cellpadding=\"0\" cellspacing=\"0\" data-fhir-ht-filters=\"binding constraint obligation\" id=\"X\""))
+  (check-regexp-match #rx"<tr fhir=\"generated-heirarchy\" id=\"a\" class=\"xhtRowBorder0 xhtRowEven\" data-fhir=\"generated-heirarchy\">" html)
+  (check-equal? (java-hash-order '("xhtPieceItalic" "xhtPieceDeEmphasized")) (java-hash-order '("xhtPieceDeEmphasized" "xhtPieceItalic"))))

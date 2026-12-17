@@ -1,0 +1,1259 @@
+#lang racket/base
+;;; profile-table.rkt — a profile's tree of elements as the IG Publisher draws it: HL7's
+;;; StructureDefinitionRenderer (org.hl7.fhir.r5 7.0.10, renderers/StructureDefinitionRenderer:
+;;; generateTable, genElement, genElementNameCell, genElementCells, genCardinality, genTypes,
+;;; generateDescription) in its SUMMARY mode, the table table.rkt writes.
+;;;
+;;; The rules are the renderer's, read from its source; a row an element, in the order of the
+;;; snapshot (or of the differential with the elements it implies), slicers and the slices under
+;;; them, a choice of types with a row for each type.
+;;;
+;;; Data:
+;;;   An Element is an ElementDefinition as a jsexpr; Elements are a list of them in order.
+;;;   A Profile is a StructureDefinition as a jsexpr (as the guide publishes it: canonicals pinned
+;;;   where the guide asks).
+;;;   A Context (ctx) is what the renderer asks besides the profile: the definitions in reach
+;;;   (definitions.rkt: a canonical to its Def, with its web path), the core specification's web
+;;;   address (`core`, ending in "/"), the page of the profile's definitions (`defs-file`), and the
+;;;   anchors made so far (makeAnchorUnique).
+
+(require racket/contract racket/list racket/string racket/match (only-in json json-null)
+         fhir/kernel/extension-definition
+         (only-in fhir/canonical core-definition-url core-definition-type canonical-url)
+         (only-in fhir/igtools/extensions ext:implied-type-slice ext:additional-binding ext:logical-target
+                  ext:type-profile-constraints)
+         (only-in fhir/igtools/codes code:additional-binding-purpose code:type-profile-constraints)
+         (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status ext:obligation
+                  ext:elementdefinition-maxValueSet ext:elementdefinition-minValueSet
+                  ext:structuredefinition-fhir-type ext:structuredefinition-type-characteristics)
+         (only-in fhir/core/r4/codes code:structure-definition-kind code:type-derivation-rule
+                  code:resource-slicing-rules code:discriminator-type code:standards-status
+                  code:binding-strength codes:binding-strength code:type-characteristics-code)
+         (only-in fhir/kernel/code-set code-set-systems)
+         fhir/site/table fhir/site/phrases fhir/site/definitions fhir/site/xhtml
+         (only-in fhir/site/commonmark commonmark-safe-document)
+         (only-in fhir/site/commonmark/node node-kind node-literal prop children))
+
+(provide (contract-out
+          [profile-table (->* (hash? (-> string? (or/c def? #f)) string?)
+                              (#:diff? boolean? #:prefix (or/c string? #f) #:id-suffix string?
+                               #:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
+                               #:fetched-value-set (-> string? (or/c (cons/c hash? string?) #f)))
+                              any/c)]))
+
+(struct ctx (sd defs core defs-file prefix anchors constraint-mode? diff? code-display fetched-value-set))
+
+;; ---- reading the definitions ---------------------------------------------------------------------
+(define (ref h k [d #f]) (if (hash? h) (hash-ref h k d) d))
+(define (str h k) (let ([v (ref h k)]) (and (string? v) v)))
+(define (lst h k) (let ([v (ref h k)]) (if (list? v) v '())))
+(define (has? h k) (let ([v (ref h k)]) (and v (not (null? v)) (not (equal? v "")))))
+
+;; the element's path, its last step
+(define (path-of e) (or (str e 'path) ""))
+(define (tail p) (let ([i (last-dot p)]) (if i (substring p (add1 i)) p)))
+(define (last-dot p) (for/last ([c (in-string p)] [i (in-naturals)] #:when (char=? c #\.)) i))
+
+;; resolve : ctx string -> Profile|#f   a StructureDefinition (or other definition) by canonical
+(define (resolve cx url) (let ([d (and url ((ctx-defs cx) url))]) (and d (def-resource d))))
+(define (web-path cx url) (let ([d (and url ((ctx-defs cx) url))]) (and d (def-path d))))
+
+;; the elements of the type a code names
+(define fhir-type-url (extension-definition-url ext:structuredefinition-fhir-type))
+;; type-code : TypeRef -> string   getWorkingCode: the code, or the FHIR type an extension names for it
+(define (type-code t)
+  (or (for/or ([x (in-list (lst t 'extension))] #:when (equal? (str x 'url) fhir-type-url))
+        (let ([v (ext-value x)]) (and (string? v) v)))
+      (str t 'code) ""))
+(define (types-of e) (lst e 'type))
+(define (first-type e) (let ([ts (types-of e)]) (and (pair? ts) (car ts))))
+
+;; the kind of type a code names, read from its definition
+(define (kind-of cx code) (let ([sd (resolve cx (core-definition-url code))]) (and sd (str sd 'kind))))
+(define (primitive? cx code) (equal? (kind-of cx code) (code:structure-definition-kind "primitive-type")))
+(define (datatype? cx code)
+  (and (member (kind-of cx code) (list (code:structure-definition-kind "complex-type")
+                                       (code:structure-definition-kind "primitive-type")))
+       #t))
+(define (resource-name? cx code)
+  (let ([sd (resolve cx (core-definition-url code))])
+    (and sd (equal? (str sd 'kind) (code:structure-definition-kind "resource"))
+         (equal? (str sd 'derivation) (code:type-derivation-rule "specialization")) #t)))
+
+;; children-of : Elements Element -> Elements   getChildren: the direct children, not the type
+;; slices the snapshot generator made to round out a slicing
+(define (children-of all e)
+  (define p (path-of e))
+  (define n (string-length p))
+  (let loop ([rest (cdr (memq e all))] [acc '()])
+    (cond
+      [(or (null? rest) (<= (string-length (path-of (car rest))) n)) (reverse acc)]
+      [else
+       (define q (path-of (car rest)))
+       (loop (cdr rest)
+             (if (and (string-prefix? q (string-append p "."))
+                      (not (string-contains? (substring q (add1 n)) "."))
+                      (not (has-extension? (car rest) (extension-definition-url ext:implied-type-slice))))
+                 (cons (car rest) acc)
+                 acc))])))
+
+(define (has-extension? e url) (for/or ([x (in-list (lst e 'extension))]) (equal? (str x 'url) url)))
+(define (extension-string e url)
+  (for/or ([x (in-list (lst e 'extension))] #:when (equal? (str x 'url) url))
+    (for/or ([(k v) (in-hash x)] #:when (and (string-prefix? (symbol->string k) "value") (string? v))) v)))
+
+;; slices-exist? : Elements Element -> boolean   slicesExist
+(define (slices-exist? all e)
+  (define p (path-of e))
+  (let loop ([rest (memq e all)])
+    (cond [(null? rest) #f]
+          [(< (string-length (path-of (car rest))) (string-length p)) #f]
+          [(and (equal? (path-of (car rest)) p) (has? (car rest) 'sliceName)) #t]
+          [else (loop (cdr rest))])))
+
+;; ---- the table -----------------------------------------------------------------------------------
+;; profile-table : Profile Definitions string #:diff? #:prefix #:id-suffix -> el
+(define (profile-table sd defs core #:diff? [diff? #f] #:prefix [prefix #f] #:id-suffix [id-suffix ""]
+                       #:code-display [code-display (λ (system version code) #f)]
+                       #:fetched-value-set [fetched-value-set (λ (url) #f)])
+  (define elements (lst (ref sd (if diff? 'differential 'snapshot)) 'element))
+  (define cx (ctx sd defs core (format "StructureDefinition-~a-definitions.html" (str sd 'id)) prefix (make-hash)
+                  (and (equal? (str sd 'derivation) (code:type-derivation-rule "constraint")) (uses-must-support? elements)) diff?
+                  code-display fetched-value-set))
+  (define m (normal-table (string-append (str sd 'id) id-suffix) core #:prefix prefix))
+  (when (pair? elements)
+    (define rows (box '()))
+    (gen-element! cx rows (car elements) elements #f #t #f)
+    (set-model-rows! m (unbox rows)))
+  (generate m))
+
+(define (uses-must-support? es) (for/or ([e (in-list es)]) (eq? (ref e 'mustSupport) #t)))
+
+(define (prefix-anchor* cx a) (if (ctx-prefix cx) (string-append (ctx-prefix cx) "-" a) a))
+(define (unique-anchor! cx a)
+  (define h (ctx-anchors cx))
+  (cond [(hash-ref h a #f) => (lambda (c) (hash-set! h a (add1 c)) (format "~a.~a" a (add1 c)))]
+        [else (hash-set! h a 1) a]))
+
+(define (push! b r) (set-box! b (append (unbox b) (list r))))
+
+;; the holder rows the renderer makes (a slicer's, a choice's) and their cells
+(define (holder-row cx anchor icon text cont-key)
+  (define r (make-row))
+  (define a (prefix-anchor* cx (unique-anchor! cx anchor)))
+  (set-row-id! r a) (set-row-anchor! r a) (set-row-line-color! r 1)
+  (set-row-icon! r (car icon)) (set-row-hint! r (cdr icon))
+  (row-add-cell! r (text-cell #f #f text "" #f))
+  (row-add-cell! r (make-cell)) (row-add-cell! r (make-cell)) (row-add-cell! r (make-cell))
+  (row-add-cell! r (text-cell #f #f (phrase cont-key) "" #f))
+  r)
+
+(define (icon file key) (cons file (phrase key)))
+
+(define (slicer-icon path)
+  (match (tail path)
+    ["modifierExtension" (icon "icon_slice_extension_modifier.png" "TEXT_ICON_SLICE_EXTENSION_MODIFIER")]
+    ["extension" (icon "icon_slice_extension.png" "TEXT_ICON_SLICE_EXTENSION")]
+    [_ (icon "icon_slice.png" "TEXT_ICON_SLICE")]))
+
+;; gen-element! : ctx (boxof (listof Row)) Element Elements boolean boolean Row|#f -> Row|#f
+;; genElement: the element's row in `rows`, its children under it; answers the slicing row in force
+(define (gen-element! cx rows e all show-missing? root? slicing-row)
+  (define original slicing-row)
+  (define children (children-of all e))
+  (define sd (ctx-sd cx))
+  (define r (make-row))
+  (define anchor (prefix-anchor* cx (unique-anchor! cx (or (str e 'id) (path-of e)))))
+  (set-row-id! r anchor) (set-row-anchor! r anchor)
+  (set-row-line-color! r (cond [(has? e 'slicing) 1] [(has? e 'sliceName) 2] [else 0]))
+  (define types (types-of e))
+  (define t1 (first-type e))
+  (define ext? #f)
+  (define types-row? #f)
+  (define the-icon
+    (cond
+      [(and (equal? (tail (path-of e)) "extension") (extension-element? e))
+       (set! ext? #t)
+       (if (and t1 (pair? (lst t1 'profile)) (extension-complex? cx (car (lst t1 'profile))))
+           (icon "icon_extension_complex.png" "TEXT_ICON_EXTENSION_COMPLEX")
+           (icon "icon_extension_simple.png" "TEXT_ICON_EXTENSION_SIMPLE"))]
+      [(equal? (tail (path-of e)) "modifierExtension")
+       (set! ext? #t)
+       (if (and t1 (pair? (lst t1 'profile)) (extension-complex? cx (car (lst t1 'profile))))
+           (icon "icon_modifier_extension_complex.png" "TEXT_ICON_EXTENSION_COMPLEX")
+           (icon "icon_modifier_extension_simple.png" "TEXT_ICON_EXTENSION_SIMPLE"))]
+      [(null? types)
+       (if (and root? (resource-name? cx (or (str sd 'type) "")))
+           (icon "icon_resource.png" "GENERAL_RESOURCE")
+           (icon "icon_element.gif" "TEXT_ICON_ELEMENT"))]
+      [(> (length types) 1)
+       (cond [(andmap (lambda (t) (pair? (lst t 'targetProfile))) types) (icon "icon_reference.png" "TEXT_ICON_REFERENCE")]
+             [else (set! types-row? #t) (icon "icon_choice.gif" "TEXT_ICON_CHOICE")])]
+      [(string-prefix? (type-code t1) "@") (icon "icon_reuse.png" "TEXT_ICON_REUSE")]
+      [(primitive? cx (type-code t1)) (icon "icon_primitive.png" "TEXT_ICON_PRIMITIVE")]
+      [(pair? (lst t1 'targetProfile)) (icon "icon_reference.png" "TEXT_ICON_REFERENCE")]
+      [(datatype? cx (type-code t1)) (icon "icon_datatype.gif" "TEXT_ICON_DATATYPE")]
+      [(member (type-code t1) '("Base" "Element" "BackboneElement")) (icon "icon_element.gif" "TEXT_ICON_ELEMENT")]
+      [else (icon "icon_resource.png" "GENERAL_RESOURCE")]))
+  (set-row-icon! r (car the-icon)) (set-row-hint! r (cdr the-icon))
+  (define used (box #t))
+  (define ref-link (string-append (ctx-defs-file cx) "#" (or (str e 'id) "")))
+  (define s-name (if (has? e 'sliceName) (string-append ":" (str e 'sliceName)) (tail (path-of e))))
+  (define nc (name-cell cx e all s-name ref-link r))
+  (element-cells! cx e r root? used ext? types-row? (pair? children) nc)
+  (define slicing-row*
+    (cond
+      [(has? e 'slicing)
+       (define si (slicer-icon (path-of e)))
+       (set-row-icon! r (car si)) (set-row-hint! r (cdr si))
+       (unless (standard-extension-slicing? e)
+         (for* ([c (in-list (row-cells r))] [p (in-list (cell-pieces c))]) (piece-style-as! p 'italic)))
+       r]
+      [else
+       (when (has? e 'sliceName)
+         (set-row-icon! r "icon_slice_item.png") (set-row-hint! r (phrase "TEXT_ICON_SLICE_ITEM")))
+       slicing-row]))
+  (when (or (unbox used) show-missing?) (push! rows r))
+  (cond
+    [(and (not (unbox used)) (not (has? e 'slicing)))
+     (for* ([c (in-list (row-cells r))] [p (in-list (cell-pieces c))])
+       (if (piece-underived? p) (piece-style-as! p 'italic) (piece-style-as! p 'strikeout)))]
+    [else
+     (define parent-row
+       (let* ([pr r]
+              [pr (if (and (not (eq? slicing-row* original)) (pair? children))
+                      (let ([h (holder-row cx (path-of e) (icon "icon_element.gif" "TEXT_ICON_ELEMENT")
+                                           (string-append s-name (phrase "STRUC_DEF_ALL_SLICES")) "STRUC_DEF_CONT_RULE")])
+                        (row-add-sub! pr h) h)
+                      pr)]
+              [pr (if (and types-row? (pair? children))
+                      (let ([h (holder-row cx (path-of e) (icon "icon_element.gif" "TEXT_ICON_ELEMENT")
+                                           (string-append s-name (phrase "STRUC_DEF_ALL_TYPES")) "STRUC_DEF_CONT_TYPE")])
+                        (row-add-sub! pr h) h)
+                      pr)])
+         pr))
+     (unless (equal? (str e 'max) "0")
+       (let loop ([cs children] [slicer #f])
+         (unless (null? cs)
+           (define child (car cs))
+           (define-values (parent slicer*)
+             (cond
+               [(has? child 'sliceName)
+                (if (and slicer (equal? (no-tail (row-id slicer)) (prefix-anchor* cx (path-of child))))
+                    (values slicer slicer)
+                    (let ([h (make-row)]
+                          [a (prefix-anchor* cx (unique-anchor! cx (path-of child)))])
+                      (set-row-id! h a) (set-row-anchor! h a) (set-row-line-color! h 1)
+                      (define si (slicer-icon (path-of child)))
+                      (set-row-icon! h (car si)) (set-row-hint! h (cdr si))
+                      (row-add-cell! h (text-cell #f #f (phrase "STRUC_DEF_SLICE_FOR" (tail (path-of child))) "" #f))
+                      (row-add-cell! h (make-cell)) (row-add-cell! h (make-cell)) (row-add-cell! h (make-cell))
+                      (row-add-cell! h (text-cell #f #f (phrase "STRUC_DEF_CONT_RULE") "" #f))
+                      (row-add-sub! parent-row h)
+                      (values h h)))]
+               [else (values parent-row slicer)]))
+           (define next-slicer
+             (if (or (not (string-suffix? (path-of child) ".id"))
+                     (equal? (str sd 'derivation) (code:type-derivation-rule "constraint")))
+                 (let ([b (box (row-sub-rows parent))])
+                   (define s (gen-element! cx b child all show-missing? #f slicer*))
+                   (set-row-sub-rows! parent (unbox b))
+                   s)
+                 slicer*))
+           (loop (cdr cs) next-slicer))))
+     (when (and types-row? (not (equal? (str e 'max) "0")))
+       (choice-rows! cx r e))])
+  slicing-row*)
+
+;; choice-rows! : ctx Row Element -> void   makeChoiceRows: a row for each type of a choice
+(define (choice-rows! cx r e)
+  (for ([t (in-list (types-of e))])
+    (define tu (type-code t))
+    (define ts (if (regexp-match? #rx"^[a-z]+:" tu) (let ([sd (resolve cx tu)]) (if sd (str sd 'type) (tail tu))) tu))
+    (define name (string-replace (tail (path-of e)) "[x]" (capitalize ts)))
+    (define cr (make-row))
+    (set-row-id! cr (prefix-anchor* cx (path-of e)))
+    (cond
+      [(member tu '("Reference" "canonical"))
+       (row-add-cell! cr (text-cell #f #f name #f #f))
+       (row-add-cell! cr (make-cell))
+       (row-add-cell! cr (text-cell #f #f "" #f #f))
+       (set-row-icon! cr "icon_reference.png") (set-row-hint! cr (phrase "TEXT_ICON_REFERENCE"))
+       (define c (make-cell))
+       (row-add-cell! cr c)
+       (if (equal? tu "canonical")
+           (cell-add! c (make-piece #:ref (string-append (ctx-core cx) "datatypes.html#canonical") #:text "canonical"))
+           (cell-add! c (make-piece #:ref (string-append (ctx-core cx) "references.html#Reference") #:text "Reference")))
+       (cell-add-text! c "(")
+       (for ([u (in-list (lst t 'targetProfile))] [j (in-naturals)])
+         (unless (zero? j) (cell-add-text! c " | "))
+         (target-link! cx c u))
+       (when (null? (lst t 'targetProfile)) (cell-add-text! c "Any"))
+       (cell-add-text! c ")")
+       (row-add-cell! cr (make-cell))
+       (row-add-sub! r cr)]
+      [else
+       (define tsd (resolve cx (core-definition-url tu)))
+       (when tsd
+         (define prim? (equal? (str tsd 'kind) (code:structure-definition-kind "primitive-type")))
+         (row-add-cell! cr (text-cell #f #f name (str tsd 'description) #f))
+         (row-add-cell! cr (make-cell))
+         (row-add-cell! cr (text-cell #f #f "" #f #f))
+         (set-row-icon! cr (if prim? "icon_primitive.png" "icon_datatype.gif"))
+         (set-row-hint! cr (phrase (if prim? "TEXT_ICON_PRIMITIVE" "TEXT_ICON_DATATYPE")))
+         (define c (text-cell #f (if prim? (string-append (ctx-core cx) "datatypes.html#" tu)
+                                     (web-path cx (core-definition-url tu)))
+                              (str tsd 'type) #f #f))
+         (row-add-cell! cr c)
+         (when (pair? (lst t 'profile))
+           (cell-add-text! c "(")
+           (for ([p (in-list (lst t 'profile))] [j (in-naturals)])
+             (unless (zero? j) (cell-add-text! c " | "))
+             (define psd (resolve cx p))
+             (if psd
+                 (cell-add! c (make-piece #:ref (web-path cx p) #:text (str psd 'name) #:hint (present psd)))
+                 (cell-add-text! c "?gen-e2?")))
+           (cell-add-text! c ")"))
+         (row-add-cell! cr (make-cell))
+         (row-add-sub! r cr))])))
+
+(define (capitalize s) (if (string=? s "") s (string-append (string-upcase (substring s 0 1)) (substring s 1))))
+
+;; no-tail : string -> string   noTail: an id without a last step that is a number
+(define (no-tail id)
+  (define i (last-dot id))
+  (if (and i (regexp-match? #rx"^[0-9]+$" (substring id (add1 i)))) (substring id 0 i) id))
+
+;; the element's name as the renderer's getName gives it (the slice name, else the path's tail)
+(define (name-of e) (or (str e 'sliceName) (tail (path-of e))))
+
+(define (extension-element? e)
+  (define t (first-type e))
+  (or (not t) (equal? (type-code t) "Extension")))
+
+(define (standard-extension-slicing? e)
+  (define s (ref e 'slicing))
+  (define ds (lst s 'discriminator))
+  (and (member (tail (path-of e)) '("extension" "modifierExtension"))
+       (not (equal? (str s 'rules) (code:resource-slicing-rules "closed")))
+       (= (length ds) 1) (equal? (str (car ds) 'path) "url") (equal? (str (car ds) 'type) (code:discriminator-type "value"))))
+
+;; extension-complex? : ctx string -> boolean   extensionIsComplex
+(define (extension-complex? cx url)
+  (cond
+    [(string-contains? url "#")
+     (define ext (resolve cx (car (string-split url "#"))))
+     (define name (cadr (string-split url "#")))
+     (define es (if ext (lst (ref ext 'snapshot) 'element) '()))
+     (define ed (findf (lambda (x) (equal? (str x 'sliceName) name)) es))
+     (and ed
+          (let loop ([j (add1 (index-of es ed))])
+            (if (and (< j (length es)) (not (equal? (path-of (list-ref es j)) (path-of ed))))
+                (loop (add1 j))
+                (> (- j (index-of es ed)) 5))))]
+    [else
+     (define ext (resolve cx url))
+     (and ext (> (length (lst (ref ext 'snapshot) 'element)) 5))]))
+
+;; ---- the name -------------------------------------------------------------------------------------
+;; name-cell : ctx Element Elements string string Row -> Cell   genElementNameCell
+(define (name-cell cx e all s-name link r)
+  (define hint
+    (string-append (if (has? e 'sliceName) (phrase "STRUC_DEF_SLICE_PAR" (str e 'sliceName)) "")
+                   (if (has? e 'definition)
+                       (string-append (if (has? e 'sliceName) ": " "") (str e 'definition))
+                       "")))
+  (define name (if (and (has? e 'slicing) (slices-exist? all e)) (phrase "STRUC_DEF_SLICE_FOR" s-name) s-name))
+  (define c (text-cell #f link name hint #f))
+  (row-add-cell! r c)
+  c)
+
+;; ---- the other cells ------------------------------------------------------------------------------
+(define red "#B60000")
+(define (styled-text! c hint alt fg bg link border?)
+  (define p (make-piece #:ref link #:text alt #:hint hint))
+  (set-piece-symbol?! p #t)
+  (define styles (append (list "padding-left: 3px" "padding-right: 3px")
+                         (if border? (list "border: 1px grey solid") '())
+                         (if fg (list (string-append "color: " fg) (string-append "background-color: " bg))
+                             (list "color: black" (string-append "background-color: " (or bg "white"))))))
+  (set-piece-style! p (string-join styles "; "))
+  (when border? (piece-style-as! p 'bold))
+  (cell-add! c p)
+  p)
+
+(define (base-key? k) (and k (for/or ([p '("ele-" "res-" "ext-" "dom-" "dr-")]) (string-prefix? k p))))
+
+;; element-cells! : …   genElementCells: flags, cardinality, types, description
+(define (element-cells! cx e r root? used ext? types-row? walks-into? name-cell)
+  (define sd (ctx-sd cx))
+  (define gc (make-cell))
+  (row-add-cell! r gc)
+  (when (eq? (ref e 'isModifier) #t)
+    (styled-text! gc (phrase "STRUC_DEF_MOD") "?!" #f #f #f #f))
+  (define obligations? (has-obligations? e))
+  (cond
+    [(and (eq? (ref e 'mustSupport) #t) obligations?)
+     (styled-text! gc (phrase "STRUC_DEF_OBLIG_SUPP") "SO" "white" red #f #f)]
+    [(eq? (ref e 'mustSupport) #t) (styled-text! gc (phrase "STRUC_DEF_ELE_MUST_SUPP") "S" "white" red #f #f)]
+    [obligations? (styled-text! gc (phrase "STRUC_DEF_OBLIG") "O" "white" red #f #f)])
+  (when (member (or (str (ref e 'base) 'path) (path-of e)) '("Element.id" "Extension.url"))
+    (styled-text! gc (phrase "STRUC_DEF_NO_EXT_ID") "NE" #f #f #f #f))
+  (when (eq? (ref e 'isSummary) #t)
+    (styled-text! gc (phrase "STRUC_DEF_ELE_INCLUDED") "\u03A3" #f #f #f #f))
+  (when (eq? (ref e 'mustHaveValue) #t)
+    (styled-text! gc (phrase "STRUC_DEF_ELE") "V" "maroon" #f #f #t))
+  (define keys (constraint-keys e))
+  (when (pair? keys)
+    (define p (cell-add-text! gc "C"))
+    (set-piece-hint! p (phrase "STRUC_DEF_ELE_AFFECTED" (string-join keys ", ") ")"))
+    (piece-style-as-named! p "xhtConstraintStyle" "padding-left: 3px; padding-right: 3px; border: 1px maroon solid; font-weight: bold; color: #301212; background-color: #fdf4f4;")
+    (set-piece-ref! p (string-append (ctx-core cx) "conformance-rules.html#constraints")))
+  (define ss (extension-string e (extension-definition-url ext:structuredefinition-standards-status)))
+  (when ss
+    (define-values (display abbrev color) (standards-status ss))
+    (styled-text! gc (string-append (phrase "STRUC_DEF_STAND_STATUS") display) abbrev (phrase "STRUC_DEF_BLACK") color
+                  (string-append (ctx-core cx) "versions.html#std-process") #t))
+  (cond
+    [ext?
+     (define t (first-type e))
+     (cond
+       [(and (= (length (types-of e)) 1) (pair? (lst t 'profile)))
+        (define eurl (car (lst t 'profile)))
+        (define ext-sd (resolve cx eurl))
+        (cond
+          [(not ext-sd)
+           (cardinality-cell! cx e r used #f)
+           (row-add-cell! r (text-cell #f #f (format "?gen-e1? ~a" (lst t 'profile)) #f #f))
+           (description-cell! cx r e #f eurl root? #f)]
+          [else
+           (define ext-root (car (lst (ref ext-sd 'snapshot) 'element)))
+           (set-piece-hint! (car (cell-pieces name-cell)) (phrase "STRUC_DEF_EX_URL" (str ext-sd 'url)))
+           (cardinality-cell! cx e r used ext-root)
+           (define value-defn (and (not walks-into?) (extension-value-definition ext-sd)))
+           (if (and value-defn (not (equal? (str value-defn 'max) "0")))
+               (types-cell! cx r value-defn root?)
+               (row-add-cell! r (text-cell #f #f (string-append "(" (phrase "STRUC_DEF_COMPLEX") ")") #f #f)))
+           (description-cell! cx r e ext-root (str ext-sd 'url) root? value-defn)])]
+       [else
+        (cardinality-cell! cx e r used #f)
+        (if (equal? (str e 'max) "0") (row-add-cell! r (make-cell)) (types-cell! cx r e root?))
+        (description-cell! cx r e #f #f root? #f)])]
+    [else
+     (if (and (equal? (str sd 'kind) (code:structure-definition-kind "logical")) (not (string-contains? (path-of e) ".")))
+         (row-add-cell! r (make-cell))
+         (cardinality-cell! cx e r used #f))
+     (if (and (not (equal? (str e 'max) "0")) (not types-row?))
+         (types-cell! cx r e root?)
+         (row-add-cell! r (make-cell)))
+     (description-cell! cx r e #f #f root? #f)]))
+
+(define (piece-style-as-named! p clss style)
+  (unless (member clss (piece-classes p)) (set-piece-classes! p (append (piece-classes p) (list clss)))))
+
+;; the obligation extension, and the name it had in the tools package before the extensions
+;; package took it (no package here holds that older definition)
+(define obligation-urls
+  (list (extension-definition-url ext:obligation) "http://hl7.org/fhir/tools/StructureDefinition/obligation"))
+(define (has-obligations? e) (for/or ([u (in-list obligation-urls)]) (has-extension? e u)))
+
+(define (constraint-keys e)
+  (remove-duplicates
+   (append (for/list ([c (in-list (lst e 'constraint))] #:unless (base-key? (str c 'key))) (str c 'key))
+           (for/list ([c (in-list (lst e 'condition))] #:unless (base-key? c)) c))))
+
+(define (standards-status code)
+  (match code
+    [(code:standards-status "draft") (values "Draft" "D" "#efefef")]
+    [(code:standards-status "normative") (values "Normative" "N" "#e6ffe6")]
+    [(code:standards-status "trial-use") (values "Trial Use" "TU" "#fff5e6")]
+    [(code:standards-status "informative") (values "Informative" "I" "#ffffe6")]
+    [(code:standards-status "deprecated") (values "Deprecated" "XD" "#efefef")]
+    [(code:standards-status "external") (values "External" "X" "#e6e6ff")]
+    [_ (values code "?" "#efefef")]))
+
+;; extension-value-definition : Profile -> Element|#f   getExtensionValueDefinition: the
+;; Extension.value[x] of a simple extension
+(define (extension-value-definition ext)
+  (for/first ([x (in-list (lst (ref ext 'snapshot) 'element))]
+              #:when (and (string-prefix? (path-of x) "Extension.value") (not (string-contains? (substring (path-of x) 10) "."))))
+    x))
+
+;; cardinality-cell! : ctx Element Row (boxof boolean) Element|#f -> void   genCardinality
+(define (cardinality-cell! cx e r used fallback)
+  (define min (or (ref e 'min) (and fallback (ref fallback 'min))))
+  (define max (or (str e 'max) (and fallback (str fallback 'max))))
+  (when max (set-box! used (not (equal? max "0"))))
+  (define c (text-cell #f #f #f #f #f))
+  (row-add-cell! r c)
+  (when (or min max)
+    (cell-add-text! c (if min (number->string min) ""))
+    (cell-add-text! c "..")
+    (cell-add-text! c (or max ""))))
+
+;; ---- types ----------------------------------------------------------------------------------------
+;; split-canonical : string -> (values url version|#f)
+(define (split-canonical u)
+  (match (string-split u "|")
+    [(list a b) (values a b)]
+    [_ (values u #f)]))
+
+;; types-cell! : ctx Row Element boolean -> void   genTypes
+(define (types-cell! cx r e root?)
+  (define sd (ctx-sd cx))
+  (define c (make-cell))
+  (row-add-cell! r c)
+  (cond
+    [(has? e 'contentReference)
+     ;; getElementByName: a reference with a canonical before `#` names that definition's element
+     (define cref (str e 'contentReference))
+     (define hash-at (or (string-index cref #\#) 0))
+     (define target (substring cref (add1 hash-at)))
+     (define src-url (and (> hash-at 0) (substring cref 0 hash-at)))
+     (define src (and src-url (resolve cx src-url)))
+     (cell-add-text! c (string-append (phrase "STRUC_DEF_SEE") " "))
+     (if (and src (not (equal? (str src 'url) (str sd 'url))))
+         (cell-add! c (make-piece #:ref (and (web-path cx src-url) (string-append (web-path cx src-url) "#" target))
+                                  #:text (format "~a (~a)" (tail target) (type-name src)) #:hint target))
+         (cell-add! c (make-piece #:ref (string-append "#" target) #:text (tail target) #:hint target)))]
+    [(null? (types-of e))
+     (when root?
+       (define base-url (str sd 'baseDefinition))
+       (define bsd (and base-url (resolve cx base-url)))
+       (when bsd
+         (define v (if (string-contains? base-url "|")
+                       (format "(~a)" (or (str bsd 'version) (cadr (string-split base-url "|"))))
+                       ""))
+         (define wp (web-path cx base-url))
+         (cell-add! c (make-piece #:ref wp #:text (string-append (str bsd 'name) v)))))]
+    [else
+     (for ([t (in-list (types-of e))] [i (in-naturals)])
+       (unless (zero? i) (cell-add-text! c ", "))
+       (cond
+         ;; TypeRefComponent.hasTarget: a reference type, targets or none
+         [(member (type-code t) '("Reference" "canonical" "CodeableReference"))
+          (cond
+            [(pair? (lst t 'profile))
+             (define u (car (lst t 'profile)))
+             (define tsd (resolve cx u))
+             (if tsd
+                 (cell-add! c (make-piece #:ref (web-path cx u)
+                                          #:text (if (string-contains? u "|") (format "~a(~a)" (str tsd 'name) (str tsd 'version)) (str tsd 'name))
+                                          #:hint (present tsd)))
+                 (cell-add! c (make-piece #:ref (string-append (ctx-core cx) "references.html") #:text (type-code t))))
+             (type-profile-mark! cx c t 0)]
+            [else (cell-add! c (make-piece #:ref (string-append (ctx-core cx) "references.html") #:text (type-code t)))])
+          (cell-add-text! c "(")
+          (for ([u (in-list (lst t 'targetProfile))] [j (in-naturals)])
+            (unless (zero? j) (cell-add-text! c " | "))
+            (target-link! cx c u))
+          (cell-add-text! c ")")]
+         [(and (pair? (lst t 'profile)) (or (not (equal? (type-code t) "Extension")) #t))
+          (for ([p (in-list (lst t 'profile))] [j (in-naturals)])
+            (unless (zero? j) (cell-add-text! c ", "))
+            (define psd (resolve cx p))
+            (cond
+              [psd
+               (define-values (u v) (split-canonical p))
+               (cell-add! c (make-piece #:ref (web-path cx p)
+                                        #:text (if v (format "~a(~a)" (str psd 'name) (str psd 'version)) (str psd 'name))
+                                        #:hint (type-code t)))]
+              [else (cell-add! c (make-piece #:ref "unknown.html" #:text "?pkp-2?" #:hint (type-code t)))])
+            (type-profile-mark! cx c t j))]
+         [else
+          (define tc (type-code t))
+          (cond
+            [(regexp-match? #rx"^[a-z]+:" tc)
+             (define tsd (resolve cx tc))
+             (cell-add! c (make-piece #:ref (web-path cx tc) #:text (if tsd (type-name tsd) tc)))]
+            [(linked-type? cx tc)
+             (cell-add! c (make-piece #:ref (web-path cx (core-definition-url tc)) #:text tc))]
+            [else (cell-add-text! c tc)])]))]))
+
+;; type-name : Profile -> string   getTypeName: a type's name (a logical model's type is its url)
+(define (type-name sd)
+  (define t (or (str sd 'type) ""))
+  (if (regexp-match? #rx"^[a-z]+:" t) (or (str sd 'name) t) t))
+
+(define (string-index s ch) (for/first ([c (in-string s)] [i (in-naturals)] #:when (char=? c ch)) i))
+(define (present sd) (or (str sd 'title) (str sd 'name) ""))
+
+;; target-link! : ctx Cell string -> void   genTargetLink
+(define (target-link! cx c u)
+  (define sd (resolve cx u))
+  (cond
+    [(core-definition-type u)
+     (if sd
+         (cell-add! c (make-piece #:ref (web-path cx u) #:text (or (str sd 'title) (str sd 'name))))
+         (let ([rn (substring u 40)])
+           (cell-add! c (make-piece #:ref (web-path cx (core-definition-url rn)) #:text rn))))]
+    [(regexp-match? #rx"^[a-z]+:" u)
+     (if sd
+         (cell-add! c (make-piece #:ref (web-path cx u)
+                                  #:text (string-append (present sd) (if (string-contains? u "|") (format "(~a)" (str sd 'version)) ""))))
+         (cell-add-text! c u))]
+    [else (void)]))
+
+;; abstract-core? : ctx string -> boolean   isAbstractBaseProfile
+(define (abstract-core? cx u)
+  (define sd (resolve cx u))
+  (and sd (eq? (ref sd 'abstract) #t) (core-definition-type (or (str sd 'url) "")) #t))
+
+;; linked-type? : ctx string -> boolean   the IG Publisher's hasLinkFor: a data type (an abstract
+;; one too: BackboneElement), a resource that is not abstract, a logical model
+(define (linked-type? cx code)
+  (define sd (resolve cx (core-definition-url code)))
+  (and sd (web-path cx (core-definition-url code))
+       (match (str sd 'kind)
+         ;; IGKnowledgeProvider.hasLinkFor: a data type or resource derived by specialization (not
+         ;; Element and Resource, which derive from nothing), or a logical model
+         [(or (code:structure-definition-kind "complex-type") (code:structure-definition-kind "primitive-type")
+              (code:structure-definition-kind "resource"))
+          (equal? (str sd 'derivation) (code:type-derivation-rule "specialization"))]
+         [(code:structure-definition-kind "logical") #t]
+         [_ #f])))
+
+;; ---- the description -----------------------------------------------------------------------------
+(define (br! c) (unless (null? (cell-pieces c)) (cell-add! c (make-piece #:tag "br"))))
+(define (role-piece role #:tag [tag #f] #:ref [ref #f] #:text [text #f] #:hint [hint #f])
+  (define p (make-piece #:tag tag #:ref ref #:text text #:hint hint))
+  (set-piece-attrs! p (list (cons "class" role)))
+  p)
+(define (bold p) (piece-style-as! p 'bold))
+
+;; description-cell! : ctx Row Element Element|#f string|#f boolean Element|#f -> void   generateDescription
+(define (description-cell! cx r e fallback url root? value-defn)
+  (define sd (ctx-sd cx))
+  (define all-invariants? (not (ctx-diff? cx)))
+  (define c (make-cell))
+  (row-add-cell! r c)
+  (cond
+    [(and (string-suffix? (path-of e) "url") (fixed-value e))
+     (cell-add! c (piece-style-as! (make-piece #:text (format "\"~a\"" (cdr (fixed-value e)))) 'dark-green))]
+    [else
+     (cond
+       [(has? e 'short) (br! c) (let ([p (make-piece #:text (str e 'short))]) (set-piece-underived?! p #t) (cell-add! c p))]
+       [(and fallback (has? fallback 'short))
+        (br! c)
+        (let ([p (piece-style-as! (make-piece #:text (str fallback 'short)) 'de-emphasized)]) (set-piece-underived?! p #t) (cell-add! c p))])
+     (when url
+       (br! c)
+       (cell-add! c (bold (make-piece #:text (string-append (phrase "GENERAL_URL") ": "))))
+       (cell-add! c (make-piece #:ref (web-path cx url) #:text url)))
+     (when (has? e 'slicing)
+       (br! c)
+       (cell-add! c (bold (make-piece #:text (string-append (phrase "STRUC_DEF_SLICE") ": "))))
+       (cell-add-text! c (describe-slice (ref e 'slicing))))
+     (when (equal? (type-summary e) "Narrative")
+       (br! c)
+       (cell-add! c (bold (make-piece #:text "This profile does not constrain the narrative in regard to content, language, or traceability to data elements"))))
+     (when (and root? (equal? (str sd 'kind) (code:structure-definition-kind "logical")))
+       (match (can-be-target? sd)
+         [#t (br! c) (cell-add! c (bold (make-piece #:text (phrase "STRUC_DEF_CAN_TARGET"))))]
+         [#f (br! c) (cell-add! c (bold (make-piece #:text (phrase "STRUC_DEF_NOT_MARK"))))]
+         [_ (void)]))
+     (define binding (if (and value-defn (has? value-defn 'binding)) (ref value-defn 'binding) (ref e 'binding)))
+     (when (and binding (hash? binding) (positive? (hash-count binding)))
+       (binding-pieces! cx c binding))
+     (define first? #t)
+     (for ([inv (in-list (lst e 'constraint))])
+       (when (or (not (has? inv 'source)) (equal? (str inv 'source) (str sd 'url))
+                 (and all-invariants?
+                      (not (abstract-core? cx (str inv 'source)))
+                      (not (member (str inv 'source) (list (core-definition-url "Extension") (core-definition-url "Element"))))))
+         (cond [first? (br-role! c "constraint") (cell-add! c (role-piece "constraint" #:text "Constraints: ")) (set! first? #f)]
+               [else (cell-add! c (role-piece "constraint" #:text ", "))])
+         (cell-add! c (bold (role-piece "constraint" #:text (str inv 'key) #:hint (str inv 'human))))))
+     (when (or (equal? (str (ref e 'base) 'max) "*") (equal? (str e 'max) "*"))
+       (br! c)
+       (when (has? e 'orderMeaning) (cell-add-text! c (phrase "STRUC_DEF_REPEAT_ELE" (str e 'orderMeaning)))))
+     (for ([k (in-list '(minValue maxValue))] [label (in-list '("STRUC_DEF_MIN_VALUE" "STRUC_DEF_MAX_VALUE"))])
+       (define v (prefixed-value e k))
+       (when v
+         (br! c)
+         (cell-add! c (bold (make-piece #:text (string-append (phrase label) ": "))))
+         (cell-add! c (piece-style-as! (make-piece #:text (range-summary (cdr v))) 'dark-green))))
+     (define fp (or (fixed-value e) (pattern-value e)))
+     (cond
+       [fp (fixed-or-pattern! cx c e fp)]
+       [else
+        (for ([ex (in-list (lst e 'example))])
+          (define v (prefixed-value ex 'value))
+          (br! c)
+          (cell-add! c (bold (make-piece #:text (string-append (phrase "GENERAL_EXAMPLE") " " (or (str ex 'label) "") ": "))))
+          (cell-add! c (piece-style-as! (make-piece #:text (if v (build-json cx (car v) (cdr v)) "")) 'dark-green)))])
+     (obligations-table! cx c (append (filter obligation? (lst e 'extension))
+                                      (if (string-contains? (path-of e) ".") '() (filter obligation? (lst sd 'extension)))))
+     (when (and (ref e 'maxLength) (not (eqv? (ref e 'maxLength) 0)))
+       (br! c)
+       (cell-add! c (bold (make-piece #:text (phrase "GENERAL_MAX_LENGTH"))))
+       (cell-add! c (piece-style-as! (make-piece #:text (number->string (ref e 'maxLength))) 'dark-green)))])
+  (define notes (if (has? e 'slicing) (slicing-notes cx e) '()))
+  (unless (null? notes)
+    (br! c)
+    (cell-add! c (bold (make-piece #:text (string-append (phrase "STRUC_DEF_SLICING_NOTE") ": "))))
+    (cell-add-text! c (string-join notes " ")))
+  c)
+
+;; slicing-notes : ctx Element -> (listof string)   slicingNotes: the slicer's rules apply to every
+;; slice; type slices with nothing new are not shown
+(define (slicing-notes cx slicer)
+  (append (if (slicer-has-rules? cx slicer) (list (phrase "STRUC_DEF_SLICER_RULES_APPLY")) '())
+          (if (implied-type-slices? cx slicer) (list (phrase "STRUC_DEF_IMPLIED_SLICES_NOT_SHOWN")) '())))
+
+(define (type-slicing? slicer)
+  (for/or ([d (in-list (lst (ref slicer 'slicing) 'discriminator))])
+    (and (equal? (str d 'type) (code:discriminator-type "type")) (equal? (str d 'path) "$this"))))
+
+;; slicer-has-rules? : ctx Element -> boolean   slicerHasRules: the profile, or a profile it is built
+;; on, constrains a child of the slicer or says more of the slicer than its slicing and words
+(define slicer-ignored '(id extension modifierExtension path sliceName sliceIsConstraining label code slicing
+                          short definition comment requirements alias mapping min max))
+(define (slicer-has-rules? cx slicer)
+  (define id (str slicer 'id))
+  (define typed? (type-slicing? slicer))
+  (and id
+       (let loop ([sd (ctx-sd cx)] [done '()])
+         (and sd (equal? (str sd 'derivation) (code:type-derivation-rule "constraint")) (not (member (str sd 'url) done))
+              (or (for/or ([ed (in-list (lst (ref sd 'differential) 'element))] #:when (str ed 'id))
+                    (or (string-prefix? (str ed 'id) (string-append id "."))
+                        (and (equal? (str ed 'id) id)
+                             (for/or ([(k v) (in-hash ed)])
+                               (and (not (memq k slicer-ignored)) (not (and typed? (eq? k 'type)))
+                                    (not (null? v)) (not (equal? v (hasheq))))))))
+                  (loop (and (str sd 'baseDefinition) (resolve cx (str sd 'baseDefinition))) (cons (str sd 'url) done)))))))
+
+;; implied-type-slices? : ctx Element -> boolean   hasImpliedTypeSlices
+(define (implied-type-slices? cx slicer)
+  (define prefix (string-append (or (str slicer 'id) "") ":"))
+  (and (str slicer 'id)
+       (for/or ([ed (in-list (lst (ref (ctx-sd cx) 'snapshot) 'element))])
+         (define id (or (str ed 'id) ""))
+         (and (string-prefix? id prefix) (not (string-contains? (substring id (string-length prefix)) "."))
+              (has-extension? ed (extension-definition-url ext:implied-type-slice))))))
+
+(define (obligation? x) (member (str x 'url) obligation-urls))
+
+;; resolve-code : ctx string string -> (values link hint)   DataRenderer.resolveCode: a code's page
+;; (its code system's page and the code's anchor) and "system: display"
+(define (resolve-code cx system code)
+  (define cs (resolve cx system))
+  (define concept
+    (and cs (let loop ([cs (lst cs 'concept)])
+              (for/or ([c (in-list cs)]) (if (equal? (str c 'code) code) c (loop (lst c 'concept)))))))
+  (define display (or (and concept (str concept 'display)) code))
+  (define link (and cs (web-path cx system) (string-append (web-path cx system) "#" (str cs 'id) "-" code)))
+  (values link (string-append (if cs (present cs) system) ": " display) (and cs #t)))
+
+;; obligations-table! : ctx Cell (listof Extension) -> void   ObligationsRenderer.renderTable into a
+;; cell: each obligation's codes and actors (documentation, element ids, usage and filters when any
+;; has them)
+(define (obligations-table! cx c exts)
+  (unless (null? exts)
+    (define (subs x name) (for/list ([y (in-list (lst x 'extension))] #:when (equal? (str y 'url) name)) (ext-value y)))
+    (define (sub x name) (let ([v (subs x name)]) (and (pair? v) (car v))))
+    (define obs (for/list ([x (in-list exts)])
+                  (hash 'codes (subs x "code") 'actors (subs x "actor") 'doco (sub x "shortDoco")
+                        'filter (sub x "filter") 'eids (subs x "elementId"))))
+    (define (any? k) (for/or ([o (in-list obs)]) (let ([v (hash-ref o k)]) (and v (not (null? v))))))
+    (define has-actor? (any? 'actors)) (define has-eid? (any? 'eids))
+    (define has-doco? (any? 'doco)) (define has-filter? (any? 'filter))
+    (define (td . kids) (el "td" (list (cons "style" "font-size: 11px")) kids))
+    (define (head key) (td (el "b" '() (list (txt (phrase key))))))
+    (define header
+      (el "tr" '() (append (list (head "GENERAL_OBLIG"))
+                           (if has-actor? (list (head "OBLIG_ACT")) '())
+                           (if has-eid? (list (head "OBLIG_ELE")) '())
+                           (if has-doco? (list (head "GENERAL_DOCUMENTATION")) '())
+                           (if has-filter? (list (head "GENERAL_FILTER")) '()))))
+    (define (codes-nodes codes)
+      (if (null? codes)
+          (list (el "span" (list (cons "title" "No Obligation Code?")) (list (txt "??"))))
+          (append*
+           (for/list ([code (in-list codes)] [i (in-naturals)])
+             (define m (regexp-match #rx"^([^:]*):(.*)$" code))
+             (define lead (if m (list (el "b" '() (list (txt (string-upcase (cadr m))))) (txt ":")) '()))
+             (define cd (if m (caddr m) code))
+             (define-values (link hint found?)
+               (let-values ([(l h f) (resolve-code cx "http://hl7.org/fhir/CodeSystem/obligation" cd)])
+                 (if f (values l h f) (resolve-code cx "http://hl7.org/fhir/tools/CodeSystem/obligation" cd))))
+             (define shown (string-replace (string-replace cd "will-" "") "can-" ""))
+             (append (if (zero? i) '() (list (txt " & "))) lead
+                     (list (if link
+                               (el "a" (list (cons "href" link) (cons "title" hint)) (list (txt shown)))
+                               (el "span" (list (cons "title" hint)) (list (txt shown))))))))))
+    (define rows
+      (for/list ([o (in-list obs)])
+        (el "tr" '()
+            (append
+             (list (apply td (codes-nodes (hash-ref o 'codes)))
+                   (el "td" (list (cons "style" "font-size: 11px") (cons "class" "unchangedStyle"))
+                       (add-between
+                        (for/list ([a (in-list (hash-ref o 'actors))])
+                          (define ad (resolve cx a))
+                          (if ad (el "a" (list (cons "href" (web-path cx a))) (list (txt (present ad)))) (txt a)))
+                        (el "br" '() '()))))
+             (if has-eid? (list (apply td (add-between (for/list ([e (in-list (hash-ref o 'eids))]) (el "code" '() (list (txt (substring e (add1 (or (string-index e #\.) -1))))))) (txt ", ")))) '())
+             (if has-doco? (list (if (hash-ref o 'doco) (td (txt (hash-ref o 'doco))) (td))) '())
+             (if has-filter? (list (if (hash-ref o 'filter) (td (el "code" '() (list (txt (hash-ref o 'filter))))) (td))) '())))))
+    (define p (role-piece "obligation" #:tag "table"))
+    (set-piece-attrs! p (list (cons "class" "obligation grid")))
+    (set-piece-children! p (cons header rows))
+    (cell-add! c p)))
+
+(define (br-role! c role)
+  (unless (null? (cell-pieces c)) (cell-add! c (role-piece role #:tag "br"))))
+
+(define (type-summary e) (string-join (map type-code (types-of e)) " | "))
+
+(define (fixed-value e)
+  (for/first ([(k v) (in-hash e)] #:when (string-prefix? (symbol->string k) "fixed")) (cons k v)))
+(define (pattern-value e)
+  (for/first ([(k v) (in-hash e)] #:when (string-prefix? (symbol->string k) "pattern")) (cons k v)))
+
+(define (describe-slice s)
+  (phrase "SD_SLICING_INFO"
+          (if (eq? (ref s 'ordered) #t) (phrase "STRUC_DEF_ORDERED") (phrase "STRUC_DEF_UNORDERED"))
+          (match (str s 'rules)
+            [(code:resource-slicing-rules "closed") (phrase "STRUC_DEF_CLOSED")]
+            [(code:resource-slicing-rules "open") (phrase "STRUC_DEF_OPEN")]
+            [(code:resource-slicing-rules "openAtEnd") (phrase "STRUC_DEF_OPEN_END")] [#f (phrase "STRUC_DEF_UNSPECIFIED")] [_ "?gen-sr?"])
+          (string-join (for/list ([d (in-list (lst s 'discriminator))])
+                         (format "~a:~a" (or (str d 'type) "??") (str d 'path)))
+                       ", ")))
+
+;; resolve-binding : ctx string -> (values url|#f display uri|#f external?)   the IG Publisher's
+;; IGKnowledgeProvider.resolveBinding for a value set's canonical; a value set the definitions do not
+;; hold may be one a terminology server answered (`ctx-fetched-value-set`: the resource and its page
+;; there), which is external
+(define (resolve-binding cx ref)
+  (define fetched (and (not (resolve cx ref)) ((ctx-fetched-value-set cx) (canonical-url ref))))
+  (define vs (or (resolve cx ref) (and fetched (car fetched))))
+  (define (path-of-vs) (if fetched (cdr fetched) (web-path cx ref)))
+  (define-values (u v) (split-canonical ref))
+  (cond
+    [(string-prefix? ref "http://hl7.org/fhir/ValueSet/")
+     (if vs
+         (values (path-of-vs) (str vs 'name) (str vs 'url) (and fetched #t))
+         (values #f (string-append (substring u 29) " (??)") #f #f))]
+    [vs
+     (values (path-of-vs)
+             (cond [v (format "~a (~a)" (str vs 'name) (str vs 'version))]
+                   [(path-of-vs) (present vs)]
+                   [else (str vs 'name)])
+             (str vs 'url)
+             (and fetched #t))]
+    [(string-prefix? ref "http://cts.nlm.nih.gov/fhir/ValueSet/")
+     (define oid (substring ref 37))
+     (values (format "https://vsac.nlm.nih.gov/valueset/~a/expansion" oid) (string-append "VSAC " oid) ref #t)]
+    [(regexp-match? #rx"^https?://" ref) (values ref ref #f #f)]
+    [else (values #f ref #f #f)]))
+
+;; binding-pieces! : ctx Cell hash -> void
+(define (binding-pieces! cx c b)
+  (br-role! c "binding")
+  (define vs (str b 'valueSet))
+  (cond
+    [(not vs) (cell-add! c (bold (role-piece "binding" #:text (string-append (phrase "GENERAL_BINDING_NO_VS_1") ": "))))]
+    [else
+     (define-values (url display uri external?) (resolve-binding cx vs))
+     (cell-add! c (bold (role-piece "binding" #:text (string-append (phrase "GENERAL_BINDING") ": "))))
+     (define p (role-piece "binding" #:ref url #:text display #:hint uri))
+     ;; checkAddExternalFlag
+     (when external? (set-piece-tag-img! p "external.png"))
+     (cell-add! c p)])
+  (when (str b 'strength)
+    (define s (str b 'strength))
+    (cell-add! c (role-piece "binding" #:text " ("))
+    (cell-add! c (role-piece "binding" #:ref (string-append (ctx-core cx) "terminologies.html#" s) #:text s
+                             #:hint (strength-definition cx s)))
+    (cell-add! c (role-piece "binding" #:text ")")))
+  (define d (str b 'description))
+  (define simple? (and d (not (string-contains? d "\n"))))
+  (cond
+    [(not vs)
+     (cell-add! c (role-piece "binding" #:text ": "))
+     (for ([p (in-list (markdown-pieces (if simple? d (phrase "GENERAL_BINDING_NO_DESC"))))])
+       (cell-add! c (with-role p "binding")))]
+    [simple?
+     (cell-add! c (role-piece "binding" #:text ": "))
+     (for ([p (in-list (markdown-pieces d))]) (cell-add! c (with-role p "binding")))])
+  (additional-bindings! cx c b))
+
+;; with-role : Piece string -> Piece
+(define (with-role p role) (set-piece-attrs! p (list (cons "class" role))) p)
+
+;; markdown-pieces : string -> (listof Piece)   Cell.addMarkdownNoParaWithRole without the role:
+;; the CommonMark document as htmlToParagraphPieces reads its html back — each top-level block
+;; after the first after two breaks, a paragraph as its inlines (addNode: text, a link with its
+;; text, em and strong as bold, code), trailing breaks dropped. Adjacent text, escaped inline html
+;; and soft breaks are one text, as the parsed html holds them.
+(define (markdown-pieces md)
+  (define (all-text n)
+    (if (memq (node-kind n) '(text code html-inline)) (or (node-literal n) "")
+        (if (memq (node-kind n) '(soft-line-break hard-line-break)) "\n"
+            (apply string-append (map all-text (children n))))))
+  (define (inline-pieces ns)
+    (let loop ([ns ns] [run #f] [acc '()])
+      (define (flush) (if run (cons (make-piece #:text run) acc) acc))
+      (cond
+        [(null? ns) (reverse (flush))]
+        [else
+         (define n (car ns))
+         (case (node-kind n)
+           [(text html-inline soft-line-break)
+            (define t (if (eq? (node-kind n) 'soft-line-break) "\n" (or (node-literal n) "")))
+            (loop (cdr ns) (string-append (or run "") t) acc)]
+           [(link) (loop (cdr ns) #f (cons (make-piece #:ref (prop n 'destination) #:text (all-text n)
+                                                       #:hint (prop n 'title))
+                                           (flush)))]
+           [(emphasis strong-emphasis)
+            (loop (cdr ns) #f (cons (piece-style-as! (make-piece #:text (all-text n)) 'bold) (flush)))]
+           [(code) (loop (cdr ns) #f (cons (piece-style-as! (make-piece #:text (all-text n)) 'code) (flush)))]
+           [(hard-line-break) (loop (cdr ns) #f (cons (make-piece #:tag "br") (flush)))]
+           [else (loop (cdr ns) (string-append (or run "") (all-text n)) acc)])])))
+  (define blocks (children (commonmark-safe-document md)))
+  (define pieces
+    (append*
+     (for/list ([b (in-list blocks)] [i (in-naturals)])
+       (append (if (zero? i) '() (list (make-piece #:tag "br") (make-piece #:tag "br")))
+               (if (eq? (node-kind b) 'paragraph)
+                   (inline-pieces (children b))
+                   (list (make-piece #:text (all-text b))))))))
+  (let trim ([ps (reverse pieces)])
+    (if (and (pair? ps) (equal? (piece-tag (car ps)) "br")) (trim (cdr ps)) (reverse ps))))
+
+;; additional-bindings! : ctx Cell hash -> void   AdditionalBindingsRenderer.render into a cell: the
+;; binding's max and min value sets and its additional bindings, as a table
+(define max-vs-url (extension-definition-url ext:elementdefinition-maxValueSet))
+(define min-vs-url (extension-definition-url ext:elementdefinition-minValueSet))
+(define additional-url (extension-definition-url ext:additional-binding))
+(define (ext-value x) (for/or ([(k v) (in-hash x)] #:when (string-prefix? (symbol->string k) "value")) v))
+(define (sub-ext x name) (for/or ([y (in-list (lst x 'extension))] #:when (equal? (str y 'url) name)) (ext-value y)))
+(define (additional-bindings! cx c b)
+  (define bindings
+    (for*/list ([x (in-list (lst b 'extension))]
+                [one (in-value
+                      (match (str x 'url)
+                        [(== max-vs-url) (list (code:additional-binding-purpose "maximum") (ext-value x) #f #f #f)]
+                        [(== min-vs-url) (list (code:additional-binding-purpose "minimum") (ext-value x) #f #f #f)]
+                        [(== additional-url) (list (sub-ext x "purpose") (sub-ext x "valueSet") (sub-ext x "shortDoco")
+                                                   (equal? (sub-ext x "scope") "any") #f)]
+                        [_ #f]))]
+                #:when one)
+      one))
+  (unless (null? bindings)
+    (define doco? (for/or ([x (in-list bindings)]) (and (caddr x) #t)))
+    (define any? (for/or ([x (in-list bindings)]) (cadddr x)))
+    (define (td . kids) (el "td" (list (cons "style" "font-size: 11px")) kids))
+    (define head
+      (el "tr" '() (append (list (td (el "b" '() (list (el "a" (list (cons "href" "http://hl7.org/fhir/tools/StructureDefinition-additional-binding.html"))
+                                                             (list (txt (phrase "ADD_BIND_ADD_BIND")))))))
+                                 (td (el "b" '() (list (txt (phrase "GENERAL_PURPOSE"))))))
+                           (if any? (list (td (el "b" '() (list (txt (phrase "ADD_BIND_ANY")))))) '())
+                           (if doco? (list (td (el "b" '() (list (txt (phrase "GENERAL_DOCUMENTATION")))))) '()))))
+    (define rows
+      (for/list ([x (in-list bindings)])
+        (define-values (url display uri external?) (resolve-binding cx (cadr x)))
+        (el "tr" '()
+            (append
+             (list (td (if url
+                           (el "a" (append (list (cons "href" url)) (if uri (list (cons "title" uri)) '())) (list (txt display)))
+                           (el "span" (list (cons "title" (cadr x))) (list (txt display)))))
+                   (td (purpose-node cx (car x))))
+             (if any? (list (td (txt (phrase (if (cadddr x) "ADD_BIND_ANY_REP" "ADD_BIND_ALL_REP"))))) '())
+             ;; the documentation as innerHTML: parsed inside a div, which stays
+             (if doco? (list (if (caddr x) (td (el "div" '() (list (txt (caddr x))))) (td))) '())))))
+    (define p (role-piece "binding" #:tag "table"))
+    (set-piece-attrs! p (list (cons "class" "binding grid")))
+    (set-piece-children! p (cons head rows))
+    (cell-add! c p)))
+
+;; purpose-node : ctx string -> Node   renderPurpose, as an R4 guide writes it
+(define (purpose-node cx purpose)
+  (define core (ctx-core cx))
+  (define (a href title text) (el "a" (list (cons "href" href) (cons "title" title)) (list (txt text))))
+  (define (span title text) (el "span" (list (cons "title" title)) (list (txt text))))
+  (match purpose
+    [(code:additional-binding-purpose "maximum") (a (string-append core "extension-elementdefinition-maxvalueset.html") (phrase "ADD_BIND_EXT_PREF") (phrase "ADD_BIND_MAX"))]
+    [(code:additional-binding-purpose "minimum") (a (string-append core "extension-elementdefinition-minvalueset.html") (phrase "GENERAL_BIND_MIN_ALLOW") (phrase "ADD_BIND_MIN"))]
+    [(code:binding-strength "required") (a (string-append core "terminologies.html#strength") (phrase "ADD_BIND_VALID_REQ") (phrase "ADD_BIND_REQ_BIND"))]
+    [(code:binding-strength "extensible") (a (string-append core "terminologies.html#strength") (phrase "ADD_BIND_VALID_EXT") (phrase "ADD_BIND_EX_BIND"))]
+    [(code:binding-strength "preferred") (a (string-append core "terminologies.html#strength") (phrase "ADD_BIND_RECOM_VALUE_SET") (phrase "ADD_BIND_PREF_BIND"))]
+    [(code:additional-binding-purpose "current") (span (phrase "ADD_BIND_NEW_REC") (phrase "ADD_BIND_CURR_BIND"))]
+    [(code:additional-binding-purpose "ui") (span (phrase "ADD_BIND_GIVEN_CONT") (phrase "ADD_BIND_UI"))]
+    [(code:additional-binding-purpose "starter") (span (phrase "ADD_BIND_DESIG_SYS") (phrase "GENERAL_STARTER"))]
+    [(code:additional-binding-purpose "component") (span (phrase "ADD_BIND_VALUE_COMP") (phrase "GENERAL_COMPONENT"))]
+    [_ (span (phrase "ADD_BIND_UNKNOWN_PUR") (or purpose ""))]))
+
+;; strength-definition : ctx code -> string   BindingStrength.getDefinition: the code's definition
+;; in the binding-strength code system the definitions hold
+(define (strength-definition cx s)
+  (define cs (resolve cx (car (code-set-systems codes:binding-strength))))
+  (or (and cs (for/or ([k (in-list (lst cs 'concept))]) (and (equal? (str k 'code) s) (str k 'definition)))) ""))
+
+;; type-profile-mark! : ctx Cell TypeRef index -> void   addTypeProfileMark(typeProfileMark): how
+;; much of a type profile's root the snapshot applied here, as the type-profile-constraints mark on
+;; the profile says ("full" says nothing; no mark is "unmarked")
+(define (type-profile-mark! cx c t i)
+  (define under (let ([ps (lst t '_profile)]) (and (< i (length ps)) (list-ref ps i))))
+  (define mark (and (hash? under) (extension-value under ext:type-profile-constraints)))
+  (define kind
+    (cond [(or (ctx-diff? cx) (equal? (type-code t) "Extension")) #f]
+          [(equal? mark (code:type-profile-constraints "full")) #f]
+          [(member mark (list (code:type-profile-constraints "partial") (code:type-profile-constraints "none"))) mark]
+          [else 'unmarked]))
+  (when kind
+    (define hint (phrase (match kind
+                           [(code:type-profile-constraints "partial") "STRUC_DEF_TP_PARTIAL"]
+                           [(code:type-profile-constraints "none") "STRUC_DEF_TP_NONE"]
+                           [_ "STRUC_DEF_TP_UNMARKED"])))
+    (cell-add-text! c " ")
+    (define img (make-piece #:tag "img" #:hint hint))
+    (set-piece-attrs! img (list (cons "src" (if (equal? kind (code:type-profile-constraints "partial"))
+                                                 "icon-tp-partial.svg" "icon-tp-none.svg"))
+                                (cons "alt" hint) (cons "aria-label" hint)))
+    (piece-style-as! img 'baseline)
+    (cell-add! c img)))
+
+;; can-be-target? : SD -> boolean|'unknown   checkCanBeTarget: whether a logical model's instances
+;; may be the target of a reference — its logical-target extension's boolean, else whether its type
+;; characteristics say can-be-target, else nothing said
+(define (can-be-target? sd)
+  ;; the values, not extension-value: a false would read as none
+  (define lt (extension-values sd ext:logical-target))
+  (define tcs (extension-values sd ext:structuredefinition-type-characteristics))
+  (cond
+    [(and (pair? lt) (boolean? (car lt))) (car lt)]
+    [(pair? tcs) (and (member (code:type-characteristics-code "can-be-target") tcs) #t)]
+    [else 'unknown]))
+
+;; fixed-or-pattern! : ctx Cell Element (cons symbol any) -> void   addFixedOrPattern
+(define (fixed-or-pattern! cx c e kv)
+  (define fixed? (string-prefix? (symbol->string (car kv)) "fixed"))
+  (br! c)
+  (cell-add! c (bold (make-piece #:ref (if fixed? #f (string-append (ctx-core cx) "elementdefinition-definitions.html#ElementDefinition.pattern_x_"))
+                                 #:text (string-append (phrase (if fixed? "STRUC_DEF_FIXED" "STRUC_DEF_REQ_PATT")) ": "))))
+  (define v (cdr kv))
+  (cond
+    [(or (string? v) (number? v) (boolean? v))
+     (define s (cond [(string? v) v] [(boolean? v) (if v "true" "false")] [else (number->string v)]))
+     (cell-add! c (piece-style-as! (make-piece #:text s) 'dark-green))
+     (cell-add-text! c (string-append " " (phrase (if fixed? "STRUC_DEF_NO_EXT_ALLOWED" "STRUC_DEF_EXT_ALLOWED"))))]
+    [else
+     ;; the pre in a div that is not pretty printed
+     (define type (value-type cx (car kv)))
+     (define p (make-piece))
+     (set-piece-children! p (list (el "div" '() (list (el "pre" (list (cons "class" "json"))
+                                                         (list (el "code" '() (json-nodes cx (ordered-json cx type v)))))))))
+     (cell-add! c p)]))
+
+;; prefixed-value : hash symbol -> (cons symbol any)|#f   a choice element's key and value
+(define (prefixed-value h stem)
+  (define st (symbol->string stem))
+  (for/first ([(k v) (in-hash h)]
+              #:when (let ([ks (symbol->string k)])
+                       (and (> (string-length ks) (string-length st)) (string-prefix? ks st)
+                            (char-upper-case? (string-ref ks (string-length st))))))
+    (cons k v)))
+
+;; UCUM's code system, as FHIR's Quantity names it in prose
+(define ucum-system "http://unitsofmeasure.org")
+
+;; range-summary : jsexpr -> string   summariseRangeValue: a primitive as it is, a Quantity as
+;; "value unit (code)"
+(define (range-summary v)
+  (cond
+    [(hash? v)
+     (define code (or (str v 'code) ""))
+     (define ucum? (or (not (str v 'system)) (equal? (str v 'system) ucum-system)))
+     (string-append (or (str v 'comparator) "") (json-scalar (ref v 'value))
+                    (cond [(str v 'unit)
+                           (string-append " " (str v 'unit)
+                                          (if (and (str v 'code) (not (and ucum? (equal? code (str v 'unit)))))
+                                              (format " (~a)" (if ucum? code (string-append (str v 'system) "|" code)))
+                                              ""))]
+                          [(str v 'code) (string-append " " (if ucum? code (string-append (str v 'system) "|" code)))]
+                          [else ""]))]
+    [else (json-scalar v)]))
+
+(define (json-scalar v)
+  (cond [(string? v) v] [(eq? v #t) "true"] [(eq? v #f) "false"] [(number? v) (number->string v)] [else ""]))
+
+;; build-json : ctx symbol jsexpr -> string   buildJson: a primitive as its text, anything else
+;; as compact JSON in its type's order
+(define (build-json cx k v)
+  (if (hash? v)
+      (compact-json (ordered-json cx (value-type cx (string->symbol (regexp-replace #rx"^value" (symbol->string k) "fixed"))) v))
+      (json-scalar v)))
+
+;; compact-json : OrderedJson -> string   JsonParser's compact form
+(define (compact-json j)
+  (match j
+    [(cons 'object props)
+     (string-append "{" (string-join (for/list ([p (in-list props)])
+                                       (string-append "\"" (car p) "\":" (compact-json (cdr p))))
+                                     ",") "}")]
+    [(cons 'array items) (string-append "[" (string-join (map compact-json items) ",") "]")]
+    [(? string? s) (string-append "\"" (escape-json s) "\"")]
+    ['null "null"] [#t "true"] [#f "false"]
+    [n (number->string n)]))
+
+;; value-type : ctx symbol -> string   the type a fixed[x] or pattern[x] key names (a primitive's
+;; code starts in lower case)
+(define (value-type cx k)
+  (define t (regexp-replace #rx"^(fixed|pattern)" (symbol->string k) ""))
+  (define lower (string-append (string-downcase (substring t 0 1)) (substring t 1)))
+  (if (primitive? cx lower) lower t))
+
+;; An OrderedJson is one of: (cons 'object (listof (cons string OrderedJson))) | (cons 'array
+;; (listof OrderedJson)) | string | number | boolean | 'null — a value in the order the type's
+;; definition writes its elements (JsonParser.composeString)
+
+;; ordered-json : ctx string|#f jsexpr -> OrderedJson   a value of a type (#f: unknown) in its
+;; definition's order; a key the definition does not name comes after, by name
+(define (ordered-json cx type v)
+  (cond
+    [(hash? v)
+     (define sd (and type (resolve cx (core-definition-url type))))
+     (ordered-object cx sd (and sd (str sd 'type)) v)]
+    [(list? v) (cons 'array (for/list ([x (in-list v)]) (ordered-json cx type x)))]
+    [(eq? v (json-null)) 'null]
+    [else v]))
+
+;; ordered-object : ctx SD|#f string|#f hash -> OrderedJson   an object at a path of an SD
+(define (ordered-object cx sd path v)
+  (define children
+    (if sd
+        (for/list ([e (in-list (lst (ref sd 'snapshot) 'element))]
+                   #:when (let ([p (str e 'path)])
+                            (and p path (string-prefix? p (string-append path "."))
+                                 (not (string-contains? (substring p (add1 (string-length path))) ".")))))
+          e)
+        '()))
+  (define named
+    (append*
+     (for/list ([e (in-list children)])
+       (define name (last (string-split (str e 'path) ".")))
+       (define types (for/list ([t (in-list (lst e 'type))]) (str t 'code)))
+       (define (child key t)
+         (define x (hash-ref v key))
+         (define backbone? (member t '("BackboneElement" "Element")))
+         (cons (symbol->string key)
+               (if backbone?
+                   (if (list? x)
+                       (cons 'array (for/list ([y (in-list x)]) (ordered-object cx sd (str e 'path) y)))
+                       (ordered-object cx sd (str e 'path) x))
+                   (ordered-json cx t x))))
+       (define (with-sibling key t)
+         (define under (string->symbol (string-append "_" (symbol->string key))))
+         (append (if (hash-has-key? v key) (list (child key t)) '())
+                 (if (hash-has-key? v under) (list (cons (symbol->string under) (ordered-json cx "Element" (hash-ref v under)))) '())))
+       (if (string-suffix? name "[x]")
+           (let ([stem (substring name 0 (- (string-length name) 3))])
+             (append*
+              (for/list ([t (in-list types)])
+                (with-sibling (string->symbol (string-append stem (string-upcase (substring t 0 1)) (substring t 1))) t))))
+           (with-sibling (string->symbol name) (and (pair? types) (car types)))))))
+  (define seen (for/hash ([kv (in-list named)]) (values (car kv) #t)))
+  (define rest
+    (for/list ([k (in-list (sort (hash-keys v) symbol<?))] #:unless (hash-ref seen (symbol->string k) #f))
+      (cons (symbol->string k) (ordered-json cx #f (hash-ref v k)))))
+  (cons 'object (append named rest)))
+
+;; json-nodes : ctx OrderedJson -> (listof Node)   renderJson: two spaces a level, a code with no
+;; display titled with its display when the terminology knows it
+(define (json-nodes cx j)
+  (define out '())
+  (define (tx! s) (set! out (cons (txt s) out)))
+  (define (walk j indent parent name)
+    (match j
+      [(cons 'object props)
+       (tx! "{")
+       (for ([p (in-list props)] [i (in-naturals)])
+         (tx! (string-append (if (zero? i) "\n" ",\n") indent "  \"" (car p) "\" : "))
+         (walk (cdr p) (string-append indent "  ") props (car p)))
+       (tx! (if (null? props) "}" (string-append "\n" indent "}")))]
+      [(cons 'array items)
+       (tx! "[")
+       (for ([x (in-list items)] [i (in-naturals)])
+         (tx! (string-append (if (zero? i) "\n" ",\n") indent "  "))
+         (walk x (string-append indent "  ") parent name))
+       (tx! (if (null? items) "]" (string-append "\n" indent "]")))]
+      [(? string? s)
+       (define q (string-append "\"" (escape-json s) "\""))
+       (define display (and (equal? name "code") parent (code-display cx parent)))
+       (if display
+           (set! out (cons (el "span" (list (cons "title" display)) (list (txt q))) out))
+           (tx! q))]
+      ['null (tx! "null")]
+      [#t (tx! "true")]
+      [#f (tx! "false")]
+      [n (tx! (number->string n))]))
+  (walk j "" #f #f)
+  (merge-text (reverse out)))
+
+;; code-display : ctx (listof (cons string OrderedJson)) -> string|#f   lookupDisplay: a coding's
+;; display from the terminology, when the object is a coding (system and code; no display, value or unit)
+(define (code-display cx props)
+  (define (get k) (let ([p (assoc k props)]) (and p (string? (cdr p)) (cdr p))))
+  (and (get "system") (get "code") (not (assoc "display" props)) (not (assoc "value" props)) (not (assoc "unit" props))
+       (or (local-display cx (get "system") (get "code"))
+           ((ctx-code-display cx) (get "system") (get "version") (get "code")))))
+
+;; local-display : ctx string string -> string|#f   a code's display in a code system the
+;; definitions hold (validateCode answers these without a server)
+(define (local-display cx system code)
+  (define cs (resolve cx system))
+  (and cs (equal? (str cs 'resourceType) "CodeSystem")
+       (let find ([concepts (lst cs 'concept)])
+         (for/or ([k (in-list concepts)])
+           (if (equal? (str k 'code) code) (str k 'display) (find (lst k 'concept)))))))
+
+;; escape-json : string -> string   Utilities.escapeJson
+(define (escape-json s)
+  (apply string-append
+         (for/list ([c (in-string s)])
+           (case c
+             [(#\") "\\\""] [(#\\) "\\\\"] [(#\newline) "\\n"] [(#\return) "\\r"] [(#\tab) "\\t"]
+             [else (string c)]))))
+
+;; merge-text : (listof Node) -> (listof Node)   adjacent texts as one
+(define (merge-text ns)
+  (let loop ([ns ns] [acc '()])
+    (cond [(null? ns) (reverse acc)]
+          [(and (txt? (car ns)) (pair? acc) (txt? (car acc)))
+           (loop (cdr ns) (cons (txt (string-append (txt-content (car acc)) (txt-content (car ns)))) (cdr acc)))]
+          [else (loop (cdr ns) (cons (car ns) acc))])))
+
+(module+ test
+  (require rackunit)
+  ;; markdown as the table's pieces: a paragraph's inlines, a link, code, emphasis as bold
+  (define ps (markdown-pieces "See [the rfc](http://x.org/a \"t\") and `code` *here*"))
+  (check-equal? (map piece-text ps) '("See " "the rfc" " and " "code" " " "here"))
+  (check-equal? (piece-ref (second ps)) "http://x.org/a")
+  (check-equal? (piece-hint (second ps)) "t")
+  (check-equal? (piece-classes (fourth ps)) '("xhtPieceCode"))
+  (check-equal? (piece-classes (sixth ps)) '("xhtPieceBold"))
+  ;; two paragraphs are two breaks apart; trailing breaks go
+  (check-equal? (map piece-tag (markdown-pieces "a\n\nb")) '(#f "br" "br" #f))
+  ;; JSON written as JsonParser writes it, compact
+  (check-equal? (compact-json '(object ("a" . 1) ("b" . (array "x" #t)))) "{\"a\":1,\"b\":[\"x\",true]}")
+  (check-equal? (escape-json "a\"b\\c\n") "a\\\"b\\\\c\\n")
+  ;; summariseRangeValue
+  (check-equal? (range-summary 5) "5")
+  (check-equal? (range-summary (hasheq 'value 5 'unit "mg" 'system ucum-system 'code "mg")) "5 mg")
+  (check-equal? (range-summary (hasheq 'value 5 'unit "milligram" 'system ucum-system 'code "mg")) "5 milligram (mg)")
+  ;; checkCanBeTarget: the logical-target flag, else the characteristics, else nothing said
+  (define (logical . exts) (hasheq 'extension exts))
+  (check-equal? (can-be-target? (logical (hasheq 'url (extension-definition-url ext:logical-target) 'valueBoolean #f))) #f)
+  (check-equal? (can-be-target? (logical (hasheq 'url (extension-definition-url ext:structuredefinition-type-characteristics)
+                                                 'valueCode (code:type-characteristics-code "can-be-target"))))
+                #t)
+  (check-equal? (can-be-target? (logical)) 'unknown)
+  ;; a table drawn with no definitions at hand: the header and the root row
+  (define sd (hasheq 'resourceType "StructureDefinition" 'id "x" 'url "http://example.org/x" 'name "X"
+                     'kind (code:structure-definition-kind "logical") 'type "http://example.org/x"
+                     'snapshot (hasheq 'element (list (hasheq 'id "X" 'path "X" 'min 0 'max "*" 'short "An X")))))
+  (define html (compose-xhtml (profile-table sd (λ (u) #f) "http://hl7.org/fhir/R4/")))
+  (check-true (string-contains? html "An X")))

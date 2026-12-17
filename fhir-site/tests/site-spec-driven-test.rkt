@@ -71,6 +71,38 @@
                          ("types.html#Base" . "where the IG Publisher puts that Base on the core specification's web site")
                          ("http://hl7.org/fhir" . "the core specification's canonical, which tells its package from a guide's")))
      '()))
+  (test-case "site/profile-table.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/profile-table.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("http://hl7.org/fhir/tools/StructureDefinition/obligation"
+                          . "the name the obligation extension had in the tools package before the extensions package took it: older guides write it, and no package here defines it")
+                         ("http://hl7.org/fhir/CodeSystem/obligation"
+                          . "the code system an obligation's code is of (the extensions package's), whose value set does not expand from the packages here: a code is looked up for its display")
+                         ("http://hl7.org/fhir/tools/CodeSystem/obligation"
+                          . "the same code system under its older tools-package name")
+                         ("http://hl7.org/fhir/ValueSet/"
+                          . "the root of the core specification's value sets, which the IG Publisher links as core pages (resolveBinding)")
+                         ("http://hl7.org/fhir/tools/StructureDefinition-additional-binding.html"
+                          . "the page the IG Publisher's heading of an additional-bindings table links to (AdditionalBindingsRenderer)")
+                         ("value" . "the stem of a choice element's keys (value[x]), and a JSON key of a Quantity")
+                         ("extension" . "an element's name (extension, modifierExtension)")
+                         ("url" . "an element's name: an extension's url")
+                         ("0" . "a cardinality's maximum of none")
+                         ("C" . "the letter the IG Publisher's table writes for an element with constraints")
+                         ("D" . "the letter it writes for a draft standards status")
+                         ("constraint" . "the role the publisher gives a constraint's pieces (a class in the page)")
+                         ("pattern" . "the stem of an element's pattern[x] keys")
+                         ("http://unitsofmeasure.org" . "UCUM's code system, which FHIR's Quantity names in prose (summariseRangeValue writes a UCUM code bare); no package here generates it")))
+     '()))
+  (test-case "site/txcache.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/txcache.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '())
+     '()))
   (test-case "site/fragment-features.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/fragment-features.rkt" "fhir")
