@@ -6,11 +6,12 @@
 ;;; and an error). Only answers about one coding (the request's `code`) are read here: what the
 ;;; renderers ask (a code's display).
 ;;;
-;;; And the value sets the publisher fetched from the server (vs-externals.json: a url to the server
-;;; and the file the answer is kept in), each with its page on that server.
+;;; And the value sets and code systems the publisher fetched from the server (vs-externals.json,
+;;; cs-externals.json: a url to the server and the file the answer is kept in), each with its page
+;;; on that server.
 ;;;
 ;;; Data: a Displays is a procedure (system version|#f code -> display|#f); a Fetched is a procedure
-;;; (url -> (cons ValueSet page) | #f).
+;;; (url -> (cons ValueSet|CodeSystem page) | #f).
 
 (require racket/contract racket/string racket/list racket/file json)
 
@@ -48,22 +49,25 @@
     (or (hash-ref table (list system version code) #f)
         (and version (hash-ref table (list system #f code) #f)))))
 
-;; txcache-value-sets : path -> Fetched   the value sets the cache holds, each with its page on the
-;; server it came from (<server>/ValueSet/<id>)
+;; txcache-value-sets : path -> Fetched   the value sets the cache holds (vs-externals.json) and
+;; the code systems (cs-externals.json), each with its page on the server it came from
+;; (<server>/ValueSet/<id>, <server>/CodeSystem/<id>); a value set's url first
 (define (txcache-value-sets dir)
-  (define index (build-path dir "vs-externals.json"))
-  (define table
+  (define (externals file type)
+    (define index (build-path dir file))
     (if (file-exists? index)
         (for*/hash ([(k v) (in-hash (call-with-input-file index read-json))]
                     #:when (hash? v)
                     [f (in-value (build-path dir (hash-ref v 'filename "")))]
                     #:when (file-exists? f)
-                    [vs (in-value (call-with-input-file f read-json))]
-                    #:when (and (hash? vs) (string? (hash-ref vs 'id #f)) (string? (hash-ref v 'server #f))))
+                    [r (in-value (call-with-input-file f read-json))]
+                    #:when (and (hash? r) (string? (hash-ref r 'id #f)) (string? (hash-ref v 'server #f))))
           (values (symbol->string k)
-                  (cons vs (string-append (hash-ref v 'server) "/ValueSet/" (hash-ref vs 'id)))))
+                  (cons r (string-append (hash-ref v 'server) "/" type "/" (hash-ref r 'id)))))
         (hash)))
-  (λ (url) (hash-ref table url #f)))
+  (define value-sets (externals "vs-externals.json" "ValueSet"))
+  (define code-systems (externals "cs-externals.json" "CodeSystem"))
+  (λ (url) (or (hash-ref value-sets url #f) (hash-ref code-systems url #f))))
 
 (module+ test
   (require rackunit)

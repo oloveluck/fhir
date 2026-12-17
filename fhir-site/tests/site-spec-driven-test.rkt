@@ -47,6 +47,13 @@
                          ("extension" . "the IG Publisher's name for an Extension's StructureDefinition in those defaults")
                          ("=" . "between a type and an id in the IG Publisher's {{[uid]}}")))
      '()))
+  (test-case "site/ip-statements.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/ip-statements.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed '(("example" . "the IG Publisher's word for an example in its sentence (IP_INTRO's argument)")))
+     '()))
   (test-case "site/fragments.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/fragments.rkt" "fhir")

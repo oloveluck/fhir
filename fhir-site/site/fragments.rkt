@@ -60,6 +60,7 @@
          json
          (only-in (submod fhir/site/profile-table shared) table-context)
          (only-in fhir/site/template ig-parameter)
+         (only-in fhir/site/ip-statements ip-statements)
          (only-in fhir/site/table model title make-row text-cell make-piece row-add-cell! row-add-sub!
                   set-row-icon! set-row-hint! set-row-anchor! set-model-rows! generate)
          (only-in fhir/site/stubs replaced)
@@ -744,6 +745,14 @@
                 (and (hash? j) (map symbol->string (hash-keys j))))))
       kept)))
 
+;; ip-statements-view : Maker   the code systems the resource uses and their copyrights
+;; (ip-statements.rkt): for a resource the IG Publisher can read
+(define (ip-statements-view p r s)
+  (and ((site-readable? s) r)
+       (ip-statements p (and (structure-definition? r) ((site-snapshot s) r))
+                      (site-package-id s) ((site-example? s) r)
+                      (site-definitions s) (site-fetched-value-set s))))
+
 ;; change-summary : Maker   the changes since an earlier version (CanonicalRenderer.changeSummary):
 ;; written only when the guide names a version to compare with, which no option here does
 (define (change-summary p r s) "")
@@ -833,7 +842,8 @@
         (cons "span" (sd-only (span "sp")))
         (cons "spanall" (sd-only (span "spall")))
         (cons "eview" (sd-only element-view))
-        (cons "eview-all" (sd-only element-view))))
+        (cons "eview-all" (sd-only element-view))
+        (cons "ip-statements" ip-statements-view)))
 
 
 ;; classic-mappings-view : Resource Site boolean boolean -> string|#f   maps-classic: the mappings
@@ -986,7 +996,9 @@
   (check-equal? (map car fr)
                 '("Patient-ex-maturity-en.xhtml" "Patient-ex-maturity.xhtml" "Patient-ex-status-en.xhtml" "Patient-ex-status.xhtml"
                   "Patient-ex-validate-en.xhtml" "Patient-ex-validate.xhtml" "Patient-ex-history-en.xhtml" "Patient-ex-history.xhtml"
-                  "Patient-ex-contained-index-en.xhtml" "Patient-ex-contained-index.xhtml"))
+                  "Patient-ex-contained-index-en.xhtml" "Patient-ex-contained-index.xhtml"
+                  "Patient-ex-ip-statements-en.xhtml" "Patient-ex-ip-statements.xhtml"))
+  (check-equal? (cdr (assoc "Patient-ex-ip-statements.xhtml" fr)) "{% raw %}No use of external IP (other than from the FHIR specification){% endraw %}")
   (check-equal? (cdr (assoc "Patient-ex-maturity.xhtml" fr)) "{% raw %}{% endraw %}")
   (check-equal? (cdr (assoc "Patient-ex-status.xhtml" fr))
                 (string-append "{% raw %}<table role=\"presentation\" class=\" data-fhir=\"generated-heirarchy\"colsi\"><tr><td>Publisher: </td><td>"

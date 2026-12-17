@@ -53,6 +53,12 @@
 ;; core-canonical : the core specification's canonical, which tells its package from a guide's
 (define core-canonical "http://hl7.org/fhir")
 
+;; owns? : Def string -> boolean   whether the definition's package holds it under the package's
+;; own canonical (its manifest's)
+(define (owns? d url)
+  (define c (and (def-package d) (str (def-package d) 'canonical)))
+  (and c (string-prefix? url (string-append c "/"))))
+
 ;; core-overrides : the IG Publisher's own pages for core types its paths do not name
 ;; (LoaderUtils.getOverride), by the type a core StructureDefinition defines
 (define core-overrides
@@ -126,6 +132,18 @@
         (and (pair? ds)
              (member (str (def-resource (car ds)) 'resourceType) '("ValueSet" "CodeSystem"))
              (string-prefix? url (string-append core-canonical "/"))
+             (findf (lambda (d) (equal? (def-package-id d) core-id)) ds))
+        ;; a definition a package holds under its own canonical (a terminology.hl7.org code system the
+        ;; terminology package and the core both carry): that package's copy, the newest; the IG
+        ;; Publisher loads it after the core, and its copy replaces the core's
+        (let ([owners (filter (lambda (d) (and (not (equal? (def-package-id d) core-id)) (owns? d url))) ds)])
+          (and (pair? owners)
+               (for/fold ([best (car owners)]) ([d (in-list (cdr owners))])
+                 (if (version<? (str (def-resource best) 'version) (str (def-resource d) 'version)) d best))))
+        ;; a code system no package holds under its own canonical that the core also carries (SNOMED
+        ;; CT's): the core's, as the IG Publisher keeps it
+        (and (pair? ds)
+             (equal? (str (def-resource (car ds)) 'resourceType) "CodeSystem")
              (findf (lambda (d) (equal? (def-package-id d) core-id)) ds))
         (and (pair? ds)
              (for/fold ([best (car ds)]) ([d (in-list (cdr ds))])

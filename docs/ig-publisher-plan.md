@@ -301,7 +301,23 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    the cardinality its ancestors give it, drawn by the same table generator as the profile
    tables. 116 of 116 (as first run, 0: the rows were written without the generator's line
    breaks).
-   Not yet: the grid, the element view, and drawing from this toolkit's own snapshot.
+   *The intellectual property a resource uses* (`ip-statements`, every resource:
+   IPStatementsRenderer, `fhir/site/ip-statements`). Every Coding and Quantity in the resource,
+   the value sets a profile, operation or questionnaire binds and a value set composes; for each
+   code system its copyright as the publisher writes it (markdown, one paragraph's content, its
+   web addresses made links as its composer does). Seven statements the publisher writes from its
+   own code (SNOMED CT, LOINC, NUCC, CPT, ATC, ISCO, EDQM) are kept with their provenance in
+   `publisher-copyrights.rktd`. 232 of 232 (as first run, 122). Reading the causes changed two
+   things the other kinds share: which package's copy of a code system a url means (a package's
+   copy of a definition under its own canonical — the terminology package's — over the core's; a
+   code system no package owns that the core carries, the core's), and the context of the
+   comparison (IPS's dependency IPA brings the terminology package 6.2.0, which holds LOINC's and
+   UCUM's code systems; 7.5.0 does not). And a code system the terminology server supplied
+   (`cs-externals.json` in the guide's tx cache) is read beside the value sets it supplied. No
+   other kind moved. *The element view* (`eview`, `eview-all`): for a type the publisher groups
+   none (its own package, hl7.fhir.pubpack, `other/resource-groupings.json`, groups four), its
+   sentence: 44 of 44; the 20 grouped tables are not made yet.
+   Not yet: the grid, the grouped element view, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).
