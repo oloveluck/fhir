@@ -139,9 +139,15 @@
   (define core-web
     (for/or ([p (in-list packages)])
       (and (equal? (hash-ref (first p) 'canonical #f) core-canonical) (str (second p) 'webUrl))))
+  (define core-version
+    (for/or ([p (in-list packages)])
+      (and (equal? (hash-ref (first p) 'canonical #f) core-canonical) (str (first p) 'version))))
+  ;; the made Base is of the core's version (a pinned canonical names it `|4.0.1`)
   (define base
     (and core-web
-         (def (hasheq 'resourceType "StructureDefinition" 'url base-url 'name "Base" 'derivation (code:type-derivation-rule "specialization"))
+         (def (let ([b (hasheq 'resourceType "StructureDefinition" 'url base-url 'name "Base"
+                               'derivation (code:type-derivation-rule "specialization"))])
+                (if core-version (hash-set b 'version core-version) b))
               (string-append core-web base-page) #f #f #f)))
   ;; a canonical with `|version` names that version where a package holds it, else the first
   (lambda (u)

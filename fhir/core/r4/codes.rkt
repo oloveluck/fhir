@@ -25,6 +25,7 @@
          codes:extension-context-type code:extension-context-type
          codes:filter-operator code:filter-operator
          codes:guide-page-generation code:guide-page-generation
+         codes:guide-parameter-code code:guide-parameter-code
          codes:http-verb code:http-verb
          codes:identifier-type code:identifier-type
          codes:issue-severity code:issue-severity
@@ -248,6 +249,19 @@
   ("http://hl7.org/fhir/guide-page-generation" "markdown" "Markdown")
   ("http://hl7.org/fhir/guide-page-generation" "xml" "XML")
   ("http://hl7.org/fhir/guide-page-generation" "generated" "Generated"))
+(define-code-set guide-parameter-code
+  "http://hl7.org/fhir/ValueSet/guide-parameter-code"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://hl7.org/fhir/guide-parameter-code" "apply" "Apply Metadata Value")
+  ("http://hl7.org/fhir/guide-parameter-code" "path-resource" "Resource Path")
+  ("http://hl7.org/fhir/guide-parameter-code" "path-pages" "Pages Path")
+  ("http://hl7.org/fhir/guide-parameter-code" "path-tx-cache" "Terminology Cache Path")
+  ("http://hl7.org/fhir/guide-parameter-code" "expansion-parameter" "Expansion Profile")
+  ("http://hl7.org/fhir/guide-parameter-code" "rule-broken-links" "Broken Links Rule")
+  ("http://hl7.org/fhir/guide-parameter-code" "generate-xml" "Generate XML")
+  ("http://hl7.org/fhir/guide-parameter-code" "generate-json" "Generate JSON")
+  ("http://hl7.org/fhir/guide-parameter-code" "generate-turtle" "Generate Turtle")
+  ("http://hl7.org/fhir/guide-parameter-code" "html-template" "HTML Template"))
 (define-code-set http-verb
   "http://hl7.org/fhir/ValueSet/http-verb"
   "hl7.fhir.r4.core#4.0.1"
@@ -603,6 +617,7 @@
    codes:extension-context-type
    codes:filter-operator
    codes:guide-page-generation
+   codes:guide-parameter-code
    codes:http-verb
    codes:identifier-type
    codes:issue-severity

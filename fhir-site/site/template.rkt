@@ -21,11 +21,14 @@
          fhir/kernel/extension-definition
          (only-in fhir/igtools/extensions ext:ig-parameter ext:implementationguide-resource-logical
                   ext:resource-sort)
-         (only-in fhir/igtools/codes code:ig-parameters))
+         (only-in fhir/igtools/codes code:ig-parameters)
+         (only-in fhir/core/r4/codes codes:guide-parameter-code)
+         (only-in fhir/kernel/code-set code-set-codes))
 
 (provide (struct-out grouping)
          (contract-out
           [ig-parameter (-> hash? string? (or/c string? #f))]
+          [published-guide (-> hash? hash?)]
           [info-json (-> hash? hash?)]
           [artifacts-json (-> hash? hash?)]
           [template-groupings (-> path-string? (listof grouping?))]
@@ -40,6 +43,32 @@
 ;; resource is rendered at, and what kind of artifact it is ("StructureDefinition:resource").
 (define page-url "http://hl7.org/fhir/StructureDefinition/implementationguide-page")
 (define information-url "http://hl7.org/fhir/tools/StructureDefinition/resource-information")
+
+;; ---------------------------------------------------------------------------------------------
+;; the guide as published
+
+;; published-guide : IG -> IG   the ImplementationGuide the IG Publisher publishes, from the working
+;; copy it gives the template: each resource without the page marker the publisher adds for the
+;; template, and the definition's parameters R4 does not know (its guide-parameter-code) written as
+;; ig-parameter extensions, after the definition's own (R4's form of an R5 parameter)
+(define (published-guide ig)
+  (define d (definition ig))
+  (define known (code-set-codes codes:guide-parameter-code))
+  (define params (hash-ref d 'parameter '()))
+  (define (known? p) (member (hash-ref p 'code #f) known))
+  (define moved
+    (for/list ([p (in-list params)] #:unless (known? p))
+      (extension-json/parts ext:ig-parameter (list (cons "code" (of-type "code" (hash-ref p 'code)))
+                                                    (cons "value" (of-type "string" (hash-ref p 'value)))))))
+  (define rs
+    (for/list ([r (in-list (resources ig))])
+      (define es (filter (lambda (e) (not (equal? (hash-ref e 'url #f) page-url))) (hash-ref r 'extension '())))
+      (if (null? es) (hash-remove r 'extension) (hash-set r 'extension es))))
+  (define d2 (let* ([d (hash-set d 'resource rs)]
+                    [d (if (null? moved) d (hash-set d 'extension (append (hash-ref d 'extension '()) moved)))]
+                    [kept (filter known? params)])
+               (if (null? kept) (hash-remove d 'parameter) (hash-set d 'parameter kept))))
+  (hash-set ig 'definition (if (null? (resources ig)) (hash-remove d2 'resource) d2)))
 
 ;; ---------------------------------------------------------------------------------------------
 ;; reading an IG

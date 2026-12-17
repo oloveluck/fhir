@@ -254,6 +254,9 @@
                        '(;; R4's: a concept map's equivalence (the mapping language reads R4 maps),
                          ;; an audit event's type and a provenance's activity and agent
                          "http://hl7.org/fhir/ValueSet/concept-map-equivalence"
+                         ;; the definition parameters R4 knows (a guide's others are written as
+                         ;; ig-parameter extensions: fhir-site's published guide)
+                         "http://hl7.org/fhir/ValueSet/guide-parameter-code"
                          "http://hl7.org/fhir/ValueSet/audit-event-type"
                          "http://hl7.org/fhir/ValueSet/provenance-activity-type"
                          "http://hl7.org/fhir/ValueSet/provenance-agent-type"
@@ -368,6 +371,9 @@
                   "http://hl7.org/fhir/tools/StructureDefinition/view-hint"
                   ;; what the site's data says of a definition: its maturity, its obligations
                   "http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm"
+                  ;; where a propagated maturity or standards status came from (a resource's
+                  ;; published JSON)
+                  "http://hl7.org/fhir/StructureDefinition/structuredefinition-conformance-derivedFrom"
                   "http://hl7.org/fhir/StructureDefinition/obligation"
                   ;; the older name of the extensions package's obligation-profile-flag
                   "http://hl7.org/fhir/tools/StructureDefinition/obligation-profile"

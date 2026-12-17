@@ -94,6 +94,7 @@
     ("ip-statements" "the code systems a resource uses, with their copyrights (ip-statements.rkt)")
     ("span" "the profiles of the guide a profile's references lead to, as a table (not for a profile that fixes an Observation's code)")
     ("spanall" "the same, under the other anchor prefix")
+    ("json-html" "the resource's JSON as the publisher shows it (json-html.rkt: the element model's JsonParser into JsonXhtmlRenderer): elements in their definition's order, each name a link to its definition, each reference followed by a link to what it names, Prism's colouring under 16,384 bytes of XML; the resource as the build writes it (what it carried from the guide, canonicals pinned in load order, its narrative, a profile's snapshot); a language's copy marks the resource as in that language")
     ("sd-xref" "what in the guide uses the definition (not for a profile with its original source stated or a Composition profile whose constraints describe its sections)")))
 
 ;; XML and Turtle, not made by decision

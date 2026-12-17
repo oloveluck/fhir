@@ -20,6 +20,7 @@
          ext:resource-sort
          ext:snapshot-source
          ext:structuredefinition-compliesWithProfile
+         ext:structuredefinition-conformance-derivedFrom
          ext:structuredefinition-fmm
          ext:structuredefinition-imposeProfile
          ext:type-profile-constraints
@@ -142,6 +143,13 @@
                         (list)
                         '("StructureDefinition")
                         "hl7.fhir.uv.extensions.r4"))
+(define ext:structuredefinition-conformance-derivedFrom
+  (extension-definition "structuredefinition-conformance-derivedFrom"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-conformance-derivedFrom"
+                        '("canonical")
+                        (list)
+                        '("extension('http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm').value" "extension('http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status').value")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:structuredefinition-fmm
   (extension-definition "structuredefinition-fmm"
                         "http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm"
@@ -195,6 +203,7 @@
    ext:resource-sort
    ext:snapshot-source
    ext:structuredefinition-compliesWithProfile
+   ext:structuredefinition-conformance-derivedFrom
    ext:structuredefinition-fmm
    ext:structuredefinition-imposeProfile
    ext:type-profile-constraints

@@ -71,6 +71,17 @@
                           . "the code system the IG Publisher looks a work group up in (renderCommitteeLink): THO's, which no package here is generated from")
                          ("xml" . "a format a resource's views are written in (the IG Publisher's formats, a page's file name)")))
      '()))
+  (test-case "site/json-html.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/json-html.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("id" . "an element's name: the XML writer puts an element's id in an attribute (Element.id)")
+                         ("url" . "an element's name (Extension.url, an attribute in XML) and a type's (Property.isReference: Reference, url, uri, canonical)")
+                         ("value" . "an XML attribute's name: a primitive's value (XmlParser)")
+                         ("xhtml" . "a type's name: the narrative's div, written as it stands")))
+     '()))
   (test-case "site/definitions.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/definitions.rkt" "fhir")

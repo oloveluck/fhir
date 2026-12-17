@@ -40,8 +40,14 @@
 ;;;   `expanded` (url language -> (cons ValueSet source)|#f): a value set expanded as the IG
 ;;;   Publisher asks for a page (hierarchical, in the page's language), with the server that made it
 ;;;   (txcache.rkt's `txcache-expanded-value-sets`).
-;;;   A Maker is (Published Resource Site -> string|#f): #f when the IG Publisher writes no such
-;;;   fragment for the resource.
+;;;   `narrative` (Resource -> Narrative|#f): the narrative the build writes into a resource (its
+;;;   `text`): the build's own generator, or the narrative a run published.
+;;;   A Maker is (Published Resource Site -> string|#f|PerLanguage|(listof (cons string string|#f))):
+;;;   a PerLanguage is (per-language plain each): the fragment as written with no language and,
+;;;   for each of the guide's languages, as `each` makes it (a resource "switched" to a language
+;;;   says so: PublisherGenerator.saveDirectResourceOutputs' copyToLanguage).
+;;;   #f when the IG Publisher writes no such fragment for the resource; a list for a kind of a
+;;;   computed part (`<actor>`).
 ;;;   A Fragment is (cons file-name text), the name relative to `_includes`.
 
 (require racket/contract racket/list racket/string racket/match
@@ -62,7 +68,8 @@
          (only-in fhir/site/profile-dictionary spec-links spec-targets)
          (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
          (only-in fhir/site/profile-expansion profile-expansion)
-         (only-in fhir/canonical canonical-url)
+         (only-in fhir/canonical canonical-url core-definition-url)
+         (only-in fhir/site/json-html json-html xml-size map-primitives)
          (only-in fhir/site/pseudo-json pseudo-json)
          (only-in fhir/site/element-table element-table)
          (only-in fhir/site/valueset-render valueset-cld valueset-expansion)
@@ -75,13 +82,13 @@
          (only-in fhir/package-set [package-file named-package])
          json
          (only-in (submod fhir/site/profile-table shared) table-context)
-         (only-in fhir/site/template ig-parameter)
+         (only-in fhir/site/template ig-parameter published-guide)
          (only-in fhir/site/ip-statements ip-statements)
          (only-in fhir/site/table model title make-row text-cell make-piece row-add-cell! row-add-sub!
                   set-row-icon! set-row-hint! set-row-anchor! set-model-rows! generate)
          (only-in fhir/site/stubs replaced)
          (only-in fhir/igtools/codes code:ig-parameters)
-         (only-in fhir/site/data published-resource status-object published-fmm published-ss
+         (only-in fhir/site/data published-resource published-json status-object published-fmm published-ss
                   not-domain-resources))
 
 (provide (struct-out site)
@@ -91,8 +98,10 @@
           [wrap-liquid (-> string? string?)]
           [escape-xml (-> (or/c string? #f) string?)]))
 
+(struct per-language (plain each))
+
 (struct site (ig package-id spec-path version example? readable? languages definitions run-date guide-resources formats property
-              snapshot code-display fetched-value-set search-parameters expand expanded) #:transparent)
+              snapshot code-display fetched-value-set search-parameters expand expanded narrative) #:transparent)
 
 ;; wrap-liquid : string -> string   a fragment's text kept from Liquid (wrapLiquid)
 (define (wrap-liquid s) (string-append "{% raw %}" s "{% endraw %}"))
@@ -1260,10 +1269,137 @@
         (cons "summary-all" (sd-only (profile-summary #t)))
         (cons "grid" (sd-only grid-view))
         (cons "pseudo-json" (sd-only pseudo-json-view))
+        (cons "json-html" (lambda (p r s) (json-view p r s)))
         (cons "maps" (sd-only maps))
         (cons "changes" (lambda (p r s) (and (member (hash-ref r 'resourceType #f) '("ValueSet" "CodeSystem"))
                                              (change-summary p r s))))))
 
+
+;; as-written : Published Resource Site -> Published   the resource as the build writes its JSON:
+;; with what it carries from the guide, its canonicals pinned when the guide asks, the narrative it
+;; writes and, for a profile, what generating the snapshot makes (the snapshot, the mappings it
+;; inherits, the differential as the generator leaves it)
+(define (as-written p r s)
+  (let* ([p (if (guide? r s) (published-guide (site-ig s)) (published-json p (site-ig s)))]
+         [p (pinned-canonicals p s)]
+         [text ((site-narrative s) r)]
+         [p (if text (hash-set p 'text text) p)]
+         [sd (and (structure-definition? r) ((site-snapshot s) r))]
+         [p (if (and sd (hash-ref sd 'snapshot #f))
+                (for/fold ([p p]) ([k (in-list '(mapping differential snapshot))] #:when (hash-has-key? sd k))
+                  (hash-set p k (hash-ref sd k)))
+                p)])
+    p))
+
+;; guide? : Resource Site -> boolean   whether a resource is the guide being built (published as the
+;; ImplementationGuide the IG Publisher holds, `site-ig`)
+(define (guide? r s)
+  (and (equal? (hash-ref r 'resourceType #f) "ImplementationGuide")
+       (equal? (hash-ref r 'url #f) (hash-ref (site-ig s) 'url #f))))
+
+;; pinned-canonicals : Published Site -> Published   a definition as the IG Publisher holds it when
+;; the guide asks to pin canonicals (PublisherBase.checkCanonicalsForVersions: its CanonicalVisitor
+;; over every value of type canonical, but an ImplementationGuide's dependsOn; a value set's
+;; compose by pinned-value-set)
+(define (pinned-canonicals p s)
+  (define policy (ig-parameter (site-ig s) (code:ig-parameters "pin-canonicals")))
+  (define defs (site-definitions s))
+  (cond
+    [(not (and policy (hash-ref p 'url #f))) p]
+    [else
+     ;; a definition of the guide's own is in the IG Publisher's context only once loaded:
+     ;; definitions load type by type (PublisherBase.metadataResourceNames), a type's files in name
+     ;; order, and a definition is pinned as it loads (a profile once every one has loaded)
+     (define own (for/hash ([g (in-list (site-guide-resources s))] #:when (hash-ref g 'url #f))
+                   (values (hash-ref g 'url) g)))
+     (define here (load-rank p))
+     (define (loaded? url)
+       (define g (hash-ref own (canonical-url url) #f))
+       (or (not g) (equal? (hash-ref p 'resourceType #f) "StructureDefinition")
+           (let ([there (load-rank g)]) (and here there (rank<? there here)))))
+     (define loaded (lambda (u) (and (loaded? u) (defs u))))
+     (define q (map-primitives p (site-structure s)
+                               (lambda (type path v)
+                                 (if (and (equal? type "canonical") (string? v)
+                                          (not (string-prefix? path "ImplementationGuide.dependsOn")))
+                                     (pinned loaded policy v)
+                                     v))))
+     (if (equal? (hash-ref q 'resourceType #f) "ValueSet") (pinned-value-set loaded policy q) q)]))
+
+;; load-order : (listof string)   the order the IG Publisher loads definitions in, by type
+;; (PublisherBase.metadataResourceNames; ConceptMap and SearchParameter are named twice there, so
+;; load at their first place)
+(define load-order
+  '("NamingSystem" "CodeSystem" "ValueSet" "ConceptMap" "DataElement" "StructureDefinition"
+    "OperationDefinition" "SearchParameter" "CapabilityStatement" "Conformance" "StructureMap"
+    "ActivityDefinition" "Citation" "ChargeItemDefinition" "CompartmentDefinition" "ConditionDefinition"
+    "EffectEvidenceSynthesis" "EventDefinition" "Evidence" "EvidenceVariable" "ExampleScenario"
+    "GraphDefinition" "ImplementationGuide" "Library" "Measure" "MessageDefinition" "PlanDefinition"
+    "Questionnaire" "ResearchDefinition" "ResearchElementDefinition" "RiskEvidenceSynthesis" "Statistic"
+    "TerminologyCapabilities" "TestPlan" "TestScript" "ActorDefinition" "SubscriptionTopic" "Requirements"))
+
+;; load-rank : Resource -> (cons integer string)|#f   where a definition loads: its type's place,
+;; then its file's name (`Type-id.json`)
+(define (load-rank r)
+  (define t (hash-ref r 'resourceType #f))
+  (define i (index-of load-order t))
+  (and i (cons i (format "~a-~a.json" t (hash-ref r 'id "")))))
+
+(define (rank<? a b) (or (< (car a) (car b)) (and (= (car a) (car b)) (string<? (cdr a) (cdr b)))))
+
+;; json-view : Maker   the resource's JSON tab (PublisherGenerator's json-html: the element model's
+;; JsonParser into JsonXhtmlRenderer, json-html.rkt), each name a link to its definition and each
+;; reference to what it names, coloured by Prism when the resource's XML is under 16,384 bytes
+;; (PRISM_SIZE_LIMIT), for a resource the IG Publisher can read and a build that writes JSON
+(define (json-view p r s)
+  (and ((site-readable? s) r) (member "json" (site-formats s))
+       (let* ([w (as-written p r s)]
+              [structure (site-structure s)]
+              [reference (site-reference s)]
+              [view (lambda (w) (json-html w structure reference #:prism? (< (xml-size w structure) prism-size-limit)))])
+         (per-language (view w) (lambda (l) (view (in-language w l)))))))
+
+;; in-language : json string -> json   a resource switched to a language (LanguageUtils.switchLanguage
+;; with markLanguage): it and every resource inside it but a contained one say they are in it.
+;; (What else switching does — a translation put in a text's place, a generated narrative made
+;; again in the language — needs translations or narratives this build does not have.)
+(define (in-language j lang)
+  (let walk ([v j] [contained? #f])
+    (cond
+      [(hash? v)
+       (define inner (for/hasheq ([(k x) (in-hash v)]) (values k (walk x (eq? k 'contained)))))
+       (if (and (string? (hash-ref v 'resourceType #f)) (not contained?)) (hash-set inner 'language lang) inner)]
+      [(list? v) (for/list ([x (in-list v)]) (walk x contained?))]
+      [else v])))
+
+(define prism-size-limit 16384)
+
+;; site-structure : Site -> (string -> (cons StructureDefinition web-path)|#f)   a type (by name or
+;; canonical) to its definition and page, from the definitions the guide's pages name
+(define (site-structure s)
+  (lambda (t)
+    (define d ((site-definitions s) (if (regexp-match? #rx"^[a-z]+:" t) t (core-definition-url t))))
+    (and d (equal? (hash-ref (def-resource d) 'resourceType #f) "StructureDefinition") (def-path d)
+         (cons (def-resource d) (def-path d)))))
+
+;; site-reference : Site -> (string -> string|#f)   IGKnowledgeProvider.resolveReference: a
+;; definition's page; else a `Type/id` (relative to the guide's canonical) the guide holds, as its
+;; page (the `base` property, else `Type-id.html`)
+(define (site-reference s)
+  (define canonical (regexp-replace #rx"/ImplementationGuide/[^/]*$" (hash-ref (site-ig s) 'url "") ""))
+  (define own (for/hash ([g (in-list (site-guide-resources s))])
+                (values (format "~a/~a" (hash-ref g 'resourceType #f) (hash-ref g 'id #f)) g)))
+  (lambda (ref)
+    (define d ((site-definitions s) ref))
+    (cond
+      [(and d (def-path d)) (def-path d)]
+      [else
+       (define rel (if (string-prefix? ref (string-append canonical "/")) (substring ref (add1 (string-length canonical))) ref))
+       (define g (and (= (length (string-split rel "/" #:trim? #f)) 2) (hash-ref own rel #f)))
+       (and g (let ([base ((site-property s) g "base")])
+                (if base
+                    (string-replace (string-replace base "{{[id]}}" (hash-ref g 'id)) "{{[type]}}" (hash-ref g 'resourceType))
+                    (format "~a-~a.html" (hash-ref g 'resourceType) (hash-ref g 'id)))))])))
 
 ;; classic-mappings-view : Resource Site boolean boolean -> string|#f   maps-classic: the mappings
 ;; of the snapshot the site draws, or of the differential
@@ -1394,6 +1530,11 @@
      (define text ((cdr k) p r s))
      (cond
        [(not text) '()]
+       [(per-language? text)
+        (append
+         (for/list ([l (in-list (site-languages s))])
+           (cons (string-append base "-" (car k) "-" l ".xhtml") (wrap-liquid ((per-language-each text) l))))
+         (list (cons (string-append base "-" (car k) ".xhtml") (wrap-liquid (per-language-plain text)))))]
        ;; a kind of a computed part (`<actor>`): a fragment for each, in no other language
        [(list? text)
         (for/list ([t (in-list text)] #:when (cdr t))
@@ -1409,7 +1550,7 @@
   (define ig (hasheq 'resourceType "ImplementationGuide" 'id "g" 'url "http://x/ImplementationGuide/g"
                      'version "1.0" 'packageId "x.y"))
   (define s (site ig "x.y" "http://hl7.org/fhir/R4" "dev" (lambda (r) (equal? (hash-ref r 'id) "ex")) (lambda (r) #t) '("en") (lambda (u) #f) "2026-01-02T03:04:05+00:00" '() '("json") (lambda (r n) #f)
-                  (lambda (r) #f) (lambda (sys v c) #f) (lambda (u) #f) (lambda () '()) (lambda (u) (cons 'error "none")) (lambda (u l) #f)))
+                  (lambda (r) #f) (lambda (sys v c) #f) (lambda (u) #f) (lambda () '()) (lambda (u) (cons 'error "none")) (lambda (u l) #f) (lambda (r) #f)))
   (define ex (hasheq 'resourceType "Patient" 'id "ex"))
   ;; search-params: one a code — the guide's own, else the one of fewer bases — sorted by code
   (let* ([sp (lambda (code bases [d "d"]) (hasheq 'resourceType "SearchParameter" 'url (string-append "http://x/" code (number->string (length bases)))
@@ -1442,7 +1583,14 @@
                 '("Patient-ex-maturity-en.xhtml" "Patient-ex-maturity.xhtml" "Patient-ex-status-en.xhtml" "Patient-ex-status.xhtml"
                   "Patient-ex-validate-en.xhtml" "Patient-ex-validate.xhtml" "Patient-ex-history-en.xhtml" "Patient-ex-history.xhtml"
                   "Patient-ex-contained-index-en.xhtml" "Patient-ex-contained-index.xhtml"
-                  "Patient-ex-ip-statements-en.xhtml" "Patient-ex-ip-statements.xhtml"))
+                  "Patient-ex-ip-statements-en.xhtml" "Patient-ex-ip-statements.xhtml"
+                  "Patient-ex-json-html-en.xhtml" "Patient-ex-json-html.xhtml"))
+  ;; the JSON tab: with no definitions here, the resource's type alone; a language's copy is the
+  ;; resource switched to it (a resource inside it too, a contained one not)
+  (check-true (string-contains? (cdr (assoc "Patient-ex-json-html.xhtml" fr)) "\"resourceType\" : \"Patient\""))
+  (check-equal? (in-language (hasheq 'resourceType "Bundle" 'entry (list (hasheq 'resource (hasheq 'resourceType "Patient" 'contained (list (hasheq 'resourceType "Basic")))))) "en")
+                (hasheq 'resourceType "Bundle" 'language "en"
+                        'entry (list (hasheq 'resource (hasheq 'resourceType "Patient" 'language "en" 'contained (list (hasheq 'resourceType "Basic")))))))
   (check-equal? (cdr (assoc "Patient-ex-ip-statements.xhtml" fr)) "{% raw %}No use of external IP (other than from the FHIR specification){% endraw %}")
   (check-equal? (cdr (assoc "Patient-ex-maturity.xhtml" fr)) "{% raw %}{% endraw %}")
   (check-equal? (cdr (assoc "Patient-ex-status.xhtml" fr))

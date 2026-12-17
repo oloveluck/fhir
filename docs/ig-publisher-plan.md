@@ -450,6 +450,30 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    snapshot's `snapshot-source`, generated in the tools catalogue): the expansion found it, and the
    regular tables draw it too. 64 of the 64 profile files (6 at the first run), 134 of the 136 of
    the kind.
+   *A resource's JSON tab* (`json-html`; `fhir/site/json-html`: the element model's JsonParser
+   writing into igtools' JsonXhtmlRenderer, read from both). Each element in its definition's
+   order, its name a link to the definition its base names (resolveProperty: down the chain of
+   constraints to the type, `datatypes.html#Meta#Meta.profile`; an element that holds a resource
+   linked as that resource's root), a primitive's `_name` after its value, a reference, url, uri
+   or canonical followed by a link to what it names, strings escaped as escapeJson then
+   escapeXml, Prism's class when the resource's XML (counted, `xml-size`: attributes first, a
+   value as `value="…"`, no indentation) is under 16,384 bytes. As a renderer it gives the
+   official fragment for all 115 resources the official run published when given that run's
+   JSON. The site renders the resource as the build writes it: the maturity and standards status
+   it carried from the guide written as extensions marked `conformance-derivedFrom` the guide
+   (generated in the tools catalogue), its canonicals pinned as the guide asks — in the order the
+   publisher loads definitions (by type, `metadataResourceNames`, then file name), since it pins
+   to what it has loaded: `…-component` does not pin `…-observations`, a CapabilityStatement pins
+   the profiles; a value set's imports alike —, the made `Base` at the core's version, the
+   guide itself as published (`published-guide`: no page markers, the parameters R4's
+   guide-parameter-code lacks as ig-parameter extensions), a profile with what generating its
+   snapshot makes (the snapshot, inherited mappings, the differential's root), and the narrative
+   the build writes (the Site's `narrative`: the official run's until step 4 makes them). A
+   language's copy is the resource switched to it (it and the resources inside it but contained
+   ones say `language`; the fragment differs per language, `per-language`). 208 of the 236 (38 at
+   the first run). What is left is step 4's: four Bundles whose entries get generated narratives,
+   the `-en` copies whose generated narrative is made again in the language, and three
+   ActorDefinitions, an R5 type the publisher shows through R5's definitions.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

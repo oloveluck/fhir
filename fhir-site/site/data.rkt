@@ -15,7 +15,8 @@
 
 (require racket/contract racket/list racket/string racket/match racket/date
          fhir/kernel/extension-definition
-         (only-in fhir/igtools/extensions ext:structuredefinition-fmm ext:obligation)
+         (only-in fhir/igtools/extensions ext:structuredefinition-fmm ext:obligation
+                  ext:structuredefinition-conformance-derivedFrom)
          (only-in fhir/igtools/codes code:ig-parameters)
          (only-in fhir/core/r4/codes codes:publication-status codes:standards-status code:standards-status
                   code:publication-status code:contact-point-system
@@ -43,6 +44,7 @@
           [status-object (-> hash? hash? hash?)]
           [published-fmm (-> hash? any/c)]
           [published-ss (-> hash? (or/c string? #f))]
+          [published-json (-> hash? hash? hash?)]
           [not-domain-resources (listof string?)]
           [published-resource (->* (hash? hash?) (#:example? boolean? #:run-date string?) hash?)]
           [questionnaires-json (->* ((listof hash?) hash?) (#:start exact-nonnegative-integer? #:run-date string? #:languages (listof string?)) hash?)]
@@ -346,6 +348,23 @@
 (define (published-fmm r) (let ([f (hash-ref r 'fmm 'null)]) (if (eq? f 'null) (fmm-of r) f)))
 (define (published-ss r) (let ([s (hash-ref r 'standards-status 'null)]) (if (eq? s 'null) (standards-status-of r) s)))
 (define (inherited? r k) (memq k (hash-ref r 'inherited '())))
+
+;; published-json : Published IG -> Resource   the resource as the IG Publisher writes it: what it
+;; carried from the guide (PublisherProcessor.updateResourceStatus) as extensions after the
+;; resource's own, the maturity's before the standards status's, each value marked as derived
+;; from the guide (the conformance-derivedFrom extension on the value)
+(define (published-json p ig)
+  (define (derived ext v)
+    (define e (extension-json ext v))
+    (define key (for/first ([k (in-hash-keys e)] #:when (regexp-match? #rx"^value" (symbol->string k))) k))
+    (hash-set e (string->symbol (string-append "_" (symbol->string key)))
+              (hasheq 'extension (list (extension-json ext:structuredefinition-conformance-derivedFrom (hash-ref ig 'url))))))
+  (define added
+    (append (if (inherited? p 'fmm) (list (derived ext:structuredefinition-fmm (hash-ref p 'fmm))) '())
+            (if (inherited? p 'standards-status)
+                (list (derived ext:structuredefinition-standards-status (hash-ref p 'standards-status))) '())))
+  (define r (for/fold ([r p]) ([k (in-list '(fmm standards-status inherited))]) (hash-remove r k)))
+  (if (null? added) r (hash-set r 'extension (append (hash-ref r 'extension '()) added))))
 
 ;; pre-processed : Markdown -> Markdown   what the IG Publisher does to a definition's Markdown before
 ;; it writes it into the site's data (its BaseRenderer.preProcessMarkdown): `||` is a paragraph
