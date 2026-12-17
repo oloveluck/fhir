@@ -11,13 +11,17 @@
          ext:ig-parameter
          ext:implementationguide-resource-logical
          ext:implied-type-slice
+         ext:inherit-obligations
          ext:logical-target
          ext:no-binding
          ext:obligation
          ext:obligation-profile
          ext:resource-sort
+         ext:structuredefinition-compliesWithProfile
          ext:structuredefinition-fmm
-         ext:type-profile-constraints)
+         ext:structuredefinition-imposeProfile
+         ext:type-profile-constraints
+         ext:web-source)
 (define ext:additional-binding
   (extension-definition "additional-binding"
                         "http://hl7.org/fhir/tools/StructureDefinition/additional-binding"
@@ -62,6 +66,13 @@
                         (list)
                         '("ElementDefinition")
                         "hl7.fhir.uv.tools.r4"))
+(define ext:inherit-obligations
+  (extension-definition "inherit-obligations"
+                        "http://hl7.org/fhir/StructureDefinition/inherit-obligations"
+                        '("canonical")
+                        (list)
+                        '("StructureDefinition")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:logical-target
   (extension-definition "logical-target"
                         "http://hl7.org/fhir/tools/StructureDefinition/logical-target"
@@ -107,6 +118,13 @@
                         (list)
                         '("ImplementationGuide.definition.resource")
                         "hl7.fhir.uv.tools.r4"))
+(define ext:structuredefinition-compliesWithProfile
+  (extension-definition "structuredefinition-compliesWithProfile"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-compliesWithProfile"
+                        '("canonical")
+                        (list)
+                        '("StructureDefinition")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:structuredefinition-fmm
   (extension-definition "structuredefinition-fmm"
                         "http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm"
@@ -114,6 +132,13 @@
                         (list)
                         '("Element")
                         "hl7.fhir.r4.core"))
+(define ext:structuredefinition-imposeProfile
+  (extension-definition "structuredefinition-imposeProfile"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-imposeProfile"
+                        '("canonical")
+                        (list)
+                        '("StructureDefinition")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:type-profile-constraints
   (extension-definition "type-profile-constraints"
                         "http://hl7.org/fhir/tools/StructureDefinition/type-profile-constraints"
@@ -121,6 +146,13 @@
                         (list)
                         '("ElementDefinition.type.profile")
                         "hl7.fhir.uv.tools.r4"))
+(define ext:web-source
+  (extension-definition "web-source"
+                        "http://hl7.org/fhir/StructureDefinition/web-source"
+                        '("url")
+                        (list)
+                        '("CanonicalResource")
+                        "hl7.fhir.uv.extensions.r4"))
 (define extension-definitions
   (list
    ext:additional-binding
@@ -128,10 +160,14 @@
    ext:ig-parameter
    ext:implementationguide-resource-logical
    ext:implied-type-slice
+   ext:inherit-obligations
    ext:logical-target
    ext:no-binding
    ext:obligation
    ext:obligation-profile
    ext:resource-sort
+   ext:structuredefinition-compliesWithProfile
    ext:structuredefinition-fmm
-   ext:type-profile-constraints))
+   ext:structuredefinition-imposeProfile
+   ext:type-profile-constraints
+   ext:web-source))

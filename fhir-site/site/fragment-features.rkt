@@ -74,7 +74,11 @@
     ("dict-key" "of the key elements") ("dict-ms" "of the must-support elements")
     ("maps-classic" "a table for each mapping the profile declares: each element's map and comment (profile-dictionary.rkt, classic-mappings)")
     ("maps-classic-all" "with every element") ("maps-classic-diff" "of the differential's elements")
-    ("maps-classic-diff-all" "of the differential's elements, every one")))
+    ("maps-classic-diff-all" "of the differential's elements, every one")
+    ("sd-changes" "empty: no earlier version is named to compare with")
+    ("adl" "empty: no profile is made from an ADL archetype") ("adl-all" "empty, as adl")
+    ("idempotence" "whether an operation changes the server's state")
+    ("sd-xref" "what in the guide uses the definition (not for a profile with its original source stated or a Composition profile whose constraints describe its sections)")))
 
 ;; XML and Turtle, not made by decision
 (define out (quote ("xml-html" "ttl-html" "pseudo-xml" "pseudo-ttl" "template-xml" "template-ttl")))

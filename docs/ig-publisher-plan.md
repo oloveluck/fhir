@@ -282,8 +282,21 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    (as first run, 0: the first causes were a line break put before every row, a missing value read
    as `false`, the mapping spaces read from the wrong path). The 6 others are the three logical
    models' key dictionaries (each in two languages): the publisher compares their root with a
-   `Base` definition its R4 context holds and no R4 package states. Not yet: the grid, the mappings,
-   and drawing from this toolkit's own snapshot.
+   `Base` definition its R4 context holds and no R4 package states. The classic mappings
+   (`maps-classic` and its three views: a table for each mapping the profile declares, each
+   element's map and comment): 256 of 256.
+
+   *What uses a definition* (`sd-xref`: StructureDefinitionRenderer.references, read from its
+   source). Profiles built on it, that draw in its obligations, impose it or comply with it, that
+   use it as a type's profile or a reference's target; the guide's resources that claim it or
+   carry it as an extension (named as the publisher names them: a resource's own `name` when it
+   is text, else `Type/id`); search parameters over it as an extension; capability statements
+   that name it — five links shown, the rest behind a button, then the link to the IG statistics.
+   The four extensions it reads are generated into the tools catalogue. 64 of 64 the same (as
+   first run, 62). And four that are empty or a sentence for every resource of IPS: `sd-changes`
+   (only with an earlier version named), `adl` and `adl-all` (only for a profile made from an
+   archetype), `idempotence` (an OperationDefinition's `affectsState`): 194 of 194.
+   Not yet: the grid, the element view, span, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

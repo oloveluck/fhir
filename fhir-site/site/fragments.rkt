@@ -43,7 +43,9 @@
          (only-in fhir/igtools/extensions ext:structuredefinition-fmm)
          (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status)
          (only-in fhir/core/r4/extensions ext:obligation-profile-flag ext:structuredefinition-wg)
-         (only-in fhir/igtools/extensions ext:obligation-profile)
+         (only-in fhir/igtools/extensions ext:obligation-profile ext:inherit-obligations
+                  ext:structuredefinition-imposeProfile ext:structuredefinition-compliesWithProfile
+                  ext:web-source)
          (only-in fhir/core/r4/codes code:standards-status code:structure-definition-kind
                   code:type-derivation-rule code:publication-status code:extension-context-type
                   code:contact-point-system code:codesystem-content-mode)
@@ -499,6 +501,146 @@
 (define ((not-yet words) p r s)
   (string-append "<p><span style=\"color: maroon; font-weight: bold\">" (escape-xml words) "</span></p>\r\n"))
 
+;; sd-xref : Maker   what in the guide uses the definition (StructureDefinitionRenderer.references):
+;; profiles built on it, that draw in its obligations, impose it or comply with it, that use it as a
+;; type's profile or a reference's target; the guide's resources that claim it or carry it as an
+;; extension; search parameters over it as an extension; capability statements that name it. Read
+;; among the guide's own resources (the IG Publisher reads its whole context too: no definition of
+;; a package names a guide's profile). Not made here: a profile with its original source stated
+;; (`web-source`, `meta.source`), a resource no core type defines, a Composition profile whose
+;; constraints say what its sections hold (the renderer's composition summary), and the older
+;; tools-package copy of `inherit-obligations`, whose id the generated catalogue gives the newer.
+(define (sd-xref p r s)
+  (define url (hash-ref p 'url #f))
+  (define (this? u) (and (string? u) (equal? (regexp-replace #rx"[|].*$" u "") url)))
+  (define resources (filter (lambda (x) (not (equal? (hash-ref x 'resourceType #f) "ImplementationGuide")))
+                            (site-guide-resources s)))
+  (define (of-type t) (filter (lambda (x) (equal? (hash-ref x 'resourceType #f) t)) resources))
+  (define (page x) (format "~a-~a.html" (hash-ref x 'resourceType) (hash-ref x 'id)))
+  (define sds (of-type "StructureDefinition"))
+  (define (table pairs) (for/fold ([h (hash)]) ([pr (in-list pairs)]) (hash-set h (car pr) (cdr pr))))
+  (define (where keep) (table (for/list ([x (in-list sds)] #:when (keep x)) (cons (page x) (present x)))))
+  (define (by-extension ext)
+    (where (lambda (x) (for/or ([v (in-list (extension-values x ext))]) (this? v)))))
+  (define (types-of x)
+    (for*/list ([e (in-list (hash-ref (hash-ref x 'differential (hasheq)) 'element '()))]
+                [t (in-list (hash-ref e 'type '()))])
+      t))
+  (define base (where (lambda (x) (this? (hash-ref x 'baseDefinition #f)))))
+  (define invoked (by-extension ext:inherit-obligations))
+  (define imposed (by-extension ext:structuredefinition-imposeProfile))
+  (define complied (by-extension ext:structuredefinition-compliesWithProfile))
+  (define refs
+    (where (lambda (x) (for/or ([t (in-list (types-of x))])
+                         (or (this? (hash-ref t 'code #f)) (ormap this? (hash-ref t 'profile '())))))))
+  (define trefs
+    (where (lambda (x) (for/or ([t (in-list (types-of x))]) (ormap this? (hash-ref t 'targetProfile '()))))))
+  (define examples
+    (table (take-up-to (for/list ([x (in-list resources)] #:when (uses-definition? x this?))
+                         (cons (page x) (resource-title x)))
+                       50)))
+  (define needle (string-append "extension('" (or url "") "')"))
+  (define searches
+    (table (for/list ([x (in-list (of-type "SearchParameter"))]
+                      #:when (let ([e (hash-ref x 'expression #f)]) (and (string? e) (string-contains? e needle))))
+             (cons (page x) (present x)))))
+  (define cap-stmts
+    (table (for/list ([x (in-list (of-type "CapabilityStatement"))]
+                      #:when (for*/or ([rest (in-list (hash-ref x 'rest '()))]
+                                       [res (in-list (hash-ref rest 'resource '()))])
+                               (or (this? (hash-ref res 'profile #f)) (ormap this? (hash-ref res 'supportedProfile '())))))
+             (cons (page x) (present x)))))
+  (define type (typename p r s))
+  (define (item key words h)
+    (if (hash-empty? h) ""
+        (string-append " <li>" (escape-xml (phrase words type)) ": " (ref-list h key) "</li>\r\n")))
+  (and (not (extension-value p ext:web-source))
+       (not (hash-ref (hash-ref p 'meta (hasheq)) 'source #f))
+       (not (composition-summary? p))
+       (string-append
+        "<p><b>" (phrase "SDR_USAGE") ":</b></p>\r\n<ul>\r\n"
+        (item "base" "SDR_DERIVED" base) (item "invoked" "SDR_DRAW_IN" invoked)
+        (item "imposed" "SDR_IMPOSE" imposed) (item "compliedWith" "SDR_COMPLY" complied)
+        (item "ref" "SDR_USE" refs) (item "tref" "SDR_REFER" trefs) (item "ex" "SDR_EXAMPLE" examples)
+        (item "sp" "SDR_SEARCH" searches) (item "cst" "SDR_CAPSTMT" cap-stmts)
+        (if (andmap hash-empty? (list base refs trefs examples invoked imposed complied))
+            (string-append " <li>" (escape-xml (phrase "SDR_NOT_USED" type)) "</li>\r\n")
+            "")
+        "</ul>\r\n"
+        (phrase "SD_XIG_LINK" (site-package-id s) (hash-ref p 'id "")))))
+
+;; resource-title : json -> string   how the IG Publisher names a guide's resource
+;; (FetchedResource.getTitle): its `name` when that is text, else `Type/id`
+(define (resource-title x)
+  (let ([n (hash-ref x 'name #f)])
+    (if (string? n) n (format "~a/~a" (hash-ref x 'resourceType) (hash-ref x 'id)))))
+
+;; take-up-to : list natural -> list   at most n of the items, in order
+(define (take-up-to xs n) (if (> (length xs) n) (take xs n) xs))
+
+;; uses-definition? : json (string -> boolean) -> boolean   whether a resource claims the
+;; definition (its own `meta.profile`) or carries it as an extension anywhere (usesSD)
+(define (uses-definition? x this?)
+  (define (extension-urls j)
+    (cond
+      [(hash? j)
+       (append (for*/list ([k (in-list '(extension modifierExtension))]
+                           [e (in-list (let ([v (hash-ref j k '())]) (if (list? v) v '())))]
+                           #:when (hash? e))
+                 (hash-ref e 'url #f))
+               (append* (map extension-urls (hash-values j))))]
+      [(list? j) (append* (map extension-urls j))]
+      [else '()]))
+  (or (ormap this? (hash-ref (hash-ref x 'meta (hasheq)) 'profile '()))
+      (ormap this? (extension-urls x))))
+
+;; composition-summary? : StructureDefinition -> boolean   whether a constraint of the profile says
+;; what a Composition's sections hold (the renderer then adds a table of them, not made here)
+(define (composition-summary? p)
+  (let loop ([j p])
+    (cond
+      [(hash? j)
+       (or (let ([e (hash-ref j 'expression #f)])
+             (and (string? e) (hash-has-key? j 'key) (regexp-match? #px"^\\s*Composition\\s*[.]\\s*section" e)))
+           (ormap loop (hash-values j)))]
+      [(list? j) (ormap loop j)]
+      [else #f])))
+
+;; ref-list : (hash path text) string -> string   the links, sorted by path, five shown and the
+;; rest behind a button (StructureDefinitionRenderer.refList)
+(define (ref-list h key)
+  (define paths (sort (hash-keys h) string<?))
+  (define n (length paths))
+  (define shown 5)
+  (string-append
+   (apply string-append
+          (for/list ([path (in-list paths)] [c (in-naturals 1)])
+            (string-append
+             (if (and (= c shown) (> n shown))
+                 (string-append "<span id=\"rr_" key "\">... <button type=\"button\" style=\"cursor: pointer; border: 1px grey solid; background-color: #fcdcb3; padding: 0 3px; margin: 0; color: black; font: inherit\" data-fhir-action=\"show-more\" data-fhir-target=\"rr_" key "\" data-fhir-source=\"rr2_" key "\">Show " (number->string (+ (- n shown) 1)) " more</button></span><span id=\"rr2_" key "\" style=\"display: none\">")
+                 "")
+             (cond [(and (= c n) (not (= c 1))) " and "] [(> c 1) ", "] [else ""])
+             "<a href=\"" (escape-xml path) "\">" (escape-xml (hash-ref h path)) "</a>"
+             (if (zero? (modulo c 80)) "\r\n" ""))))
+   (if (> n shown) "</span>" "")))
+
+;; change-summary : Maker   the changes since an earlier version (CanonicalRenderer.changeSummary):
+;; written only when the guide names a version to compare with, which no option here does
+(define (change-summary p r s) "")
+
+;; archetype : Maker   the profile's archetype (StructureDefinitionRenderer.adl): written only for a
+;; profile made from an ADL archetype, which is no JSON or FSH source
+(define (archetype p r s) "")
+
+;; idempotence : Maker   whether an operation changes the server's state
+;; (OperationDefinitionRenderer.idempotence: nothing when the definition does not say)
+(define (idempotence p r s)
+  (and (equal? (hash-ref r 'resourceType #f) "OperationDefinition")
+       (match (hash-ref r 'affectsState 'absent)
+         [#f "<p>This operation may or does change the state of resources on the server (not idempotent)</p>"]
+         [#t "<p>This operation does not change the state of resources on the server (idempotent)</p>"]
+         [_ ""])))
+
 ;; kinds : (listof (kind . Maker))   in the order the IG Publisher writes them
 (define kinds
   (list (cons "maturity" maturity)
@@ -562,7 +704,13 @@
         (cons "maps-classic" (sd-only (lambda (p r s) (classic-mappings-view r s #f #f))))
         (cons "maps-classic-all" (sd-only (lambda (p r s) (classic-mappings-view r s #t #f))))
         (cons "maps-classic-diff" (sd-only (lambda (p r s) (classic-mappings-view r s #f #t))))
-        (cons "maps-classic-diff-all" (sd-only (lambda (p r s) (classic-mappings-view r s #t #t))))))
+        (cons "maps-classic-diff-all" (sd-only (lambda (p r s) (classic-mappings-view r s #t #t))))
+        (cons "sd-changes" (sd-only change-summary))
+        (cons "adl" (sd-only archetype))
+        (cons "adl-all" (sd-only archetype))
+        (cons "idempotence" idempotence)
+        (cons "sd-xref" (sd-only sd-xref))))
+
 
 ;; classic-mappings-view : Resource Site boolean boolean -> string|#f   maps-classic: the mappings
 ;; of the snapshot the site draws, or of the differential
