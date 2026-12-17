@@ -79,24 +79,49 @@ not from a package. So two oracles, both committed before the site is built:
 
 ## 4. Steps
 
-0. **The official tool, run here.** Build a small guide and IPS 2.0.1 from their sources with
-   `publisher.jar` and Jekyll; record what it needed installed, its time by phase, and what it
-   wrote (pages, fragments, products, QA). Keep the published pages' normal form for the five
-   guides. This is the baseline every step is compared with.
-1. **A site from one package.** `raco fhir site <package> -o <dir>`: a page per resource with its
-   given narrative and JSON, the artifact index, the home page and page tree. US Core 8 browsable
-   end to end, every link resolving.
-2. **Profile views computed** (`fhir/sd/structure`, snapshots): differential, snapshot, key
-   elements, must-support, dictionary; held to the published pages' content.
-3. **Terminology, operations, capability, search parameters, examples**; held the same way.
-4. **Narratives** where a package has none, for the resource types the guides hold, held to the
-   official narratives in the packages (they are the oracle for that step).
-5. **The "better" parts** the owner chooses (search, version comparison).
+Decided (the owner, 2026-12-17): **JSON and FSH only**: a guide's resources in XML, and the XML
+and Turtle views of the output, are not done. The HL7 templates (`hl7.fhir.template`,
+`hl7.base.template`, `fhir2.base.template`) are CC0-1.0, so their layouts, includes and CSS are
+used as they are. "The same" means the same content, structure and links in a normal form, not
+the same bytes.
+
+The official tool has a seam that splits the work in two, each half with an exact oracle in the
+baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`):
+
+- the **Java half** writes `temp/pages`: a Jekyll site source. A page per resource and language,
+  the template's layouts with `{{[id]}}` and `{{[type]}}` filled in; `_includes/` with the
+  template's includes and 9,025 fragments; `_data/*.json` (resources, pages, structure
+  definitions, artifacts, strings);
+- **Jekyll** renders it with a small part of Liquid (tags `include` with parameters, `if`/`elsif`/
+  `else`/`unless`, `assign`, `capture`, `comment`, `for`; filters `escape_once`, `replace`,
+  `split`, `last`, `escape`, `markdownify`, `append`, `downcase`, `upcase`) and Markdown
+  (kramdown).
+
+0. **Baseline** (done, fhir-examples 60234c1): IPS 2.0.1 from its sources, 206–213 s, what it
+   needed and what it wrote.
+1. **The renderer, in place of Jekyll.** Liquid and Markdown in Racket, a page at a time, given
+   the official `temp/pages` for IPS; held to the official `output/` page by page (normal form:
+   the HTML's text and structure, links). Its time against Jekyll's 7 s.
+2. **`_data` and the page stubs**, from the guide's resources: held to the official `_data/*.json`
+   and stubs. Then the renderer gives a site with every page, whose fragments are still the
+   official ones.
+3. **Fragments, kind by kind**, in the order the pages include them: the resource header and
+   narrative; for profiles the differential, snapshot, key elements and must-support tables and
+   the dictionary; value sets and code systems; the rest. Each held to the official fragment
+   in normal form, every difference fixed or named; a coverage table (`fhir/kernel/feature-table`)
+   with a row for every fragment kind the official tool writes.
+4. **Narratives** for resources that have none, held to the official ones.
+5. **QA report and link check**, from the validator.
+6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).
+7. **More guides**: mCODE 4.0.0 and US Core 8, each with its own baseline.
+8. **Incremental builds**: an unchanged resource is not rendered again.
+
+At the end of step 3 the whole site is this toolkit's own, from FSH and JSON to HTML, with
+nothing of Java, Node or Ruby.
 
 ## 5. Decisions for the owner
 
-1. **The pages a package has no text for**: link to the published page (proposed), or leave
-   them out. Generating prose is not proposed.
-2. **Which look.** The HL7 template's layout (familiar to readers; its license must be checked
-   before its assets are used) or a design of this toolkit's own (cleaner, nothing to license).
-3. **Which "better" parts first** (section 2).
+1. **Terminology**: offline (no network; what this toolkit does now) is the default; expansions
+   of SNOMED, LOINC and VSAC value sets that only tx.fhir.org can make are said as not expanded.
+   Asking tx.fhir.org for those is the owner's call.
+2. **Which "better" parts** after parity (section 2).
