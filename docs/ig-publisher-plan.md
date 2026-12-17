@@ -317,6 +317,10 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    other kind moved. *The element view* (`eview`, `eview-all`): for a type the publisher groups
    none (its own package, hl7.fhir.pubpack, `other/resource-groupings.json`, groups four), its
    sentence: 44 of 44; the 20 grouped tables are not made yet.
+   *What uses a value set* (`xref`: ValueSetRenderer.xref): the guide's value sets that include
+   or exclude it, its profiles that bind it in their differential, questionnaires that offer it,
+   plans whose triggers filter by it, each kind by url, else the sentence that it is not used
+   here; and a value set's or code system's `changes` (empty, as `sd-changes`): 72 and 72 of 72.
    Not yet: the grid, the grouped element view, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.

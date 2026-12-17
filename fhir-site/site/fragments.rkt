@@ -574,6 +574,58 @@
         "</ul>\r\n"
         (phrase "SD_XIG_LINK" (site-package-id s) (hash-ref p 'id "")))))
 
+;; value-set-xref : Maker   what in the guide uses the value set (ValueSetRenderer.xref): the
+;; value sets that include or exclude it (once each), the profiles that bind it in their
+;; differential, the questionnaires that offer it as an item's answers, the plans whose triggers
+;; filter by it — each kind by url — else the sentence that it is not used here. Read among the
+;; guide's own resources (the IG Publisher reads its whole context for profiles too; no package's
+;; profile binds a guide's value set).
+(define (value-set-xref p r s)
+  (define urls (filter string? (list (hash-ref r 'url #f)
+                                     (and (hash-ref r 'url #f) (hash-ref r 'version #f)
+                                          (string-append (hash-ref r 'url) "|" (hash-ref r 'version))))))
+  (define (this? u) (and (string? u) (member u urls) #t))
+  (define (of-type t)
+    (sort (filter (lambda (x) (equal? (hash-ref x 'resourceType #f) t)) (site-guide-resources s))
+          string<? #:key (lambda (x) (let ([u (hash-ref x 'url #f)]) (if (string? u) u "")))))
+  (define (page x) (format "~a-~a.html" (hash-ref x 'resourceType) (hash-ref x 'id)))
+  (define (entry words x)
+    (string-append " <li>" words "<a href=\"" (page x) "\">" (escape-xml (present x)) "</a></li>\r\n"))
+  (define (composes? x side)
+    (for*/or ([c (in-list (hash-ref (hash-ref x 'compose (hasheq)) side '()))]
+              [v (in-list (hash-ref c 'valueSet '()))])
+      (this? v)))
+  (define (binds? x)
+    (for/or ([e (in-list (hash-ref (hash-ref x 'differential (hasheq)) 'element '()))])
+      (this? (hash-ref (hash-ref e 'binding (hasheq)) 'valueSet #f))))
+  (define (answers? items)
+    (for/or ([i (in-list items)])
+      (or (this? (hash-ref i 'answerValueSet #f)) (answers? (hash-ref i 'item '())))))
+  (define (triggers? x)
+    (for*/or ([a (in-list (hash-ref x 'action '()))]
+              [t (in-list (hash-ref a 'trigger '()))]
+              [d (in-list (hash-ref t 'data '()))]
+              [f (in-list (hash-ref d 'codeFilter '()))])
+      (this? (hash-ref f 'valueSet #f))))
+  (define entries
+    (append
+     (append* (for/list ([x (in-list (of-type "ValueSet"))])
+                (append (if (composes? x 'include)
+                            (list (entry (string-append (phrase "VALUE_SET_INCLUDED_INTO") " ") x)) '())
+                        (if (composes? x 'exclude)
+                            (list (entry (string-append (phrase "VALUE_SET_EXCLUDED_FROM") " ") x)) '()))))
+     (for/list ([x (in-list (of-type "StructureDefinition"))] #:when (binds? x)) (entry "" x))
+     (for/list ([x (in-list (of-type "Questionnaire"))] #:when (answers? (hash-ref x 'item '()))) (entry "" x))
+     (for/list ([x (in-list (of-type "PlanDefinition"))] #:when (triggers? x))
+       (entry (string-append (phrase "VSR_TRIGGER") " ") x))))
+  (and (equal? (hash-ref r 'resourceType #f) "ValueSet")
+       (string-append
+        "\r\n"
+        (if (null? entries)
+            (string-append "<p>" (escape-xml (phrase "VALUE_SET_USED_ELSEWHERE")) "</p>\r\n")
+            (string-append "<ul>\r\n" (apply string-append entries) "</ul>\r\n"))
+        (change-summary p r s))))
+
 ;; resource-title : json -> string   how the IG Publisher names a guide's resource
 ;; (FetchedResource.getTitle): its `name` when that is text, else `Type/id`
 (define (resource-title x)
@@ -843,7 +895,10 @@
         (cons "spanall" (sd-only (span "spall")))
         (cons "eview" (sd-only element-view))
         (cons "eview-all" (sd-only element-view))
-        (cons "ip-statements" ip-statements-view)))
+        (cons "ip-statements" ip-statements-view)
+        (cons "xref" value-set-xref)
+        (cons "changes" (lambda (p r s) (and (member (hash-ref r 'resourceType #f) '("ValueSet" "CodeSystem"))
+                                             (change-summary p r s))))))
 
 
 ;; classic-mappings-view : Resource Site boolean boolean -> string|#f   maps-classic: the mappings
