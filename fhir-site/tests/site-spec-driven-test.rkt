@@ -61,6 +61,8 @@
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed
                        '(("D" . "the table id suffix the IG Publisher gives a profile's differential view (StructureDefinitionRenderer.diff)")
+                         ("C" . "the table id suffix the IG Publisher gives a profile's class table (classTable)")
+                         ("generated" . "the value of the data-fhir attribute the IG Publisher marks a generated table with (an HTML attribute, no code)")
                          ("0" . "an ElementDefinition's max that prohibits it (span: an element no instance holds)")
                          ("history" . "a kind of fragment the IG Publisher writes (its file name's part)")
                          ("http://hl7.org/fhir/StructureDefinition/"

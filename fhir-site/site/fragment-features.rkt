@@ -87,6 +87,7 @@
     ("idempotence" "whether an operation changes the server's state")
     ("eview" "the elements by group (element-table.rkt): the publisher's groups for the type (hl7.fhir.pubpack), the elements the profile says something of, their constraints with bound value sets' codes (expansions.rkt: the server's answers the guide kept, else expanded here); for a type with no groups, its sentence")
     ("eview-all" "the same")
+    ("class-table" "the profile as a class: its type and the type it is built on, its description, the differential's top elements flat (generateAttributeTable)")
     ("ip-statements" "the code systems a resource uses, with their copyrights (ip-statements.rkt)")
     ("span" "the profiles of the guide a profile's references lead to, as a table (not for a profile that fixes an Observation's code)")
     ("spanall" "the same, under the other anchor prefix")

@@ -380,6 +380,13 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    it is drawn as a leaf). 64 of 64 and 64 of 64 (as first run, 44 and 44: the unsupported
    sentence alone; then 60, the last four a code's display looked up in its code system).
    Not yet: drawing from this toolkit's own snapshot.
+   *The class table* (`class-table`: the publisher's classTable): the profile's type in bold (in
+   italics when abstract) beside the type it is built on, its description, and the differential's
+   top elements flat (the tables' `generate-attribute`), written as XML. The composer
+   (`fhir/site/xhtml`) gained the publisher's rule for inline elements (b, a, span, code …, and a
+   value's `div` marked so, `not-pretty`): what is inside one is written on one line, unindented.
+   64 of 64 (as first run, 0: the composer's layout alone, then a base type's name and a coded
+   value's title); every other kind unmoved.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

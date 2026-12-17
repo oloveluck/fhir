@@ -37,7 +37,7 @@
 
 (provide (contract-out
           [profile-table (->* (hash? (-> string? (or/c def? #f)) string?)
-                              (#:diff? boolean? #:prefix (or/c string? #f) #:id-suffix string?
+                              (#:diff? boolean? #:prefix (or/c string? #f) #:id-suffix string? #:attribute? boolean?
                                #:mode (or/c 'summary 'bindings 'obligations 'mappings)
                                #:actors (listof string?) #:inner-prefix (or/c string? #f)
                                #:mappings list? #:mapping-spaces hash?
@@ -197,6 +197,7 @@
 ;; ---- the table -----------------------------------------------------------------------------------
 ;; profile-table : Profile Definitions string #:diff? #:prefix #:id-suffix -> el
 (define (profile-table sd defs core #:diff? [diff? #f] #:prefix [prefix #f] #:id-suffix [id-suffix ""]
+                       #:attribute? [attribute? #f]
                        #:code-display [code-display (λ (system version code) #f)]
                        #:fetched-value-set [fetched-value-set (λ (url) #f)]
                        #:opaque [opaque (λ (e) #f)]
@@ -233,7 +234,7 @@
     (define rows (box '()))
     (gen-element! cx rows (car elements) elements diff? #t #f)
     (set-model-rows! m (append comments (unbox rows))))
-  (generate m))
+  (if attribute? (generate-attribute m) (generate m)))
 
 ;; mapping-toggles? : ctx -> boolean   whether the mapping columns can be hidden (more than one)
 (define (mapping-toggles? cx) (> (length (ctx-columns cx)) 1))
@@ -1600,8 +1601,8 @@
      ;; the pre in a div that is not pretty printed
      (define type (value-type cx (car kv)))
      (define p (make-piece))
-     (set-piece-children! p (list (el "div" '() (list (el "pre" (list (cons "class" "json"))
-                                                         (list (el "code" '() (json-nodes cx (ordered-json cx type v)))))))))
+     (set-piece-children! p (list (not-pretty (el "div" '() (list (el "pre" (list (cons "class" "json"))
+                                                         (list (el "code" '() (json-nodes cx (ordered-json cx type v))))))))))
      (cell-add! c p)]))
 
 ;; prefixed-value : hash symbol -> (cons symbol any)|#f   a choice element's key and value

@@ -34,7 +34,7 @@
          piece-style-as! cell-add! cell-add-text! row-add-cell! row-add-sub!
          style-names
          normal-table custom-table generate prefix-anchor set-model-active?! set-column-toggles!
-         set-model-layout!
+         set-model-layout! generate-attribute
          (contract-out
           [java-hash-order (-> (listof string?) (listof string?))]))
 
@@ -228,6 +228,31 @@
   (if (and ct (pair? (cdr ct)))
       (el "div" '() (list (toggle-fieldset m ct) (freeze table)))
       (freeze table)))
+
+;; generate-attribute : Model -> el   generateAttributeTable: the first row's children as a flat
+;; table, no headings, no tree, no row ids — what a class table holds
+(define (generate-attribute m #:image-path [image-path ""] #:border? [border? #f])
+  (identify! m)
+  (define table (new-node "table"))
+  (set-attr! table "border" (if border? "1" "0")) (set-attr! table "cellspacing" "0") (set-attr! table "cellpadding" "0")
+  (define counter (box -1))
+  (for ([r (in-list (if (null? (model-rows m)) '() (row-sub-rows (car (model-rows m)))))])
+    (set-box! counter (add1 (unbox counter)))
+    (define tr (add-tag! table "tr"))
+    (define-values (color color-class use-color?)
+      (cond [(row-color r) (values (row-color r) "xhtRowEven" #t)]
+            [(and (model-alternating? m) (odd? (unbox counter))) (values background-alt-color "xhtRowOdd" #f)]
+            [else (values "white" "xhtRowEven" #f)]))
+    (add-classes! tr (if border? "xhtRowBorder1" "xhtRowBorder0") color-class (and (row-top-line-silver? r) "xhtRowTopSilver ")
+                  (and (row-transparent? r) "xhtRowGreyedOut"))
+    (when use-color? (add-style! tr (string-append "background-color: " color)))
+    (for ([c (in-list (row-cells r))] [i (in-naturals)])
+      (define first? (zero? i))
+      (render-cell! tr c "td" (and first? (row-icon r)) (and first? (row-hint r)) #f
+                    (pair? (row-sub-rows r)) (and first? (row-anchor r)) color (row-line-color r)
+                    image-path m first? #f #f #f border? (row-top-line-silver? r)))
+    (add-child! table (txt "\r\n")))
+  (freeze table))
 
 ;; toggle-fieldset : Model (cons string (listof (cons string string))) -> el   addColumnToggles: a
 ;; checkbox a column above the table, every one checked

@@ -1003,6 +1003,64 @@
                 (and (hash? j) j))))
       kept)))
 
+;; class-table : Maker   the profile as a class (the publisher's classTable): its type and the
+;; type it is built on, its description, then the differential's top elements as the profile
+;; table's rows, flat (generateAttributeTable), and the box's style. Operations a type names
+;; (the tools' type-operation extension) are not drawn.
+(define (class-table p r s #:all? [all? #f])
+  (define sd ((site-snapshot s) r))
+  (define defs (site-definitions s))
+  (define (type-name x)
+    (let* ([t (hash-ref x 'type #f)] [t (if (and (string? t) (not (equal? t ""))) t (hash-ref x 'name ""))])
+      (car (regexp-match #rx"[^/]*$" (if (string? t) t "")))))
+  (define (style-children! n st)
+    (if (el? n)
+        (el (el-name n) (el-attrs n)
+            (for/list ([c (in-list (el-children n))])
+              (if (el? c)
+                  (el (el-name c) (let ([a (assoc "style" (el-attrs c))])
+                                    (if a
+                                        (map (lambda (kv) (if (equal? (car kv) "style") (cons "style" (string-append (cdr kv) "; " st)) kv)) (el-attrs c))
+                                        (append (el-attrs c) (list (cons "style" st)))))
+                      (el-children c))
+                  c)))
+        n))
+  (and sd
+       (let* ([base (let ([b (hash-ref sd 'baseDefinition #f)]) (and (string? b) (defs b)))]
+              [abstract? (eq? (hash-ref sd 'abstract #f) #t)]
+              [name (list (el "b" '() (list (txt (type-name sd)))))]
+              [head (append (if abstract? (list (el "i" '() name)) name)
+                            (if base
+                                (list (txt " : ") (el "a" (list (cons "href" (or (def-path base) ""))) (list (txt (type-name (def-resource base))))))
+                                '()))]
+              [row1 (el "tr" '() (list (el "td" '(("colspan" . "5") ("style" . "text-align: center")) head)))]
+              [desc (hash-ref sd 'description #f)]
+              [row2 (and (string? desc)
+                         (el "tr" '() (list (el "td" '(("colspan" . "5")) (markdown-simple desc)))))]
+              [border "border-bottom: 1px solid #666"]
+              [rows (if row2 (list row1 (style-children! row2 border)) (list (style-children! row1 border)))]
+              [attr (profile-table sd defs (string-append (site-spec-path s) "/") #:diff? #t #:attribute? #t #:code-display (site-code-display s)
+                                   #:prefix (if all? "a" #f) #:id-suffix (if all? "CA" "C"))]
+              [kids (el-children attr)]
+              [last-tr (for/last ([k (in-list kids)] #:when (and (el? k) (equal? (el-name k) "tr"))) k)]
+              [kids* (for/list ([k (in-list kids)]) (if (eq? k last-tr) (style-children! k border) k))])
+         (compose-xhtml
+          #:pretty? #t #:xml? #t
+          (list (el "table" '(("class" . "box") ("data-fhir" . "generated")) (append rows kids*))
+                (el "style" '() (list (txt "\r\ntable.box { margin-bottom: 10px; border: 1px black solid;  margin-right: inherit; }\ntable.box th { border: none; }\ntable.box td { border: none; font-size : 11px; }\n\r\n"))))))))
+
+
+;; markdown-simple : string -> (listof Node)   XhtmlFluent.markdownSimple: the markdown's html, a
+;; paragraph as its children with a break before each but the first
+(define (markdown-simple md)
+  (define nodes (or (parse-xhtml-fragment (or (commonmark->html md) "")) '()))
+  (let loop ([ns nodes] [first? #t] [acc '()])
+    (cond
+      [(null? ns) (reverse acc)]
+      [(and (el? (car ns)) (equal? (el-name (car ns)) "p"))
+       (loop (cdr ns) #f (append (reverse (el-children (car ns))) (if first? '() (list (el "br" '() '()))) acc))]
+      [else (loop (cdr ns) first? (cons (car ns) acc))])))
+
 ;; ip-statements-view : Maker   the code systems the resource uses and their copyrights
 ;; (ip-statements.rkt): for a resource the IG Publisher can read
 (define (ip-statements-view p r s)
@@ -1145,6 +1203,7 @@
         (cons "spanall" (sd-only (span "spall")))
         (cons "eview" (sd-only element-view))
         (cons "eview-all" (sd-only element-view-all))
+        (cons "class-table" (sd-only class-table))
         (cons "ip-statements" ip-statements-view)
         (cons "xref" value-set-xref)
         (cons "search-params" (sd-only search-params))

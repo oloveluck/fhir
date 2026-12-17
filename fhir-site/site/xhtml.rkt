@@ -23,7 +23,7 @@
 
 (require (prefix-in x: xml) racket/contract racket/list racket/string)
 
-(provide (struct-out el) (struct-out txt) (struct-out comment) hash-map-order
+(provide not-pretty (struct-out el) (struct-out txt) (struct-out comment) hash-map-order
          (contract-out
           [compose-xhtml (->* ((or/c el? txt? comment? (listof (or/c el? txt? comment?)))) (#:xml? any/c #:pretty? any/c #:breaks? any/c) string?)]
           [attr (-> el? string? (or/c string? #f) el?)]
@@ -149,20 +149,36 @@
   (for/fold ([h 0]) ([c (in-string s)])
     (bitwise-and (+ (* 31 h) (char->integer c)) #xFFFFFFFF)))
 
+;; not-pretty : el -> el   marks an element whose children are written without layout (XhtmlNode.notPretty:
+;; the publisher marks the div around a value's pre so)
+(define marked (make-weak-hasheq))
+(define (not-pretty e) (hash-set! marked e #t) e)
+(define (not-pretty? e) (or (hash-ref marked e #f) (and (member (el-name e) not-pretty-names) #t)))
+
+;; the inline elements XhtmlNode.makeTag writes without layout inside them
+(define not-pretty-names
+  '("b" "big" "i" "small" "tt" "abbr" "acronym" "cite" "code" "dfn" "em" "kbd" "strong" "samp" "var" "a" "bdo"
+    "br" "img" "map" "object" "q" "script" "span" "sub" "sup" "input" "label" "select" "textarea" "style"))
+
 (define (write-element e indent xml? pretty? out)
   (define ind (if pretty? indent ""))
   (define nl (if pretty? "\r\n" ""))
   (define children (el-children e))
   (define name (el-name e))
   (cond
-    [(and (null? children) (or xml? (member name void-names)))
+    ;; in XML an element holding nothing but empty text closes itself, as the publisher's output has it
+    [(or (and (null? children) (member name void-names))
+         (and xml? (andmap (lambda (c) (and (txt? c) (equal? (txt-content c) ""))) children)))
      (write-string (string-append ind "<" name (attributes e) "/>" nl) out)]
     [else
      (define all-text? (andmap txt? children))
      (write-string (string-append ind "<" name (attributes e) ">" (if (or all-text? (not pretty?)) "" "\r\n")) out)
      (if (and all-text? (member name '("script" "style")))
          (write-string (apply string-append (map txt-content children)) out)
-         (for ([c (in-list children)]) (write-node c (string-append ind "  ") xml? pretty? out)))
+         ;; XhtmlNode.makeTag marks an inline element "not pretty": its children are written on
+         ;; one line, unindented (it is itself still placed as its parent places it)
+         (let ([pretty?* (and pretty? (not (not-pretty? e)))])
+           (for ([c (in-list children)]) (write-node c (if pretty?* (string-append ind "  ") "") xml? pretty?* out))))
      (write-string
       (cond
         [all-text? (string-append "</" name ">" nl)]

@@ -696,8 +696,8 @@
     (if (hash? v)
         (ordered-json cx (value-type cx (car kv)) v)
         (cons 'object (list (cons name v)))))
-  (list (el "div" '() (list (el "pre" (list (cons "class" "json")) (list (el "code" '() (json-nodes cx oj))))
-                            (el "pre" (list (cons "class" "xml")) (list (code-el (xml-text name (if (hash? v) oj v)))))))))
+  (list (not-pretty (el "div" '() (list (el "pre" (list (cons "class" "json")) (list (el "code" '() (json-nodes cx oj))))
+                            (el "pre" (list (cons "class" "xml")) (list (code-el (xml-text name (if (hash? v) oj v))))))))))
 
 ;; xml-text : string OrderedJson|scalar -> string   XmlParser's pretty form of a value, its root named
 (define (xml-text name v)
