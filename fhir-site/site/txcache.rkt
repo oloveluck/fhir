@@ -12,13 +12,18 @@
 ;;;
 ;;; Data: a Displays is a procedure (system version|#f code -> display|#f); a Fetched is a procedure
 ;;; (url -> (cons ValueSet|CodeSystem page) | #f).
+;;;
+;;; And the expansions the server made of whole value sets: an entry whose request names a `url`
+;;; and whose answer is "e: " and the expanded ValueSet (its `source` written unquoted, which is
+;;; read). An Expanded is a procedure (url -> (listof Contains) | #f), the expansion's `contains`.
 
 (require racket/contract racket/string racket/list racket/file json)
 
 (provide (contract-out
           [txcache-displays (-> path-string? (-> string? (or/c string? #f) string? (or/c string? #f)))]
           [txcache-entries (-> string? (listof (cons/c hash? hash?)))]
-          [txcache-value-sets (-> path-string? (-> string? (or/c (cons/c hash? string?) #f)))]))
+          [txcache-value-sets (-> path-string? (-> string? (or/c (cons/c hash? string?) #f)))]
+          [txcache-expansions (-> path-string? (-> string? (or/c (listof hash?) #f)))]))
 
 ;; txcache-entries : string -> (listof (cons Request Answer))   a cache file's answered entries
 (define (txcache-entries text)
@@ -68,6 +73,27 @@
   (define value-sets (externals "vs-externals.json" "ValueSet"))
   (define code-systems (externals "cs-externals.json" "CodeSystem"))
   (λ (url) (or (hash-ref value-sets url #f) (hash-ref code-systems url #f))))
+
+;; txcache-expansions : path -> Expanded   the whole value sets the server expanded, by url; of
+;; several answers for one url, the one with the most codes (a page asked of a large one is fewer)
+(define (txcache-expansions dir)
+  (define table (make-hash))
+  (when (directory-exists? dir)
+    (for ([f (in-list (sort (directory-list dir #:build? #t) string<? #:key path->string))]
+          #:when (regexp-match? #rx"[.]cache$" (path->string f)))
+      (for* ([chunk (in-list (regexp-split #rx"(?m:^-+\r?$)" (file->string f)))]
+             [parts (in-value (regexp-match #rx"^(.*)####\r?\ne: (.*)$" (string-trim chunk)))]
+             #:when parts
+             [req (in-value (parse (cadr parts)))]
+             [ans (in-value (parse (regexp-replace #rx"\"source\" : ([^\",\r\n]+)," (caddr parts) "\"source\" : \"\\1\",")))]
+             #:when (and (hash? req) (string? (hash-ref req 'url #f)) (hash? ans) (hash? (hash-ref ans 'valueSet #f))))
+        (define ex (hash-ref (hash-ref ans 'valueSet) 'expansion (hash)))
+        (define cs (let ([c (and (hash? ex) (hash-ref ex 'contains '()))]) (if (list? c) c '())))
+        (define u (hash-ref req 'url))
+        (when (> (length cs) (length (hash-ref table u '())))
+          (hash-set! table u cs))
+        (unless (hash-has-key? table u) (hash-set! table u cs)))))
+  (λ (url) (hash-ref table url #f)))
 
 (module+ test
   (require rackunit)

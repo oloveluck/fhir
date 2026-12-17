@@ -390,28 +390,31 @@
 ;; paragraph-pieces : string -> (listof Piece)   Cell.addMarkdown: the CommonMark html's nodes as
 ;; htmlToParagraphPieces reads them — two breaks before each node after the first (the line breaks
 ;; between blocks are nodes too), a paragraph as its inline pieces, any other block as itself
-(define (paragraph-pieces md)
+(define (paragraph-pieces md #:style [style #f])
   (define nodes (or (parse-xhtml-fragment (or (commonmark->html md) "")) '()))
   (define (all-text n) (cond [(txt? n) (txt-content n)] [(el? n) (apply string-append (map all-text (el-children n)))] [else ""]))
+  ;; styleIt: the style the caller asks for, on each piece made of the html (not the breaks between blocks)
+  (define (styled p) (when style (set-piece-style! p (if (piece-style p) (string-append (piece-style p) "; " style) style))) p)
   (define (inline n)
-    (cond
-      [(txt? n) (list (make-piece #:text (txt-content n)))]
-      [(not (el? n)) '()]
-      [else
-       (define (attr k) (cond [(assoc k (el-attrs n)) => cdr] [else #f]))
-       (match (el-name n)
-         ["a" (list (make-piece #:ref (attr "href") #:text (all-text n) #:hint (attr "title")))]
-         [(or "b" "em" "strong") (list (bold (make-piece #:text (all-text n))))]
-         ["code" (list (piece-style-as! (make-piece #:text (all-text n)) 'code))]
-         ["i" (list (piece-style-as! (make-piece #:text (all-text n)) 'italic))]
-         ["br" (list (make-piece #:tag "br"))]
-         [name (let ([p (make-piece #:tag name)]) (set-piece-children! p (el-children n)) (list p))])]))
+    (map styled
+         (cond
+           [(txt? n) (list (make-piece #:text (txt-content n)))]
+           [(not (el? n)) '()]
+           [else
+            (define (attr k) (cond [(assoc k (el-attrs n)) => cdr] [else #f]))
+            (match (el-name n)
+              ["a" (list (make-piece #:ref (attr "href") #:text (all-text n) #:hint (attr "title")))]
+              [(or "b" "em" "strong") (list (bold (make-piece #:text (all-text n))))]
+              ["code" (list (piece-style-as! (make-piece #:text (all-text n)) 'code))]
+              ["i" (list (piece-style-as! (make-piece #:text (all-text n)) 'italic))]
+              ["br" (list (make-piece #:tag "br"))]
+              [name (let ([p (make-piece #:tag name)]) (set-piece-children! p (el-children n)) (list p))])])))
   (append*
    (for/list ([n (in-list nodes)] [i (in-naturals)])
      (append (if (zero? i) '() (list (make-piece #:tag "br") (make-piece #:tag "br")))
              (cond [(txt? n) (if (string=? (string-trim (txt-content n)) "") '() (inline n))]
                    [(and (el? n) (equal? (el-name n) "p")) (append-map inline (el-children n))]
-                   [(el? n) (let ([p (make-piece #:tag (el-name n))]) (set-piece-children! p (el-children n)) (list p))]
+                   [(el? n) (let ([p (make-piece #:tag (el-name n))]) (set-piece-children! p (el-children n)) (list (styled p)))]
                    [else '()])))))
 
 (define (prefix-anchor* cx a)
@@ -1782,6 +1785,8 @@
 ;; what the data dictionary (profile-dictionary.rkt) draws with the same readings
 (module+ shared
   (provide (struct-out ctx) table-context resolve web-path type-code primitive? present type-name
+           datatype? resource-name? extension-complex? extension-element? paragraph-pieces fixed-value
+           pattern-value icon tail path-of types-of first-type kind-of
            resolve-binding obligation? obligation-rows additional-binding-rows slicing-notes
            ordered-json json-nodes value-type escape-json split-canonical string-index
            extension-value-definition core-definition-url))

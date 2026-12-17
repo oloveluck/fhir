@@ -357,6 +357,8 @@
                   "http://hl7.org/fhir/tools/StructureDefinition/resource-sort"
                   ;; where a mapping's target is described (the mappings view's column links)
                   "http://hl7.org/fhir/tools/StructureDefinition/mapping-reference"
+                  ;; what a type says of how the element view draws it (the eview's leaves)
+                  "http://hl7.org/fhir/tools/StructureDefinition/view-hint"
                   ;; what the site's data says of a definition: its maturity, its obligations
                   "http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm"
                   "http://hl7.org/fhir/StructureDefinition/obligation"

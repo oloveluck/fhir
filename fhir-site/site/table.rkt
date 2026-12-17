@@ -34,15 +34,17 @@
          piece-style-as! cell-add! cell-add-text! row-add-cell! row-add-sub!
          style-names
          normal-table custom-table generate prefix-anchor set-model-active?! set-column-toggles!
+         set-model-layout!
          (contract-out
           [java-hash-order (-> (listof string?) (listof string?))]))
 
 ;; ---- the builders -------------------------------------------------------------------------------
 (struct piece (tag ref text hint classes style tag-img attrs children underived? symbol?)
   #:mutable #:transparent)
-(struct cell (pieces span attrs id [left-line? #:auto]) #:mutable #:transparent #:auto-value #f)
+(struct cell (pieces span attrs id [left-line? #:auto] [min-width #:auto] [inner-table? #:auto]) #:mutable #:transparent #:auto-value #f)
 (struct title cell (width filter? checkboxes [anchor #:auto]) #:mutable #:transparent #:auto-value #f)
-(struct row (cells sub-rows icon hint anchor id color line-color transparent?) #:mutable #:transparent)
+(struct row (cells sub-rows icon hint anchor id color line-color transparent? [top-line-silver? #:auto]) #:mutable #:transparent
+  #:auto-value #f)
 (struct model (id titles rows doco-ref doco-img alternating? prefix xhtml? separator [active? #:auto]) #:mutable #:transparent
   #:auto-value #t)
 
@@ -122,6 +124,17 @@
 (define (set-column-toggles! m label keys) (hash-set! toggles m (cons label keys)))
 (define (column-toggles m) (hash-ref toggles m #f))
 
+;; A table's layout beyond the model's fields (TableModel.border, showHeadings and the generator's
+;; treelines): `border2?` the heavier table border, `headings?` a visible row of titles (else one
+;; for screen readers alone), `treelines?` the tree's images (else blanks). Kept beside the model.
+(define layouts (make-weak-hasheq))
+;; set-model-layout! : Model #:border2? #:headings? #:treelines? -> void
+(define (set-model-layout! m #:border2? [border2? #f] #:headings? [headings? #t] #:treelines? [treelines? #t])
+  (hash-set! layouts m (list border2? headings? treelines?)))
+(define (model-border2? m) (car (hash-ref layouts m '(#f #t #t))))
+(define (model-headings? m) (cadr (hash-ref layouts m '(#f #t #t))))
+(define (model-treelines? m) (caddr (hash-ref layouts m '(#f #t #t))))
+
 ;; secure-ref : string -> string   ManagedWebAccess.makeSecureRef: an http address as https
 (define (secure-ref u) (if (string-prefix? u "http://") (string-append "https://" (substring u 7)) u))
 
@@ -163,14 +176,21 @@
   (when active?
     (set-attr! table "fhir" "generated-heirarchy") (set-attr! table "data-fhir" "generated-heirarchy")
     (set-attr! table "id" (model-id m)))
-  (add-classes! table (if border? "xhtTableBorder1" "xhtTableBorder0"))
+  (add-classes! table (cond [(model-border2? m) "xhtTableBorder2"] [border? "xhtTableBorder1"] [else "xhtTableBorder0"]))
   (define checkboxes (for/or ([t (in-list (model-titles m))]) (and (pair? (title-checkboxes t)) (title-checkboxes t))))
-  ;; the headings
-  (define htr (add-tag! table "tr"))
-  (when active? (set-attr! htr "fhir" "generated-heirarchy") (set-attr! htr "data-fhir" "generated-heirarchy"))
-  (add-classes! htr (if border? "xhtRowBorder2" "xhtRowBorder1"))
+  ;; the headings, or a row of them for screen readers alone
+  (unless (model-headings? m)
+    (define tr (add-tag! table "tr"))
+    (for ([t (in-list (model-titles m))])
+      (define th (add-tag! tr "th"))
+      (set-attr! th "scope" "col") (add-style! th "padding: 0; border: 0; height: 0; line-height: 0")
+      (define s (add-tag! th "span"))
+      (set-attr! s "class" "sr-only") (add-style! s sr-only-style) (add-text! s (plain-text t))))
+  (define htr (and (model-headings? m) (add-tag! table "tr")))
+  (when (and htr active?) (set-attr! htr "fhir" "generated-heirarchy") (set-attr! htr "data-fhir" "generated-heirarchy"))
+  (when htr (add-classes! htr (if border? "xhtRowBorder2" "xhtRowBorder1")))
   (define last-th
-    (for/last ([t (in-list (model-titles m))])
+    (for/last ([t (in-list (if htr (model-titles m) '()))])
       (define th (render-cell! htr t "th" #f #f #f #f (title-anchor t) "white" 0 image-path m #t (and active? (title-filter? t)) (title-checkboxes t) #f border?))
       (set-attr! th "scope" "col")
       (unless (zero? (title-width t)) (add-style! th (format "width: ~apx" (title-width t))))
@@ -251,7 +271,8 @@
     (cond [(row-color r) (values (row-color r) "xhtRowEven" #t)]
           [(and (model-alternating? m) (odd? (unbox counter))) (values background-alt-color "xhtRowOdd" #f)]
           [else (values "white" "xhtRowEven" #f)]))
-  (add-classes! tr (if border? "xhtRowBorder1" "xhtRowBorder0") color-class (and (row-transparent? r) "xhtRowGreyedOut"))
+  (add-classes! tr (if border? "xhtRowBorder1" "xhtRowBorder0") color-class (and (row-top-line-silver? r) "xhtRowTopSilver ")
+                (and (row-transparent? r) "xhtRowGreyedOut"))
   (when use-color? (add-style! tr (string-append "background-color: " color)))
   (when active? (set-attr! tr "id" (row-id r)))
   (define sr-prefix (and (pair? path) (model-separator m) (let ([sep (model-separator m)]) (string-append (string-join path sep) sep))))
@@ -259,7 +280,7 @@
     (define first? (zero? i))
     (define tc (render-cell! tr c "td" (and first? (row-icon r)) (and first? (row-hint r)) (and first? indents)
                              (pair? (row-sub-rows r)) (and first? (row-anchor r)) color (row-line-color r)
-                             image-path m first? #f #f (and first? sr-prefix) border?))
+                             image-path m first? #f #f (and first? sr-prefix) border? (row-top-line-silver? r)))
     (when (and first? active?) (set-attr! tc "role" "rowheader")))
   (add-child! table (txt "\r\n"))
   (define name (if (null? (row-cells r)) "" (plain-text (car (row-cells r)))))
@@ -277,42 +298,58 @@
 
 ;; render-cell! : … -> Node   renderCell
 (define (render-cell! tr c name icon hint indents has-children? anchor color line-color image-path m
-                      suppress-externals? filter? checkboxes sr-prefix [border? #f])
+                      suppress-externals? filter? checkboxes sr-prefix [border? #f] [top-silver? #f])
   (define tc (add-tag! tr name))
   (set-attr! tc "class" "hierarchy")
   (when (> (cell-span c) 1) (set-attr! tc "colspan" (number->string (cell-span c))))
   (for ([kv (in-list (sort (cell-attrs c) string<? #:key car))]) (set-attr! tc (car kv) (cdr kv)))
   (when (cell-id c) (set-attr! tc "id" (cell-id c)))
+  (define treelines? (model-treelines? m))
+  ;; srcFor: with no tree lines, every tree image is a blank (or the open and closed marks)
+  (define (src-for f)
+    (cond [(or treelines? (not (string-prefix? f "tbl"))) f]
+          [(string-contains? f "-open") "tbl-open.png"]
+          [(string-contains? f "-closed") "tbl-closed.png"]
+          [else "tbl_blank.png"]))
   (define (img! where src)
     (define i (add-tag! where "img"))
-    (set-attr! i "src" (string-append image-path src)) (add-style! i "background-color: inherit")
+    (set-attr! i "src" (string-append image-path (src-for src))) (add-style! i "background-color: inherit")
     (set-attr! i "class" "hierarchy") (set-attr! i "alt" "")
     i)
+  (define line-class (and top-silver? "xhtRowTopSilver"))
+  ;; an inner table holds the cell's content when it spans lines: the tree images in one cell,
+  ;; the rest in the next
+  (define itr (and (cell-inner-table? c)
+                   (let ([t (add-tag! tc "table")]) (set-attr! t "class" "none presentation") (add-tag! t "tr"))))
+  (define itc (if itr (add-tag! itr "td") tc))
+  (define (styles . ss) (string-join (sort (filter values ss) string<?) "; "))
   (cond
     [indents
-     (img! tc "tbl_spacer.png")
-     (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") "xhtCellNoWrap" (and (cell-left-line? c) "xhtCellLeftLine"))
-     (add-style! tc (string-append "background-image: url(" image-path (background-name indents has-children? line-color) ")"))
+     (img! itc "tbl_spacer.png")
+     (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") "xhtCellNoWrap" line-class (and (cell-left-line? c) "xhtCellLeftLine"))
+     (add-style! tc (styles (and treelines? (string-append "background-image: url(" image-path (background-name indents has-children? line-color) ")"))
+                            (and (cell-min-width c) (string-append "min-width: " (cell-min-width c)))))
      (for ([i (in-list (if (null? indents) '() (drop-right indents 1)))])
-       (img! tc (cond [(memv i (list new-regular new-slicer new-slice)) "tbl_blank.png"]
-                      [(= i continue-regular) "tbl_vline.png"]
-                      [(= i continue-slicer) "tbl_vline_slicer.png"]
-                      [else "tbl_vline_slice.png"])))
+       (img! itc (cond [(memv i (list new-regular new-slicer new-slice)) "tbl_blank.png"]
+                       [(= i continue-regular) "tbl_vline.png"]
+                       [(= i continue-slicer) "tbl_vline_slicer.png"]
+                       [else "tbl_vline_slice.png"])))
      (unless (null? indents)
        (define sfx (if (and (model-active? m) has-children?) "-open" ""))
        (define last-indent (last indents))
-       (define im (img! tc (string-append
-                           (cond [(= last-indent new-regular) "tbl_vjoin_end"]
-                                 [(= last-indent new-slicer) "tbl_vjoin_end_slicer"]
-                                 [(= last-indent new-slice) "tbl_vjoin_end_slice"]
-                                 [(= last-indent continue-regular) "tbl_vjoin"]
-                                 [(= last-indent continue-slicer) "tbl_vjoin_slicer"]
-                                 [else "tbl_vjoin_slice"])
-                           sfx ".png")))
+       (define im (img! itc (string-append
+                            (cond [(= last-indent new-regular) "tbl_vjoin_end"]
+                                  [(= last-indent new-slicer) "tbl_vjoin_end_slicer"]
+                                  [(= last-indent new-slice) "tbl_vjoin_end_slice"]
+                                  [(= last-indent continue-regular) "tbl_vjoin"]
+                                  [(= last-indent continue-slicer) "tbl_vjoin_slicer"]
+                                  [else "tbl_vjoin_slice"])
+                            sfx ".png")))
        (when (and has-children? (model-active? m)) (set-attr! im "data-fhir-action" "ht-row")))]
     [else
-     (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") (and (cell-left-line? c) "xhtCellLeftLine"))
-     (add-style! tc "")])
+     (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") line-class (and (cell-left-line? c) "xhtCellLeftLine"))
+     (add-style! tc (styles (and (cell-min-width c) (string-append "min-width: " (cell-min-width c)))))])
+  (let ([outer tc] [tc (if itr (add-tag! itr "td") tc)])
   (when (non-blank? icon)
     (define i (add-tag! tc "img"))
     (set-attr! i "alt" "") (set-attr! i "src" (string-append image-path icon)) (set-attr! i "class" "hierarchy")
@@ -325,7 +362,7 @@
   (for ([p (in-list (cell-pieces c))])
     (render-piece! tc p (and suppress-externals? (model-xhtml? m)) (model-prefix m)))
   (when (non-blank? anchor)
-    (define a (add-tag! tc "a"))
+    (define a (add-tag! outer "a"))
     (set-attr! a "name" (nm-tokenize anchor)) (add-text! a " "))
   (when filter?
     (for ([_ 4]) (add-text! tc "\u00A0"))
@@ -359,7 +396,7 @@
         (set-attr! in "aria-label" (cdr kv))
         (for ([kv2 (list (cons "data-fhir-action" "ht-filter-desc") (cons "data-fhir-table" mid) (cons "data-fhir-value" (cdr kv)))])
           (set-attr! in (car kv2) (cdr kv2)))
-        (add-tag! panel "br"))))
+        (add-tag! panel "br")))))
   tc)
 
 ;; render-piece! : Node Piece boolean -> void

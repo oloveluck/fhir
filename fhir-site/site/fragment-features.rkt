@@ -85,7 +85,7 @@
     ("sd-changes" "empty: no earlier version is named to compare with")
     ("adl" "empty: no profile is made from an ADL archetype") ("adl-all" "empty, as adl")
     ("idempotence" "whether an operation changes the server's state")
-    ("eview" "the elements by group: for a type the publisher groups none (hl7.fhir.pubpack), its sentence; the grouped table is not made yet")
+    ("eview" "the elements by group (element-table.rkt): the publisher's groups for the type (hl7.fhir.pubpack), the elements the profile says something of, their constraints with bound value sets' codes (expansions.rkt: the server's answers the guide kept, else expanded here); for a type with no groups, its sentence")
     ("eview-all" "the same")
     ("ip-statements" "the code systems a resource uses, with their copyrights (ip-statements.rkt)")
     ("span" "the profiles of the guide a profile's references lead to, as a table (not for a profile that fixes an Observation's code)")

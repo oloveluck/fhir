@@ -204,4 +204,20 @@
      (literal-problems (collection-file-path "site/profile-mappings.rkt" "fhir")
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '())
+     '()))
+  (test-case "site/element-table.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/element-table.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed '(("http://hl7.org/fhir/sid/icd-9" . "the publisher's own table of systems it names (DataRenderer.displaySystem)")
+                                   ("0" . "an element's max that prohibits it")
+                                   ("value" . "what the element view calls a constraint on the element itself (ElementTable)")
+                                   ("extension" . "an element's name")))
+     '()))
+  (test-case "site/expansions.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/expansions.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '())
      '())))

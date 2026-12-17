@@ -316,7 +316,7 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    (`cs-externals.json` in the guide's tx cache) is read beside the value sets it supplied. No
    other kind moved. *The element view* (`eview`, `eview-all`): for a type the publisher groups
    none (its own package, hl7.fhir.pubpack, `other/resource-groupings.json`, groups four), its
-   sentence: 44 of 44; the 20 grouped tables are not made yet.
+   sentence: 44 of 44; the 20 grouped tables after, below.
    *What uses a value set* (`xref`: ValueSetRenderer.xref): the guide's value sets that include
    or exclude it, its profiles that bind it in their differential, questionnaires that offer it,
    plans whose triggers filter by it, each kind by url, else the sentence that it is not used
@@ -363,7 +363,23 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    tables (`fhir/site/table`) gained what that needs: a cell's left line, a heading's anchor,
    column toggles. 64 of 64 at the first run. Not drawn: mappings a ConceptMap states, and
    reversed, those a structure outside the guide states to it (none in a guide compared here).
-   Not yet: the grouped element view, and drawing from this toolkit's own snapshot.
+   *The grouped element view* (`eview`, `eview-all`: core buildElementTable and ElementTable,
+   `fhir/site/element-table`): the publisher's groups for the type, in its priority order; under
+   each, the elements the profile's differential says something definitional of (itself or below),
+   a leaf (of a datatype) with the cardinalities of its children, else its own children nested;
+   each with its short description, cardinality and type, its definition and comment, and its
+   constraints by path then kind — types, profiles, targets, bindings, fixed and pattern values
+   (a coding by its system's name and the code's page), ranges, lengths. A bound value set says
+   how many codes it has, or lists them when six or fewer: that needs its expansion, which the
+   publisher makes itself or asks its server for; the server's answers are in the guide's
+   txcache (`fhir/site/txcache` reads its whole-value-set expansions), and the rest is expanded
+   here by fhir-tx over the build's definitions (`fhir/site/expansions`, loaded by name). The
+   tables (`fhir/site/table`) gained the layout it needs: a heavier border, headings for screen
+   readers alone, no tree lines (every tree image a blank), a cell's inner table and least width,
+   a row's silver top line. And the tools package's `view-hint` is generated (a type's hint that
+   it is drawn as a leaf). 64 of 64 and 64 of 64 (as first run, 44 and 44: the unsupported
+   sentence alone; then 60, the last four a code's display looked up in its code system).
+   Not yet: drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

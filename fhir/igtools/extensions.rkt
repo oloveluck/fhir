@@ -22,6 +22,7 @@
          ext:structuredefinition-fmm
          ext:structuredefinition-imposeProfile
          ext:type-profile-constraints
+         ext:view-hint
          ext:web-source)
 (define ext:additional-binding
   (extension-definition "additional-binding"
@@ -154,6 +155,15 @@
                         (list)
                         '("ElementDefinition.type.profile")
                         "hl7.fhir.uv.tools.r4"))
+(define ext:view-hint
+  (extension-definition "view-hint"
+                        "http://hl7.org/fhir/tools/StructureDefinition/view-hint"
+                        '()
+                        (list
+                         (extension-part "name" '("code") 0 "1")
+                         (extension-part "value" '("code" "integer" "string") 0 "1"))
+                        '("StructureDefinition" "ElementDefinition" "ElementDefinition.type")
+                        "hl7.fhir.uv.tools.r4"))
 (define ext:web-source
   (extension-definition "web-source"
                         "http://hl7.org/fhir/StructureDefinition/web-source"
@@ -179,4 +189,5 @@
    ext:structuredefinition-fmm
    ext:structuredefinition-imposeProfile
    ext:type-profile-constraints
+   ext:view-hint
    ext:web-source))

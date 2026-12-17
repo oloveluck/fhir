@@ -59,6 +59,7 @@
          (only-in fhir/site/profile-dictionary spec-links spec-targets)
          (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
          (only-in fhir/site/pseudo-json pseudo-json)
+         (only-in fhir/site/element-table element-table)
          (only-in fhir/site/profile-mappings profile-mappings)
          (only-in fhir/site/profile-dictionary mapping-spaces)
          (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
@@ -85,7 +86,7 @@
           [escape-xml (-> (or/c string? #f) string?)]))
 
 (struct site (ig package-id spec-path version example? readable? languages definitions run-date guide-resources formats property
-              snapshot code-display fetched-value-set search-parameters) #:transparent)
+              snapshot code-display fetched-value-set search-parameters expand) #:transparent)
 
 ;; wrap-liquid : string -> string   a fragment's text kept from Liquid (wrapLiquid)
 (define (wrap-liquid s) (string-append "{% raw %}" s "{% endraw %}"))
@@ -971,18 +972,27 @@
   (format "~a..~a" mn (if (eqv? mx +inf.0) "*" (inexact->exact mx))))
 
 ;; element-view : Maker   the profile's elements by group (StructureDefinitionRenderer
-;; .buildElementTable): its groups are the publisher's own, read from its package
+;; .buildElementTable, element-table.rkt): its groups are the publisher's own, read from its package
 ;; (hl7.fhir.pubpack's `other/resource-groupings.json`) by the profile's type. For a type that has
-;; none the view says so; a table for one that has is not made here yet, nor is either when the
-;; package is not at hand (`raco fhir fetch hl7.fhir.pubpack`).
-(define (element-view p r s)
-  (define types (grouped-types))
-  (and types
-       (not (member (hash-ref p 'type #f) types))
-       "<div><p>This view is not supported for this profile because it is of an unsupported type</p></div>"))
+;; none the view says so; nothing is made when the package is not at hand (`raco fhir fetch
+;; hl7.fhir.pubpack`).
+(define (element-view p r s #:prefix [prefix "e"])
+  (define groupings (resource-groupings))
+  (define sd ((site-snapshot s) r))
+  (define specs (and groupings (hash-ref groupings (string->symbol (hash-ref p 'type "")) #f)))
+  (cond
+    [(not groupings) #f]
+    [(not specs) "<div><p>This view is not supported for this profile because it is of an unsupported type</p></div>"]
+    [(or (not sd) (null? (hash-ref (hash-ref sd 'snapshot (hasheq)) 'element '())))
+     "<div><p>This view is not supported for this profile because it doesn't have a snapshot</p></div>"]
+    [else
+     (compose-xhtml (element-table sd (site-definitions s) (site-spec-path s) specs #:prefix prefix
+                                   #:expand (site-expand s) #:code-display (site-code-display s)
+                                   #:fetched-value-set (site-fetched-value-set s)))]))
+(define (element-view-all p r s) (element-view p r s #:prefix "ea"))
 
-;; grouped-types : -> (listof string)|#f   the types the publisher's package groups, read once
-(define grouped-types
+;; resource-groupings : -> hash|#f   the publisher's groups of each type's elements, read once
+(define resource-groupings
   (let ([kept 'unread])
     (lambda ()
       (when (eq? kept 'unread)
@@ -990,7 +1000,7 @@
               (let* ([pkg (named-package "hl7.fhir.pubpack")]
                      [text (and pkg (package-file pkg (list "package/other/resource-groupings.json")))]
                      [j (and text (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr text)))])
-                (and (hash? j) (map symbol->string (hash-keys j))))))
+                (and (hash? j) j))))
       kept)))
 
 ;; ip-statements-view : Maker   the code systems the resource uses and their copyrights
@@ -1134,7 +1144,7 @@
         (cons "span" (sd-only (span "sp")))
         (cons "spanall" (sd-only (span "spall")))
         (cons "eview" (sd-only element-view))
-        (cons "eview-all" (sd-only element-view))
+        (cons "eview-all" (sd-only element-view-all))
         (cons "ip-statements" ip-statements-view)
         (cons "xref" value-set-xref)
         (cons "search-params" (sd-only search-params))
@@ -1290,7 +1300,7 @@
   (define ig (hasheq 'resourceType "ImplementationGuide" 'id "g" 'url "http://x/ImplementationGuide/g"
                      'version "1.0" 'packageId "x.y"))
   (define s (site ig "x.y" "http://hl7.org/fhir/R4" "dev" (lambda (r) (equal? (hash-ref r 'id) "ex")) (lambda (r) #t) '("en") (lambda (u) #f) "2026-01-02T03:04:05+00:00" '() '("json") (lambda (r n) #f)
-                  (lambda (r) #f) (lambda (sys v c) #f) (lambda (u) #f) (lambda () '())))
+                  (lambda (r) #f) (lambda (sys v c) #f) (lambda (u) #f) (lambda () '()) (lambda (u) (cons 'error "none"))))
   (define ex (hasheq 'resourceType "Patient" 'id "ex"))
   ;; search-params: one a code — the guide's own, else the one of fewer bases — sorted by code
   (let* ([sp (lambda (code bases [d "d"]) (hasheq 'resourceType "SearchParameter" 'url (string-append "http://x/" code (number->string (length bases)))
