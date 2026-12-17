@@ -124,10 +124,13 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    Publisher's own Java source (HL7/fhir-ig-publisher at the commit its jar was built from), the
    files are made from the guide's resources, its ImplementationGuide and the core package. For
    IPS 2.0.1, info, artifacts, artifactsTable, stringsArtifacts, canonicals, structuredefinitions,
-   languages, stringsBase, questionnaires and pages are the official files, value for value;
-   resources.json and fhir.json are too but for the HTML of descriptions, which the publisher
-   writes with commonmark-java (its MarkDownProcessor), not kramdown, and which is being ported
-   next. What only the publisher's run knows is classed, not made: when it ran (the date a
+   languages, stringsBase, questionnaires, pages, resources and fhir are the official files, value
+   for value. The HTML of a definition's description in resources.json and fhir.json is not
+   kramdown's: the publisher writes it with commonmark-java 0.21.0 through HL7's MarkDownProcessor,
+   which is ported too (`fhir/site/commonmark`), held to that class run at test time (Java, the
+   publisher's jar): IPS's 73 descriptions, the CommonMark spec's 652 examples, the tables
+   extension's 8 and commonmark-java's 35 regression files, each through both of the class's
+   entries, all the same. What only the publisher's run knows is classed, not made: when it ran (the date a
    definition that states none is given, fhir.json's genDate), which tool, the error count, the
    git remote, its terminology server, the dependency versions its package cache resolved, and
    the guide's own file by its absolute path. The definition as the publisher publishes it

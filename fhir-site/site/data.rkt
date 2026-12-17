@@ -22,7 +22,8 @@
                   code:type-derivation-rule code:structure-definition-kind)
          (only-in fhir/kernel/code-set coding-of code-set-codeds)
          (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status)
-         (only-in fhir/site/template ig-parameter))
+         (only-in fhir/site/template ig-parameter)
+         (only-in fhir/site/commonmark commonmark->safe-html))
 
 (provide (struct-out base)
          (contract-out
@@ -298,6 +299,12 @@
 (define (published-ss r) (let ([s (hash-ref r 'standards-status 'null)]) (if (eq? s 'null) (standards-status-of r) s)))
 (define (inherited? r k) (memq k (hash-ref r 'inherited '())))
 
+;; pre-processed : Markdown -> Markdown   what the IG Publisher does to a definition's Markdown before
+;; it writes it into the site's data (its BaseRenderer.preProcessMarkdown): `||` is a paragraph
+;; break. Not done: its [[[links]]] (a name looked up among the definitions in context) and its
+;; rewriting of relative links.
+(define (pre-processed md) (string-replace md "||" "\r\n\r\n"))
+
 ;; ---------------------------------------------------------------------------------------------
 ;; resources.json
 
@@ -359,7 +366,7 @@
                         #:modelled? [modelled? (lambda (t) #t)]
                         #:example? [example? (lambda (r) #f)]
                         #:run-date [run-date ""]
-                        #:html [html (lambda (md) md)]
+                        #:html [html commonmark->safe-html]
                         #:languages [languages '("en")])
   (define (per-language v) (for/hasheq ([l (in-list languages)]) (values (string->symbol l) v)))
   (for/list ([f (in-list files)] [i (in-naturals)])
@@ -382,7 +389,7 @@
            (if (str r 'title) (list (cons 'title (hash-ref r 'title)) (cons 'titlelang (per-language (hash-ref r 'title)))) '())
            (opt r 'experimental) (opt r 'date)
            (if (str r 'description)
-               (let ([d (string-trim (hash-ref r 'description))])
+               (let ([d (string-trim (pre-processed (hash-ref r 'description)))])
                  (list (cons 'description d) (cons 'descriptionlang (per-language d))
                        (cons 'descriptionHtml (html d)) (cons 'descriptionHtmllang (per-language (html d)))))
                '())
@@ -468,7 +475,7 @@
 ;; publisher's run knows (when, which tool, how many errors, the git remote, the dependencies its
 ;; package cache resolved) is not here.
 (define (fhir-json ig core-manifest core-internals core-definitions
-                   #:languages [languages '("en")] #:html [html (lambda (md) md)])
+                   #:languages [languages '("en")] #:html [html commonmark->safe-html])
   (define (per-language v) (for/hasheq ([l (in-list languages)]) (values (string->symbol l) v)))
   (define version (let ([v (hash-ref ig 'fhirVersion '())]) (if (pair? v) (car v) v)))
   (define build (hash-ref core-internals 'tool-build 'null))
@@ -482,7 +489,7 @@
           string<?))
   (define resource-types (sort (remove-duplicates (append (types (list (code:structure-definition-kind "resource"))) special-types)) string<?))
   (define release-label (ig-parameter ig (code:ig-parameters "releaselabel")))
-  (define (described d) (let ([s (str d 'description)]) (and s (string-trim s))))
+  (define (described d) (let ([s (str d 'description)]) (and s (string-trim (pre-processed s)))))
   (define (lang-html md) (let ([h (html md)]) (hash-set (per-language h) 'src h)))
   (hasheq 'path (slashed spec)
           'canonical (regexp-replace #rx"/ImplementationGuide/[^/]*$" (hash-ref ig 'url) "")
