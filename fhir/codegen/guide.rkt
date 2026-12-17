@@ -326,7 +326,10 @@
                 ;; code here, so only what is named is generated
                 '("http://hl7.org/fhir/tools/StructureDefinition/ig-parameter"
                   "http://hl7.org/fhir/tools/StructureDefinition/implementationguide-resource-logical"
-                  "http://hl7.org/fhir/tools/StructureDefinition/resource-sort")
+                  "http://hl7.org/fhir/tools/StructureDefinition/resource-sort"
+                  ;; what the site's data says of a definition: its maturity, its obligations
+                  "http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm"
+                  "http://hl7.org/fhir/StructureDefinition/obligation")
                 "raco fhir check"
                 ;; the codes of an IG's definition parameters
                 #:codes '("http://hl7.org/fhir/tools/CodeSystem/ig-parameters")

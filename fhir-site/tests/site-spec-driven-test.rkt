@@ -35,4 +35,15 @@
                          ("value" . "a part of the ig-parameter extension, by the name its definition gives it")
                          ("fcp-approved-specification"
                           . "a parameter the template's stylesheet reads that the tools package does not list")))
+     '()))
+  (test-case "site/data.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/data.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("http://hl7.org/fhir/StructureDefinition/Base"
+                          . "the type a logical model is built on, which R4 defines no StructureDefinition for: the IG Publisher makes one")
+                         ("types.html#Base" . "where the IG Publisher puts that Base on the core specification's web site")
+                         ("http://hl7.org/fhir" . "the core specification's canonical, which tells its package from a guide's")))
      '())))
