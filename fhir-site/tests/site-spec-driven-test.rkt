@@ -20,7 +20,8 @@
                          ("http://hl7.org/fhir/tools/StructureDefinition/resource-information"
                           . "the kind of artifact the IG Publisher says a resource is: its own, which no package defines")
                          ("example" . "a kind of resource in the template's page defaults (config.json)")
-                         ("0" . "the table of contents' number")))
+                         ("0" . "the table of contents' number")
+                         ("xml" . "a format a resource page is shown in (and also a guide-page-generation code)")))
      '()))
   (test-case "site/template.rkt"
     (check-equal?
@@ -35,6 +36,16 @@
                          ("value" . "a part of the ig-parameter extension, by the name its definition gives it")
                          ("fcp-approved-specification"
                           . "a parameter the template's stylesheet reads that the tools package does not list")))
+     '()))
+  (test-case "site/stubs.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/stubs.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("example" . "a kind of resource in the template's page defaults (config.json)")
+                         ("extension" . "the IG Publisher's name for an Extension's StructureDefinition in those defaults")
+                         ("=" . "between a type and an id in the IG Publisher's {{[uid]}}")))
      '()))
   (test-case "site/data.rkt"
     (check-equal?

@@ -24,6 +24,7 @@
          codes:expression-language code:expression-language
          codes:extension-context-type code:extension-context-type
          codes:filter-operator code:filter-operator
+         codes:guide-page-generation code:guide-page-generation
          codes:http-verb code:http-verb
          codes:identifier-type code:identifier-type
          codes:issue-severity code:issue-severity
@@ -239,6 +240,13 @@
   ("http://hl7.org/fhir/filter-operator" "not-in" "Not in Set")
   ("http://hl7.org/fhir/filter-operator" "generalizes" "Generalizes (by Subsumption)")
   ("http://hl7.org/fhir/filter-operator" "exists" "Exists"))
+(define-code-set guide-page-generation
+  "http://hl7.org/fhir/ValueSet/guide-page-generation"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://hl7.org/fhir/guide-page-generation" "html" "HTML")
+  ("http://hl7.org/fhir/guide-page-generation" "markdown" "Markdown")
+  ("http://hl7.org/fhir/guide-page-generation" "xml" "XML")
+  ("http://hl7.org/fhir/guide-page-generation" "generated" "Generated"))
 (define-code-set http-verb
   "http://hl7.org/fhir/ValueSet/http-verb"
   "hl7.fhir.r4.core#4.0.1"
@@ -585,6 +593,7 @@
    codes:expression-language
    codes:extension-context-type
    codes:filter-operator
+   codes:guide-page-generation
    codes:http-verb
    codes:identifier-type
    codes:issue-severity

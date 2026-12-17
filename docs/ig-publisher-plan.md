@@ -136,7 +136,21 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    the guide's own file by its absolute path. The definition as the publisher publishes it
    (`published-resource`) is explicit: the guide's metadata by its apply-* parameters, a date and
    status where it states none, and the guide's maturity and standards status by propagate-status,
-   marked as inherited. related.json (other guides the IG names) and the page stubs are next.
+   marked as inherited. related.json (the guides the IG names in `related-ig`, read from each
+   one's package manifest) is the official file too: all 13 `_data` files.
+   *And the page stubs* (2026-12-17; `fhir/site/stubs`, fhir-examples `ig-site/stubs-compare.rkt`):
+   the files under `temp/pages` that the IG Publisher writes for each narrative page (an include
+   of the page template, by the guide's `template-html` and `template-md` parameters) and for
+   each resource (each page its kind's configuration names — base, definitions, mappings,
+   testing, examples, history, AI view, a format view — the layout with the resource's type, id
+   and language put in), in each language's folder with a redirect at the root. Read from
+   PublisherGenerator (makeTemplates, genWrapper, applyPageTemplate, makeLangRedirect) and
+   IGKnowledgeProvider (findConfiguration, getProperty, doReplacements). For IPS all 1,316 this
+   toolkit writes are the official files byte for byte, at the first run, in 0.4 s; the 470 the
+   official tool writes and this does not are the XML and Turtle views (468, not made by
+   decision) and the template's own `searchform.html` (2, copied as it is). What is still the
+   official tool's before the renderer has a whole site: the fragments in `_includes` (step 3)
+   and the resources' JSON views with their narratives (step 4).
 3. **Fragments, kind by kind**, in the order the pages include them: the resource header and
    narrative; for profiles the differential, snapshot, key elements and must-support tables and
    the dictionary; value sets and code systems; the rest. Each held to the official fragment

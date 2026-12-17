@@ -39,6 +39,7 @@
                                       hash?)]
           [java-date (-> string? string?)]
           [languages-json (-> hash? (or/c hash? #f) hash?)]
+          [related-json (-> hash? (-> string? (or/c hash? #f)) hash?)]
           [published-resource (->* (hash? hash?) (#:example? boolean? #:run-date string?) hash?)]
           [questionnaires-json (->* ((listof hash?) hash?) (#:start exact-nonnegative-integer? #:run-date string? #:languages (listof string?)) hash?)]
           [fhir-json (->* (hash? hash? hash? (listof hash?))
@@ -204,6 +205,35 @@
 ;; default translation language, and each language it is written in (the default, then the
 ;; translations) with whether it is written right to left and its name, in itself and in English,
 ;; as FHIR's `languages` value set gives them (#f: no names)
+;; related-json : IG (string -> manifest|#f) -> hasheq   `_data/related.json`: each guide the IG names
+;; as related (its `related-ig` parameters, "role:code=id"), by code — its package id, where it is
+;; read on the web, its canonical, title and version, from its package's manifest (what
+;; `manifest-of` answers for the package id; the IG Publisher loads the package's current build).
+;; A package that cannot be had is written with what the IG Publisher writes for it: no link, the
+;; title "Unknown IG", no version.
+(define (related-json ig manifest-of)
+  (for/fold ([out (hasheq)]) ([p (in-list (hash-ref (hash-ref ig 'definition (hasheq)) 'parameter '()))]
+                              #:when (equal? (parameter-code-of p) (code:ig-parameters "related-ig")))
+    (define v (hash-ref p 'value ""))
+    (match (regexp-match #rx"^[^:]*:([^=]*)=(.*)$" v)
+      [(list _ code id)
+       (define m (manifest-of id))
+       (define link (and m (str m 'url)))
+       (hash-set out (string->symbol code)
+                 (let ([o (hasheq 'id id 'link (or link 'null)
+                                  'canonical (or (and m (str m 'canonical)) 'null)
+                                  'title (if m (or (str m 'title) 'null) "Unknown IG")
+                                  'version (if m (or (str m 'version) 'null) ""))])
+                   (if link
+                       (hash-set o 'homepage (if (string-prefix? link "file:") (string-append link "/index.html") link))
+                       o)))]
+      [_ out])))
+
+;; parameter-code-of : json -> string|#f   a definition parameter's code (R4 a string, R5 a Coding)
+(define (parameter-code-of p)
+  (define c (hash-ref p 'code #f))
+  (if (hash? c) (hash-ref c 'code #f) c))
+
 (define (languages-json ig languages)
   (define default (ig-parameter ig (code:ig-parameters "i18n-default-lang")))
   (define more (ig-parameters ig (code:ig-parameters "i18n-lang")))
@@ -625,3 +655,19 @@
   (check-equal? (hash-ref (hash-ref qs 'q) 'date) "Wed Jun 19 15:50:07 UTC 2024")
   (check-equal? (hash-ref (hash-ref qs 'q) 'publisher) "P")
   (check-equal? (hash-ref (hash-ref qs 'q) 'description) "A form."))
+
+(module+ test
+  (require rackunit)
+  (define with-related
+    (hasheq 'definition (hasheq 'parameter (list (hasheq 'code "related-ig" 'value "module:ext=hl7.fhir.uv.x")
+                                                 (hasheq 'code "related-ig" 'value "data:gone=example.missing")
+                                                 (hasheq 'code "copyrightyear" 'value "2024")))))
+  (check-equal? (related-json (hasheq) (lambda (id) #f)) (hasheq))
+  (check-equal? (related-json with-related
+                              (lambda (id) (and (equal? id "hl7.fhir.uv.x")
+                                                (hasheq 'url "http://build.fhir.org/ig/HL7/x" 'canonical "http://hl7.org/fhir/uv/x"
+                                                        'title "X" 'version "0.1.0"))))
+                (hasheq 'ext (hasheq 'id "hl7.fhir.uv.x" 'link "http://build.fhir.org/ig/HL7/x"
+                                     'homepage "http://build.fhir.org/ig/HL7/x" 'canonical "http://hl7.org/fhir/uv/x"
+                                     'title "X" 'version "0.1.0")
+                        'gone (hasheq 'id "example.missing" 'link 'null 'canonical 'null 'title "Unknown IG" 'version ""))))

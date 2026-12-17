@@ -20,7 +20,7 @@
 
 (require racket/contract racket/list racket/string racket/match
          (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status)
-         (only-in fhir/core/r4/codes code:standards-status)
+         (only-in fhir/core/r4/codes code:standards-status code:guide-page-generation)
          fhir/kernel/extension-definition)
 
 (provide (contract-out
@@ -47,9 +47,9 @@
   (define def (hash-ref ig 'definition))
   (define root (hash-ref def 'page))
   (define rooted
-    (if (and (equal? (hash-ref root 'nameUrl #f) "toc.html") (equal? (hash-ref root 'generation #f) "html"))
+    (if (and (equal? (hash-ref root 'nameUrl #f) "toc.html") (equal? (hash-ref root 'generation #f) (code:guide-page-generation "html")))
         root
-        (hasheq 'nameUrl "toc.html" 'title "Table of Contents" 'generation "html"
+        (hasheq 'nameUrl "toc.html" 'title "Table of Contents" 'generation (code:guide-page-generation "html")
                 'page (cons (hash-remove root 'page) (hash-ref root 'page '())))))
   ;; within a template grouping the pages are in the order of their titles, case ignored (the
   ;; IG's own resource order is the stylesheet's, by code point)
@@ -59,7 +59,7 @@
        (define pages
          (for/list ([r (in-list (hash-ref def 'resource '()))]
                     #:when (and (resource-page r) (equal? (hash-ref r 'groupingId #f) (hash-ref g 'id))))
-           (hasheq 'nameUrl (resource-page r) 'title (hash-ref r 'name "") 'generation "generated")))
+           (hasheq 'nameUrl (resource-page r) 'title (hash-ref r 'name "") 'generation (code:guide-page-generation "generated"))))
        (if (regexp-match? #rx"^-" (hash-ref g 'id))
            (sort pages string-ci<? #:key (lambda (p) (hash-ref p 'title)) #:cache-keys? #t)
            pages))))
@@ -76,7 +76,7 @@
         (fill rooted)
         (hash-set rooted 'page (append (hash-ref rooted 'page '())
                                        (list (hasheq 'nameUrl "artifacts.html" 'title "Artifacts Summary"
-                                                     'generation "html" 'page artifact-pages))))))
+                                                     'generation (code:guide-page-generation "html") 'page artifact-pages))))))
   (hash-set ig 'definition (hash-set def 'page finished)))
 
 ;; ---------------------------------------------------------------------------------------------
@@ -145,7 +145,7 @@
       (append
        (if status (list (cons 'status status) (cons 'statusclass (status-class status))) '())
        (if r (list (cons 'examples (if (eq? r ig) '() (examples-of r))) (cons 'testplans '()) (cons 'testscripts '())) '())
-       (if (and (not root?) (or (member (hash-ref p 'generation #f) '("markdown")) (equal? url "artifacts.html") (equal? url "index.html")))
+       (if (and (not root?) (or (member (hash-ref p 'generation #f) (list (code:guide-page-generation "markdown"))) (equal? url "artifacts.html") (equal? url "index.html")))
            (list (cons 'translated (lang-map #t)))
            '())
        (let ([i (intro-of url)]) (if i (hash->list i) '()))))
