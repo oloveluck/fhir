@@ -330,6 +330,16 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    (CanonicalResourceManager's `allResources`, no hash of its own): for IPS it chose 5.2.0's
    `researchStudy` and `mothersMaidenName`, 5.3.0's `age` and the core's `birthOrderBoolean`. That
    order cannot be reproduced; here the newest version is chosen.
+   *A profile's summary* (`summary` and `summary-all`: StructureDefinitionRenderer.summary): over
+   the differential below the root, the elements required (nested when an ancestor in the snapshot
+   is optional), must-support, fixed and prohibited; the profiles its types and references name and
+   the extensions it uses (pinned as the guide asks: a pinned core resource is listed, since the
+   publisher's look-up of a type by name does not read a version); its slicings; its maturity. Two
+   ways the publisher writes it that are followed as they are: a slicing's sentence is a plural
+   phrase given the count first ("The element 1 is sliced based on the value of
+   Observation.category"), and every required element of a specialization counts as nested (its
+   differential's elements carry no snapshot pointer). 144 of 144 and 64 of 64 (as first run, 80
+   and 0). An extension's own summary is not made: no guide compared here has one.
    Not yet: the grid, the grouped element view, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.

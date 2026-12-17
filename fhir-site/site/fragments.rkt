@@ -49,6 +49,8 @@
          (only-in fhir/igtools/extensions ext:obligation-profile ext:inherit-obligations
                   ext:structuredefinition-imposeProfile ext:structuredefinition-compliesWithProfile
                   ext:web-source)
+         (only-in fhir/core/r4/codes codes:resource-slicing-rules code:resource-slicing-rules)
+         (only-in fhir/kernel/code-set coding-of)
          (only-in fhir/core/r4/codes code:standards-status code:structure-definition-kind
                   code:type-derivation-rule code:publication-status code:extension-context-type
                   code:contact-point-system code:codesystem-content-mode)
@@ -487,7 +489,7 @@
 ;; generateOutputs… by type); #f where this toolkit does not make it yet
 (define (summary-of p r s)
   (match (hash-ref r 'resourceType)
-    ["StructureDefinition" #f]
+    ["StructureDefinition" ((profile-summary #f) p r s)]
     ["OperationDefinition" "<p><i>Not Done Yet</i></p>"]
     ["ConceptMap" ((not-yet "yet to be done: concept map summary") p r s)]
     ["CodeSystem" (and (not (hash-has-key? p 'supplements)) (not (code-system-oid? p)) (not (hash-has-key? p 'valueSet))
@@ -629,6 +631,138 @@
             (string-append "<p>" (escape-xml (phrase "VALUE_SET_USED_ELSEWHERE")) "</p>\r\n")
             (string-append "<ul>\r\n" (apply string-append entries) "</ul>\r\n"))
         (change-summary p r s))))
+
+;; profile-summary : boolean -> Maker   what a profile says, counted and listed
+;; (StructureDefinitionRenderer.summary): over its differential's elements below the root, how many
+;; are required (those under an optional ancestor in the snapshot counted apart, as nested), must be
+;; supported, are fixed or are prohibited; the profiles its types and references name (not the
+;; specification's own types and resources); the extensions it uses; the slicings it defines; and
+;; its maturity. `all?` names the anchor of the page's second copy. Not made: an extension's own
+;; summary (its type and description, which no published guide here holds), and a profile with its
+;; own summary text (the `structuredefinition-summary` extension).
+(define ((profile-summary all?) p r s)
+  (define defs (site-definitions s))
+  (define pin (ig-parameter (site-ig s) (code:ig-parameters "pin-canonicals")))
+  (define snapshot (let ([sd ((site-snapshot s) r)]) (if sd (hash-ref (hash-ref sd 'snapshot (hasheq)) 'element '()) '())))
+  (define elements (hash-ref (hash-ref p 'differential (hasheq)) 'element '()))
+  (define (str e k) (let ([v (hash-ref e k #f)]) (and (string? v) v)))
+  ;; core-type? : a type the specification defines, by its name alone (fetchTypeDefinition: a
+  ;; name with a `|version` names none, so a pinned core resource is listed)
+  (define (core-type? name kinds)
+    (let ([d (and (not (string-contains? name "|")) (defs (string-append "http://hl7.org/fhir/StructureDefinition/" name)))])
+      (and d (member (str (def-resource d) 'kind) kinds)
+           (equal? (str (def-resource d) 'derivation) (code:type-derivation-rule "specialization")))))
+  (define (datatype? name) (core-type? name (list (code:structure-definition-kind "primitive-type") (code:structure-definition-kind "complex-type"))))
+  (define (resource? name) (core-type? name (list (code:structure-definition-kind "resource"))))
+  (define (tail40 u) (if (> (string-length u) 40) (substring u 40) ""))
+  (define (path-of e) (or (str e 'path) ""))
+  ;; nested? : whether the element sits under an optional element (parentChainHasOptional); an
+  ;; element the snapshot does not derive from a base one (every element of a specialization) has
+  ;; no snapshot pointer there, which the publisher reads as nested
+  (define specialization? (equal? (str p 'derivation) (code:type-derivation-rule "specialization")))
+  (define (nested? e)
+    (define i (and (not specialization?)
+                   (for/first ([x (in-list snapshot)] [k (in-naturals)] #:when (equal? (str x 'id) (str e 'id))) k)))
+    (if (not i) #t
+        (let loop ([i i])
+          (define m (list-ref snapshot i))
+          (cond
+            [(not (string-contains? (path-of m) ".")) #f]
+            [(eqv? (hash-ref m 'min #f) 0) #t]
+            [else
+             (define target (car (regexp-match #rx"^.*(?=[.])" (path-of m))))
+             (define parent (for/last ([x (in-list snapshot)] [k (in-naturals)] #:when (and (< k i) (equal? (path-of x) target))) k))
+             (if parent (loop parent) #t)]))))
+  (define (web u) (let ([d (defs u)]) (and d (def-path d))))
+  (define (describe-profile u)
+    (cond
+      [(and (string-prefix? u "http://hl7.org/fhir/StructureDefinition/")
+            (let ([n (tail40 u)]) (or (datatype? n) (resource? n) (equal? n "Resource"))))
+       #f]
+      [(defs u) => (lambda (d) (format "<li><a href=\"~a\">~a <span style=\"font-size: 8px\">(~a)</span></a></li>\r\n"
+                                      (escape-xml (or (def-path d) "")) (present (def-resource d)) u))]
+      [else (string-append "<li>" (phrase "SD_SUMMARY_MISSING_PROFILE" u) "</li>")]))
+  (define (summarise-extension us modifier?)
+    (unless (= (length us) 1) (raise (exn:fail (string-append (phrase "SDR_MULTIPLE_PROFILES") " (#1)") (current-continuation-marks))))
+    (define u (car us))
+    (define d (defs u))
+    (define flag (if modifier? (string-append " (<b>" (phrase "STRUC_DEF_MODIF") "</b>) ") ""))
+    (cond
+      [(not d) (string-append "<li>" (phrase "SD_SUMMARY_MISSING_EXTENSION" u) "</li>")]
+      [(def-path d) (format "<li><a href=\"~a\">~a</a>~a</li>\r\n" (escape-xml (def-path d)) u flag)]
+      [else (format "<li><a href=\"extension-~a.html\">~a</a>~a</li>\r\n" (string-downcase (or (str (def-resource d) 'id) "")) u flag)]))
+  (define (describe-slice path slicing)
+    (define ds (hash-ref slicing 'discriminator '()))
+    (define rules (hash-ref slicing 'rules #f))
+    (define s1 (if (eq? (hash-ref slicing 'ordered #f) #t) "ordered" ""))
+    (define s2 (if (equal? rules (code:resource-slicing-rules "open")) s1
+                   (let ([d (hash-ref (coding-of codes:resource-slicing-rules rules) 'display)])
+                     (if (string=? s1 "") d (string-append s1 ", " d)))))
+    (if (null? ds)
+        (string-append "<li>" (phrase "SD_SUMMARY_SLICE_NONE" path) "</li>\r\n")
+        ;; formatMessagePlural puts the count first, so the sentence reads it as the element and the
+        ;; element as the discriminators (as the publisher writes it)
+        (string-append "<li>" (phrase (if (= (length ds) 1) "SD_SUMMARY_SLICE_one" "SD_SUMMARY_SLICE_other") (length ds) path
+                                      (string-join (for/list ([d (in-list ds)]) (format "~a:~a" (hash-ref d 'type "") (hash-ref d 'path ""))) ", "))
+                       (if (string=? s2 "") "" (string-append " (" s2 ")")) "</li>\r\n")))
+  (define (counted n key)
+    (phrase key (number->string n) (if (> n 1) (string-append (phrase "STRUC_DEF_ELEMENT") "s") (phrase "STRUC_DEF_ELEMENT"))))
+  (define (add xs x) (if (or (not x) (string=? x "") (member x xs)) xs (append xs (list x))))
+  (define (body)
+    (define-values (refs exts slices supports outright nested fixeds prohibits)
+      (for/fold ([refs '()] [exts '()] [slices '()] [supports 0] [outright 0] [nested 0] [fixeds 0] [prohibits 0])
+                ([e (in-list elements)] #:when (string-contains? (path-of e) "."))
+        (define required? (eqv? (hash-ref e 'min #f) 1))
+        (define nest? (and required? (nested? e)))
+        (define-values (refs* exts*)
+          (for/fold ([refs refs] [exts exts]) ([t (in-list (hash-ref e 'type '()))])
+            (define profiles (map (lambda (u) (pinned defs pin u)) (hash-ref t 'profile '())))
+            (define-values (refs1 exts1)
+              (if (and (pair? profiles) (> (string-length (car profiles)) 40) (not (datatype? (tail40 (car profiles)))))
+                  (cond [(string-suffix? (path-of e) ".extension") (values refs (add exts (summarise-extension profiles #f)))]
+                        [(string-suffix? (path-of e) ".modifierExtension") (values refs (add exts (summarise-extension profiles #t)))]
+                        [else (values (for/fold ([rs refs]) ([u (in-list profiles)]) (add rs (describe-profile u))) exts)])
+                  (values refs exts)))
+            (values (for/fold ([rs refs1]) ([u (in-list (hash-ref t 'targetProfile '()))]) (add rs (describe-profile (pinned defs pin u))))
+                    exts1)))
+        (define path (path-of e))
+        (values refs* exts*
+                (if (and (hash-has-key? e 'slicing) (not (string-suffix? path ".extension")) (not (string-suffix? path ".modifierExtension")))
+                    (add slices (describe-slice path (hash-ref e 'slicing)))
+                    slices)
+                (if (eq? (hash-ref e 'mustSupport #f) #t) (add1 supports) supports)
+                (if (and required? (not nest?)) (add1 outright) outright)
+                (if nest? (add1 nested) nested)
+                (if (for/or ([k (in-hash-keys e)]) (string-prefix? (symbol->string k) "fixed")) (add1 fixeds) fixeds)
+                (if (equal? (hash-ref e 'max #f) "0") (add1 prohibits) prohibits))))
+    (define counts
+      (filter values
+              (list (and (or (> outright 0) (> nested 0))
+                         (string-append (counted outright "SD_SUMMARY_MANDATORY")
+                                        (if (> nested 0) (counted nested "SD_SUMMARY_NESTED_MANDATORY") "")))
+                    (and (> supports 0) (counted supports "SD_SUMMARY_MUST_SUPPORT"))
+                    (and (> fixeds 0) (counted fixeds "SD_SUMMARY_FIXED"))
+                    (and (> prohibits 0) (counted prohibits "SD_SUMMARY_PROHIBITED")))))
+    (define (listed xs title intro)
+      (if (null? xs) ""
+          (string-append "<p><b>" title "</b></p>\r\n<p>" intro ":</p>\r\n<ul>\r\n" (apply string-append xs) "\r\n</ul>\r\n\r\n")))
+    (define fmm (fmm-text p))
+    (string-append
+     "<a name=\"" (if all? "a" "s") "-summary\"> </a>\r\n<p><b>\r\n" (phrase "GENERAL_SUMM") "\r\n</b></p>\r\n"
+     (if (null? counts) "" (string-append "<p>" (string-join counts "<br/> ") "</p>"))
+     (listed refs (phrase "STRUC_DEF_STRUCTURES") (phrase "STRUC_DEF_THIS_REFERS"))
+     (listed exts (phrase "STRUC_DEF_EXTENSIONS") (phrase "STRUC_DEF_REFERS_EXT"))
+     (listed slices (phrase "STRUC_DEF_SLIC")
+             (phrase "SD_SUMMARY_SLICES" (string-append "<a href=\"" (site-spec-path s) "/profiling.html#slices\">") "</a>"))
+     (if fmm
+         (string-append "<p><b><a class=\"fmm\" href=\"http://hl7.org/fhir/versions.html#maturity\" title=\"Maturity Level\">"
+                        (phrase "CANON_REND_MATURITY") "</a></b>: " (format "~a" fmm) "</p>\r\n")
+         "")))
+  (and (not (equal? (hash-ref p 'type #f) "Extension"))
+       (string-append "<div data-fhir=\"generated\">"
+                      (with-handlers ([exn:fail? (lambda (x) (string-append "<p><i>" (escape-xml (exn-message x)) "</i></p>"))])
+                        (body))
+                      "</div>")))
 
 ;; search-params : Maker   the search parameters of the profile's type
 ;; (StructureDefinitionRenderer.searchParameters): every search parameter in the context whose base
@@ -957,6 +1091,7 @@
         (cons "ip-statements" ip-statements-view)
         (cons "xref" value-set-xref)
         (cons "search-params" (sd-only search-params))
+        (cons "summary-all" (sd-only (profile-summary #t)))
         (cons "changes" (lambda (p r s) (and (member (hash-ref r 'resourceType #f) '("ValueSet" "CodeSystem"))
                                              (change-summary p r s))))))
 
@@ -1122,6 +1257,17 @@
     (check-true (string-contains? t "<a href=\"http://hl7.org/fhir/R4/patient.html\">patient</a>"))
     (check-false (regexp-match? #rx">c<" t))
     (check-true (< (caar (regexp-match-positions #rx">a<" t)) (caar (regexp-match-positions #rx"<td>b</td>" t)))))
+  ;; a profile's summary: a required element with no snapshot to place it counts as nested, as the
+  ;; publisher counts it; a slicing's sentence takes the count first
+  (let ([t ((profile-summary #f)
+            (hasheq 'type "Patient" 'derivation "constraint"
+                    'differential (hasheq 'element (list (hasheq 'id "Patient" 'path "Patient")
+                                                         (hasheq 'id "Patient.gender" 'path "Patient.gender" 'min 1 'mustSupport #t)
+                                                         (hasheq 'id "Patient.name" 'path "Patient.name"
+                                                                 'slicing (hasheq 'rules "closed" 'discriminator (list (hasheq 'type "value" 'path "use")))))))
+            (hasheq 'resourceType "StructureDefinition") s)])
+    (check-true (string-contains? t "<p>Mandatory: 0 element(1 nested mandatory element)<br/> Must-Support: 1 element</p>"))
+    (check-true (string-contains? t "<li>The element 1 is sliced based on the value of Patient.name (Closed)</li>")))
   (define fr (resource-fragments ex s))
   (check-equal? (map car fr)
                 '("Patient-ex-maturity-en.xhtml" "Patient-ex-maturity.xhtml" "Patient-ex-status-en.xhtml" "Patient-ex-status.xhtml"
