@@ -9,6 +9,19 @@
 (module+ test
   (require rackunit fhir/kernel/spec-driven (prefix-in core: fhir/core/r4/codes)
            (prefix-in tools: fhir/igtools/codes))
+  (test-case "site/pages.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/pages.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("http://hl7.org/fhir/StructureDefinition/implementationguide-page"
+                          . "the page a resource of an IG is rendered at: the IG Publisher's own, which no package defines")
+                         ("http://hl7.org/fhir/tools/StructureDefinition/resource-information"
+                          . "the kind of artifact the IG Publisher says a resource is: its own, which no package defines")
+                         ("example" . "a kind of resource in the template's page defaults (config.json)")
+                         ("0" . "the table of contents' number")))
+     '()))
   (test-case "site/template.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/template.rkt" "fhir")
