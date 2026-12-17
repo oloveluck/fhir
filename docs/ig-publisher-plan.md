@@ -321,6 +321,15 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    or exclude it, its profiles that bind it in their differential, questionnaires that offer it,
    plans whose triggers filter by it, each kind by url, else the sentence that it is not used
    here; and a value set's or code system's `changes` (empty, as `sd-changes`): 72 and 72 of 72.
+   *The search parameters of a profile's type* (`search-params`: searchParameters): every search
+   parameter in the context whose base is the type, one a code (the guide's own over another
+   package's, else the one of fewer bases), sorted, its description's markdown with links to the
+   specification made absolute: 38 of 64 the same, and the other 26 one cause. The publisher keeps
+   every version of a url it loads (the core package's, the extensions package 5.3.0 IPS names and
+   5.2.0 IPA names) and keeps the first of equals in the order of a Java hash set of objects
+   (CanonicalResourceManager's `allResources`, no hash of its own): for IPS it chose 5.2.0's
+   `researchStudy` and `mothersMaidenName`, 5.3.0's `age` and the core's `birthOrderBoolean`. That
+   order cannot be reproduced; here the newest version is chosen.
    Not yet: the grid, the grouped element view, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.

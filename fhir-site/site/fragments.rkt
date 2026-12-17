@@ -34,6 +34,9 @@
 ;;;   `code-display` (system version code -> display|#f: what the terminology server says a code is
 ;;;   called) and `fetched-value-set` (url -> (cons ValueSet page)|#f: a value set the terminology
 ;;;   server holds and the packages do not) — txcache.rkt reads both from a guide's input-cache.
+;;;   `search-parameters` (-> (listof (list SearchParameter web-path|#f package-id))): every search
+;;;   parameter in the build's context — the guide's, its dependencies', the core's — with its page
+;;;   (none for the core's: its package gives them none) and the package it came from.
 ;;;   A Maker is (Published Resource Site -> string|#f): #f when the IG Publisher writes no such
 ;;;   fragment for the resource.
 ;;;   A Fragment is (cons file-name text), the name relative to `_includes`.
@@ -51,6 +54,7 @@
                   code:contact-point-system code:codesystem-content-mode)
          fhir/site/phrases fhir/site/xhtml fhir/site/definitions
          (only-in fhir/site/commonmark commonmark->html)
+         (only-in fhir/site/profile-dictionary spec-links spec-targets)
          (only-in fhir/site/profile-table profile-table supplemented-differential)
          (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
          (only-in fhir/site/profile-invariants invariants-table)
@@ -76,7 +80,7 @@
           [escape-xml (-> (or/c string? #f) string?)]))
 
 (struct site (ig package-id spec-path version example? readable? languages definitions run-date guide-resources formats property
-              snapshot code-display fetched-value-set) #:transparent)
+              snapshot code-display fetched-value-set search-parameters) #:transparent)
 
 ;; wrap-liquid : string -> string   a fragment's text kept from Liquid (wrapLiquid)
 (define (wrap-liquid s) (string-append "{% raw %}" s "{% endraw %}"))
@@ -626,6 +630,61 @@
             (string-append "<ul>\r\n" (apply string-append entries) "</ul>\r\n"))
         (change-summary p r s))))
 
+;; search-params : Maker   the search parameters of the profile's type
+;; (StructureDefinitionRenderer.searchParameters): every search parameter in the context whose base
+;; is the type, one a code — the guide's own over another package's, else the one of fewer bases,
+;; else the newest version of a url (the publisher's own choice between equals is the order of a
+;; Java hash set of objects, which nothing here can reproduce) — sorted by code: its name (a link
+;; to its page when it has one), its type (a link to the search page of the specification), its
+;; description (markdown, links relative to the specification made absolute) and its expression.
+(define (search-params p r s)
+  (define type (hash-ref p 'type #f))
+  (define spec (site-spec-path s))
+  (define secure (if (string-prefix? spec "http:") (string-append "https:" (substring spec 5)) spec))
+  (define links (spec-links (string-append spec "/") (spec-targets p)))
+  (define (local? c) (equal? (third c) (site-package-id s)))
+  (define (bases c) (length (hash-ref (first c) 'base '())))
+  (define (version c) (let ([v (hash-ref (first c) 'version #f)]) (if (string? v) v "")))
+  (define (preferred? c e)
+    (cond [(not (eq? (local? c) (local? e))) (local? c)]
+          [(not (= (bases c) (bases e))) (< (bases c) (bases e))]
+          [else (and (equal? (hash-ref (first c) 'url #f) (hash-ref (first e) 'url #f))
+                     (version<? (version e) (version c)))]))
+  (define chosen
+    (for/fold ([h (hash)]) ([c (in-list ((site-search-parameters s)))]
+                            #:when (member type (hash-ref (first c) 'base '())))
+      (define code (hash-ref (first c) 'code ""))
+      (define e (hash-ref h code #f))
+      (if (or (not e) (preferred? c e)) (hash-set h code c) h)))
+  (define (td . kids) (el "td" '() kids))
+  (define (bold t) (td (el "b" '() (list (txt t)))))
+  (define (row c)
+    (define sp (first c))
+    (define md (let ([d (hash-ref sp 'description #f)]) (if (string? d) (string-trim (links d) #:left? #f) "")))
+    (el "tr" '()
+        (list (if (second c) (td (el "a" (list (cons "href" (second c))) (list (txt (hash-ref sp 'code ""))))) (td (txt (hash-ref sp 'code ""))))
+              (td (el "a" (list (cons "href" (string-append secure "/search.html#" (hash-ref sp 'type ""))))
+                      (list (txt (hash-ref sp 'type "")))))
+              (td (el "div" '() (or (parse-xhtml-fragment (or (commonmark->html md) "")) '())))
+              (td (el "code" '() (list (txt (or (hash-ref sp 'expression #f) ""))))))))
+  (and type
+       (compose-xhtml
+        (el "table" '(("class" . "list"))
+            (cons (el "tr" '() (list (bold (phrase "GENERAL_NAME")) (bold (phrase "GENERAL_TYPE"))
+                                     (bold (phrase "GENERAL_DESC")) (bold (phrase "SEARCH_PAR_EXP"))))
+                  (for/list ([code (in-list (sort (hash-keys chosen) string<?))]) (row (hash-ref chosen code)))))
+        #:pretty? #t)))
+
+;; version<? : string string -> boolean   two versions compared part by part, numbers as numbers
+(define (version<? a b)
+  (define (parts v) (map (lambda (x) (or (string->number x) x)) (string-split v #rx"[.-]")))
+  (let loop ([x (parts a)] [y (parts b)])
+    (cond [(null? y) #f]
+          [(null? x) #t]
+          [(equal? (car x) (car y)) (loop (cdr x) (cdr y))]
+          [(and (number? (car x)) (number? (car y))) (< (car x) (car y))]
+          [else (string<? (format "~a" (car x)) (format "~a" (car y)))])))
+
 ;; resource-title : json -> string   how the IG Publisher names a guide's resource
 ;; (FetchedResource.getTitle): its `name` when that is text, else `Type/id`
 (define (resource-title x)
@@ -897,6 +956,7 @@
         (cons "eview-all" (sd-only element-view))
         (cons "ip-statements" ip-statements-view)
         (cons "xref" value-set-xref)
+        (cons "search-params" (sd-only search-params))
         (cons "changes" (lambda (p r s) (and (member (hash-ref r 'resourceType #f) '("ValueSet" "CodeSystem"))
                                              (change-summary p r s))))))
 
@@ -1045,8 +1105,23 @@
   (define ig (hasheq 'resourceType "ImplementationGuide" 'id "g" 'url "http://x/ImplementationGuide/g"
                      'version "1.0" 'packageId "x.y"))
   (define s (site ig "x.y" "http://hl7.org/fhir/R4" "dev" (lambda (r) (equal? (hash-ref r 'id) "ex")) (lambda (r) #t) '("en") (lambda (u) #f) "2026-01-02T03:04:05+00:00" '() '("json") (lambda (r n) #f)
-                  (lambda (r) #f) (lambda (sys v c) #f) (lambda (u) #f)))
+                  (lambda (r) #f) (lambda (sys v c) #f) (lambda (u) #f) (lambda () '())))
   (define ex (hasheq 'resourceType "Patient" 'id "ex"))
+  ;; search-params: one a code — the guide's own, else the one of fewer bases — sorted by code
+  (let* ([sp (lambda (code bases [d "d"]) (hasheq 'resourceType "SearchParameter" 'url (string-append "http://x/" code (number->string (length bases)))
+                                                  'code code 'base bases 'type "token" 'description d 'expression "Patient.x"))]
+         [s2 (struct-copy site s [search-parameters
+                                  (lambda () (list (list (sp "b" '("Patient" "Person")) #f "core")
+                                                   (list (sp "b" '("Patient") "the [patient](patient.html)") #f "core")
+                                                   (list (sp "a" '("Patient" "Person")) "SearchParameter-a.html" "x.y")
+                                                   (list (sp "a" '("Patient")) #f "core")
+                                                   (list (sp "c" '("Observation")) #f "core")))])]
+         [t (search-params (hasheq 'type "Patient") (hasheq 'resourceType "StructureDefinition") s2)])
+    (check-true (string-contains? t "<td>\r\n      <a href=\"SearchParameter-a.html\">a</a>\r\n    </td>"))
+    (check-true (string-contains? t "<a href=\"https://hl7.org/fhir/R4/search.html#token\">token</a>"))
+    (check-true (string-contains? t "<a href=\"http://hl7.org/fhir/R4/patient.html\">patient</a>"))
+    (check-false (regexp-match? #rx">c<" t))
+    (check-true (< (caar (regexp-match-positions #rx">a<" t)) (caar (regexp-match-positions #rx"<td>b</td>" t)))))
   (define fr (resource-fragments ex s))
   (check-equal? (map car fr)
                 '("Patient-ex-maturity-en.xhtml" "Patient-ex-maturity.xhtml" "Patient-ex-status-en.xhtml" "Patient-ex-status.xhtml"

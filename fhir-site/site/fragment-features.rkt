@@ -76,6 +76,7 @@
     ("maps-classic-all" "with every element") ("maps-classic-diff" "of the differential's elements")
     ("maps-classic-diff-all" "of the differential's elements, every one")
     ("changes" "a value set's or code system's changes since an earlier version: empty, as sd-changes")
+    ("search-params" "the search parameters of a profile's type, one a code, as a table: name, type, description, expression")
     ("xref" "what in the guide uses a value set: value sets that include or exclude it, profiles that bind it, questionnaires and plans")
     ("sd-changes" "empty: no earlier version is named to compare with")
     ("adl" "empty: no profile is made from an ADL archetype") ("adl-all" "empty, as adl")

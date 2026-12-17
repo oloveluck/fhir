@@ -32,7 +32,9 @@
 (provide (contract-out
           [dictionary (->* (ctx? hash? (listof hash?) (integer-in 1 4) string?) (#:profiled-out? boolean?) string?)]
           [classic-mappings (-> string? hash? boolean? boolean? string?)]
-          [package-file (-> path-string? (listof string?) (or/c string? #f))]))
+          [package-file (-> path-string? (listof string?) (or/c string? #f))]
+          [spec-links (-> string? set? (-> string? string?))]
+          [spec-targets (-> hash? set?)]))
 
 (define (ref h k [d #f]) (if (hash? h) (hash-ref h k d) d))
 (define (str h k) (let ([v (ref h k)]) (and (string? v) v)))
