@@ -1,11 +1,23 @@
-# A plan: a guide's web site from its package
+# A plan: a guide's web site, built by this toolkit
 
-The owner, 2026-12-17: "I just want to generate a docs site like the IG publisher but better and
-faster from an IG package." (Before that: "retargeting my IG compiler to have the functionality
-of the FHIR IG publisher"; Scribble was a first idea and is not required.)
+The owner, 2026-12-17: "The issue the IG publisher now is that it's very slow and requires a lot
+of heavy dependencies. I'm hoping to be able to use my compiler and language oriented approach
+with racket to do better but have all of the same powerful features." Before that: "a docs site
+like the IG publisher but better and faster from an IG package"; Scribble was a first idea and is
+not required.
 
-Nothing in this plan is built. It says what the input holds, what the site must show, how it will
-be measured, and the decisions left to the owner.
+So the goal is a replacement for the IG Publisher: the same features, from the same sources a
+guide's author has today (sushi-config.yaml, FSH, resources, pages in Markdown with Liquid
+includes), as one program with no Java, no Ruby and no terminology server needed, and fast —
+built the way this toolkit builds everything: each artifact compiled once, the site a function of
+the definitions, an unchanged artifact not built again. A published package is a second input:
+any guide's site from its package alone.
+
+The official tool's dependencies, as it runs: Java (publisher.jar), Ruby and Jekyll (the pages),
+a template package, the dependency packages, and tx.fhir.org over the network (terminology). This
+toolkit's: one standalone program (`build-tools.sh`), the packages, nothing on the network.
+
+Nothing in this plan is built. Step 0 measures the official tool first.
 
 ## 1. The input: what a published package holds
 
@@ -67,8 +79,10 @@ not from a package. So two oracles, both committed before the site is built:
 
 ## 4. Steps
 
-0. **Oracles.** Fetch the published pages of the five guides' artifacts, keep their normal form;
-   time the official tool on IPS's and mCODE's sources.
+0. **The official tool, run here.** Build a small guide and IPS 2.0.1 from their sources with
+   `publisher.jar` and Jekyll; record what it needed installed, its time by phase, and what it
+   wrote (pages, fragments, products, QA). Keep the published pages' normal form for the five
+   guides. This is the baseline every step is compared with.
 1. **A site from one package.** `raco fhir site <package> -o <dir>`: a page per resource with its
    given narrative and JSON, the artifact index, the home page and page tree. US Core 8 browsable
    end to end, every link resolving.
