@@ -29,6 +29,11 @@
 ;;;   ("json", and "xml" and "ttl" for a build that writes those: this toolkit's builds write JSON
 ;;;   alone), and a property of a resource's page configuration (stubs.rkt's `property`: the
 ;;;   template's config.json defaults, by the resource's kind).
+;;;   For the profile tables it holds three procedures: `snapshot` (a StructureDefinition -> the same
+;;;   with the snapshot to draw, or #f: the build's own generator, or the snapshot a run published),
+;;;   `code-display` (system version code -> display|#f: what the terminology server says a code is
+;;;   called) and `fetched-value-set` (url -> (cons ValueSet page)|#f: a value set the terminology
+;;;   server holds and the packages do not) — txcache.rkt reads both from a guide's input-cache.
 ;;;   A Maker is (Published Resource Site -> string|#f): #f when the IG Publisher writes no such
 ;;;   fragment for the resource.
 ;;;   A Fragment is (cons file-name text), the name relative to `_includes`.
@@ -44,6 +49,7 @@
                   code:contact-point-system code:codesystem-content-mode)
          fhir/site/phrases fhir/site/xhtml fhir/site/definitions
          (only-in fhir/site/commonmark commonmark->html)
+         (only-in fhir/site/profile-table profile-table)
          (only-in fhir/site/template ig-parameter)
          (only-in fhir/site/stubs replaced)
          (only-in fhir/igtools/codes code:ig-parameters)
@@ -57,7 +63,8 @@
           [wrap-liquid (-> string? string?)]
           [escape-xml (-> (or/c string? #f) string?)]))
 
-(struct site (ig package-id spec-path version example? readable? languages definitions run-date guide-resources formats property) #:transparent)
+(struct site (ig package-id spec-path version example? readable? languages definitions run-date guide-resources formats property
+              snapshot code-display fetched-value-set) #:transparent)
 
 ;; wrap-liquid : string -> string   a fragment's text kept from Liquid (wrapLiquid)
 (define (wrap-liquid s) (string-append "{% raw %}" s "{% endraw %}"))
@@ -505,7 +512,18 @@
         (cons "shex" (sd-only (not-yet "yet to be done: shex as html")))
         (cons "json-schema" (sd-only (not-yet "yet to be done: json schema as html")))
         (cons "summary" summary-of)
-        (cons "summary-table" summary-table-of)))
+        (cons "summary-table" summary-table-of)
+        (cons "snapshot" (sd-only (lambda (p r s) (snapshot-table p r s))))))
+
+;; snapshot-table : Maker   the snapshot view of a profile (StructureDefinitionRenderer's
+;; generateTable over the snapshot), drawn from the snapshot the Site gives
+(define (snapshot-table p r s)
+  (define sd ((site-snapshot s) r))
+  (and sd (hash-ref sd 'snapshot #f)
+       (compose-xhtml (profile-table sd (site-definitions s) (string-append (site-spec-path s) "/")
+                                    #:prefix "s" #:id-suffix "S"
+                                    #:code-display (site-code-display s)
+                                    #:fetched-value-set (site-fetched-value-set s)))))
 
 ;; resource-fragments : Resource Site -> (listof Fragment)   every fragment of `kinds` the IG
 ;; Publisher writes for the resource
@@ -526,7 +544,8 @@
   (require rackunit)
   (define ig (hasheq 'resourceType "ImplementationGuide" 'id "g" 'url "http://x/ImplementationGuide/g"
                      'version "1.0" 'packageId "x.y"))
-  (define s (site ig "x.y" "http://hl7.org/fhir/R4" "dev" (lambda (r) (equal? (hash-ref r 'id) "ex")) (lambda (r) #t) '("en") (lambda (u) #f) "2026-01-02T03:04:05+00:00" '() '("json") (lambda (r n) #f)))
+  (define s (site ig "x.y" "http://hl7.org/fhir/R4" "dev" (lambda (r) (equal? (hash-ref r 'id) "ex")) (lambda (r) #t) '("en") (lambda (u) #f) "2026-01-02T03:04:05+00:00" '() '("json") (lambda (r n) #f)
+                  (lambda (r) #f) (lambda (sys v c) #f) (lambda (u) #f)))
   (define ex (hasheq 'resourceType "Patient" 'id "ex"))
   (define fr (resource-fragments ex s))
   (check-equal? (map car fr)

@@ -50,6 +50,9 @@
 
 ;; the pages the IG Publisher gives some of the core specification's definitions in place of the
 ;; package's paths (its LoaderUtils.getOverride: its own table, not published content)
+;; core-canonical : the core specification's canonical, which tells its package from a guide's
+(define core-canonical "http://hl7.org/fhir")
+
 ;; core-overrides : the IG Publisher's own pages for core types its paths do not name
 ;; (LoaderUtils.getOverride), by the type a core StructureDefinition defines
 (define core-overrides
@@ -87,7 +90,7 @@
     (for*/fold ([h (hash)]) ([p (in-list (reverse packages))]
                              [paths (in-value (package-paths (first p) (second p)))]
                              [(u d) (in-hash (third p))])
-      (define core? (equal? (hash-ref (first p) 'canonical #f) "http://hl7.org/fhir"))
+      (define core? (equal? (hash-ref (first p) 'canonical #f) core-canonical))
       (define override
         (and core? (equal? (str d 'resourceType) "StructureDefinition")
              (equal? (str d 'derivation) (code:type-derivation-rule "specialization"))
@@ -99,10 +102,10 @@
       (hash-update h u (lambda (ds) (cons (def d path (str (first p) 'name) (str (first p) 'url)) ds)) '())))
   (define core-id
     (for/or ([p (in-list packages)])
-      (and (equal? (hash-ref (first p) 'canonical #f) "http://hl7.org/fhir") (str (first p) 'name))))
+      (and (equal? (hash-ref (first p) 'canonical #f) core-canonical) (str (first p) 'name))))
   (define core-web
     (for/or ([p (in-list packages)])
-      (and (equal? (hash-ref (first p) 'canonical #f) "http://hl7.org/fhir") (str (second p) 'webUrl))))
+      (and (equal? (hash-ref (first p) 'canonical #f) core-canonical) (str (second p) 'webUrl))))
   (define base
     (and core-web
          (def (hasheq 'resourceType "StructureDefinition" 'url base-url 'name "Base" 'derivation (code:type-derivation-rule "specialization"))
@@ -115,12 +118,14 @@
     (define ds (hash-ref from-packages url '()))
     (or (hash-ref own url #f)
         (and version (findf (lambda (d) (equal? (str (def-resource d) 'version) version)) ds))
-        ;; with no version: a value set or code system the core specification holds is its copy
-        ;; (the IG Publisher's terminology look-up, findTxResource, answers that one: IPS's
-        ;; bindings to http://hl7.org/fhir/ValueSet/ name R4's pages, never the extensions
-        ;; package's newer copies); anything else the newest a package holds
+        ;; with no version: a value set or code system of the core specification's own namespace
+        ;; is the core's copy (the IG Publisher's terminology look-up, findTxResource, answers that
+        ;; one: IPS's bindings to http://hl7.org/fhir/ValueSet/ name R4's pages, never the
+        ;; extensions package's newer copies); anything else — a terminology.hl7.org code system the
+        ;; core package also carries — the newest a package holds
         (and (pair? ds)
              (member (str (def-resource (car ds)) 'resourceType) '("ValueSet" "CodeSystem"))
+             (string-prefix? url (string-append core-canonical "/"))
              (findf (lambda (d) (equal? (def-package-id d) core-id)) ds))
         (and (pair? ds)
              (for/fold ([best (car ds)]) ([d (in-list (cdr ds))])
