@@ -55,6 +55,7 @@
   [target-cpg guide-target?]
   [target-backport guide-target?]
   [target-bulkdata guide-target?]
+  [target-tools guide-target?]
   [guide-target-for (-> symbol? (or/c guide-target? #f))]
   [guide-targets (listof guide-target?)]
   ;; guide-files : GuideTarget -> (listof (relpath . content))   pure: nothing is written
@@ -311,7 +312,27 @@
                 #:codes '("http://hl7.org/fhir/ValueSet/issue-type"
                           "http://hl7.org/fhir/ValueSet/issue-severity")))
 
-(define guide-targets (list target-sdc target-cpg target-backport target-bulkdata target-core-r4 target-core-r5))
+(define target-tools
+  (guide-target 'tools
+                (lambda () (spec-package-path "inputs/hl7.fhir.uv.tools.r4-1.3.1.tgz"))
+                "hl7.fhir.uv.tools.r4"
+                (list (cons (lambda () (spec-package-path "hl7.fhir.r4.core.tgz")) "hl7.fhir.r4.core")
+                      (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
+                            "hl7.fhir.uv.extensions.r4"))
+                '("igtools") "fhir"
+                #f
+                ;; the extensions the IG Publisher writes into an ImplementationGuide that an
+                ;; implementation guide's web site reads (fhir-site's template.rkt): a guide of no
+                ;; code here, so only what is named is generated
+                '("http://hl7.org/fhir/tools/StructureDefinition/ig-parameter"
+                  "http://hl7.org/fhir/tools/StructureDefinition/implementationguide-resource-logical"
+                  "http://hl7.org/fhir/tools/StructureDefinition/resource-sort")
+                "raco fhir check"
+                ;; the codes of an IG's definition parameters
+                #:codes '("http://hl7.org/fhir/tools/CodeSystem/ig-parameters")
+                #:named-only? #t))
+
+(define guide-targets (list target-sdc target-cpg target-backport target-bulkdata target-tools target-core-r4 target-core-r5))
 (define (guide-target-for id) (findf (lambda (t) (eq? (guide-target-id t) id)) guide-targets))
 
 ;; ---- reading the packages ---------------------------------------------------------------------------

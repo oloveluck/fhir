@@ -67,3 +67,7 @@ inputs/ — packages that are CODEGEN INPUTS only (FHIR 4.0.1, CC0-1.0, from
       Bulk Data Access 2.0.0 (packages.fhir.org, 2026-12-16): fhir/bulkdata/guide/ is generated
       from it (the three `$export` definitions, the server's requirement statement, the codes of
       includeAssociatedData); fhir-server's http/bulk-export.rkt serves the export on them
+  inputs/hl7.fhir.uv.tools.r4-1.3.1.tgz                  sha1 65ece45f98d625bb1a1d8a2728acf28351335a1c
+      The FHIR Tooling Extensions IG 1.3.1 (packages.fhir.org, 2026-12-17; CC0-1.0): the extensions
+      the IG Publisher writes into an ImplementationGuide and its pages. fhir/igtools/ is generated
+      from it; an implementation guide's web site (fhir-site) names them through it

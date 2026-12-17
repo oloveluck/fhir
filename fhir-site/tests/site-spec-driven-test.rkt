@@ -1,0 +1,25 @@
+#lang racket/base
+
+;;; tests/site-spec-driven-test.rkt — the repository's first rule (the root CLAUDE.md, "The rule:
+;;; everything is spec driven"), held for the site's modules that read an ImplementationGuide: they
+;;; name the IG Publisher's extensions and parameters through the tools package's generated modules
+;;; (fhir/igtools/) and type none as text. Each exception is named with its reason. (A name of its
+;;; own: the packages here share the `fhir` collection.)
+
+(module+ test
+  (require rackunit fhir/kernel/spec-driven (prefix-in core: fhir/core/r4/codes)
+           (prefix-in tools: fhir/igtools/codes))
+  (test-case "site/template.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/template.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("http://hl7.org/fhir/StructureDefinition/implementationguide-page"
+                          . "the page a resource of an IG is rendered at: the IG Publisher's own, which no package defines")
+                         ("http://hl7.org/fhir/tools/StructureDefinition/resource-information"
+                          . "the kind of artifact the IG Publisher says a resource is: its own, which no package defines")
+                         ("value" . "a part of the ig-parameter extension, by the name its definition gives it")
+                         ("fcp-approved-specification"
+                          . "a parameter the template's stylesheet reads that the tools package does not list")))
+     '())))
