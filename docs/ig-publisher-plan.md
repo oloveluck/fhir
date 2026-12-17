@@ -1,124 +1,88 @@
-# A plan: the IG Publisher's work, done by this toolkit
+# A plan: a guide's web site from its package
 
-The owner, 2026-12-17: "retargeting my IG compiler to have the functionality of the FHIR IG
-publisher. It's currently in ruby and Java and I think I can compile to scribble and have all of
-the functionality of the official one but maybe even faster."
+The owner, 2026-12-17: "I just want to generate a docs site like the IG publisher but better and
+faster from an IG package." (Before that: "retargeting my IG compiler to have the functionality
+of the FHIR IG publisher"; Scribble was a first idea and is not required.)
 
-Nothing in this plan is built. It says what the official tool does, what this toolkit already
-has, how each step will be measured against the official tool's own output, and the decisions
-left to the owner.
+Nothing in this plan is built. It says what the input holds, what the site must show, how it will
+be measured, and the decisions left to the owner.
 
-## 1. What the official tool is
+## 1. The input: what a published package holds
 
-The IG Publisher (HL7, `publisher.jar`, Java) turns an implementation guide's sources into the
-web site and the package HL7 publishes. Jekyll (Ruby) is the last stage: the publisher writes
-HTML fragments and Liquid data, and Jekyll assembles the pages with the template's layouts. Its
-work, in order:
+Looked at in US Core 8.0.0 (`fhir-spec/hl7.fhir.us.core-8.0.0.tgz`):
 
-1. **Read the guide.** `sushi-config.yaml` (or `ig.ini` and an ImplementationGuide resource),
-   `input/` (FSH, resources, examples, page sources in Markdown and XML, images, includes), the
-   template (a package: layouts, includes, CSS, JavaScript, its own configuration), the
-   dependency packages. Run SUSHI when there is FSH.
-2. **Make the definitions whole.** Snapshots, expansions of value sets (through a terminology
-   server, tx.fhir.org by default), the dependency graph, cross-references (what uses what).
-3. **Check everything.** Every resource validated against its type and claimed profiles,
-   links checked, the guide's own rules (publishing metadata, versions); the QA report
-   (`qa.html`, `qa.json`) lists every issue.
-4. **Write the narratives.** Each resource without its own narrative gets one generated.
-5. **Write the fragments.** For each resource, dozens of HTML fragments that pages include:
-   for a profile the differential, snapshot, key-elements and must-support tables, the
-   dictionary, the mappings, the formal JSON/XML/TTL views, the examples that conform; for a
-   value set its definition and expansion; for a code system its concepts; for a
-   CapabilityStatement, OperationDefinition and SearchParameter their summaries; and the
-   guide-wide ones (artifact index, table of contents, menus, cross-version).
-6. **Assemble the pages** (Jekyll): one page per resource from the template's layouts, the
-   author's pages from Markdown/XML with Liquid includes of the fragments, the menu.
-7. **Write the products.** The package (`package.tgz`), `full-ig.zip`, `definitions.json.zip`
-   and the other format zips, `expansions.json`, the validator pack, spreadsheets, the QA
-   report, the guide's history page.
+- **Every artifact** (67 StructureDefinitions, 108 SearchParameters, 21 ValueSets, 5
+  CodeSystems, 2 CapabilityStatements, an OperationDefinition) and the examples
+  (`package/example/`).
+- **Their narratives, as the official tool wrote them**: a profile's `text.div` already holds its
+  tables (the Patient profile's is 70 KB of HTML). A package this toolkit packs from FSH has none
+  (nothing here writes narratives yet).
+- **The ImplementationGuide resource**: the guide's description, its dependencies, every resource
+  it lists (432, with name, description and whether it is an example), and the page tree
+  (Home, Conformance, Guidance, … each a file name and a title).
+- `other/`: the official tool's validation summary, `spec.internals` (where each resource's page
+  is), and in some packages OpenAPI and XML forms.
 
-It is slow: a guide the size of US Core takes many minutes, and much of it is validation,
-terminology round trips and rendering.
+What it does NOT hold: the author's prose pages (their titles are in the page tree; their text is
+in the guide's source repository), images, and the template.
 
-## 2. What this toolkit already has
+## 2. The output: what the site shows
 
-| Step | Here | State |
-|---|---|---|
-| 1. Read the guide | `fsh/ig-config`, `fsh/project` (SUSHI's work, held to SUSHI text by text), dependency packages, `raco fhir fetch` | done, but no `ig.ini`, no template |
-| 2. Definitions whole | snapshots (`fhir/sd/snapshot`), expansions offline (`fhir-tx`), CRMI dependency tracing (fhir-mcp) | done, offline only |
-| 3. Check | the validator (held to HL7's on 13,000+ cases), `raco fsh check` | done; no QA report, no link check |
-| 4. Narratives | — | **not started** |
-| 5. Fragments | — | **not started** (`fhir/sd/structure` reads a profile as a tree, a start) |
-| 6. Pages | — | **not started** |
-| 7. Products | `raco fsh --pack` (the package) | the package only |
+For every resource: a page with its narrative (given, or generated), its JSON, and views
+computed from the definitions:
 
-So the large new work is 4, 5 and 6: rendering. The rest is wiring what exists.
+- **a profile or extension**: differential, snapshot, key elements and must-support tables, the
+  dictionary of its elements, its bindings and constraints, the examples that claim it, what
+  uses it;
+- **a value set**: its definition and its expansion (offline, `fhir-tx`); **a code system**: its
+  concepts;
+- **a CapabilityStatement, OperationDefinition, SearchParameter**: their summaries;
+- **an example**: its narrative, its JSON, the profiles it claims.
 
-## 3. How it will be measured (the oracle)
+For the guide: a home page from the ImplementationGuide's description, the page tree (a page the
+package has no text for links to the published one at the guide's canonical), an artifact index
+by kind, the dependencies, downloads (the package itself).
 
-The official tool is the truth, run here: `publisher.jar` from HL7's GitHub releases, Jekyll
-from RubyGems, both reachable from a session. Before anything is built:
+"Better" (proposed; each the owner's to choose):
+- **Search** across every artifact, element and code, in the browser.
+- **Fast to build and to load**: a static site, one stylesheet, no Jekyll.
+- **Cross-links** to the dependencies' own pages and to FHIR's core pages.
+- **Two versions compared**: what changed in each profile between two packages of one guide.
+- **Built from any package**, including one packed from FSH here (narratives generated then).
 
-- **Pick the guides.** One small guide written here (the school guide), and two real ones with
-  their full sources from GitHub: IPS 2.0.1 (its FSH is already vendored in fsh) and mCODE
-  4.0.0. Each built by the official tool at a pinned version, offline where it can be.
-- **Keep what it made, committed first**, as data the tests read, not as the site: the list of
-  pages and fragments, each fragment's text and structure in a normal form, every link, every
-  narrative (`text.div`), the QA report's issues, the products' contents, and the wall time.
-- **Each step of the build is then held to it**, by cause, as the validator was held to HL7's:
-  the same pages; each fragment the same in normal form, or a difference under a named class;
-  no link that is broken here and not there; the same QA verdicts; the same package. A
-  difference read once is a class; one under no class fails the test.
-- **Speed** is measured on the same guides on one machine, the official tool's wall time beside
-  this one's, cold and with an unchanged guide built again.
+## 3. How it will be measured
 
-The published guides on hl7.org are a second, weaker oracle (built by other versions of the
-tool).
+There is no single tool to compare with on the same input: the official tool builds from sources,
+not from a package. So two oracles, both committed before the site is built:
+
+- **Content.** The published site of the same version on hl7.org (US Core STU8, IPS 2.0.1, mCODE
+  4.0.0, SDC 4.0.0, CRMI 2.0.0). For each artifact page there, a normal form of what it states
+  (its title, its elements with cardinality, type, flags, binding and short description; a value
+  set's codes; an operation's parameters). Each page here must state the same, or the difference
+  is under a named class; a page there with no page here fails the test.
+- **Links.** Every link on every page resolves (in the site, or to an outside url that answers).
+- **Time.** The site from the package here, against the official tool building the same guide
+  from its sources on the same machine (`publisher.jar` and Jekyll both run here). Not the same
+  input, but the same product: what a guide's author waits for.
 
 ## 4. Steps
 
-0. **Run the official tool here and keep its output** (as above). Measure its time. Find out
-   which outputs a guide's own pages actually include (most guides use a fraction of the
-   fragments): that is the order of work.
-1. **Narratives.** Generated narrative for every resource type the three guides hold, held to
-   the official tool's `text.div` in normal form. It is used by every later step and is the
-   largest single renderer.
-2. **Profile fragments.** Differential, snapshot, key elements, must-support, the dictionary,
-   from `fhir/sd/structure` and the snapshot. These are what make an IG's profile pages.
-3. **Terminology and the rest of the per-resource fragments.** Value sets (definition,
-   expansion), code systems, CapabilityStatement, OperationDefinition, SearchParameter,
-   examples' views.
-4. **Pages.** The template's layouts, the author's Markdown with Liquid includes, the menu and
-   table of contents; the site is browsable and its links resolve.
-5. **QA and products.** The QA report from the validator and the link check; the zips,
-   `expansions.json`, spreadsheets.
-6. **A command.** `raco fhir ig publish <guide>` (or a subcommand of `raco fsh`), incremental:
-   an unchanged resource is not rendered again.
-
-Each step is one guide's pages working end to end before the next kind of fragment is started,
-so there is a usable result early.
+0. **Oracles.** Fetch the published pages of the five guides' artifacts, keep their normal form;
+   time the official tool on IPS's and mCODE's sources.
+1. **A site from one package.** `raco fhir site <package> -o <dir>`: a page per resource with its
+   given narrative and JSON, the artifact index, the home page and page tree. US Core 8 browsable
+   end to end, every link resolving.
+2. **Profile views computed** (`fhir/sd/structure`, snapshots): differential, snapshot, key
+   elements, must-support, dictionary; held to the published pages' content.
+3. **Terminology, operations, capability, search parameters, examples**; held the same way.
+4. **Narratives** where a package has none, for the resource types the guides hold, held to the
+   official narratives in the packages (they are the oracle for that step).
+5. **The "better" parts** the owner chooses (search, version comparison).
 
 ## 5. Decisions for the owner
 
-1. **What "compile to Scribble" means.** Two readings:
-   - **Scribble as the page language** for authors (`#lang scribble`-style pages beside, or
-     instead of, Markdown with Liquid), with the fragments as values a page calls. Existing
-     guides' Markdown must still be read, or no published guide can be built.
-   - **Scribble's renderer as the output.** Its HTML has its own structure and style sheets;
-     making it look like an HL7 guide means overriding most of it.
-
-   Recommended: Scribble's reader (`@`-expressions) as an authoring option, the fragments built
-   as HTML values (x-expressions) in Racket, the template's own CSS and JavaScript reused, and
-   existing Markdown/Liquid read as it is. Then the output can match the official site, and
-   Scribble is the language rather than the renderer.
-2. **Which template.** The HL7 template (`hl7.fhir.template`) is what HL7 guides use; others use
-   the base template. Reproducing the HL7 one first is the honest comparison. Its license must
-   be checked before its assets are copied into the output.
-3. **Terminology online or not.** The official tool asks tx.fhir.org (reachable from here). This
-   toolkit expands offline. Matching its expansions for SNOMED, LOINC and VSAC sets needs the
-   server; offline is faster and is what this toolkit does now.
-4. **What "all of the functionality" covers first.** The official tool has many outputs few
-   guides use (XML and Turtle views, schematrons, spreadsheets, cross-version pages). Proposed:
-   what the three guides' pages include, first; a coverage table (`fhir/kernel/feature-table`)
-   with a row for every fragment and product the official tool writes, so what is not done is a
-   list.
+1. **The pages a package has no text for**: link to the published page (proposed), or leave
+   them out. Generating prose is not proposed.
+2. **Which look.** The HL7 template's layout (familiar to readers; its license must be checked
+   before its assets are used) or a design of this toolkit's own (cleaner, nothing to license).
+3. **Which "better" parts first** (section 2).
