@@ -58,6 +58,7 @@
          (only-in fhir/site/commonmark commonmark->html)
          (only-in fhir/site/profile-dictionary spec-links spec-targets)
          (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
+         (only-in fhir/site/pseudo-json pseudo-json)
          (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
          (only-in fhir/site/profile-invariants invariants-table)
          (only-in fhir/site/profile-terminology terminology-table tx)
@@ -1009,6 +1010,11 @@
                                       #:code-display (site-code-display s)
                                       #:fetched-value-set (site-fetched-value-set s))))))
 
+;; pseudo-json-view : Maker   the profile as annotated JSON (StructureDefinitionRenderer.pseudoJson)
+(define (pseudo-json-view p r s)
+  (define sd ((site-snapshot s) r))
+  (and sd (pseudo-json sd (site-definitions s) (site-spec-path s) #:fetched-value-set (site-fetched-value-set s))))
+
 ;; change-summary : Maker   the changes since an earlier version (CanonicalRenderer.changeSummary):
 ;; written only when the guide names a version to compare with, which no option here does
 (define (change-summary p r s) "")
@@ -1104,6 +1110,7 @@
         (cons "search-params" (sd-only search-params))
         (cons "summary-all" (sd-only (profile-summary #t)))
         (cons "grid" (sd-only grid-view))
+        (cons "pseudo-json" (sd-only pseudo-json-view))
         (cons "changes" (lambda (p r s) (and (member (hash-ref r 'resourceType #f) '("ValueSet" "CodeSystem"))
                                              (change-summary p r s))))))
 

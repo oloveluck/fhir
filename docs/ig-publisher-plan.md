@@ -347,6 +347,13 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    followed: a name is never bold (the test asks `isPrimitive()` of the type REFERENCE, which no
    type reference is), and a binding's description is markdown cut into pieces as a definition is,
    so it ends in two breaks. 64 of 64 (as first run, 6).
+   *The profile as annotated JSON* (`pseudo-json`: StructureDefinitionRenderer.pseudoJson,
+   `fhir/site/pseudo-json`): ported as written, its slips with it (a value set the run found is
+   linked as the core specification's `null.html`, its render file name being unset; `// sliced
+   by` takes the "any order" phrase when the slicing is ordered; a complex extension says "Not
+   handled yet" twice; a pinned core target is plain text, since the look-up of a type by name
+   reads no version). A value set counts as found when the guide's context holds it or the
+   guide's txcache does (the run asked a server for DICOM's CID 29). 64 of 64 (as first run, 8).
    Not yet: the grouped element view, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.

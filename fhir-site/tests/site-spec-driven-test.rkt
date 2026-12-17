@@ -191,4 +191,11 @@
                          ("types.html#Base" . "where the IG Publisher puts that Base on the core specification's web site")
                          ("http://hl7.org/fhir" . "the core specification's canonical, which tells its package from a guide's")
                          ("0" . "a maturity level (structuredefinition-fmm's integer), which the IG Publisher colours as draft")))
+     '()))
+  (test-case "site/pseudo-json.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/pseudo-json.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed '(("0" . "an element's max that prohibits it")))
      '())))
