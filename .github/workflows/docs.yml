@@ -36,6 +36,7 @@ jobs:
             "./fhir-lsp" \
             "./fhir-mcp" \
             "./fhir-api" \
+            "./fhir-site" \
             "https://github.com/oloveluck/fhirpath.git" \
             "https://github.com/oloveluck/vcl.git" \
             "https://github.com/oloveluck/cql.git" \
@@ -60,6 +61,7 @@ jobs:
       - name: The function server, and the Python client over it (clients/python)
         run: |
           raco test fhir-api
+          raco test fhir-site
           raco fhir-api functions | head -3
           python3 clients/python/generate.py --check
           python3 -m pip install --quiet pandas ipython fhir.resources || echo "an optional library could not be installed: the examples that need it are skipped"

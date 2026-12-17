@@ -7,7 +7,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 sources=()
-for package in fhir fhir-spec fhir-tx fhir-validation fhir-server fhir-lsp fhir-mcp fhir-api; do
+for package in fhir fhir-spec fhir-tx fhir-validation fhir-server fhir-lsp fhir-mcp fhir-api fhir-site; do
   sources+=("$root/$package")
 done
 while read -r repository commit; do

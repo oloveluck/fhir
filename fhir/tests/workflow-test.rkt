@@ -26,7 +26,7 @@
 
 ;; the family's packages: none is on the package catalogue, so each must be installed by name
 (define family '("fhir" "fhir-spec" "fhir-tx" "fhir-validation" "fhir-server" "fhir-lsp" "fhir-mcp"
-                 "fhir-api" "fhirpath" "vcl" "cql" "fml" "fsh" "sql-on-fhir" "fhir-examples"))
+                 "fhir-api" "fhir-site" "fhirpath" "vcl" "cql" "fml" "fsh" "sql-on-fhir" "fhir-examples"))
 
 ;; dependencies : package directory -> (listof string)   the package names of its deps and build-deps
 (define (dependencies dir)

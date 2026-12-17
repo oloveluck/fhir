@@ -102,6 +102,16 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
 1. **The renderer, in place of Jekyll.** Liquid and Markdown in Racket, a page at a time, given
    the official `temp/pages` for IPS; held to the official `output/` page by page (normal form:
    the HTML's text and structure, links). Its time against Jekyll's 7 s.
+   *As built so far* (2026-12-17; `fhir-site`, fhir-examples `ig-site/jekyll-compare.rkt`):
+   Liquid is `fhir/site/liquid` (the tags, filters and lax forms the HL7 templates use) and a
+   site source is rendered by `fhir/site/build`. With Jekyll's own Markdown converter plugged in
+   for the 114 texts IPS passes through it (`markdownify`), all 1,553 pages Jekyll writes are the
+   official ones in normal form; the other 8 (`qa*.html`) the IG Publisher writes after Jekyll.
+   The converter needs the IG Publisher's kramdown settings, which it writes into the only
+   configuration Jekyll reads (toc levels 1–3, plain quotes, `<<` and `>>` left as typed).
+   Markdown in Racket is next (a port of kramdown with its GFM parser, held to kramdown's own
+   test cases and to IPS's texts, Jekyll's converter as the oracle at test time). Rendering takes
+   14–16 s against Jekyll's 7 s: speed is still to do.
 2. **`_data` and the page stubs**, from the guide's resources: held to the official `_data/*.json`
    and stubs. Then the renderer gives a site with every page, whose fragments are still the
    official ones.
