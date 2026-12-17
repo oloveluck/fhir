@@ -54,6 +54,7 @@
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed
                        '(("D" . "the table id suffix the IG Publisher gives a profile's differential view (StructureDefinitionRenderer.diff)")
+                         ("0" . "an ElementDefinition's max that prohibits it (span: an element no instance holds)")
                          ("history" . "a kind of fragment the IG Publisher writes (its file name's part)")
                          ("http://hl7.org/fhir/StructureDefinition/"
                           . "a core type's definition named from the type (the IG Publisher's fetchTypeDefinition)")

@@ -78,6 +78,8 @@
     ("sd-changes" "empty: no earlier version is named to compare with")
     ("adl" "empty: no profile is made from an ADL archetype") ("adl-all" "empty, as adl")
     ("idempotence" "whether an operation changes the server's state")
+    ("span" "the profiles of the guide a profile's references lead to, as a table (not for a profile that fixes an Observation's code)")
+    ("spanall" "the same, under the other anchor prefix")
     ("sd-xref" "what in the guide uses the definition (not for a profile with its original source stated or a Composition profile whose constraints describe its sections)")))
 
 ;; XML and Turtle, not made by decision

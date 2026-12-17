@@ -296,7 +296,12 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    first run, 62). And four that are empty or a sentence for every resource of IPS: `sd-changes`
    (only with an earlier version named), `adl` and `adl-all` (only for a profile made from an
    archetype), `idempotence` (an OperationDefinition's `affectsState`): 194 of 194.
-   Not yet: the grid, the element view, span, and drawing from this toolkit's own snapshot.
+   *The profiles a profile leads to* (`span`, `spanall`: generateSpanningTable): the profile, and
+   under it a row for each element whose reference's first target is a profile of the guide, with
+   the cardinality its ancestors give it, drawn by the same table generator as the profile
+   tables. 116 of 116 (as first run, 0: the rows were written without the generator's line
+   breaks).
+   Not yet: the grid, the element view, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

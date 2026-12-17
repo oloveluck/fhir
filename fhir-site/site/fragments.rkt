@@ -58,6 +58,8 @@
          (only-in fhir/site/profile-dictionary dictionary classic-mappings)
          (only-in (submod fhir/site/profile-table shared) table-context)
          (only-in fhir/site/template ig-parameter)
+         (only-in fhir/site/table model title make-row text-cell make-piece row-add-cell! row-add-sub!
+                  set-row-icon! set-row-hint! set-row-anchor! set-model-rows! generate)
          (only-in fhir/site/stubs replaced)
          (only-in fhir/igtools/codes code:ig-parameters)
          (only-in fhir/site/data published-resource status-object published-fmm published-ss
@@ -624,6 +626,99 @@
              (if (zero? (modulo c 80)) "\r\n" ""))))
    (if (> n shown) "</span>" "")))
 
+;; span : string -> Maker   the profiles a profile's references lead to, as a table
+;; (StructureDefinitionRenderer.generateSpanningTable, as the publisher asks it: only profiles of
+;; this guide, its canonical as their prefix; `prefix` is the anchors' — "sp" or "spall"). A row
+;; for the profile, and under it a row for each element that may hold a reference whose first
+;; target profile is one of the guide's; a profile's own references are followed the first time
+;; it is met. Not made: a profile that fixes an Observation's code (the content cell summarises
+;; the fixed value, which is not done here).
+(define ((span prefix) p r s)
+  (define defs (site-definitions s))
+  (define canonical (hash-ref (site-ig s) 'url ""))
+  (define guide-base (regexp-replace #rx"/ImplementationGuide/.*$" canonical ""))
+  (define (snapshot-of sd) (let ([x ((site-snapshot s) sd)]) (and x (hash-ref (hash-ref x 'snapshot (hasheq)) 'element #f))))
+  (define (page-of sd) (let ([d (defs (hash-ref sd 'url ""))]) (if d (def-path d) (format "StructureDefinition-~a.html" (hash-ref sd 'id)))))
+  (define constraint? (lambda (sd) (equal? (hash-ref sd 'derivation #f) (code:type-derivation-rule "constraint"))))
+  (define processed (make-hash))
+  (define fixes-code? #f)
+  ;; entry : string string StructureDefinition -> Row
+  (define (entry name card sd)
+    (define rw (make-row))
+    (if (constraint? sd)
+        (begin (set-row-icon! rw "icon_profile.png") (set-row-hint! rw (phrase "GENERAL_PROF")))
+        (begin (set-row-icon! rw "icon_resource.png") (set-row-hint! rw (phrase "GENERAL_RESOURCE"))))
+    (set-row-anchor! rw (string-append prefix "-" (hash-ref sd 'id "")))
+    (define elements (or (and (constraint? sd) (snapshot-of sd)) '()))
+    (when (for/or ([e (in-list elements)])
+            (and (equal? (hash-ref (hash-ref e 'base (hasheq)) 'path #f) "Observation.code")
+                 (for/or ([k (in-hash-keys e)]) (regexp-match? #rx"^fixed" (symbol->string k)))))
+      (set! fixes-code? #t))
+    (row-add-cell! rw (text-cell #f #f name #f #f))
+    (row-add-cell! rw (text-cell #f #f card #f #f))
+    (row-add-cell! rw (text-cell #f (page-of sd) (hash-ref sd 'type "") #f #f))
+    (row-add-cell! rw (text-cell #f #f (if (constraint? sd)
+                                           (hash-ref sd 'name "")
+                                           (string-append (phrase "STRUC_DEF_FHIR" (hash-ref sd 'name "")) " "))
+                                 #f #f))
+    (define first-time? (not (hash-ref processed (hash-ref sd 'url "") #f)))
+    (hash-set! processed (hash-ref sd 'url "") #t)
+    (when (and first-time? (constraint? sd))
+      (for ([e (in-list elements)]
+            #:when (and (not (equal? (hash-ref e 'max #f) "0")) (pair? (hash-ref e 'type '()))))
+        (define card (span-cardinality e elements))
+        (unless (string-suffix? card ".0")
+          (define targets
+            (for*/list ([t (in-list (hash-ref e 'type '()))]
+                        #:when (member (hash-ref t 'code #f) '("Reference" "canonical" "CodeableReference"))
+                        [u (in-list (hash-ref t 'targetProfile '()))])
+              u))
+          (when (pair? targets)
+            (define d (defs (car targets)))
+            (define target (and d (def-resource d)))
+            (when (and target (constraint? target) (string-prefix? (hash-ref target 'url "") guide-base))
+              (row-add-sub! rw (entry (let ([path (hash-ref e 'path "")])
+                                        (substring path (add1 (or (index-of-char path #\.) -1))))
+                                      card target)))))))
+    rw)
+  (and (constraint? p)
+       (let* ([m (model (hash-ref p 'id "")
+                        (for/list ([t (list (cons "STRUC_DEF_PROPERTY" "STRUC_DEF_PROF_RES") (cons "GENERAL_CARD" "STRUC_DEF_MAX_MIN")
+                                            (cons "GENERAL_CONTENT" "STRUC_DEF_WHAT") (cons "GENERAL_DESC" "STRUC_DEF_DESC_PROF"))])
+                          (title (list (make-piece #:ref "formats.html#table" #:text (phrase (car t)) #:hint (phrase (cdr t))))
+                                 1 '() #f 0 #f '()))
+                        '() "formats.html#table" "help16.png" #f prefix #f " / ")]
+              [top (entry "(focus)" "" r)])
+         (set-model-rows! m (list top))
+         (and (not fixes-code?) (compose-xhtml (generate m))))))
+
+;; index-of-char : string char -> natural|#f
+(define (index-of-char str c) (for/first ([x (in-string str)] [i (in-naturals)] #:when (char=? x c)) i))
+
+;; span-cardinality : ElementDefinition (listof ElementDefinition) -> string   how many an instance
+;; holds, its ancestors counted (getCardinality: an ancestor that may repeat and is not sliced
+;; makes it many, one that may be absent makes it optional)
+(define (span-cardinality e elements)
+  (define (parent-of x)
+    (let loop ([before (reverse (takef elements (lambda (y) (not (eq? y x)))))])
+      (cond [(null? before) #f]
+            [(string-prefix? (hash-ref x 'path "") (string-append (hash-ref (car before) 'path "") ".")) (car before)]
+            [else (loop (cdr before))])))
+  (define-values (mn mx)
+    (let loop ([x e] [mn (hash-ref e 'min 0)]
+               [mx (let ([v (hash-ref e 'max "*")]) (if (equal? v "*") +inf.0 (string->number v)))])
+      (if (not (string-contains? (hash-ref x 'path "") "."))
+          (values mn mx)
+          (let ([n (parent-of x)])
+            (if (not n)
+                (values mn mx)
+                (loop n
+                      (if (eqv? (hash-ref n 'min 0) 0) 0 mn)
+                      (cond [(equal? (hash-ref n 'max #f) "0") 0]
+                            [(and (not (equal? (hash-ref n 'max #f) "1")) (not (hash-has-key? n 'slicing))) +inf.0]
+                            [else mx])))))))
+  (format "~a..~a" mn (if (eqv? mx +inf.0) "*" (inexact->exact mx))))
+
 ;; change-summary : Maker   the changes since an earlier version (CanonicalRenderer.changeSummary):
 ;; written only when the guide names a version to compare with, which no option here does
 (define (change-summary p r s) "")
@@ -709,7 +804,9 @@
         (cons "adl" (sd-only archetype))
         (cons "adl-all" (sd-only archetype))
         (cons "idempotence" idempotence)
-        (cons "sd-xref" (sd-only sd-xref))))
+        (cons "sd-xref" (sd-only sd-xref))
+        (cons "span" (sd-only (span "sp")))
+        (cons "spanall" (sd-only (span "spall")))))
 
 
 ;; classic-mappings-view : Resource Site boolean boolean -> string|#f   maps-classic: the mappings
