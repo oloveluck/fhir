@@ -36,6 +36,7 @@
          codes:map-target-list-mode code:map-target-list-mode
          codes:map-transform code:map-transform
          codes:operation-parameter-use code:operation-parameter-use
+         codes:property-representation code:property-representation
          codes:provenance-activity-type code:provenance-activity-type
          codes:provenance-agent-type code:provenance-agent-type
          codes:provenance-entity-role code:provenance-entity-role
@@ -376,6 +377,14 @@
   "hl7.fhir.r4.core#4.0.1"
   ("http://hl7.org/fhir/operation-parameter-use" "in" "In")
   ("http://hl7.org/fhir/operation-parameter-use" "out" "Out"))
+(define-code-set property-representation
+  "http://hl7.org/fhir/ValueSet/property-representation"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://hl7.org/fhir/property-representation" "xmlAttr" "XML Attribute")
+  ("http://hl7.org/fhir/property-representation" "xmlText" "XML Text")
+  ("http://hl7.org/fhir/property-representation" "typeAttr" "Type Attribute")
+  ("http://hl7.org/fhir/property-representation" "cdaText" "CDA Text Format")
+  ("http://hl7.org/fhir/property-representation" "xhtml" "XHTML"))
 (define-code-set provenance-activity-type
   "http://hl7.org/fhir/ValueSet/provenance-activity-type"
   "hl7.fhir.r4.core#4.0.1"
@@ -605,6 +614,7 @@
    codes:map-target-list-mode
    codes:map-transform
    codes:operation-parameter-use
+   codes:property-representation
    codes:provenance-activity-type
    codes:provenance-agent-type
    codes:provenance-entity-role

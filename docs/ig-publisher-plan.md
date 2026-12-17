@@ -262,8 +262,28 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    (`parse-xhtml-fragment`). A definition now keeps its package's manifest, which the source cell
    reads. In the differential view an element points at what it derives from, so its value set's
    link is in the unchanged style. `tx`, `tx-key`, `tx-must-support`, `tx-diff`,
-   `tx-diff-must-support`: 320 of 320 the same (as first run, 254; the 66 others were that style). Not
-   yet: the dictionary, the grid, the mappings, and drawing from this toolkit's own snapshot.
+   `tx-diff-must-support`: 320 of 320 the same (as first run, 254; the 66 others were that style).
+
+   *The data dictionary* (`fhir/site/profile-dictionary`: the publisher's dict, generateElementInner
+   and its helpers, read from their source). A table of each element's rows — slice name,
+   definition, short, comments, cardinality, binding (with the additional bindings in full, as
+   render(…, fullDoco) draws them), types and their profiles, modifier, must-support, obligations,
+   XML form, summary, requirements, aliases, limits, fixed and pattern values, examples, invariants,
+   LOINC and SNOMED codes, mappings — in five views: the snapshot, without what it prohibits, the
+   differential (each element beside the base's), the key elements (beside the core resource's),
+   the must-support elements. What the dictionary reads from the core package as data: its
+   mapping spaces (`other/mappingSpaces.details`, the links of a mapping's name) and its page list
+   (`other/spec.internals`: the publisher makes a relative link of any markdown it shows absolute
+   when the page is the specification's). Two things the publisher does to the core definitions
+   it loads, measured by what they change: a canonical of the specification's own is pinned to its
+   version (`|4.0.1`), and a relative link is made absolute only for the pages HL7's own list names
+   (`ProfileUtilities.BASE_FILENAMES`, in the tool's code, kept as `publisher-base-pages.rktd` with
+   its provenance). `dict`, `dict-active`, `dict-diff`, `dict-key`, `dict-ms`: 378 of 384 the same
+   (as first run, 0: the first causes were a line break put before every row, a missing value read
+   as `false`, the mapping spaces read from the wrong path). The 6 others are the three logical
+   models' key dictionaries (each in two languages): the publisher compares their root with a
+   `Base` definition its R4 context holds and no R4 package states. Not yet: the grid, the mappings,
+   and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

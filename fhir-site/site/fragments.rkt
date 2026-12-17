@@ -53,6 +53,8 @@
          (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
          (only-in fhir/site/profile-invariants invariants-table)
          (only-in fhir/site/profile-terminology terminology-table tx)
+         (only-in fhir/site/profile-dictionary dictionary)
+         (only-in (submod fhir/site/profile-table shared) table-context)
          (only-in fhir/site/template ig-parameter)
          (only-in fhir/site/stubs replaced)
          (only-in fhir/igtools/codes code:ig-parameters)
@@ -551,7 +553,30 @@
         (cons "tx-key" (sd-only (lambda (p r s) (terminology-view p r s 'key))))
         (cons "tx-must-support" (sd-only (lambda (p r s) (terminology-view p r s 'must-support))))
         (cons "tx-diff" (sd-only (lambda (p r s) (terminology-view p r s 'diff))))
-        (cons "tx-diff-must-support" (sd-only (lambda (p r s) (terminology-view p r s 'diff-must-support))))))
+        (cons "tx-diff-must-support" (sd-only (lambda (p r s) (terminology-view p r s 'diff-must-support))))
+        (cons "dict" (sd-only (lambda (p r s) (dictionary-view p r s 'snapshot #t))))
+        (cons "dict-active" (sd-only (lambda (p r s) (dictionary-view p r s 'snapshot #f))))
+        (cons "dict-diff" (sd-only (lambda (p r s) (dictionary-view p r s 'diff #t))))
+        (cons "dict-key" (sd-only (lambda (p r s) (dictionary-view p r s 'key #t))))
+        (cons "dict-ms" (sd-only (lambda (p r s) (dictionary-view p r s 'must-support #t))))))
+
+;; dictionary-view : Published Resource Site View boolean -> string|#f   dict: the data dictionary of
+;; the elements a view shows (the snapshot's, with or without what the profile prohibits; the
+;; differential's with what it implies; the key elements'; the must-support ones')
+(define (dictionary-view p r s view profiled-out?)
+  (define sd ((site-snapshot s) r))
+  (and sd (hash-ref sd 'snapshot #f)
+       (dictionary (table-context sd (site-definitions s) (string-append (site-spec-path s) "/")
+                                  #:code-display (site-code-display s) #:fetched-value-set (site-fetched-value-set s))
+                   sd
+                   (case view
+                     [(diff) (supplemented-differential sd)]
+                     [(key) (view-elements (key-elements sd (lambda (u) (let ([d ((site-definitions s) u)]) (and d (def-resource d))))))]
+                     [(must-support) (view-elements (must-support-elements sd))]
+                     [else (hash-ref (hash-ref sd 'snapshot) 'element '())])
+                   (case view [(diff) 2] [(must-support) 3] [(key) 4] [else 1])
+                   (case view [(diff) "diff_"] [(must-support) "ms_"] [(key) "key_"] [else ""])
+                   #:profiled-out? profiled-out?)))
 
 ;; terminology-view : Published Resource Site View -> string|#f   tx and txDiff: the bindings of the
 ;; snapshot's elements (all, the key elements', the must-support ones) or of the differential's (all,

@@ -25,7 +25,7 @@
 
 (provide (struct-out el) (struct-out txt) (struct-out comment) hash-map-order
          (contract-out
-          [compose-xhtml (->* ((or/c el? txt? comment? (listof (or/c el? txt? comment?)))) (#:xml? any/c #:pretty? any/c) string?)]
+          [compose-xhtml (->* ((or/c el? txt? comment? (listof (or/c el? txt? comment?)))) (#:xml? any/c #:pretty? any/c #:breaks? any/c) string?)]
           [attr (-> el? string? (or/c string? #f) el?)]
           [add (-> el? (or/c el? txt? comment?) el?)]
           [parse-xhtml-fragment (-> string? (or/c (listof (or/c el? txt? comment?)) #f))]))
@@ -93,10 +93,10 @@
            (loop (sub1 i) (cons node acc)))])))
 (define (broken-node n) (if (el? n) (el (el-name n) (el-attrs n) (broken (el-children n))) n))
 
-;; compose-xhtml : Node|(listof Node) #:xml? #:pretty? -> string
-(define (compose-xhtml node #:xml? [xml? #f] #:pretty? [pretty? #f])
+;; compose-xhtml : Node|(listof Node) #:xml? #:pretty? #:breaks? -> string   (#:breaks? #f: no line break put before a block element)
+(define (compose-xhtml node #:xml? [xml? #f] #:pretty? [pretty? #f] #:breaks? [breaks? #t])
   (define nodes (if (list? node) node (list node)))
-  (define nodes* (if (and (not xml?) (not pretty?)) (map broken-node nodes) nodes))
+  (define nodes* (if (and breaks? (not xml?) (not pretty?)) (map broken-node nodes) nodes))
   (define out (open-output-string))
   (for ([n (in-list nodes*)]) (write-node n "" xml? pretty? out))
   (get-output-string out))

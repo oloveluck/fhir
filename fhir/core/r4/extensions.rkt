@@ -14,6 +14,7 @@
          ext:elementdefinition-isCommonBinding
          ext:elementdefinition-maxValueSet
          ext:elementdefinition-minValueSet
+         ext:elementdefinition-type-must-support
          ext:maxValue
          ext:minValue
          ext:obligation
@@ -87,6 +88,13 @@
                         (list)
                         '("ElementDefinition.binding")
                         "hl7.fhir.r4.core"))
+(define ext:elementdefinition-type-must-support
+  (extension-definition "elementdefinition-type-must-support"
+                        "http://hl7.org/fhir/StructureDefinition/elementdefinition-type-must-support"
+                        '("boolean")
+                        (list)
+                        '("ElementDefinition.type" "ElementDefinition.type.profile" "ElementDefinition.type.targetProfile")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:maxValue
   (extension-definition "maxValue"
                         "http://hl7.org/fhir/StructureDefinition/maxValue"
@@ -228,6 +236,7 @@
    ext:elementdefinition-isCommonBinding
    ext:elementdefinition-maxValueSet
    ext:elementdefinition-minValueSet
+   ext:elementdefinition-type-must-support
    ext:maxValue
    ext:minValue
    ext:obligation

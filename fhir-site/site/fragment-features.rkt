@@ -68,7 +68,10 @@
     ("inv-key" "of the key elements") ("inv-diff" "of the differential's elements")
     ("tx" "the bindings of the snapshot's elements, with their additional bindings, versions and sources (profile-terminology.rkt)")
     ("tx-key" "of the key elements") ("tx-must-support" "of the must-support elements")
-    ("tx-diff" "of the differential's elements") ("tx-diff-must-support" "of those the differential marks must-support")))
+    ("tx-diff" "of the differential's elements") ("tx-diff-must-support" "of those the differential marks must-support")
+    ("dict" "the data dictionary: a table of each element's definition, cardinality, binding, types, values, invariants and mappings (profile-dictionary.rkt)")
+    ("dict-active" "the same without what the profile prohibits") ("dict-diff" "of the differential's elements")
+    ("dict-key" "of the key elements") ("dict-ms" "of the must-support elements")))
 
 ;; XML and Turtle, not made by decision
 (define out (quote ("xml-html" "ttl-html" "pseudo-xml" "pseudo-ttl" "template-xml" "template-ttl")))

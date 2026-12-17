@@ -272,7 +272,9 @@
                          ;; a patient/ scope is held to the Patient compartment (fhir-server auth/)
                          "http://hl7.org/fhir/ValueSet/compartment-type"
                          ;; how a guide's page is made (the site generator: fhir-site)
-                         "http://hl7.org/fhir/ValueSet/guide-page-generation"))
+                         "http://hl7.org/fhir/ValueSet/guide-page-generation"
+                         ;; how an element is written in XML (the data dictionary's XML Format row)
+                         "http://hl7.org/fhir/ValueSet/property-representation"))
                '("http://hl7.org/fhir/StructureDefinition/elementdefinition-bestpractice"
                  "http://hl7.org/fhir/StructureDefinition/minValue"
                  "http://hl7.org/fhir/StructureDefinition/maxValue"
@@ -308,6 +310,8 @@
                  ;; the others it lists name no published extension — `elementdefinition-maxSize`
                  ;; and the rest are `maxSize`…, bestPractice is spelled `bestpractice`)
                  "http://hl7.org/fhir/StructureDefinition/elementdefinition-allowedUnits"
+                 ;; the data dictionary's must-support types (a type, or a profile on it, marked so)
+                 "http://hl7.org/fhir/StructureDefinition/elementdefinition-type-must-support"
                  "http://hl7.org/fhir/StructureDefinition/elementdefinition-graphConstraint")
                (list (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
                            "hl7.fhir.uv.extensions.r4"))))

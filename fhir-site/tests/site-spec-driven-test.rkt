@@ -126,6 +126,23 @@
                          ("http://hl7.org/fhir/us/core"
                           . "a package the IG Publisher names by its own table (getSourcePackageName), which no package states")))
      '()))
+  (test-case "site/profile-dictionary.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/profile-dictionary.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("0" . "an element's max that prohibits it")
+                         ("structure" . "the CSS class of a dictionary's element heading")
+                         ("generated" . "the data-fhir attribute the IG Publisher marks a generated table with")
+                         ("=" . "the first character of a type code that is no type")
+                         ("copy" . "the aria-label of the IG Publisher's copy button")
+                         ("value" . "the name a value is shown under when its element has none")
+                         ("xml" . "the CSS class of an example's XML form")
+                         ("id" . "an element's name in a value's XML form")
+                         ("extension" . "an element's name in a value's XML form")
+                         ("url" . "an attribute's name in a value's XML form")))
+     '()))
   (test-case "site/txcache.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/txcache.rkt" "fhir")

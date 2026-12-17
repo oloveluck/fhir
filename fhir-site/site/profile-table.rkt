@@ -1089,6 +1089,16 @@
 ;; has them)
 (define (obligations-table! cx c exts)
   (unless (null? exts)
+    (define p (role-piece "obligation" #:tag "table"))
+    (set-piece-attrs! p (list (cons "class" "obligation grid")))
+    (set-piece-children! p (obligation-rows cx exts))
+    (cell-add! c p)))
+
+;; obligation-rows : ctx (listof Extension) -> (listof Node)   renderTable's header and a row each
+(define (obligation-rows cx exts)
+  (cond
+   [(null? exts) '()]
+   [else
     (define (subs x name) (for/list ([y (in-list (lst x 'extension))] #:when (equal? (str y 'url) name)) (ext-value y)))
     (define (sub x name) (let ([v (subs x name)]) (and (pair? v) (car v))))
     (define obs (for/list ([x (in-list exts)])
@@ -1120,10 +1130,7 @@
              (if has-eid? (list (apply td (add-between (for/list ([e (in-list (hash-ref o 'eids))]) (el "code" '() (list (txt (substring e (add1 (or (string-index e #\.) -1))))))) (txt ", ")))) '())
              (if has-doco? (list (if (hash-ref o 'doco) (td (txt (hash-ref o 'doco))) (td))) '())
              (if has-filter? (list (if (hash-ref o 'filter) (td (el "code" '() (list (txt (hash-ref o 'filter))))) (td))) '())))))
-    (define p (role-piece "obligation" #:tag "table"))
-    (set-piece-attrs! p (list (cons "class" "obligation grid")))
-    (set-piece-children! p (cons header rows))
-    (cell-add! c p)))
+    (cons header rows)]))
 
 ;; obligation-code-nodes : ctx (listof string) -> (listof Node)   ObligationsRenderer.renderCodes: each
 ;; code (its conformance verb in capitals), linked to its concept in the obligation code system
@@ -1274,20 +1281,34 @@
 (define (ext-value x) (for/or ([(k v) (in-hash x)] #:when (string-prefix? (symbol->string k) "value")) v))
 (define (sub-ext x name) (for/or ([y (in-list (lst x 'extension))] #:when (equal? (str y 'url) name)) (ext-value y)))
 (define (additional-bindings! cx c b)
+  (define rows (additional-binding-rows cx b))
+  (unless (null? rows)
+    (define p (role-piece "binding" #:tag "table"))
+    (set-piece-attrs! p (list (cons "class" "binding grid")))
+    (set-piece-children! p rows)
+    (cell-add! c p)))
+
+;; additional-binding-rows : ctx hash [#:full-doco (string -> (listof Node))] -> (listof Node)   render's header and
+;; a row a binding, or none; with #:full-doco, render(…, fullDoco=true): the any/all column always,
+;; and each binding's documentation as the procedure reads it
+(define (additional-binding-rows cx b #:full-doco [full-doco #f])
   (define bindings
     (for*/list ([x (in-list (lst b 'extension))]
                 [one (in-value
                       (match (str x 'url)
                         [(== max-vs-url) (list (code:additional-binding-purpose "maximum") (ext-value x) #f #f #f)]
                         [(== min-vs-url) (list (code:additional-binding-purpose "minimum") (ext-value x) #f #f #f)]
-                        [(== additional-url) (list (sub-ext x "purpose") (sub-ext x "valueSet") (sub-ext x "shortDoco")
+                        [(== additional-url) (list (sub-ext x "purpose") (sub-ext x "valueSet")
+                                                   (sub-ext x (if full-doco "documentation" "shortDoco"))
                                                    (equal? (sub-ext x "scope") "any") #f)]
                         [_ #f]))]
                 #:when one)
       one))
-  (unless (null? bindings)
+  (cond
+   [(null? bindings) '()]
+   [else
     (define doco? (for/or ([x (in-list bindings)]) (and (caddr x) #t)))
-    (define any? (for/or ([x (in-list bindings)]) (cadddr x)))
+    (define any? (or (and full-doco #t) (for/or ([x (in-list bindings)]) (cadddr x))))
     (define (td . kids) (el "td" (list (cons "style" "font-size: 11px")) kids))
     (define head
       (el "tr" '() (append (list (td (el "b" '() (list (el "a" (list (cons "href" "http://hl7.org/fhir/tools/StructureDefinition-additional-binding.html"))
@@ -1306,11 +1327,11 @@
                    (td (purpose-node (ctx-core cx) (car x))))
              (if any? (list (td (txt (phrase (if (cadddr x) "ADD_BIND_ANY_REP" "ADD_BIND_ALL_REP"))))) '())
              ;; the documentation as innerHTML: parsed inside a div, which stays
-             (if doco? (list (if (caddr x) (td (el "div" '() (list (txt (caddr x))))) (td))) '())))))
-    (define p (role-piece "binding" #:tag "table"))
-    (set-piece-attrs! p (list (cons "class" "binding grid")))
-    (set-piece-children! p (cons head rows))
-    (cell-add! c p)))
+             (if doco? (list (cond [(not (caddr x)) (td)]
+                                   [full-doco (apply td (full-doco (caddr x)))]
+                                   [else (td (el "div" '() (list (txt (caddr x)))))]))
+                 '())))))
+    (cons head rows)]))
 
 ;; purpose-node : string string -> Node   renderPurpose, as an R4 guide writes it
 (define (purpose-node core purpose)
@@ -1567,6 +1588,20 @@
           [(and (txt? (car ns)) (pair? acc) (txt? (car acc)))
            (loop (cdr ns) (cons (txt (string-append (txt-content (car acc)) (txt-content (car ns)))) (cdr acc)))]
           [else (loop (cdr ns) (cons (car ns) acc))])))
+
+;; what the data dictionary (profile-dictionary.rkt) draws with the same readings
+(module+ shared
+  (provide (struct-out ctx) table-context resolve web-path type-code primitive? present type-name
+           resolve-binding obligation? obligation-rows additional-binding-rows slicing-notes
+           ordered-json json-nodes value-type escape-json split-canonical string-index
+           extension-value-definition core-definition-url))
+
+;; table-context : Profile Definitions string #:code-display #:fetched-value-set -> ctx   a context for
+;; reading a profile's snapshot outside the hierarchical table
+(define (table-context sd defs core #:code-display [code-display (λ (system version code) #f)]
+                       #:fetched-value-set [fetched-value-set (λ (url) #f)])
+  (ctx sd defs core (format "StructureDefinition-~a-definitions.html" (str sd 'id)) #f (make-hash) #f #f
+       code-display fetched-value-set (λ (e) #f) #t (λ (e) #f) 'summary '() #f '() #f))
 
 (module+ test
   (require rackunit)
