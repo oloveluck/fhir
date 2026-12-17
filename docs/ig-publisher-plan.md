@@ -199,8 +199,22 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    when it is there: that folder is what a guide keeps so a build needs no server, and IPS's was
    written by the official run, not committed by IPS. Every extension and code the table reads is
    a generated name (`ext:`, `code:`); `fhir-site/tests/site-spec-driven-test.rkt` holds it, its
-   few allowed literals each with a reason. Not yet: the differential, key-elements and
-   must-support tables, the dictionary, and drawing from this toolkit's own snapshot.
+   few allowed literals each with a reason.
+   *Then the differential, and both as fragment kinds* (the same day). The differential table is
+   the differential supplemented as the publisher supplements it (a root when it has none, the
+   ancestors it skips: `SnapshotGenerationPreProcessor.supplementMissingDiffElements`), each row
+   pointed at the snapshot element it became; what a row does not state (a flag, a bound, its
+   types, its short) is that element's, drawn faded, and an element whose documentation the
+   profile states carries "Other Changes: documentation". The publisher marks a value equal to the
+   base on the processed COPY of the differential, which it does not render, so nothing a row
+   states is faded; that is why the rule is "stated or inherited", not "changed or not". IPS: 32
+   of 32 differential tables the official files line for line (4,118 lines; 367 before the
+   supplement and the pointer). `snapshot`, `snapshot-all`, `diff` and `diff-all` are fragment
+   kinds of `fhir/site/fragments` now (the `-all` ones are the same tables under the publisher's
+   other anchor prefix), drawn from the snapshot the Site gives (`site-snapshot`) with the
+   terminology answers it gives (`site-code-display`, `site-fetched-value-set`): 256 of 256
+   fragments the same as the official run's. Not yet: the key-element, must-support, bindings and
+   obligations views, the dictionary, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

@@ -513,17 +513,28 @@
         (cons "json-schema" (sd-only (not-yet "yet to be done: json schema as html")))
         (cons "summary" summary-of)
         (cons "summary-table" summary-table-of)
-        (cons "snapshot" (sd-only (lambda (p r s) (snapshot-table p r s))))))
+        (cons "snapshot" (sd-only (lambda (p r s) (profile-view p r s 'snapshot #f))))
+        (cons "snapshot-all" (sd-only (lambda (p r s) (profile-view p r s 'snapshot #t))))
+        (cons "diff" (sd-only (lambda (p r s) (profile-view p r s 'diff #f))))
+        (cons "diff-all" (sd-only (lambda (p r s) (profile-view p r s 'diff #t))))))
 
-;; snapshot-table : Maker   the snapshot view of a profile (StructureDefinitionRenderer's
-;; generateTable over the snapshot), drawn from the snapshot the Site gives
-(define (snapshot-table p r s)
+;; profile-view : Published Resource Site View boolean -> string|#f   a view of a profile
+;; (the IG Publisher's StructureDefinitionRenderer.snapshot and .diff over generateTable), drawn
+;; from the snapshot the Site gives: the differential view takes what a row inherits from it. A View
+;; is 'snapshot | 'diff; `all?` is the `-all` fragment, the same table under other anchors (the
+;; publisher's unique local prefix and table id suffix for it).
+(define (profile-view p r s view all?)
   (define sd ((site-snapshot s) r))
+  (define diff? (eq? view 'diff))
   (and sd (hash-ref sd 'snapshot #f)
-       (compose-xhtml (profile-table sd (site-definitions s) (string-append (site-spec-path s) "/")
-                                    #:prefix "s" #:id-suffix "S"
-                                    #:code-display (site-code-display s)
-                                    #:fetched-value-set (site-fetched-value-set s)))))
+       (if (null? (hash-ref (hash-ref sd (if diff? 'differential 'snapshot) (hasheq)) 'element '()))
+           ""
+           (compose-xhtml (profile-table sd (site-definitions s) (string-append (site-spec-path s) "/")
+                                        #:diff? diff?
+                                        #:prefix (string-append (if diff? "" "s") (if all? "a" ""))
+                                        #:id-suffix (string-append (if diff? "D" "S") (if all? "A" ""))
+                                        #:code-display (site-code-display s)
+                                        #:fetched-value-set (site-fetched-value-set s))))))
 
 ;; resource-fragments : Resource Site -> (listof Fragment)   every fragment of `kinds` the IG
 ;; Publisher writes for the resource

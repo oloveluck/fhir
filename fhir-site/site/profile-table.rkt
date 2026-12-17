@@ -41,13 +41,16 @@
                                #:fetched-value-set (-> string? (or/c (cons/c hash? string?) #f)))
                               any/c)]))
 
-(struct ctx (sd defs core defs-file prefix anchors constraint-mode? diff? code-display fetched-value-set))
+(struct ctx (sd defs core defs-file prefix anchors constraint-mode? diff? code-display fetched-value-set pointer))
+;; pointer : Element -> Element|#f   SNAPSHOT_DERIVATION_POINTER: in the differential view, the
+;; snapshot element a row's differential element became (what it inherits); #f in the snapshot view
 
 ;; ---- reading the definitions ---------------------------------------------------------------------
 (define (ref h k [d #f]) (if (hash? h) (hash-ref h k d) d))
 (define (str h k) (let ([v (ref h k)]) (and (string? v) v)))
 (define (lst h k) (let ([v (ref h k)]) (if (list? v) v '())))
-(define (has? h k) (let ([v (ref h k)]) (and v (not (null? v)) (not (equal? v "")))))
+(define (has? h k) (let ([v (ref h k)]) (and v (not (null? v)) (not (equal? v ""))))) 
+(define (has-key? h k) (and (hash? h) (hash-has-key? h k)))
 
 ;; the element's path, its last step
 (define (path-of e) (or (str e 'path) ""))
@@ -111,25 +114,83 @@
           [(and (equal? (path-of (car rest)) p) (has? (car rest) 'sliceName)) #t]
           [else (loop (cdr rest))])))
 
+;; ---- the differential, supplemented ---------------------------------------------------------------
+;; supplemented-differential : Profile -> Elements   supplementMissingDiffElements: the differential
+;; with a root when it has none, and the ancestors it skips (`Patient.name` before
+;; `Patient.name.family`), each made of a path and an id alone (insertMissingSparseElements)
+(define (supplemented-differential sd)
+  (define tn (type-name sd))
+  (define diff (lst (ref sd 'differential) 'element))
+  (define rooted
+    (if (or (null? diff) (string-contains? (path-of (car diff)) "."))
+        (cons (hasheq 'path tn 'id tn) diff)
+        diff))
+  (let loop ([i 1] [v (list->vector rooted)])
+    (cond
+      [(>= i (vector-length v)) (vector->list v)]
+      [else
+       (define cur (string-split (path-of (vector-ref v i)) "."))
+       (define last (string-split (path-of (vector-ref v (sub1 i))) "."))
+       (define first-diff
+         (let count ([k 0]) (if (and (< k (length cur)) (< k (length last)) (equal? (list-ref cur k) (list-ref last k))) (count (add1 k)) k)))
+       (define sibling? (and (= (length cur) (length last)) (= first-diff (sub1 (length cur)))))
+       (define child? (and (= (length cur) (add1 (length last))) (= first-diff (length last))))
+       (cond
+         [(or sibling? child?) (loop (add1 i) v)]
+         [else
+          (define path (path-of (vector-ref v i)))
+          (define parent
+            (let up ([j i]) (if (and (> j 0) (not (string-prefix? path (string-append (path-of (vector-ref v j)) ".")))) (up (sub1 j)) (vector-ref v j))))
+          (define parent-depth (add1 (count-dots (path-of parent))))
+          (define child-depth (add1 (count-dots path)))
+          (cond
+            [(> child-depth (add1 parent-depth))
+             (define inserted
+               (for/list ([index (in-range parent-depth (sub1 first-diff) -1)])
+                 (define mtail (string-join (for/list ([k (in-range parent-depth (add1 index))]) (list-ref cur k)) "."))
+                 (hasheq 'path (string-append (path-of parent) "." mtail)
+                         'id (string-append (or (str parent 'id) "null") "." mtail))))
+             ;; each is added at i in turn, so the last made stands first
+             (define l (vector->list v))
+             (loop (add1 i) (list->vector (append (take l i) (reverse inserted) (drop l i))))]
+            [else (loop (add1 i) v)])])])))
+
+(define (count-dots p) (for/sum ([c (in-string p)]) (if (char=? c #\.) 1 0)))
+
+;; derivation-pointer : Profile Elements -> (Element -> Element|#f)   each row's snapshot element,
+;; by id (else path): what the snapshot generator left on a stated element, and what
+;; linkInferredDiffElements gives an inserted one (never the inserted root)
+(define (derivation-pointer sd elements)
+  (define snap (lst (ref sd 'snapshot) 'element))
+  (define by-id (for/hash ([e (in-list snap)] #:when (str e 'id)) (values (str e 'id) e)))
+  (define stated (for/hasheq ([e (in-list (lst (ref sd 'differential) 'element))]) (values e #t)))
+  (define table
+    (for/hasheq ([e (in-list elements)] [i (in-naturals)]
+                 #:when (or (> i 0) (hash-ref stated e #f)))
+      (values e (or (and (str e 'id) (hash-ref by-id (str e 'id) #f))
+                    (for/first ([t (in-list snap)] #:when (equal? (path-of t) (path-of e))) t)))))
+  (λ (e) (hash-ref table e #f)))
+
 ;; ---- the table -----------------------------------------------------------------------------------
 ;; profile-table : Profile Definitions string #:diff? #:prefix #:id-suffix -> el
 (define (profile-table sd defs core #:diff? [diff? #f] #:prefix [prefix #f] #:id-suffix [id-suffix ""]
                        #:code-display [code-display (λ (system version code) #f)]
                        #:fetched-value-set [fetched-value-set (λ (url) #f)])
-  (define elements (lst (ref sd (if diff? 'differential 'snapshot)) 'element))
+  (define elements (if diff? (supplemented-differential sd) (lst (ref sd 'snapshot) 'element)))
   (define cx (ctx sd defs core (format "StructureDefinition-~a-definitions.html" (str sd 'id)) prefix (make-hash)
                   (and (equal? (str sd 'derivation) (code:type-derivation-rule "constraint")) (uses-must-support? elements)) diff?
-                  code-display fetched-value-set))
+                  code-display fetched-value-set
+                  (if diff? (derivation-pointer sd elements) (λ (e) #f))))
   (define m (normal-table (string-append (str sd 'id) id-suffix) core #:prefix prefix))
   (when (pair? elements)
     (define rows (box '()))
-    (gen-element! cx rows (car elements) elements #f #t #f)
+    (gen-element! cx rows (car elements) elements diff? #t #f)
     (set-model-rows! m (unbox rows)))
   (generate m))
 
 (define (uses-must-support? es) (for/or ([e (in-list es)]) (eq? (ref e 'mustSupport) #t)))
 
-(define (prefix-anchor* cx a) (if (ctx-prefix cx) (string-append (ctx-prefix cx) "-" a) a))
+(define (prefix-anchor* cx a) (if (non-empty-string? (ctx-prefix cx)) (string-append (ctx-prefix cx) "-" a) a))
 (define (unique-anchor! cx a)
   (define h (ctx-anchors cx))
   (cond [(hash-ref h a #f) => (lambda (c) (hash-set! h a (add1 c)) (format "~a.~a" a (add1 c)))]
@@ -389,20 +450,28 @@
   (define sd (ctx-sd cx))
   (define gc (make-cell))
   (row-add-cell! r gc)
-  (when (eq? (ref e 'isModifier) #t)
-    (styled-text! gc (phrase "STRUC_DEF_MOD") "?!" #f #f #f #f))
-  (define obligations? (has-obligations? e))
-  (cond
-    [(and (eq? (ref e 'mustSupport) #t) obligations?)
-     (styled-text! gc (phrase "STRUC_DEF_OBLIG_SUPP") "SO" "white" red #f #f)]
-    [(eq? (ref e 'mustSupport) #t) (styled-text! gc (phrase "STRUC_DEF_ELE_MUST_SUPP") "S" "white" red #f #f)]
-    [obligations? (styled-text! gc (phrase "STRUC_DEF_OBLIG") "O" "white" red #f #f)])
+  ;; in the differential view a flag the element does not state is its snapshot element's, faded
+  (define inh ((ctx-pointer cx) e))
+  (define (source-of stated?) (if (or stated? (not inh)) e inh))
+  (define (flag! src p) (unless (eq? src e) (piece-style-as! p 'de-emphasized)))
+  (let ([src (source-of (has-key? e 'isModifier))])
+    (when (eq? (ref src 'isModifier) #t)
+      (flag! src (styled-text! gc (phrase "STRUC_DEF_MOD") "?!" #f #f #f #f))))
+  (let* ([src (source-of (or (has-key? e 'mustSupport) (has-obligations? e)))]
+         [obligations? (has-obligations? src)])
+    (cond
+      [(and (eq? (ref src 'mustSupport) #t) obligations?)
+       (flag! src (styled-text! gc (phrase "STRUC_DEF_OBLIG_SUPP") "SO" "white" red #f #f))]
+      [(eq? (ref src 'mustSupport) #t) (flag! src (styled-text! gc (phrase "STRUC_DEF_ELE_MUST_SUPP") "S" "white" red #f #f))]
+      [obligations? (flag! src (styled-text! gc (phrase "STRUC_DEF_OBLIG") "O" "white" red #f #f))]))
   (when (member (or (str (ref e 'base) 'path) (path-of e)) '("Element.id" "Extension.url"))
     (styled-text! gc (phrase "STRUC_DEF_NO_EXT_ID") "NE" #f #f #f #f))
-  (when (eq? (ref e 'isSummary) #t)
-    (styled-text! gc (phrase "STRUC_DEF_ELE_INCLUDED") "\u03A3" #f #f #f #f))
-  (when (eq? (ref e 'mustHaveValue) #t)
-    (styled-text! gc (phrase "STRUC_DEF_ELE") "V" "maroon" #f #f #t))
+  (let ([src (source-of (has-key? e 'isSummary))])
+    (when (eq? (ref src 'isSummary) #t)
+      (flag! src (styled-text! gc (phrase "STRUC_DEF_ELE_INCLUDED") "\u03A3" #f #f #f #f))))
+  (let ([src (source-of (has-key? e 'mustHaveValue))])
+    (when (eq? (ref src 'mustHaveValue) #t)
+      (flag! src (styled-text! gc (phrase "STRUC_DEF_ELE") "V" "maroon" #f #f #t))))
   (define keys (constraint-keys e))
   (when (pair? keys)
     (define p (cell-add-text! gc "C"))
@@ -425,7 +494,7 @@
           [(not ext-sd)
            (cardinality-cell! cx e r used #f)
            (row-add-cell! r (text-cell #f #f (format "?gen-e1? ~a" (lst t 'profile)) #f #f))
-           (description-cell! cx r e #f eurl root? #f)]
+           (description-cell! cx r e inh eurl root? #f)]
           [else
            (define ext-root (car (lst (ref ext-sd 'snapshot) 'element)))
            (set-piece-hint! (car (cell-pieces name-cell)) (phrase "STRUC_DEF_EX_URL" (str ext-sd 'url)))
@@ -438,7 +507,7 @@
        [else
         (cardinality-cell! cx e r used #f)
         (if (equal? (str e 'max) "0") (row-add-cell! r (make-cell)) (types-cell! cx r e root?))
-        (description-cell! cx r e #f #f root? #f)])]
+        (description-cell! cx r e inh #f root? #f)])]
     [else
      (if (and (equal? (str sd 'kind) (code:structure-definition-kind "logical")) (not (string-contains? (path-of e) ".")))
          (row-add-cell! r (make-cell))
@@ -446,7 +515,28 @@
      (if (and (not (equal? (str e 'max) "0")) (not types-row?))
          (types-cell! cx r e root?)
          (row-add-cell! r (make-cell)))
-     (description-cell! cx r e #f #f root? #f)]))
+     (description-cell! cx r e inh #f root? #f)])
+  (when (and (ctx-diff? cx) (equal? (str sd 'derivation) (code:type-derivation-rule "constraint")))
+    (other-changes! cx (last (row-cells r)) e)))
+
+;; other-changes! : ctx Cell Element -> void   addOtherChanges: in the differential view, what the
+;; element changes that the table does not show (its mappings, its documentation), each a link to its
+;; definition. Its pieces are underived, so a prohibited element does not strike them through.
+(define doc-keys '(definition comment requirements label meaningWhenMissing orderMeaning isModifierReason alias))
+(define (other-changes! cx c e)
+  (define changes
+    (append (if (pair? (lst e 'mapping)) (list (phrase "STRUC_DEF_OTHER_CHANGES_MAPPINGS")) '())
+            (if (for/or ([k (in-list doc-keys)]) (has? e k)) (list (phrase "STRUC_DEF_OTHER_CHANGES_DOCUMENTATION")) '())))
+  (unless (null? changes)
+    (define (underived p) (set-piece-underived?! p #t) (cell-add! c p))
+    (unless (null? (cell-pieces c)) (underived (make-piece #:tag "br")))
+    (underived (make-piece #:text (string-append (phrase "STRUC_DEF_OTHER_CHANGES") " ")))
+    (for ([ch (in-list changes)] [i (in-naturals)])
+      (unless (zero? i) (underived (make-piece #:text ", ")))
+      (define p (make-piece #:ref (string-append (ctx-defs-file cx) "#" (or (str e 'id) "")) #:text ch
+                            #:hint (phrase "STRUC_DEF_OTHER_CHANGES_HINT" ch)))
+      (set-piece-style! p "background-color: black; color: white; border-radius: 3px; padding: 0px 3px; text-decoration: none")
+      (underived p))))
 
 (define (piece-style-as-named! p clss style)
   (unless (member clss (piece-classes p)) (set-piece-classes! p (append (piece-classes p) (list clss)))))
@@ -481,15 +571,20 @@
 
 ;; cardinality-cell! : ctx Element Row (boxof boolean) Element|#f -> void   genCardinality
 (define (cardinality-cell! cx e r used fallback)
-  (define min (or (ref e 'min) (and fallback (ref fallback 'min))))
-  (define max (or (str e 'max) (and fallback (str fallback 'max))))
+  ;; a bound the differential does not state is its snapshot element's, faded (SNAPSHOT_DERIVATION_EQUALS)
+  (define inh ((ctx-pointer cx) e))
+  (define min-inherited? (and (not (ref e 'min)) inh (ref inh 'min) #t))
+  (define max-inherited? (and (not (str e 'max)) inh (str inh 'max) #t))
+  (define min (or (ref e 'min) (and inh (ref inh 'min)) (and fallback (ref fallback 'min))))
+  (define max (or (str e 'max) (and inh (str inh 'max)) (and fallback (str fallback 'max))))
   (when max (set-box! used (not (equal? max "0"))))
   (define c (text-cell #f #f #f #f #f))
   (row-add-cell! r c)
+  (define (faded p inherited?) (when inherited? (piece-style-as! p 'de-emphasized)))
   (when (or min max)
-    (cell-add-text! c (if min (number->string min) ""))
-    (cell-add-text! c "..")
-    (cell-add-text! c (or max ""))))
+    (faded (cell-add-text! c (if min (number->string min) "")) min-inherited?)
+    (faded (cell-add-text! c "..") (and min-inherited? max-inherited?))
+    (faded (cell-add-text! c (or max "")) max-inherited?)))
 
 ;; ---- types ----------------------------------------------------------------------------------------
 ;; split-canonical : string -> (values url version|#f)
@@ -525,10 +620,20 @@
                        (format "(~a)" (or (str bsd 'version) (cadr (string-split base-url "|"))))
                        ""))
          (define wp (web-path cx base-url))
-         (cell-add! c (make-piece #:ref wp #:text (string-append (str bsd 'name) v)))))]
-    [else
-     (for ([t (in-list (types-of e))] [i (in-naturals)])
-       (unless (zero? i) (cell-add-text! c ", "))
+         (cell-add! c (make-piece #:ref wp #:text (string-append (str bsd 'name) v)))))
+     ;; in the differential view an element that states no type shows its snapshot element's, faded
+     (define inh (and (not root?) ((ctx-pointer cx) e)))
+     (when (and inh (pair? (types-of inh)))
+       (type-pieces! cx c (types-of inh) #t))]
+    [else (type-pieces! cx c (types-of e) #f)]))
+
+;; type-pieces! : ctx Cell (listof TypeRef) boolean -> void   genTypes' loop over the types; an
+;; inherited type's pieces are faded where the renderer asks checkForNoChange of them
+(define (type-pieces! cx c types inherited?)
+  (define (nc p) (when inherited? (piece-style-as! p 'de-emphasized)) p)
+  (let ()
+     (for ([t (in-list types)] [i (in-naturals)])
+       (unless (zero? i) (nc (cell-add-text! c ", ")))
        (cond
          ;; TypeRefComponent.hasTarget: a reference type, targets or none
          [(member (type-code t) '("Reference" "canonical" "CodeableReference"))
@@ -546,29 +651,29 @@
           (cell-add-text! c "(")
           (for ([u (in-list (lst t 'targetProfile))] [j (in-naturals)])
             (unless (zero? j) (cell-add-text! c " | "))
-            (target-link! cx c u))
+            (target-link! cx c u nc))
           (cell-add-text! c ")")]
          [(and (pair? (lst t 'profile)) (or (not (equal? (type-code t) "Extension")) #t))
           (for ([p (in-list (lst t 'profile))] [j (in-naturals)])
-            (unless (zero? j) (cell-add-text! c ", "))
+            (unless (zero? j) (nc (cell-add-text! c ", ")))
             (define psd (resolve cx p))
             (cond
               [psd
                (define-values (u v) (split-canonical p))
-               (cell-add! c (make-piece #:ref (web-path cx p)
-                                        #:text (if v (format "~a(~a)" (str psd 'name) (str psd 'version)) (str psd 'name))
-                                        #:hint (type-code t)))]
-              [else (cell-add! c (make-piece #:ref "unknown.html" #:text "?pkp-2?" #:hint (type-code t)))])
+               (cell-add! c (nc (make-piece #:ref (web-path cx p)
+                                            #:text (if v (format "~a(~a)" (str psd 'name) (str psd 'version)) (str psd 'name))
+                                            #:hint (type-code t))))]
+              [else (cell-add! c (nc (make-piece #:ref "unknown.html" #:text "?pkp-2?" #:hint (type-code t))))])
             (type-profile-mark! cx c t j))]
          [else
           (define tc (type-code t))
           (cond
             [(regexp-match? #rx"^[a-z]+:" tc)
              (define tsd (resolve cx tc))
-             (cell-add! c (make-piece #:ref (web-path cx tc) #:text (if tsd (type-name tsd) tc)))]
+             (cell-add! c (nc (make-piece #:ref (web-path cx tc) #:text (if tsd (type-name tsd) tc))))]
             [(linked-type? cx tc)
-             (cell-add! c (make-piece #:ref (web-path cx (core-definition-url tc)) #:text tc))]
-            [else (cell-add-text! c tc)])]))]))
+             (cell-add! c (nc (make-piece #:ref (web-path cx (core-definition-url tc)) #:text tc)))]
+            [else (nc (cell-add-text! c tc))])]))))
 
 ;; type-name : Profile -> string   getTypeName: a type's name (a logical model's type is its url)
 (define (type-name sd)
@@ -579,19 +684,19 @@
 (define (present sd) (or (str sd 'title) (str sd 'name) ""))
 
 ;; target-link! : ctx Cell string -> void   genTargetLink
-(define (target-link! cx c u)
+(define (target-link! cx c u [nc values])
   (define sd (resolve cx u))
   (cond
     [(core-definition-type u)
      (if sd
-         (cell-add! c (make-piece #:ref (web-path cx u) #:text (or (str sd 'title) (str sd 'name))))
+         (cell-add! c (nc (make-piece #:ref (web-path cx u) #:text (or (str sd 'title) (str sd 'name)))))
          (let ([rn (substring u 40)])
-           (cell-add! c (make-piece #:ref (web-path cx (core-definition-url rn)) #:text rn))))]
+           (cell-add! c (nc (make-piece #:ref (web-path cx (core-definition-url rn)) #:text rn)))))]
     [(regexp-match? #rx"^[a-z]+:" u)
      (if sd
-         (cell-add! c (make-piece #:ref (web-path cx u)
-                                  #:text (string-append (present sd) (if (string-contains? u "|") (format "(~a)" (str sd 'version)) ""))))
-         (cell-add-text! c u))]
+         (cell-add! c (nc (make-piece #:ref (web-path cx u)
+                                      #:text (string-append (present sd) (if (string-contains? u "|") (format "(~a)" (str sd 'version)) "")))))
+         (nc (cell-add-text! c u)))]
     [else (void)]))
 
 ;; abstract-core? : ctx string -> boolean   isAbstractBaseProfile
@@ -1256,4 +1361,19 @@
                      'kind (code:structure-definition-kind "logical") 'type "http://example.org/x"
                      'snapshot (hasheq 'element (list (hasheq 'id "X" 'path "X" 'min 0 'max "*" 'short "An X")))))
   (define html (compose-xhtml (profile-table sd (λ (u) #f) "http://hl7.org/fhir/R4/")))
-  (check-true (string-contains? html "An X")))
+  (check-true (string-contains? html "An X"))
+  ;; the differential with its skipped ancestors, the last made standing first (insertMissingSparseElements)
+  (define d (hasheq 'resourceType "StructureDefinition" 'id "p" 'type "Patient" 'url "http://example.org/p"
+                    'differential (hasheq 'element (list (hasheq 'id "Patient.identifier" 'path "Patient.identifier")
+                                                         (hasheq 'id "Patient.name.family" 'path "Patient.name.family")
+                                                         (hasheq 'id "Patient.contact.name.given" 'path "Patient.contact.name.given")))))
+  (check-equal? (map (λ (e) (hash-ref e 'id)) (supplemented-differential d))
+                '("Patient" "Patient.identifier" "Patient.name" "Patient.name.family"
+                  "Patient.contact" "Patient.contact.name" "Patient.contact.name.given"))
+  ;; in the differential view a bound the element does not state is its snapshot element's, faded
+  (define p (hash-set d 'snapshot (hasheq 'element (list (hasheq 'id "Patient" 'path "Patient")
+                                                         (hasheq 'id "Patient.identifier" 'path "Patient.identifier" 'min 0 'max "*" 'short "An identifier")))))
+  (define dh (compose-xhtml (profile-table (hash-set p 'differential (hasheq 'element (list (hasheq 'id "Patient.identifier" 'path "Patient.identifier" 'mustSupport #t))))
+                                           (λ (u) #f) "http://hl7.org/fhir/R4/" #:diff? #t #:id-suffix "D")))
+  (check-true (string-contains? dh "<span class=\"xhtPieceDeEmphasized\">An identifier</span>"))
+  (check-true (string-contains? dh "<span class=\"xhtPieceDeEmphasized\">0</span>")))

@@ -38,7 +38,9 @@
     ("shex" "the IG Publisher's own placeholder") ("json-schema" "the IG Publisher's own placeholder")
     ("summary" "a canonical resource's metadata (not a profile's, which is its counts; not for a resource with an OID or a code system that supplements or names its value set)")
     ("summary-table" "the same, for a profile too")
-    ("snapshot" "a profile's snapshot table, from the snapshot the build gives (the IG Publisher's, or this toolkit's)")))
+    ("snapshot" "a profile's snapshot table, from the snapshot the build gives (the IG Publisher's, or this toolkit's)")
+    ("diff" "a profile's differential table: what a row does not state, its snapshot element's, faded")
+    ("snapshot-all" "") ("diff-all" "")))
 
 ;; XML and Turtle, not made by decision
 (define out (quote ("xml-html" "ttl-html" "pseudo-xml" "pseudo-ttl" "template-xml" "template-ttl")))

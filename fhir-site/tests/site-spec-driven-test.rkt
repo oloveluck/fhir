@@ -53,7 +53,8 @@
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed
-                       '(("history" . "a kind of fragment the IG Publisher writes (its file name's part)")
+                       '(("D" . "the table id suffix the IG Publisher gives a profile's differential view (StructureDefinitionRenderer.diff)")
+                         ("history" . "a kind of fragment the IG Publisher writes (its file name's part)")
                          ("http://hl7.org/fhir/StructureDefinition/"
                           . "a core type's definition named from the type (the IG Publisher's fetchTypeDefinition)")
                          ("http://terminology.hl7.org/CodeSystem/hl7-work-group"
