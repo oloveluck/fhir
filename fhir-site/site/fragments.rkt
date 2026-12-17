@@ -49,8 +49,9 @@
                   code:contact-point-system code:codesystem-content-mode)
          fhir/site/phrases fhir/site/xhtml fhir/site/definitions
          (only-in fhir/site/commonmark commonmark->html)
-         (only-in fhir/site/profile-table profile-table)
+         (only-in fhir/site/profile-table profile-table supplemented-differential)
          (only-in fhir/site/profile-views key-elements must-support-elements view-elements view-opaque)
+         (only-in fhir/site/profile-invariants invariants-table)
          (only-in fhir/site/template ig-parameter)
          (only-in fhir/site/stubs replaced)
          (only-in fhir/igtools/codes code:ig-parameters)
@@ -541,7 +542,21 @@
         (cons "obligations" (sd-only (lambda (p r s) (profile-view p r s 'obligations #f 'obligations))))
         (cons "obligations-all" (sd-only (lambda (p r s) (profile-view p r s 'obligations #t 'obligations))))
         (cons "obligations-actor-<actor>" (sd-only (lambda (p r s) (obligations-for-actors p r s #f))))
-        (cons "obligations-actor-<actor>-all" (sd-only (lambda (p r s) (obligations-for-actors p r s #t))))))
+        (cons "obligations-actor-<actor>-all" (sd-only (lambda (p r s) (obligations-for-actors p r s #t))))
+        (cons "inv" (sd-only (lambda (p r s) (invariants-view p r s 'snapshot))))
+        (cons "inv-key" (sd-only (lambda (p r s) (invariants-view p r s 'key))))
+        (cons "inv-diff" (sd-only (lambda (p r s) (invariants-view p r s 'diff))))))
+
+;; invariants-view : Published Resource Site View -> string|#f   invOldMode: the constraints of the
+;; elements a view shows (the snapshot's, the key elements', the differential's with what it implies)
+(define (invariants-view p r s view)
+  (define sd ((site-snapshot s) r))
+  (and sd
+       (invariants-table sd
+                         (case view
+                           [(diff) (supplemented-differential sd)]
+                           [(key) (view-elements (key-elements sd (lambda (u) (let ([d ((site-definitions s) u)]) (and d (def-resource d))))))]
+                           [else (hash-ref (hash-ref sd 'snapshot (hasheq)) 'element '())]))))
 
 ;; obligations-for-actors : Published Resource Site boolean -> (listof (cons string string))   the
 ;; publisher's obligationsForActor: for each actor the guide defines, sorted by its id, the

@@ -63,7 +63,9 @@
     ("obligations" "the snapshot's obligations table under the publisher's other anchor prefix")
     ("obligations-all" "")
     ("obligations-actor-<actor>" "the same for each actor the guide defines: only that actor's obligations drawn")
-    ("obligations-actor-<actor>-all" "")))
+    ("obligations-actor-<actor>-all" "")
+    ("inv" "the constraints of the snapshot's elements, by key (profile-invariants.rkt)")
+    ("inv-key" "of the key elements") ("inv-diff" "of the differential's elements")))
 
 ;; XML and Turtle, not made by decision
 (define out (quote ("xml-html" "ttl-html" "pseudo-xml" "pseudo-ttl" "template-xml" "template-ttl")))

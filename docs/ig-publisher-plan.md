@@ -245,8 +245,13 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    the table's own prefixed context — so their anchors carry the prefix twice, and the check that
    reuses a slicer's row compares a prefixed id with a bare path and never agrees: every slice
    gets a "Slices for" row there. Both kept as the publisher writes them. IPS: 188 of 192 per-actor
-   fragments the same, 124 of 128 `obligations`; the rest the Coding profile again. Not yet: the
-   dictionary, and drawing from this toolkit's own snapshot.
+   fragments the same, 124 of 128 `obligations`; the rest the Coding profile again.
+   *The constraints* (`fhir/site/profile-invariants`: invOldMode, its ConstraintInfo and
+   ConstraintKeyComparator as written — the comparator drops a character before comparing two
+   keys' stems). `inv`, `inv-key`, `inv-diff`: 384 of 384 fragments the same on the first run. A
+   constraint's requirements are written as text (the publisher renders them as markdown; no IPS
+   constraint has any). Not yet: the terminology bindings tables (`tx`), the dictionary, and
+   drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

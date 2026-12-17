@@ -42,7 +42,8 @@
                                #:opaque (-> hash? any/c) #:all-invariants? boolean?
                                #:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
                                #:fetched-value-set (-> string? (or/c (cons/c hash? string?) #f)))
-                              any/c)]))
+                              any/c)]
+          [supplemented-differential (-> hash? (listof hash?))]))
 
 (struct ctx (sd defs core defs-file prefix anchors constraint-mode? diff? code-display fetched-value-set pointer
              all-invariants? opaque mode columns ob-lists? actors inner-prefix))
