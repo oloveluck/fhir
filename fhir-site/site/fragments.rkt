@@ -55,7 +55,9 @@
          (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
          (only-in fhir/site/profile-invariants invariants-table)
          (only-in fhir/site/profile-terminology terminology-table tx)
-         (only-in fhir/site/profile-dictionary dictionary classic-mappings)
+         (only-in fhir/site/profile-dictionary dictionary classic-mappings package-file)
+         (only-in fhir/package-set [package-file named-package])
+         json
          (only-in (submod fhir/site/profile-table shared) table-context)
          (only-in fhir/site/template ig-parameter)
          (only-in fhir/site/table model title make-row text-cell make-piece row-add-cell! row-add-sub!
@@ -719,6 +721,29 @@
                             [else mx])))))))
   (format "~a..~a" mn (if (eqv? mx +inf.0) "*" (inexact->exact mx))))
 
+;; element-view : Maker   the profile's elements by group (StructureDefinitionRenderer
+;; .buildElementTable): its groups are the publisher's own, read from its package
+;; (hl7.fhir.pubpack's `other/resource-groupings.json`) by the profile's type. For a type that has
+;; none the view says so; a table for one that has is not made here yet, nor is either when the
+;; package is not at hand (`raco fhir fetch hl7.fhir.pubpack`).
+(define (element-view p r s)
+  (define types (grouped-types))
+  (and types
+       (not (member (hash-ref p 'type #f) types))
+       "<div><p>This view is not supported for this profile because it is of an unsupported type</p></div>"))
+
+;; grouped-types : -> (listof string)|#f   the types the publisher's package groups, read once
+(define grouped-types
+  (let ([kept 'unread])
+    (lambda ()
+      (when (eq? kept 'unread)
+        (set! kept
+              (let* ([pkg (named-package "hl7.fhir.pubpack")]
+                     [text (and pkg (package-file pkg (list "package/other/resource-groupings.json")))]
+                     [j (and text (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr text)))])
+                (and (hash? j) (map symbol->string (hash-keys j))))))
+      kept)))
+
 ;; change-summary : Maker   the changes since an earlier version (CanonicalRenderer.changeSummary):
 ;; written only when the guide names a version to compare with, which no option here does
 (define (change-summary p r s) "")
@@ -806,7 +831,9 @@
         (cons "idempotence" idempotence)
         (cons "sd-xref" (sd-only sd-xref))
         (cons "span" (sd-only (span "sp")))
-        (cons "spanall" (sd-only (span "spall")))))
+        (cons "spanall" (sd-only (span "spall")))
+        (cons "eview" (sd-only element-view))
+        (cons "eview-all" (sd-only element-view))))
 
 
 ;; classic-mappings-view : Resource Site boolean boolean -> string|#f   maps-classic: the mappings
