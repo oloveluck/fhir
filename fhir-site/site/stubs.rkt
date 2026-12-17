@@ -41,7 +41,8 @@
                            (listof (cons/c string? string?)))]
           [lang-redirect (-> (listof string?) string?)]
           [narrative-stub (-> string? (or/c string? #f) string?)]
-          [replaced (-> string? hash? (hash/c string? string?) (or/c string? #f) string?)]))
+          [replaced (-> string? hash? (hash/c string? string?) (or/c string? #f) string?)]
+          [property (-> hash? hash? any/c string? (or/c string? #f))]))
 
 ;; ---------------------------------------------------------------------------------------------
 ;; the texts

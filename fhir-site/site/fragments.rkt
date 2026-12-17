@@ -25,7 +25,10 @@
 ;;;   It also holds the definitions the guide's pages name (definitions.rkt: a canonical to its Def,
 ;;;   with its web path and source package) and the time the build ran (`run-date`, a FHIR
 ;;;   dateTime: what a definition that states no date is published as), and the guide's resources
-;;;   (what a definition's "uses" fragment scans).
+;;;   (what a definition's "uses" fragment scans); the formats the build writes a resource's views in
+;;;   ("json", and "xml" and "ttl" for a build that writes those: this toolkit's builds write JSON
+;;;   alone), and a property of a resource's page configuration (stubs.rkt's `property`: the
+;;;   template's config.json defaults, by the resource's kind).
 ;;;   A Maker is (Published Resource Site -> string|#f): #f when the IG Publisher writes no such
 ;;;   fragment for the resource.
 ;;;   A Fragment is (cons file-name text), the name relative to `_includes`.
@@ -34,13 +37,15 @@
          fhir/kernel/extension-definition
          (only-in fhir/igtools/extensions ext:structuredefinition-fmm)
          (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status)
-         (only-in fhir/core/r4/extensions ext:obligation-profile-flag)
+         (only-in fhir/core/r4/extensions ext:obligation-profile-flag ext:structuredefinition-wg)
          (only-in fhir/igtools/extensions ext:obligation-profile)
          (only-in fhir/core/r4/codes code:standards-status code:structure-definition-kind
-                  code:type-derivation-rule code:publication-status code:extension-context-type)
+                  code:type-derivation-rule code:publication-status code:extension-context-type
+                  code:contact-point-system code:codesystem-content-mode)
          fhir/site/phrases fhir/site/xhtml fhir/site/definitions
          (only-in fhir/site/commonmark commonmark->html)
          (only-in fhir/site/template ig-parameter)
+         (only-in fhir/site/stubs replaced)
          (only-in fhir/igtools/codes code:ig-parameters)
          (only-in fhir/site/data published-resource status-object published-fmm published-ss
                   not-domain-resources))
@@ -52,7 +57,7 @@
           [wrap-liquid (-> string? string?)]
           [escape-xml (-> (or/c string? #f) string?)]))
 
-(struct site (ig package-id spec-path version example? readable? languages definitions run-date guide-resources) #:transparent)
+(struct site (ig package-id spec-path version example? readable? languages definitions run-date guide-resources formats property) #:transparent)
 
 ;; wrap-liquid : string -> string   a fragment's text kept from Liquid (wrapLiquid)
 (define (wrap-liquid s) (string-append "{% raw %}" s "{% endraw %}"))
@@ -339,6 +344,144 @@
      (el "li" '() (list (el "a" (list (cons "href" (string-append spec-path "/fhirpath.html"))) (list (txt (phrase "SDR_EXT_PATH")))) (txt expr)))]
     [_ (el "li" '() (list (txt "?type?: ") (txt expr)))]))
 
+;; ---------------------------------------------------------------------------------------------
+;; a canonical resource's summary table (CanonicalRenderer.summaryTable)
+
+;; the code system that names HL7's work groups, as the publisher looks it up
+(define work-group-system "http://terminology.hl7.org/CodeSystem/hl7-work-group")
+
+(define (canonical? r) (hash-has-key? r 'url))
+
+;; status-description : Published -> string   (CanonicalRenderer.describeStatus)
+(define (status-description p)
+  (define sfx (string-append " as of " (display-date-time (hash-ref p 'date ""))))
+  (string-append
+   (match (hash-ref p 'status #f)
+     [(== (code:publication-status "active")) (string-append (if (eq? (hash-ref p 'experimental #f) #t) "Experimental" "Active") sfx)]
+     [(== (code:publication-status "draft")) (string-append "Draft" sfx)]
+     [(== (code:publication-status "retired")) (string-append "Retired" sfx)]
+     [_ (string-append "Unknown" sfx)])
+   (let ([ss (published-ss p)])
+     (if (not ss) ""
+         (let ([pfx (string-append " (<a href=\"http://hl7.org/fhir/codesystem-standards-status.html#" ss "\">Standards Status</a>: ")])
+           (match ss
+             [(== (code:standards-status "deprecated")) (string-append pfx "<span style=\"color: maroon; font-weight: bold\">Deprecated</span>)")]
+             [(or (== (code:standards-status "draft")) (== (code:standards-status "normative")) (== (code:standards-status "trial-use"))
+                  (== (code:standards-status "informative")) (== (code:standards-status "external")))
+              (string-append pfx (standards-display ss) ")")]
+             [_ ""]))))))
+
+;; publisher-links : Published -> string   the publisher and each contact (buildPublisherLinks)
+(define (publisher-links p)
+  (define contacts (hash-ref p 'contact '()))
+  (define publisher (hash-ref p 'publisher #f))
+  (define use-name? (for/or ([c (in-list contacts)]) (not (hash-has-key? c 'name))))
+  (string-join
+   (append
+    (if use-name? '() (list (escape-xml publisher)))
+    (for/list ([c (in-list contacts)])
+      (contact-text (or (hash-ref c 'name #f) publisher) (hash-ref c 'telecom '()))))
+   ". "))
+
+;; contact-text : string (listof json) -> string   (renderContact)
+(define (contact-text name telecom)
+  (define (of system t) (and (equal? (hash-ref t 'system #f) system) (hash-ref t 'value #f)))
+  (define urls (filter values (map (lambda (t) (of (code:contact-point-system "url") t)) telecom)))
+  (string-append
+   (if (= (length urls) 1) (format "<a href=\"~a\">~a</a>" (escape-xml (car urls)) (escape-xml name)) "")
+   (apply string-append
+          (for/list ([t (in-list telecom)])
+            (string-append
+             ", "
+             (cond [(and (of (code:contact-point-system "url") t) (> (length urls) 1)) (format "<a href=\"~a\">Link</a>" (escape-xml (hash-ref t 'value)))] [else ""])
+             (cond [(of (code:contact-point-system "email") t) => (lambda (v) (format "<a href=\"mailto:~a\">Email</a>" (escape-xml v)))] [else ""])
+             (cond [(of (code:contact-point-system "phone") t) => escape-xml] [else ""])
+             (cond [(of (code:contact-point-system "fax") t) => (lambda (v) (string-append "Fax:" (escape-xml v)))] [else ""]))))))
+
+;; committee-link : Published Site -> string   the work group, linked to its code in HL7's code
+;; system when that is at hand (renderCommitteeLink)
+(define (committee-link p s)
+  (define code (extension-value p ext:structuredefinition-wg))
+  (define d ((site-definitions s) work-group-system))
+  (define (find cs) (for/or ([c (in-list cs)]) (if (equal? (hash-ref c 'code #f) code) c (find (hash-ref c 'concept '())))))
+  (define concept (and d (def-path d) (find (hash-ref (def-resource d) 'concept '()))))
+  (if concept
+      (format "<a href=\"~a#~a-~a\">~a</a>" (def-path d) (hash-ref (def-resource d) 'id) code (hash-ref concept 'display "null"))
+      (or code "null")))
+
+;; summary-table : Published Resource Site -> string   the table of a canonical resource's metadata
+(define (summary-table p r s [specific (lambda (p) "")])
+  (define (row label value [lead " "]) (string-append lead "<tr><td>" label ":</td><td>" value "</td></tr>\r\n"))
+  (define name (hash-ref p 'name #f))
+  (define title (hash-ref p 'title #f))
+  (define formats (site-formats s))
+  (string-append
+   "<table class=\"grid\" data-fhir=\"generated-heirarchy\">\r\n<tbody>\r\n"
+   (row (phrase "GENERAL_DEFINING_URL") (escape-xml (hash-ref p 'url #f)) "")
+   (if (hash-ref p 'version #f) (row (phrase "GENERAL_VER") (escape-xml (hash-ref p 'version))) "")
+   (row (phrase "GENERAL_NAME") (escape-xml name))
+   (if (and title (not (and name (string-ci=? title name)))) (row (phrase "GENERAL_TITLE") (escape-xml title)) "")
+   (if (hash-ref p 'status #f) (row (phrase "GENERAL_STATUS") (status-description p)) "")
+   (if (hash-ref p 'description #f) (row (phrase "GENERAL_DEFINITION") (md (hash-ref p 'description))) "")
+   (specific p)
+   (if (hash-ref p 'publisher #f) (row (phrase "CANON_REND_PUBLISHER") (publisher-links p)) "")
+   (if (extension-value p ext:structuredefinition-wg) (row (phrase "CANON_REND_COMMITTEE") (committee-link p s)) "")
+   (if (hash-ref p 'copyright #f) (row (phrase "GENERAL_COPYRIGHT") (md (hash-ref p 'copyright))) "")
+   (if (fmm-text p)
+       (string-append " <tr><td><a class=\"fmm\" href=\"http://hl7.org/fhir/versions.html#maturity\" title=\"Maturity Level\">"
+                      (phrase "CANON_REND_MATURITY") "</a>:</td><td>" (fmm-text p) "</td></tr>\r\n")
+       "")
+   (if (null? formats) ""
+       (let ([file (or ((site-property s) r "format") (format "~a-~a.{{[fmt]}}.html" (hash-ref r 'resourceType) (hash-ref r 'id)))])
+         (row (phrase "CANON_REND_SOURCE_RES")
+              (string-join
+               (for/list ([f (in-list '("xml" "json" "ttl"))] [label (in-list (list (phrase "GENERAL_XML") (phrase "CANON_REND_JSON") (phrase "CANON_REND_TURTLE")))]
+                          #:when (member f formats))
+                 (format "<a href=\"~a\">~a</a>" (replaced file r (hash) f) label))
+               " / "))))
+   "</tbody></table>\r\n"))
+
+;; code-system-rows : Published -> string   what a code system's table says besides
+(define (code-system-rows p)
+  (define content (hash-ref p 'content #f))
+  (if (not content) ""
+      (string-append " <tr><td>" (phrase "GENERAL_CONTENT") ":</td><td>" (content-display content) ": "
+                     (match content
+                       [(== (code:codesystem-content-mode "complete")) (phrase "CODE_SYS_COMPLETE")]
+                       [(== (code:codesystem-content-mode "not-present")) (phrase "CODE_SYS_NOTPRESENT")]
+                       [(== (code:codesystem-content-mode "example")) (phrase "CODE_SYS_EXAMPLE")]
+                       [(== (code:codesystem-content-mode "fragment")) (phrase "CODE_SYS_FRAGMENT")]
+                       [_ (string-append "?? illegal content status value " content)])
+                     "</td></tr>\r\n")))
+
+;; content-display : string -> string   a content mode as Java's enum names it
+(define (content-display c)
+  (match c
+    [(== (code:codesystem-content-mode "not-present")) "Not Present"]
+    [_ (string-titlecase c)]))
+
+;; summary-kinds: what each type writes as its summary and its summary table (the publisher's
+;; generateOutputs… by type); #f where this toolkit does not make it yet
+(define (summary-of p r s)
+  (match (hash-ref r 'resourceType)
+    ["StructureDefinition" #f]
+    ["OperationDefinition" "<p><i>Not Done Yet</i></p>"]
+    ["ConceptMap" ((not-yet "yet to be done: concept map summary") p r s)]
+    ["CodeSystem" (and (not (hash-has-key? p 'supplements)) (not (code-system-oid? p)) (not (hash-has-key? p 'valueSet))
+                       (summary-table p r s code-system-rows))]
+    ["ValueSet" (and (not (value-set-oid? p)) (summary-table p r s))]
+    [(or "ImplementationGuide" "CapabilityStatement" "Library" "ExampleScenario") #f]
+    [_ (and (canonical? r) (summary-table p r s))]))
+
+(define (summary-table-of p r s)
+  (if (structure-definition? r) (summary-table p r s) (summary-of p r s)))
+
+;; an OID in a value set's or code system's identifiers: its table says it, which is not made here
+(define (value-set-oid? p)
+  (for/or ([i (in-list (hash-ref p 'identifier '()))])
+    (let ([v (hash-ref i 'value "")]) (and (string? v) (string-prefix? v "urn:oid:")))))
+(define code-system-oid? value-set-oid?)
+
 ;; not-yet : string -> Maker   what the IG Publisher itself writes for a view it does not make yet
 ;; (fragmentError: its words in maroon)
 (define ((not-yet words) p r s)
@@ -360,7 +503,9 @@
         (cons "ctxts" (sd-only ctxts))
         (cons "sd-use-context" (sd-only sd-use-context))
         (cons "shex" (sd-only (not-yet "yet to be done: shex as html")))
-        (cons "json-schema" (sd-only (not-yet "yet to be done: json schema as html")))))
+        (cons "json-schema" (sd-only (not-yet "yet to be done: json schema as html")))
+        (cons "summary" summary-of)
+        (cons "summary-table" summary-table-of)))
 
 ;; resource-fragments : Resource Site -> (listof Fragment)   every fragment of `kinds` the IG
 ;; Publisher writes for the resource
@@ -381,7 +526,7 @@
   (require rackunit)
   (define ig (hasheq 'resourceType "ImplementationGuide" 'id "g" 'url "http://x/ImplementationGuide/g"
                      'version "1.0" 'packageId "x.y"))
-  (define s (site ig "x.y" "http://hl7.org/fhir/R4" "dev" (lambda (r) (equal? (hash-ref r 'id) "ex")) (lambda (r) #t) '("en") (lambda (u) #f) "2026-01-02T03:04:05+00:00" '()))
+  (define s (site ig "x.y" "http://hl7.org/fhir/R4" "dev" (lambda (r) (equal? (hash-ref r 'id) "ex")) (lambda (r) #t) '("en") (lambda (u) #f) "2026-01-02T03:04:05+00:00" '() '("json") (lambda (r n) #f)))
   (define ex (hasheq 'resourceType "Patient" 'id "ex"))
   (define fr (resource-fragments ex s))
   (check-equal? (map car fr)

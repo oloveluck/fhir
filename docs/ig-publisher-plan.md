@@ -164,11 +164,18 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    The coverage table has a row for each of the 181 fragments the publisher's generator writes
    (111 per resource, 9 named before the resource's id, 61 of the guide), read from its source
    (`fragments/publisher-fragments.rktd`, by fhir-examples' `ig-site/publisher-fragments.rkt`):
-   15 made, 160 not yet, 6 XML or Turtle views not made by decision. Made, for IPS 2.0.1 each the
-   official file byte for byte, 1,804 files in about 60 ms: maturity, status, validate, history
-   and contained-index (every resource); and for each profile its header, crumbs, typename,
+   17 made, 158 not yet, 6 XML or Turtle views not made by decision. Made, for IPS 2.0.1 each the
+   official file byte for byte, 2,028 files in under 100 ms: maturity, status, validate, history
+   and contained-index (every resource); for each profile its header, crumbs, typename,
    experimental-warning, other-versions, uses, ctxts and sd-use-context, and the publisher's own
-   placeholders for shex and json-schema. `uses` turned on how the publisher holds a definition:
+   placeholders for shex and json-schema; and the summary table of every canonical resource
+   (summary-table, and `summary` for the kinds whose summary is that table: value sets, actors,
+   the operation's placeholder). The table's Committee row is the guide's work group, which the
+   publisher writes onto each definition that is no example when the guide asks (`apply-wg`:
+   now done by `published-resource`), linked into the terminology package its cache resolved
+   (run-specific, as in step 2). The table's "Source Resource" links name every format the
+   build writes: the comparison passes XML, JSON and Turtle as the official run wrote them; this
+   toolkit's builds write JSON alone, so their tables link JSON alone. `uses` turned on how the publisher holds a definition:
    IPS asks it to pin every canonical (`pin-canonicals: pin-all`), so a profile's `type.profile`
    carries `|2.0.1` and never names a profile's bare url — the publisher writes no "refer to this
    profile" line at all, and neither does this (`definitions.rkt` `pinned`). What these do not do

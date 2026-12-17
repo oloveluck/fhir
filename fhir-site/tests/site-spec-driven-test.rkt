@@ -55,7 +55,10 @@
                        #:allowed
                        '(("history" . "a kind of fragment the IG Publisher writes (its file name's part)")
                          ("http://hl7.org/fhir/StructureDefinition/"
-                          . "a core type's definition named from the type (the IG Publisher's fetchTypeDefinition)")))
+                          . "a core type's definition named from the type (the IG Publisher's fetchTypeDefinition)")
+                         ("http://terminology.hl7.org/CodeSystem/hl7-work-group"
+                          . "the code system the IG Publisher looks a work group up in (renderCommitteeLink): THO's, which no package here is generated from")
+                         ("xml" . "a format a resource's views are written in (the IG Publisher's formats, a page's file name)")))
      '()))
   (test-case "site/definitions.rkt"
     (check-equal?

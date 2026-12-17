@@ -16,6 +16,7 @@
          ext:structuredefinition-explicit-type-name
          ext:structuredefinition-standards-status
          ext:structuredefinition-type-characteristics
+         ext:structuredefinition-wg
          ext:valueset-expansion-parameter
          ext:valueset-supplement
          ext:valueset-unclosed)
@@ -99,6 +100,13 @@
                         (list)
                         '("StructureDefinition")
                         "hl7.fhir.uv.extensions.r4"))
+(define ext:structuredefinition-wg
+  (extension-definition "structuredefinition-wg"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-wg"
+                        '("code")
+                        (list)
+                        '("Element")
+                        "hl7.fhir.r4.core"))
 (define ext:valueset-expansion-parameter
   (extension-definition "valueset-expansion-parameter"
                         "http://hl7.org/fhir/StructureDefinition/valueset-expansion-parameter"
@@ -134,6 +142,7 @@
    ext:structuredefinition-explicit-type-name
    ext:structuredefinition-standards-status
    ext:structuredefinition-type-characteristics
+   ext:structuredefinition-wg
    ext:valueset-expansion-parameter
    ext:valueset-supplement
    ext:valueset-unclosed))

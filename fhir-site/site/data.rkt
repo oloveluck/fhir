@@ -21,7 +21,7 @@
                   code:publication-status code:contact-point-system
                   code:type-derivation-rule code:structure-definition-kind)
          (only-in fhir/kernel/code-set coding-of code-set-codeds)
-         (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status)
+         (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status ext:structuredefinition-wg)
          (only-in fhir/site/template ig-parameter)
          (only-in fhir/site/commonmark commonmark->safe-html))
 
@@ -298,6 +298,7 @@
             [r (from-guide r 'copyright (code:ig-parameters "apply-copyright") #:only-absent? #t)]
             [r (from-guide r 'jurisdiction (code:ig-parameters "apply-jurisdiction"))]
             [r (from-guide r 'publisher (code:ig-parameters "apply-publisher"))]
+            [r (with-work-group r ig (and (apply? (code:ig-parameters "apply-wg")) (not example?)))]
             [r (if (hash-has-key? r 'date) r (hash-set r 'date run-date))]
             [r (if (hash-has-key? r 'status) r
                    (hash-set r 'status (match (standards-status-of r)
@@ -307,6 +308,19 @@
                                           (code:publication-status "retired")]
                                          [_ (code:publication-status "draft")])))])
        (propagated r ig example?))]))
+
+;; with-work-group : Resource IG boolean -> Resource   the guide's work group on a definition that
+;; is no example, when the guide asks (apply-wg): its value replaced where it states one, else added
+;; last (PublisherIGLoader's loading of a canonical resource)
+(define (with-work-group r ig apply?)
+  (define wg (extension-value ig ext:structuredefinition-wg))
+  (define url (extension-definition-url ext:structuredefinition-wg))
+  (cond
+    [(not (and apply? wg)) r]
+    [(pair? (extensions-of r ext:structuredefinition-wg))
+     (hash-set r 'extension (for/list ([e (in-list (hash-ref r 'extension))])
+                              (if (equal? (hash-ref e 'url #f) url) (extension-json ext:structuredefinition-wg wg) e)))]
+    [else (hash-set r 'extension (append (hash-ref r 'extension '()) (list (extension-json ext:structuredefinition-wg wg))))]))
 
 ;; propagated : Resource IG boolean -> Published   the guide's maturity and standards status
 ;; carried to a definition that states none (an example, an experimental definition and the kinds

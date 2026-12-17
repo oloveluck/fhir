@@ -288,7 +288,9 @@
                  ;; an actor's obligation on an element (a guide's scaffold lists them)
                  "http://hl7.org/fhir/StructureDefinition/obligation"
                  ;; a profile that only states obligations (the site names its kind)
-                 "http://hl7.org/fhir/StructureDefinition/obligation-profile-flag")
+                 "http://hl7.org/fhir/StructureDefinition/obligation-profile-flag"
+                 ;; the work group responsible for a definition (the site's summary table)
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-wg")
                (list (cons (lambda () (spec-package-path "inputs/hl7.fhir.uv.extensions.r4-5.3.0-ballot-tc1.tgz"))
                            "hl7.fhir.uv.extensions.r4"))))
 (define target-core-r5
