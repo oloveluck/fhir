@@ -29,6 +29,7 @@
          ext:structuredefinition-summary
          ext:structuredefinition-type-characteristics
          ext:structuredefinition-wg
+         ext:valueset-concept-definition
          ext:valueset-expansion-parameter
          ext:valueset-supplement
          ext:valueset-unclosed)
@@ -203,6 +204,13 @@
                         (list)
                         '("Element")
                         "hl7.fhir.r4.core"))
+(define ext:valueset-concept-definition
+  (extension-definition "valueset-concept-definition"
+                        "http://hl7.org/fhir/StructureDefinition/valueset-concept-definition"
+                        '("string")
+                        (list)
+                        '("ValueSet.compose.include.concept" "ValueSet.expansion.contains")
+                        "hl7.fhir.r4.core"))
 (define ext:valueset-expansion-parameter
   (extension-definition "valueset-expansion-parameter"
                         "http://hl7.org/fhir/StructureDefinition/valueset-expansion-parameter"
@@ -251,6 +259,7 @@
    ext:structuredefinition-summary
    ext:structuredefinition-type-characteristics
    ext:structuredefinition-wg
+   ext:valueset-concept-definition
    ext:valueset-expansion-parameter
    ext:valueset-supplement
    ext:valueset-unclosed))

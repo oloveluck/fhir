@@ -20,13 +20,14 @@
 ;;;   A Definitions is (string -> Def|#f), a canonical (a `|version` ignored) to its Def.
 
 (require racket/contract racket/list racket/string
-         (only-in fhir/core/r4/codes code:type-derivation-rule)
+         (only-in fhir/core/r4/codes code:type-derivation-rule code:codesystem-content-mode)
          (only-in fhir/site/data with-guide-defaults package-paths))
 
 (provide (struct-out def)
          (contract-out
           [definition-index (->* ((listof hash?) hash?) (#:packages (listof list?)) (-> string? (or/c def? #f)))]
-          [pinned (-> (-> string? (or/c def? #f)) (or/c string? #f) string? string?)]))
+          [pinned (-> (-> string? (or/c def? #f)) (or/c string? #f) string? string?)]
+          [pinned-value-set (-> (-> string? (or/c def? #f)) (or/c string? #f) hash? hash?)]))
 
 (struct def (resource path package-id package-web package) #:transparent)
 
@@ -47,6 +48,32 @@
     [(string-contains? url "|") url]
     [(defs url) => (lambda (d) (let ([v (hash-ref (def-resource d) 'version #f)]) (if (string? v) (string-append url "|" v) url)))]
     [else url]))
+
+;; pinned-value-set : Definitions policy ValueSet -> ValueSet   a value set as the IG Publisher holds it
+;; when the guide asks to pin canonicals (PublisherBase.checkValueSetVersions): under "pin-all" each
+;; compose include and exclude that names no version takes its code system's, when the build's
+;; context holds that code system with a version (not a terminology.hl7.org placeholder that holds
+;; no codes: their versions are not the code systems'), and each value set it imports is pinned
+(define (pinned-value-set defs policy vs)
+  (define (pin-include inc)
+    (define system (str inc 'system))
+    (define d (and system (not (str inc 'version)) (defs system)))
+    (define r (and d (def-resource d)))
+    (define with-version
+      (if (and (equal? policy "pin-all") r (equal? (str r 'resourceType) "CodeSystem") (str r 'version)
+               (not (and (equal? (str r 'content) (code:codesystem-content-mode "not-present"))
+                         (def-package-id d) (string-prefix? (def-package-id d) "hl7.terminology"))))
+          (hash-set inc 'version (str r 'version))
+          inc))
+    (if (list? (hash-ref with-version 'valueSet #f))
+        (hash-set with-version 'valueSet (map (λ (u) (if (string? u) (pinned defs policy u) u)) (hash-ref with-version 'valueSet)))
+        with-version))
+  (define compose (hash-ref vs 'compose #f))
+  (if (hash? compose)
+      (hash-set vs 'compose
+                (for/fold ([c compose]) ([k (in-list '(include exclude))] #:when (list? (hash-ref c k #f)))
+                  (hash-set c k (map (λ (i) (if (hash? i) (pin-include i) i)) (hash-ref c k)))))
+      vs))
 
 ;; the pages the IG Publisher gives some of the core specification's definitions in place of the
 ;; package's paths (its LoaderUtils.getOverride: its own table, not published content)

@@ -387,6 +387,22 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    value's `div` marked so, `not-pretty`): what is inside one is written on one line, unindented.
    64 of 64 (as first run, 0: the composer's layout alone, then a base type's name and a coded
    value's title); every other kind unmoved.
+   *A value set's logical definition* (`cld`: the publisher's ValueSetRenderer.cld, which renders
+   a copy of the value set with no expansion; `fhir/site/valueset-render`). The narrative the
+   renderers write: the header (the resource's anchors and a box of what `meta` says, its
+   profiles by title and version), then each include and exclude — its code system linked where
+   it is known (a package's page, a terminology server's address, the publisher's table of
+   external systems), the version stated or found (the renderers' seven cases), the codes it
+   lists with their displays and definitions (from the value set, else the code system, else what
+   the server said), its filters (a code the filter names with its display) and the value sets
+   it imports. The source read is the renderers' newer copy the publisher runs
+   (`org.hl7.fhir.services.renderers`, beside the older `r5.renderers` it also carries). The
+   value set is as the publisher holds it by then: under `pin-canonicals: pin-all` each include
+   that names no version takes its code system's (`definitions.rkt` `pinned-value-set`:
+   PublisherBase.checkValueSetVersions), and its profiles are pinned. And the core extension
+   for a listed code's definition is generated. 72 of 72 (as first run, 4: the pins, then the
+   definitions column, then a server's code system linked at its address and its codes at its
+   page).
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

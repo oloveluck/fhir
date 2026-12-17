@@ -281,6 +281,7 @@
                  "http://hl7.org/fhir/StructureDefinition/valueset-supplement"
                  "http://hl7.org/fhir/StructureDefinition/valueset-expansion-parameter"
                  "http://hl7.org/fhir/StructureDefinition/valueset-unclosed"
+                 "http://hl7.org/fhir/StructureDefinition/valueset-concept-definition"
                  "http://hl7.org/fhir/StructureDefinition/structuredefinition-type-characteristics"
                  "http://hl7.org/fhir/StructureDefinition/elementdefinition-bindingName"
                  "http://hl7.org/fhir/StructureDefinition/structuredefinition-explicit-type-name"

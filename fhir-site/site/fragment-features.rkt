@@ -81,6 +81,7 @@
     ("maps-classic-diff-all" "of the differential's elements, every one")
     ("changes" "a value set's or code system's changes since an earlier version: empty, as sd-changes")
     ("search-params" "the search parameters of a profile's type, one a code, as a table: name, type, description, expression")
+    ("cld" "a value set's logical definition: its narrative with no expansion — the header, then each include and exclude with its code system, version, codes, filters and imported value sets (valueset-render.rkt)")
     ("xref" "what in the guide uses a value set: value sets that include or exclude it, profiles that bind it, questionnaires and plans")
     ("sd-changes" "empty: no earlier version is named to compare with")
     ("adl" "empty: no profile is made from an ADL archetype") ("adl-all" "empty, as adl")
