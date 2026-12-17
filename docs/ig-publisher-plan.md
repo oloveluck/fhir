@@ -225,8 +225,21 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    binding to one of the core's own value sets to `|4.0.1` (so a published profile's pinned copy is
    no change) and leaves a terminology.hl7.org one unpinned (so `v2-0916|3.0.0` is). IPS: all
    eight views (`snapshot`, `diff`, `snapshot-by-key`, `snapshot-by-mustsupport`, each with its
-   `-all`) 512 of 512 fragments the same. Not yet: the bindings and obligations views (tables of
-   other columns), the dictionary, and drawing from this toolkit's own snapshot.
+   `-all`) 512 of 512 fragments the same.
+   *The bindings and obligations views* (the next day). The same four views in the publisher's two
+   other table modes (its `initCustomTable`, `scanBindings`, `scanObligations`,
+   `genElementBindings`, `genElementObligations`): the Name column, then a column for each binding
+   strength and additional-binding purpose some element uses (in the renderer's fixed order), or for
+   each actor an obligation names ("All Actors" first, then Java's HashSet order); a cell the value
+   sets or obligations of that column; in the obligations mode an element with no obligation,
+   itself or below, has no row, and one obligation is drawn without a list only when no element
+   names one actor twice. Such a table is written as the generator writes it outside its XHTML mode
+   (links not marked no-external, ancestors joined by " / " for a screen reader:
+   `fhir/site/table`'s model says which). IPS: the 256 bindings fragments the same, 248 of the 256
+   obligations fragments; the 8 are IPS's Coding profile, which the publisher draws as if an element
+   named an actor twice, though its published JSON (and its FSH) names each once: what the
+   publisher held in memory then is not what it wrote. Not yet: the dictionary, the per-actor
+   obligation tables, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

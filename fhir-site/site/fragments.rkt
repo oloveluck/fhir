@@ -514,14 +514,30 @@
         (cons "json-schema" (sd-only (not-yet "yet to be done: json schema as html")))
         (cons "summary" summary-of)
         (cons "summary-table" summary-table-of)
-        (cons "snapshot" (sd-only (lambda (p r s) (profile-view p r s 'snapshot #f))))
-        (cons "snapshot-all" (sd-only (lambda (p r s) (profile-view p r s 'snapshot #t))))
-        (cons "diff" (sd-only (lambda (p r s) (profile-view p r s 'diff #f))))
-        (cons "diff-all" (sd-only (lambda (p r s) (profile-view p r s 'diff #t))))
-        (cons "snapshot-by-key" (sd-only (lambda (p r s) (profile-view p r s 'key #f))))
-        (cons "snapshot-by-key-all" (sd-only (lambda (p r s) (profile-view p r s 'key #t))))
-        (cons "snapshot-by-mustsupport" (sd-only (lambda (p r s) (profile-view p r s 'must-support #f))))
-        (cons "snapshot-by-mustsupport-all" (sd-only (lambda (p r s) (profile-view p r s 'must-support #t))))))
+        (cons "snapshot" (sd-only (lambda (p r s) (profile-view p r s 'snapshot #f 'summary))))
+        (cons "snapshot-all" (sd-only (lambda (p r s) (profile-view p r s 'snapshot #t 'summary))))
+        (cons "diff" (sd-only (lambda (p r s) (profile-view p r s 'diff #f 'summary))))
+        (cons "diff-all" (sd-only (lambda (p r s) (profile-view p r s 'diff #t 'summary))))
+        (cons "snapshot-by-key" (sd-only (lambda (p r s) (profile-view p r s 'key #f 'summary))))
+        (cons "snapshot-by-key-all" (sd-only (lambda (p r s) (profile-view p r s 'key #t 'summary))))
+        (cons "snapshot-by-mustsupport" (sd-only (lambda (p r s) (profile-view p r s 'must-support #f 'summary))))
+        (cons "snapshot-by-mustsupport-all" (sd-only (lambda (p r s) (profile-view p r s 'must-support #t 'summary))))
+        (cons "snapshot-bindings" (sd-only (lambda (p r s) (profile-view p r s 'snapshot #f 'bindings))))
+        (cons "snapshot-bindings-all" (sd-only (lambda (p r s) (profile-view p r s 'snapshot #t 'bindings))))
+        (cons "diff-bindings" (sd-only (lambda (p r s) (profile-view p r s 'diff #f 'bindings))))
+        (cons "diff-bindings-all" (sd-only (lambda (p r s) (profile-view p r s 'diff #t 'bindings))))
+        (cons "snapshot-by-key-bindings" (sd-only (lambda (p r s) (profile-view p r s 'key #f 'bindings))))
+        (cons "snapshot-by-key-bindings-all" (sd-only (lambda (p r s) (profile-view p r s 'key #t 'bindings))))
+        (cons "snapshot-by-mustsupport-bindings" (sd-only (lambda (p r s) (profile-view p r s 'must-support #f 'bindings))))
+        (cons "snapshot-by-mustsupport-bindings-all" (sd-only (lambda (p r s) (profile-view p r s 'must-support #t 'bindings))))
+        (cons "snapshot-obligations" (sd-only (lambda (p r s) (profile-view p r s 'snapshot #f 'obligations))))
+        (cons "snapshot-obligations-all" (sd-only (lambda (p r s) (profile-view p r s 'snapshot #t 'obligations))))
+        (cons "diff-obligations" (sd-only (lambda (p r s) (profile-view p r s 'diff #f 'obligations))))
+        (cons "diff-obligations-all" (sd-only (lambda (p r s) (profile-view p r s 'diff #t 'obligations))))
+        (cons "snapshot-by-key-obligations" (sd-only (lambda (p r s) (profile-view p r s 'key #f 'obligations))))
+        (cons "snapshot-by-key-obligations-all" (sd-only (lambda (p r s) (profile-view p r s 'key #t 'obligations))))
+        (cons "snapshot-by-mustsupport-obligations" (sd-only (lambda (p r s) (profile-view p r s 'must-support #f 'obligations))))
+        (cons "snapshot-by-mustsupport-obligations-all" (sd-only (lambda (p r s) (profile-view p r s 'must-support #t 'obligations))))))
 
 ;; profile-view : Published Resource Site View boolean -> string|#f   a view of a profile (the IG
 ;; Publisher's StructureDefinitionRenderer.snapshot, .diff, .byKey and .byMustSupport over
@@ -530,7 +546,7 @@
 ;; is their selection of it (profile-views.rkt). A View is 'snapshot | 'diff | 'key | 'must-support;
 ;; `all?` is the `-all` fragment, the same table under the publisher's other anchor prefix and table
 ;; id suffix.
-(define (profile-view p r s view all?)
+(define (profile-view p r s view all? [mode 'summary])
   (define sd ((site-snapshot s) r))
   (define diff? (eq? view 'diff))
   (define-values (letter selection)
@@ -546,12 +562,17 @@
             (profile-table (if selection (hash-set sd 'snapshot (hasheq 'element (view-elements selection))) sd)
                            (site-definitions s) (string-append (site-spec-path s) "/")
                            #:diff? diff?
-                           #:prefix (string-append letter (if all? "a" ""))
-                           #:id-suffix (string-append (if (string=? letter "") "D" (string-upcase letter)) (if all? "A" ""))
+                           #:mode mode
+                           #:prefix (string-append (mode-letter mode) letter (if all? "a" ""))
+                           #:id-suffix (string-append (mode-letter mode) (if (string=? letter "") "D" (string-upcase letter)) (if all? "A" ""))
                            #:all-invariants? (not (memq view '(diff must-support)))
                            #:opaque (if selection (view-opaque selection) (lambda (e) #f))
                            #:code-display (site-code-display s)
                            #:fetched-value-set (site-fetched-value-set s))))))
+
+;; mode-letter : Mode -> string   the renderer's mc(mode): what the bindings and obligations views
+;; put before a view's anchor prefix and table id suffix
+(define (mode-letter mode) (case mode [(bindings) "b"] [(obligations) "o"] [else ""]))
 
 ;; resource-fragments : Resource Site -> (listof Fragment)   every fragment of `kinds` the IG
 ;; Publisher writes for the resource

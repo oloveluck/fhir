@@ -37,13 +37,20 @@
 (provide (contract-out
           [profile-table (->* (hash? (-> string? (or/c def? #f)) string?)
                               (#:diff? boolean? #:prefix (or/c string? #f) #:id-suffix string?
+                               #:mode (or/c 'summary 'bindings 'obligations)
                                #:opaque (-> hash? any/c) #:all-invariants? boolean?
                                #:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
                                #:fetched-value-set (-> string? (or/c (cons/c hash? string?) #f)))
                               any/c)]))
 
 (struct ctx (sd defs core defs-file prefix anchors constraint-mode? diff? code-display fetched-value-set pointer
-             all-invariants? opaque))
+             all-invariants? opaque mode columns ob-lists?))
+;; mode : 'summary | 'bindings | 'obligations   the renderer's StructureDefinitionRendererMode: the
+;; summary's flags, cardinality, type and description cells, or a column for each binding purpose,
+;; or for each actor an obligation names
+;; columns : (listof string)   the bindings and obligations views' column ids (a purpose; an
+;; actor's canonical or "$all")
+;; ob-lists? : boolean   no element has two obligations for one actor: one obligation is no list
 ;; pointer : Element -> Element|#f   SNAPSHOT_DERIVATION_POINTER: in the differential view, the
 ;; snapshot element a row's differential element became (what it inherits); #f in the snapshot view
 
@@ -179,16 +186,26 @@
                        #:code-display [code-display (λ (system version code) #f)]
                        #:fetched-value-set [fetched-value-set (λ (url) #f)]
                        #:opaque [opaque (λ (e) #f)]
-                       #:all-invariants? [all-invariants? (not diff?)])
+                       #:all-invariants? [all-invariants? (not diff?)]
+                       #:mode [mode 'summary])
   ;; the elements drawn: the differential (supplemented), or the snapshot (the key-element and
   ;; must-support views give a copy of the profile whose snapshot is their selection of it)
   (define elements (if diff? (supplemented-differential sd) (lst (ref sd 'snapshot) 'element)))
+  (define columns
+    (case mode
+      [(bindings) (if (pair? elements) (binding-columns elements) '())]
+      [(obligations) (if (pair? elements) (obligation-columns elements) '())]
+      [else '()]))
   (define cx (ctx sd defs core (format "StructureDefinition-~a-definitions.html" (str sd 'id)) prefix (make-hash)
                   (and (equal? (str sd 'derivation) (code:type-derivation-rule "constraint")) (uses-must-support? elements)) diff?
                   code-display fetched-value-set
                   (if diff? (derivation-pointer sd elements) (λ (e) #f))
-                  all-invariants? opaque))
-  (define m (normal-table (string-append (str sd 'id) id-suffix) core #:prefix prefix))
+                  all-invariants? opaque mode columns
+                  (and (eq? mode 'obligations) (pair? elements) (obligation-lists? elements))))
+  (define id (string-append (str sd 'id) id-suffix))
+  (define m (if (eq? mode 'summary)
+                (normal-table id core #:prefix prefix)
+                (custom-table id core (for/list ([c (in-list columns)]) (column-title cx c)) #:prefix prefix)))
   (when (pair? elements)
     (define rows (box '()))
     (gen-element! cx rows (car elements) elements diff? #t #f)
@@ -212,9 +229,17 @@
   (set-row-id! r a) (set-row-anchor! r a) (set-row-line-color! r 1)
   (set-row-icon! r (car icon)) (set-row-hint! r (cdr icon))
   (row-add-cell! r (text-cell #f #f text "" #f))
-  (row-add-cell! r (make-cell)) (row-add-cell! r (make-cell)) (row-add-cell! r (make-cell))
-  (row-add-cell! r (text-cell #f #f (phrase cont-key) "" #f))
+  (filler-cells! cx r cont-key)
   r)
+
+;; filler-cells! : ctx Row string -> void   a holder row's cells after its name: the summary's three
+;; empty cells and the phrase saying what the holder holds, else an empty cell a column
+(define (filler-cells! cx r cont-key)
+  (cond
+    [(eq? (ctx-mode cx) 'summary)
+     (row-add-cell! r (make-cell)) (row-add-cell! r (make-cell)) (row-add-cell! r (make-cell))
+     (row-add-cell! r (text-cell #f #f (phrase cont-key) "" #f))]
+    [else (for ([_ (in-list (ctx-columns cx))]) (row-add-cell! r (make-cell)))]))
 
 (define (icon file key) (cons file (phrase key)))
 
@@ -226,7 +251,23 @@
 
 ;; gen-element! : ctx (boxof (listof Row)) Element Elements boolean boolean Row|#f -> Row|#f
 ;; genElement: the element's row in `rows`, its children under it; answers the slicing row in force
+;; gen-element! : … -> Row|#f   in the obligations view an element with no obligation, itself or
+;; below, has no row (elementOrDescendentsHaveObligations)
 (define (gen-element! cx rows e all show-missing? root? slicing-row)
+  (if (and (eq? (ctx-mode cx) 'obligations) (not (obligations-here-or-below? all e)))
+      slicing-row
+      (gen-element*! cx rows e all show-missing? root? slicing-row)))
+
+(define (obligations-here-or-below? all e)
+  (define below (string-append (path-of e) "."))
+  (or (has-obligations? e)
+      (let ([after (memq e all)])
+        (and after
+             (let loop ([es (cdr after)])
+               (and (pair? es) (string-prefix? (path-of (car es)) below)
+                    (or (has-obligations? (car es)) (loop (cdr es)))))))))
+
+(define (gen-element*! cx rows e all show-missing? root? slicing-row)
   (define original slicing-row)
   (define children (children-of all e))
   (define sd (ctx-sd cx))
@@ -269,7 +310,10 @@
   (define ref-link (string-append (ctx-defs-file cx) "#" (or (str e 'id) "")))
   (define s-name (if (has? e 'sliceName) (string-append ":" (str e 'sliceName)) (tail (path-of e))))
   (define nc (name-cell cx e all s-name ref-link r))
-  (element-cells! cx e r root? used ext? types-row? (pair? children) nc)
+  (case (ctx-mode cx)
+    [(bindings) (binding-cells! cx r e)]
+    [(obligations) (obligation-cells! cx r e)]
+    [else (element-cells! cx e r root? used ext? types-row? (pair? children) nc)])
   (define slicing-row*
     (cond
       [(has? e 'slicing)
@@ -316,8 +360,7 @@
                       (define si (slicer-icon (path-of child)))
                       (set-row-icon! h (car si)) (set-row-hint! h (cdr si))
                       (row-add-cell! h (text-cell #f #f (phrase "STRUC_DEF_SLICE_FOR" (tail (path-of child))) "" #f))
-                      (row-add-cell! h (make-cell)) (row-add-cell! h (make-cell)) (row-add-cell! h (make-cell))
-                      (row-add-cell! h (text-cell #f #f (phrase "STRUC_DEF_CONT_RULE") "" #f))
+                      (filler-cells! cx h "STRUC_DEF_CONT_RULE")
                       (row-add-sub! parent-row h)
                       (values h h)))]
                [else (values parent-row slicer)]))
@@ -330,7 +373,7 @@
                    s)
                  slicer*))
            (loop (cdr cs) next-slicer))))
-     (when (and types-row? (not (equal? (str e 'max) "0")))
+     (when (and types-row? (not (equal? (str e 'max) "0")) (eq? (ctx-mode cx) 'summary))
        (choice-rows! cx r e))])
   slicing-row*)
 
@@ -423,6 +466,172 @@
     [else
      (define ext (resolve cx url))
      (and ext (> (length (lst (ref ext 'snapshot) 'element)) 5))]))
+
+;; ---- the bindings and obligations views ---------------------------------------------------------
+;; binding-columns : Elements -> (listof string)   scanBindings: the purposes some element binds for
+;; (its strength, the purposes of its additional bindings), in the renderer's fixed order
+(define binding-column-order
+  (list (code:binding-strength "required") (code:binding-strength "extensible")
+        (code:additional-binding-purpose "maximum") (code:additional-binding-purpose "minimum")
+        (code:additional-binding-purpose "candidate") (code:additional-binding-purpose "current")
+        (code:binding-strength "preferred") (code:additional-binding-purpose "ui")
+        (code:additional-binding-purpose "starter") (code:additional-binding-purpose "component")
+        (code:binding-strength "example")))
+(define (binding-columns all)
+  (define seen (make-hash))
+  (let scan ([e (car all)])
+    (define b (ref e 'binding))
+    (when (hash? b)
+      (when (and (has? b 'valueSet) (str b 'strength)) (hash-set! seen (str b 'strength) #t))
+      (for ([x (in-list (lst b 'extension))] #:when (equal? (str x 'url) additional-url))
+        (hash-set! seen (sub-ext x "purpose") #t)))
+    (for ([c (in-list (children-of all e))]) (scan c)))
+  (filter (lambda (c) (hash-ref seen c #f)) binding-column-order))
+
+;; obligation-extensions : Element -> (listof Extension)
+(define (obligation-extensions e) (filter obligation? (lst e 'extension)))
+;; obligation-actors : Extension -> (listof string)
+(define (obligation-actors x)
+  (for/list ([y (in-list (lst x 'extension))] #:when (member (str y 'url) '("actor" "actorId"))) (ext-value y)))
+
+;; obligation-columns : Elements -> (listof string)   scanObligations: "$all" when an obligation names
+;; no actor, then each actor named, in the order Java's HashSet gives the whole set
+(define (obligation-columns all)
+  (define seen (make-hash))
+  (let scan ([e (car all)])
+    (for ([x (in-list (obligation-extensions e))])
+      (define as (obligation-actors x))
+      (if (null? as) (hash-set! seen "$all" #t) (for ([a (in-list as)]) (hash-set! seen a #t))))
+    (for ([c (in-list (children-of all e))]) (scan c)))
+  (define cols (java-hash-order (hash-keys seen)))
+  (append (if (member "$all" cols) '("$all") '()) (remove "$all" cols)))
+
+;; obligation-lists? : Elements -> boolean   no element names one actor (or none) in two obligations
+(define (obligation-lists? all)
+  (let scan ([e (car all)])
+    (define names (append* (for/list ([x (in-list (obligation-extensions e))])
+                             (let ([as (obligation-actors x)]) (if (null? as) '("$all") as)))))
+    (and (= (length names) (length (remove-duplicates names)))
+         (for/and ([c (in-list (children-of all e))]) (scan c)))))
+
+;; column-title : ctx string -> (cons string string)   a column's title and hint
+(define (column-title cx col)
+  (define (t k h) (cons (phrase k) (phrase h)))
+  (case (ctx-mode cx)
+    [(bindings)
+     (match col
+       [(code:binding-strength "required") (t "GENERAL_REQUIRED" "STRUC_DEF_CONC_SET")]
+       [(code:binding-strength "extensible") (t "STRUC_DEF_EXT" "STRUC_DEF_APPROP_CON")]
+       [(code:additional-binding-purpose "maximum") (t "STRUC_DEF_MAX" "STRUC_DEF_REQ_BIND")]
+       [(code:additional-binding-purpose "minimum") (t "STRUC_DEF_MIN" "GENERAL_BIND_MIN_ALLOW")]
+       [(code:additional-binding-purpose "candidate") (t "STRUC_DEF_CAND" "STRUC_DEF_CAND_SUB")]
+       [(code:additional-binding-purpose "current") (t "STRUC_DEF_CURR" "STRUC_DEF_CURR_RULE")]
+       [(code:binding-strength "preferred") (t "GENERAL_PREFERRED" "STRUC_DEF_PREF_CONT")]
+       [(code:additional-binding-purpose "ui") (t "STRUC_DEF_UI" "STRUC_DEF_UI_CONT")]
+       [(code:additional-binding-purpose "starter") (t "GENERAL_STARTER" "ADD_BIND_DESIG_SYS")]
+       [(code:additional-binding-purpose "component") (t "GENERAL_COMPONENT" "STRUC_DEF_COMP_DOC")]
+       [_ (t "GENERAL_EXAMPLE" "STRUC_DEF_EX_DESC")])]
+    [else
+     (cond
+       [(equal? col "$all") (t "STRUC_DEF_ALL_ACTORS" "STRUC_DEF_OBLIG_ALL")]
+       [(resolve cx col)
+        => (lambda (actor) (cons (present actor) (string-append (phrase "STRUC_DEF_ACT" (present actor) (or (web-path cx col) "")) " ")))]
+       [else (cons (tail-of-url col) (string-append (phrase "STRUC_DEF_UNDEF_ACT" col col) " "))])]))
+(define (tail-of-url u) (let ([m (regexp-match #rx"[^/]*$" u)]) (car m)))
+
+;; A Bound is (list valueSet documentation shortDoco any?): one binding drawn in a column
+;; collect-bindings : Element string -> (listof Bound)   collectBindings: the element's binding when
+;; its strength is the column, its max or min value set for those columns, its additional bindings
+;; of the column's purpose
+(define (collect-bindings e col)
+  (define b (ref e 'binding))
+  (if (not (hash? b))
+      '()
+      (append
+       (if (equal? (str b 'strength) col) (list (list (str b 'valueSet) (str b 'description) #f #f)) '())
+       (for*/list ([x (in-list (lst b 'extension))]
+                   [one (in-value
+                         (cond
+                           [(and (equal? col (code:additional-binding-purpose "maximum")) (equal? (str x 'url) max-vs-url))
+                            (list (ext-value x) #f #f #f)]
+                           [(and (equal? col (code:additional-binding-purpose "minimum")) (equal? (str x 'url) min-vs-url))
+                            (list (ext-value x) #f #f #f)]
+                           [(and (equal? (str x 'url) additional-url) (equal? (sub-ext x "purpose") col))
+                            (list (sub-ext x "valueSet") (sub-ext x "documentation") (sub-ext x "shortDoco")
+                                  (eq? (sub-ext x "any") #t))]
+                           [else #f]))]
+                   #:when one)
+         one))))
+
+;; binding-cells! : ctx Row Element -> void   genElementBindings: a cell a column
+(define (binding-cells! cx r e)
+  (for ([col (in-list (ctx-columns cx))])
+    (define c (make-cell))
+    (row-add-cell! r c)
+    (define bs (collect-bindings e col))
+    (unless (null? bs)
+      (define p (make-piece))
+      (set-piece-children!
+       p (if (= (length bs) 1)
+             (bound-nodes cx (car bs))
+             (list (el "ul" '() (for/list ([b (in-list bs)]) (el "li" '() (bound-nodes cx b)))))))
+      (cell-add! c p))))
+
+;; bound-nodes : ctx Bound -> (listof Node)   AdditionalBindingsRenderer.render of one binding
+(define (bound-nodes cx b)
+  (match-define (list vs doco short any?) b)
+  (cond
+    [(not vs) '()]
+    [else
+     (define-values (url display uri external?) (resolve-binding cx vs))
+     (define title (or doco uri))
+     (append
+      (list (if url
+                (el "a" (append (list (cons "href" url)) (if title (list (cons "title" title)) '())) (list (txt display)))
+                (el "code" (if title (list (cons "title" title)) '()) (list (txt display)))))
+      (if short (list (txt ": ") (txt short)) '())
+      (if any? (list (txt " (") (txt (phrase "ADD_BIND_ANY_REP")) (txt ")")) '()))]))
+
+;; obligation-cells! : ctx Row Element -> void   genElementObligations: a cell a column, the
+;; obligations for that actor (every extension of the element, for "$all")
+(define (obligation-cells! cx r e)
+  (for ([col (in-list (ctx-columns cx))])
+    (define c (make-cell))
+    (row-add-cell! r c)
+    (define obs (for/list ([x (in-list (lst e 'extension))]
+                           #:when (or (equal? col "$all")
+                                      (member col (for/list ([y (in-list (lst x 'extension))] #:when (equal? (str y 'url) "actor"))
+                                                    (ext-value y)))))
+                  x))
+    (unless (null? obs)
+      (define p (make-piece))
+      (set-piece-children!
+       p (if (and (= (length obs) 1) (ctx-ob-lists? cx))
+             (obligation-li-nodes cx (car obs))
+             (list (el "ul" '() (for/list ([x (in-list obs)]) (el "li" '() (obligation-li-nodes cx x)))))))
+      (cell-add! c p))))
+
+;; obligation-li-nodes : ctx Extension -> (listof Node)   renderObligationLI: the codes, then the
+;; elements, filter and usage it is limited to
+(define (obligation-li-nodes cx x)
+  (define (subs name) (for/list ([y (in-list (lst x 'extension))] #:when (equal? (str y 'url) name)) (ext-value y)))
+  (define (sub name) (let ([v (subs name)]) (and (pair? v) (car v))))
+  (define eids (subs "elementId"))
+  (define filter-text (sub "filter"))
+  (define filter-doc (or (sub "filterDocumentation") (sub "filter-desc")))
+  (append
+   (obligation-code-nodes cx (subs "code"))
+   (if (or filter-text (pair? eids))
+       (append
+        (list (txt " ("))
+        (append* (for/list ([eid (in-list eids)] [i (in-naturals)])
+                   (append (if (zero? i) (list (el "span" '() (list (el "i" '() (list (txt "Elements: ")))))) (list (txt ", ")))
+                           (list (txt (substring eid (add1 (or (string-index eid #\.) -1))))))))
+        (if filter-text
+            (list (el "span" (if filter-doc (list (cons "title" filter-doc)) '()) (list (el "code" '() (list (txt filter-text))))))
+            '())
+        (list (txt ")")))
+       '())))
 
 ;; ---- the name -------------------------------------------------------------------------------------
 ;; name-cell : ctx Element Elements string string Row -> Cell   genElementNameCell
@@ -879,22 +1088,7 @@
                            (if has-eid? (list (head "OBLIG_ELE")) '())
                            (if has-doco? (list (head "GENERAL_DOCUMENTATION")) '())
                            (if has-filter? (list (head "GENERAL_FILTER")) '()))))
-    (define (codes-nodes codes)
-      (if (null? codes)
-          (list (el "span" (list (cons "title" "No Obligation Code?")) (list (txt "??"))))
-          (append*
-           (for/list ([code (in-list codes)] [i (in-naturals)])
-             (define m (regexp-match #rx"^([^:]*):(.*)$" code))
-             (define lead (if m (list (el "b" '() (list (txt (string-upcase (cadr m))))) (txt ":")) '()))
-             (define cd (if m (caddr m) code))
-             (define-values (link hint found?)
-               (let-values ([(l h f) (resolve-code cx "http://hl7.org/fhir/CodeSystem/obligation" cd)])
-                 (if f (values l h f) (resolve-code cx "http://hl7.org/fhir/tools/CodeSystem/obligation" cd))))
-             (define shown (string-replace (string-replace cd "will-" "") "can-" ""))
-             (append (if (zero? i) '() (list (txt " & "))) lead
-                     (list (if link
-                               (el "a" (list (cons "href" link) (cons "title" hint)) (list (txt shown)))
-                               (el "span" (list (cons "title" hint)) (list (txt shown))))))))))
+    (define (codes-nodes codes) (obligation-code-nodes cx codes))
     (define rows
       (for/list ([o (in-list obs)])
         (el "tr" '()
@@ -913,6 +1107,25 @@
     (set-piece-attrs! p (list (cons "class" "obligation grid")))
     (set-piece-children! p (cons header rows))
     (cell-add! c p)))
+
+;; obligation-code-nodes : ctx (listof string) -> (listof Node)   ObligationsRenderer.renderCodes: each
+;; code (its conformance verb in capitals), linked to its concept in the obligation code system
+(define (obligation-code-nodes cx codes)
+  (if (null? codes)
+      (list (el "span" (list (cons "title" "No Obligation Code?")) (list (txt "??"))))
+      (append*
+       (for/list ([code (in-list codes)] [i (in-naturals)])
+         (define m (regexp-match #rx"^([^:]*):(.*)$" code))
+         (define lead (if m (list (el "b" '() (list (txt (string-upcase (cadr m))))) (txt ":")) '()))
+         (define cd (if m (caddr m) code))
+         (define-values (link hint found?)
+           (let-values ([(l h f) (resolve-code cx "http://hl7.org/fhir/CodeSystem/obligation" cd)])
+             (if f (values l h f) (resolve-code cx "http://hl7.org/fhir/tools/CodeSystem/obligation" cd))))
+         (define shown (string-replace (string-replace cd "will-" "") "can-" ""))
+         (append (if (zero? i) '() (list (txt " & "))) lead
+                 (list (if link
+                           (el "a" (list (cons "href" link) (cons "title" hint)) (list (txt shown)))
+                           (el "span" (list (cons "title" hint)) (list (txt shown))))))))))
 
 (define (br-role! c role)
   (unless (null? (cell-pieces c)) (cell-add! c (role-piece role #:tag "br"))))
@@ -1384,4 +1597,27 @@
   (define dh (compose-xhtml (profile-table (hash-set p 'differential (hasheq 'element (list (hasheq 'id "Patient.identifier" 'path "Patient.identifier" 'mustSupport #t))))
                                            (λ (u) #f) "http://hl7.org/fhir/R4/" #:diff? #t #:id-suffix "D")))
   (check-true (string-contains? dh "<span class=\"xhtPieceDeEmphasized\">An identifier</span>"))
-  (check-true (string-contains? dh "<span class=\"xhtPieceDeEmphasized\">0</span>")))
+  (check-true (string-contains? dh "<span class=\"xhtPieceDeEmphasized\">0</span>"))
+  ;; the bindings view: a column for each strength some element binds with, a value set a cell
+  (define bound (hasheq 'resourceType "StructureDefinition" 'id "b" 'type "Patient" 'url "http://example.org/b"
+                        'snapshot (hasheq 'element (list (hasheq 'id "Patient" 'path "Patient")
+                                                         (hasheq 'id "Patient.gender" 'path "Patient.gender"
+                                                                 'binding (hasheq 'strength (code:binding-strength "required")
+                                                                                  'valueSet "http://example.org/vs" 'description "Genders"))))))
+  (check-equal? (binding-columns (lst (ref bound 'snapshot) 'element)) (list (code:binding-strength "required")))
+  (define bh (compose-xhtml (profile-table bound (λ (u) #f) "http://hl7.org/fhir/R4/" #:mode 'bindings #:prefix "bs" #:id-suffix "bS")))
+  (check-true (string-contains? bh ">Required</a>"))
+  (check-true (string-contains? bh "<a href=\"http://example.org/vs\" title=\"Genders\">http://example.org/vs</a>"))
+  ;; the obligations view: a column an actor; an element with no obligation, itself or below, no row
+  (define (obligation actor code)
+    (hasheq 'url (extension-definition-url ext:obligation)
+            'extension (list (hasheq 'url "code" 'valueCode code) (hasheq 'url "actor" 'valueCanonical actor))))
+  (define obliged (hasheq 'resourceType "StructureDefinition" 'id "o" 'type "Patient" 'url "http://example.org/o"
+                          'snapshot (hasheq 'element (list (hasheq 'id "Patient" 'path "Patient")
+                                                           (hasheq 'id "Patient.name" 'path "Patient.name"
+                                                                   'extension (list (obligation "http://example.org/A" "SHALL:populate")))
+                                                           (hasheq 'id "Patient.gender" 'path "Patient.gender")))))
+  (define oh (compose-xhtml (profile-table obliged (λ (u) #f) "http://hl7.org/fhir/R4/" #:mode 'obligations #:prefix "os" #:id-suffix "oS")))
+  (check-true (string-contains? oh ">A</a>"))
+  (check-true (string-contains? oh "<b>SHALL</b>:"))
+  (check-false (string-contains? oh "Patient.gender")))

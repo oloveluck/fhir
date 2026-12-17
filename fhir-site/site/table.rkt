@@ -19,8 +19,10 @@
 ;;;   A Title is a Cell with (width filter? checkboxes): checkboxes (listof (cons label value)).
 ;;;   A Row is (row cells sub-rows icon hint anchor id color line-color transparent?):
 ;;;     line-color 0 an element, 1 a slicer, 2 a slice.
-;;;   A Model is (model id titles rows doco-ref doco-img alternating? prefix): prefix the
-;;;     generator's unique local prefix (a row's id, an anchor and a local link carry it), or #f.
+;;;   A Model is (model id titles rows doco-ref doco-img alternating? prefix xhtml? separator):
+;;;     prefix the generator's unique local prefix (a row's id, an anchor and a local link carry
+;;;     it), or #f; xhtml? the generator's XHTML mode (links in the table marked no-external);
+;;;     separator what joins a row's ancestors' names for a screen reader.
 
 (require racket/contract racket/list racket/string
          "xhtml.rkt" "phrases.rkt")
@@ -29,7 +31,7 @@
          make-piece make-cell text-cell make-row
          piece-style-as! cell-add! cell-add-text! row-add-cell! row-add-sub!
          style-names
-         normal-table generate prefix-anchor
+         normal-table custom-table generate prefix-anchor
          (contract-out
           [java-hash-order (-> (listof string?) (listof string?))]))
 
@@ -39,7 +41,7 @@
 (struct cell (pieces span attrs id) #:mutable #:transparent)
 (struct title cell (width filter? checkboxes) #:mutable #:transparent)
 (struct row (cells sub-rows icon hint anchor id color line-color transparent?) #:mutable #:transparent)
-(struct model (id titles rows doco-ref doco-img alternating? prefix) #:mutable #:transparent)
+(struct model (id titles rows doco-ref doco-img alternating? prefix xhtml? separator) #:mutable #:transparent)
 
 ;; make-piece : [#:tag] [#:ref] [#:text] [#:hint] -> Piece
 (define (make-piece #:tag [tag #f] #:ref [ref #f] #:text [text #f] #:hint [hint #f])
@@ -93,7 +95,16 @@
   (model id
          (list (t "GENERAL_NAME" "GENERAL_LOGICAL_NAME") (t "GENERAL_FLAGS" "SD_HEAD_FLAGS_DESC")
                (t "GENERAL_CARD" "SD_HEAD_CARD_DESC") (t "GENERAL_TYPE" "SD_GRID_HEAD_TYPE_DESC" 100) desc)
-         '() doco-ref (string-append (secure-ref core-path) "help16.png") #t prefix))
+         '() doco-ref (string-append (secure-ref core-path) "help16.png") #t prefix #t "."))
+
+;; custom-table : string string (listof (cons string string)) #:prefix -> Model   initCustomTable: the
+;; Name column, then a column for each (title . hint) — the bindings, obligations and mappings views
+(define (custom-table id core-path columns #:prefix [prefix #f])
+  (define (t text hint) (title (list (make-piece #:ref doco-ref #:text text #:hint hint)) 1 '() #f 0 #f '()))
+  (model id
+         (cons (t (phrase "GENERAL_NAME") (phrase "GENERAL_LOGICAL_NAME"))
+               (for/list ([c (in-list columns)]) (t (car c) (cdr c))))
+         '() doco-ref (string-append core-path "help16.png") #t prefix #f " / "))
 
 ;; secure-ref : string -> string   ManagedWebAccess.makeSecureRef: an http address as https
 (define (secure-ref u) (if (string-prefix? u "http://") (string-append "https://" (substring u 7)) u))
@@ -152,7 +163,7 @@
     (add-style! span "float: right")
     (define a (add-tag! span "a"))
     (set-attr! a "title" "Legend for this format") (set-attr! a "href" (model-doco-ref m))
-    (set-attr! a "no-external" "true") (set-attr! a "data-no-external" "true")
+    (when (model-xhtml? m) (set-attr! a "no-external" "true") (set-attr! a "data-no-external" "true"))
     (define img (add-tag! a "img"))
     (set-attr! img "alt" "doco") (add-style! img "background-color: inherit") (set-attr! img "src" (model-doco-img m))
     (set-attr! img "data-fhir-table-init" "true"))
@@ -203,7 +214,7 @@
   (add-classes! tr "xhtRowBorder0" color-class (and (row-transparent? r) "xhtRowGreyedOut"))
   (when use-color? (add-style! tr (string-append "background-color: " color)))
   (set-attr! tr "id" (row-id r))
-  (define sr-prefix (and (pair? path) (string-append (string-join path ".") ".")))
+  (define sr-prefix (and (pair? path) (let ([sep (model-separator m)]) (string-append (string-join path sep) sep))))
   (for ([c (in-list (row-cells r))] [i (in-naturals)])
     (define first? (zero? i))
     (define tc (render-cell! tr c "td" (and first? (row-icon r)) (and first? (row-hint r)) (and first? indents)
@@ -272,7 +283,7 @@
     (define s (add-tag! tc "span"))
     (set-attr! s "class" "sr-only") (add-style! s sr-only-style) (add-text! s sr-prefix))
   (for ([p (in-list (cell-pieces c))])
-    (render-piece! tc p suppress-externals? (model-prefix m)))
+    (render-piece! tc p (and suppress-externals? (model-xhtml? m)) (model-prefix m)))
   (when (non-blank? anchor)
     (define a (add-tag! tc "a"))
     (set-attr! a "name" (nm-tokenize anchor)) (add-text! a " "))
