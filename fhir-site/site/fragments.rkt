@@ -537,7 +537,38 @@
         (cons "snapshot-by-key-obligations" (sd-only (lambda (p r s) (profile-view p r s 'key #f 'obligations))))
         (cons "snapshot-by-key-obligations-all" (sd-only (lambda (p r s) (profile-view p r s 'key #t 'obligations))))
         (cons "snapshot-by-mustsupport-obligations" (sd-only (lambda (p r s) (profile-view p r s 'must-support #f 'obligations))))
-        (cons "snapshot-by-mustsupport-obligations-all" (sd-only (lambda (p r s) (profile-view p r s 'must-support #t 'obligations))))))
+        (cons "snapshot-by-mustsupport-obligations-all" (sd-only (lambda (p r s) (profile-view p r s 'must-support #t 'obligations))))
+        (cons "obligations" (sd-only (lambda (p r s) (profile-view p r s 'obligations #f 'obligations))))
+        (cons "obligations-all" (sd-only (lambda (p r s) (profile-view p r s 'obligations #t 'obligations))))
+        (cons "obligations-actor-<actor>" (sd-only (lambda (p r s) (obligations-for-actors p r s #f))))
+        (cons "obligations-actor-<actor>-all" (sd-only (lambda (p r s) (obligations-for-actors p r s #t))))))
+
+;; obligations-for-actors : Published Resource Site boolean -> (listof (cons string string))   the
+;; publisher's obligationsForActor: for each actor the guide defines, sorted by its id, the
+;; obligations table under that actor's own anchor prefix and table id (the table is the same:
+;; the actor list cut down to one changes only the summary view's obligation lists)
+(define (obligations-for-actors p r s all?)
+  (define actors (sort (guide-actors s) string<? #:key actor-id))
+  (for/list ([a (in-list actors)] [i (in-naturals)] #:unless (string=? (actor-id a) ""))
+    (define prefix (format "~a~a" (if all? "ooa" "oo") i))
+    (cons (actor-id a)
+          (profile-view p r s 'obligations all? 'obligations #:prefix prefix #:inner-prefix prefix
+                        #:id-suffix (format "~a~a" (if all? "OA" "O") i)
+                        #:actors (if (hash-ref a 'url #f) (list (hash-ref a 'url)) '())))))
+
+;; guide-actors : Site -> (listof ActorDefinition)   the ActorDefinitions the guide holds
+(define (guide-actors s)
+  (for/list ([a (in-list (site-guide-resources s))] #:when (equal? (hash-ref a 'resourceType #f) "ActorDefinition")) a))
+;; guide-actor-urls : Site -> (listof string)   the actor list a table is drawn with (the publisher's
+;; white list: the guide's actors; the actors an obligation names that are defined elsewhere are
+;; not added yet)
+(define (guide-actor-urls s) (filter values (map (lambda (a) (hash-ref a 'url #f)) (guide-actors s))))
+
+;; actor-id : ActorDefinition -> string   its id, else its url's last step
+(define (actor-id a)
+  (cond [(hash-ref a 'id #f)]
+        [(hash-ref a 'url #f) => (lambda (u) (car (regexp-match #rx"[^/]*$" u)))]
+        [else ""]))
 
 ;; profile-view : Published Resource Site View boolean -> string|#f   a view of a profile (the IG
 ;; Publisher's StructureDefinitionRenderer.snapshot, .diff, .byKey and .byMustSupport over
@@ -546,13 +577,15 @@
 ;; is their selection of it (profile-views.rkt). A View is 'snapshot | 'diff | 'key | 'must-support;
 ;; `all?` is the `-all` fragment, the same table under the publisher's other anchor prefix and table
 ;; id suffix.
-(define (profile-view p r s view all? [mode 'summary])
+(define (profile-view p r s view all? [mode 'summary] #:prefix [prefix* #f] #:id-suffix [suffix* #f]
+                      #:actors [actors (guide-actor-urls s)] #:inner-prefix [inner-prefix #f])
   (define sd ((site-snapshot s) r))
   (define diff? (eq? view 'diff))
   (define-values (letter selection)
     (case view
       [(snapshot) (values "s" #f)]
       [(diff) (values "" #f)]
+      [(obligations) (values "o" #f)]
       [(key) (values "k" (and sd (key-elements sd (lambda (u) (let ([d ((site-definitions s) u)]) (and d (def-resource d)))))))]
       [else (values "m" (and sd (must-support-elements sd)))]))
   (and sd (hash-ref sd 'snapshot #f)
@@ -562,9 +595,9 @@
             (profile-table (if selection (hash-set sd 'snapshot (hasheq 'element (view-elements selection))) sd)
                            (site-definitions s) (string-append (site-spec-path s) "/")
                            #:diff? diff?
-                           #:mode mode
-                           #:prefix (string-append (mode-letter mode) letter (if all? "a" ""))
-                           #:id-suffix (string-append (mode-letter mode) (if (string=? letter "") "D" (string-upcase letter)) (if all? "A" ""))
+                           #:mode mode #:actors actors #:inner-prefix inner-prefix
+                           #:prefix (or prefix* (string-append (mode-letter mode) letter (if all? "a" "")))
+                           #:id-suffix (or suffix* (string-append (mode-letter mode) (if (string=? letter "") "D" (string-upcase letter)) (if all? "A" "")))
                            #:all-invariants? (not (memq view '(diff must-support)))
                            #:opaque (if selection (view-opaque selection) (lambda (e) #f))
                            #:code-display (site-code-display s)
@@ -583,11 +616,17 @@
   (append*
    (for/list ([k (in-list kinds)])
      (define text ((cdr k) p r s))
-     (if (not text) '()
+     (cond
+       [(not text) '()]
+       ;; a kind of a computed part (`<actor>`): a fragment for each, in no other language
+       [(list? text)
+        (for/list ([t (in-list text)] #:when (cdr t))
+          (cons (string-append base "-" (string-replace (car k) "<actor>" (car t)) ".xhtml") (wrap-liquid (cdr t))))]
+       [else
          (let ([wrapped (wrap-liquid text)])
            (append
             (for/list ([l (in-list (site-languages s))]) (cons (string-append base "-" (car k) "-" l ".xhtml") wrapped))
-            (list (cons (string-append base "-" (car k) ".xhtml") wrapped))))))))
+            (list (cons (string-append base "-" (car k) ".xhtml") wrapped))))]))))
 
 (module+ test
   (require rackunit)

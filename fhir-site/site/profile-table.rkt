@@ -38,19 +38,25 @@
           [profile-table (->* (hash? (-> string? (or/c def? #f)) string?)
                               (#:diff? boolean? #:prefix (or/c string? #f) #:id-suffix string?
                                #:mode (or/c 'summary 'bindings 'obligations)
+                               #:actors (listof string?) #:inner-prefix (or/c string? #f)
                                #:opaque (-> hash? any/c) #:all-invariants? boolean?
                                #:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
                                #:fetched-value-set (-> string? (or/c (cons/c hash? string?) #f)))
                               any/c)]))
 
 (struct ctx (sd defs core defs-file prefix anchors constraint-mode? diff? code-display fetched-value-set pointer
-             all-invariants? opaque mode columns ob-lists?))
+             all-invariants? opaque mode columns ob-lists? actors inner-prefix))
 ;; mode : 'summary | 'bindings | 'obligations   the renderer's StructureDefinitionRendererMode: the
 ;; summary's flags, cardinality, type and description cells, or a column for each binding purpose,
 ;; or for each actor an obligation names
 ;; columns : (listof string)   the bindings and obligations views' column ids (a purpose; an
 ;; actor's canonical or "$all")
 ;; ob-lists? : boolean   no element has two obligations for one actor: one obligation is no list
+;; actors : (listof string)   the rendering context's actor list (the publisher's actor white list):
+;; when it is not empty an obligation is drawn only when it names one of these actors
+;; inner-prefix : string|#f   a prefix the renderer's own context puts on an anchor, inside the
+;; table's (the publisher's per-actor obligation tables are drawn by a renderer bound to the same
+;; prefixed context as the table, so their anchors carry the prefix twice)
 ;; pointer : Element -> Element|#f   SNAPSHOT_DERIVATION_POINTER: in the differential view, the
 ;; snapshot element a row's differential element became (what it inherits); #f in the snapshot view
 
@@ -187,7 +193,9 @@
                        #:fetched-value-set [fetched-value-set (λ (url) #f)]
                        #:opaque [opaque (λ (e) #f)]
                        #:all-invariants? [all-invariants? (not diff?)]
-                       #:mode [mode 'summary])
+                       #:mode [mode 'summary]
+                       #:actors [actors '()]
+                       #:inner-prefix [inner-prefix #f])
   ;; the elements drawn: the differential (supplemented), or the snapshot (the key-element and
   ;; must-support views give a copy of the profile whose snapshot is their selection of it)
   (define elements (if diff? (supplemented-differential sd) (lst (ref sd 'snapshot) 'element)))
@@ -201,7 +209,8 @@
                   code-display fetched-value-set
                   (if diff? (derivation-pointer sd elements) (λ (e) #f))
                   all-invariants? opaque mode columns
-                  (and (eq? mode 'obligations) (pair? elements) (obligation-lists? elements))))
+                  (and (eq? mode 'obligations) (pair? elements) (obligation-lists? elements))
+                  (map canonical-url actors) inner-prefix))
   (define id (string-append (str sd 'id) id-suffix))
   (define m (if (eq? mode 'summary)
                 (normal-table id core #:prefix prefix)
@@ -214,7 +223,9 @@
 
 (define (uses-must-support? es) (for/or ([e (in-list es)]) (eq? (ref e 'mustSupport) #t)))
 
-(define (prefix-anchor* cx a) (if (non-empty-string? (ctx-prefix cx)) (string-append (ctx-prefix cx) "-" a) a))
+(define (prefix-anchor* cx a)
+  (define inner (if (non-empty-string? (ctx-inner-prefix cx)) (string-append (ctx-inner-prefix cx) "-" a) a))
+  (if (non-empty-string? (ctx-prefix cx)) (string-append (ctx-prefix cx) "-" inner) inner))
 (define (unique-anchor! cx a)
   (define h (ctx-anchors cx))
   (cond [(hash-ref h a #f) => (lambda (c) (hash-set! h a (add1 c)) (format "~a.~a" a (add1 c)))]
@@ -352,7 +363,9 @@
            (define-values (parent slicer*)
              (cond
                [(has? child 'sliceName)
-                (if (and slicer (equal? (no-tail (row-id slicer)) (prefix-anchor* cx (path-of child))))
+                ;; the renderer compares the slicer row's id as its own context prefixed it with the
+                ;; bare path: under an inner prefix they never agree, and each slice gets a holder
+                (if (and slicer (not (ctx-inner-prefix cx)) (equal? (no-tail (row-id slicer)) (prefix-anchor* cx (path-of child))))
                     (values slicer slicer)
                     (let ([h (make-row)]
                           [a (prefix-anchor* cx (unique-anchor! cx (path-of child)))])
@@ -598,10 +611,12 @@
   (for ([col (in-list (ctx-columns cx))])
     (define c (make-cell))
     (row-add-cell! r c)
+    (define (named x) (for/list ([y (in-list (lst x 'extension))] #:when (equal? (str y 'url) "actor")) (ext-value y)))
     (define obs (for/list ([x (in-list (lst e 'extension))]
-                           #:when (or (equal? col "$all")
-                                      (member col (for/list ([y (in-list (lst x 'extension))] #:when (equal? (str y 'url) "actor"))
-                                                    (ext-value y)))))
+                           #:when (and (or (equal? col "$all") (member col (named x)))
+                                       ;; addObligation: with an actor list, one of the actors named
+                                       (or (null? (ctx-actors cx))
+                                           (for/or ([a (in-list (named x))]) (member (canonical-url a) (ctx-actors cx))))))
                   x))
     (unless (null? obs)
       (define p (make-piece))

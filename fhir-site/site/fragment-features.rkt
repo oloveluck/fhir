@@ -59,7 +59,11 @@
     ("snapshot-by-key-obligations" "")
     ("snapshot-by-key-obligations-all" "")
     ("snapshot-by-mustsupport-obligations" "")
-    ("snapshot-by-mustsupport-obligations-all" "")))
+    ("snapshot-by-mustsupport-obligations-all" "")
+    ("obligations" "the snapshot's obligations table under the publisher's other anchor prefix")
+    ("obligations-all" "")
+    ("obligations-actor-<actor>" "the same for each actor the guide defines: only that actor's obligations drawn")
+    ("obligations-actor-<actor>-all" "")))
 
 ;; XML and Turtle, not made by decision
 (define out (quote ("xml-html" "ttl-html" "pseudo-xml" "pseudo-ttl" "template-xml" "template-ttl")))

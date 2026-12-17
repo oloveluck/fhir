@@ -238,8 +238,15 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    `fhir/site/table`'s model says which). IPS: the 256 bindings fragments the same, 248 of the 256
    obligations fragments; the 8 are IPS's Coding profile, which the publisher draws as if an element
    named an actor twice, though its published JSON (and its FSH) names each once: what the
-   publisher held in memory then is not what it wrote. Not yet: the dictionary, the per-actor
-   obligation tables, and drawing from this toolkit's own snapshot.
+   publisher held in memory then is not what it wrote. The `obligations` table (the snapshot's,
+   under another prefix) and a table for each actor the guide defines
+   (`obligations-actor-<actor>`): the publisher draws those with its actor list cut to the one
+   actor, which only that actor's obligations pass (`addObligation`), and with a renderer bound to
+   the table's own prefixed context — so their anchors carry the prefix twice, and the check that
+   reuses a slicer's row compares a prefixed id with a bare path and never agrees: every slice
+   gets a "Slices for" row there. Both kept as the publisher writes them. IPS: 188 of 192 per-actor
+   fragments the same, 124 of 128 `obligations`; the rest the Coding profile again. Not yet: the
+   dictionary, and drawing from this toolkit's own snapshot.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).
