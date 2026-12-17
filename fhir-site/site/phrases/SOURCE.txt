@@ -1,0 +1,10 @@
+rendering-phrases.properties — the English phrases of HL7's FHIR core library, as the IG Publisher
+3.0.11 carries them.
+
+  from:     publisher.jar (validator_cli/IG Publisher 3.0.11 release), entry rendering-phrases.properties
+  library:  ca.uhn.hapi.fhir:org.hl7.fhir.utilities 7.0.10 (pom.properties inside the jar)
+  source:   https://github.com/hapifhir/org.hl7.fhir.core (org.hl7.fhir.utilities/src/main/resources)
+  licence:  Apache-2.0
+  sha256:   a8dd88642f5efcf19bca333ae48639b5be1b82ed24f99c387698645d34b010b2
+
+Copied unchanged. The other languages' files beside it in the jar are not copied yet.

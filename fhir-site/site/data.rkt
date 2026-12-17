@@ -40,6 +40,10 @@
           [java-date (-> string? string?)]
           [languages-json (-> hash? (or/c hash? #f) hash?)]
           [related-json (-> hash? (-> string? (or/c hash? #f)) hash?)]
+          [status-object (-> hash? hash? hash?)]
+          [published-fmm (-> hash? any/c)]
+          [published-ss (-> hash? (or/c string? #f))]
+          [not-domain-resources (listof string?)]
           [published-resource (->* (hash? hash?) (#:example? boolean? #:run-date string?) hash?)]
           [questionnaires-json (->* ((listof hash?) hash?) (#:start exact-nonnegative-integer? #:run-date string? #:languages (listof string?)) hash?)]
           [fhir-json (->* (hash? hash? hash? (listof hash?))

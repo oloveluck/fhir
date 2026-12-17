@@ -47,6 +47,29 @@
                          ("extension" . "the IG Publisher's name for an Extension's StructureDefinition in those defaults")
                          ("=" . "between a type and an id in the IG Publisher's {{[uid]}}")))
      '()))
+  (test-case "site/fragments.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/fragments.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("history" . "a kind of fragment the IG Publisher writes (its file name's part)")))
+     '()))
+  (test-case "site/xhtml.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/xhtml.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("link" . "an HTML element with no content (XhtmlComposer's list)")
+                         ("source" . "an HTML element with no content (XhtmlComposer's list)")))
+     '()))
+  (test-case "site/phrases.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/phrases.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '())
+     '()))
   (test-case "site/data.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/data.rkt" "fhir")
