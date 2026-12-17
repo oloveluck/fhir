@@ -119,6 +119,21 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
 2. **`_data` and the page stubs**, from the guide's resources: held to the official `_data/*.json`
    and stubs. Then the renderer gives a site with every page, whose fragments are still the
    official ones.
+   *As built so far* (2026-12-17; `fhir/site/template`, `fhir/site/pages`, `fhir/site/data`,
+   fhir-examples `ig-site/data-compare.rkt`). Read from the template's stylesheets and the IG
+   Publisher's own Java source (HL7/fhir-ig-publisher at the commit its jar was built from), the
+   files are made from the guide's resources, its ImplementationGuide and the core package. For
+   IPS 2.0.1, info, artifacts, artifactsTable, stringsArtifacts, canonicals, structuredefinitions,
+   languages, stringsBase, questionnaires and pages are the official files, value for value;
+   resources.json and fhir.json are too but for the HTML of descriptions, which the publisher
+   writes with commonmark-java (its MarkDownProcessor), not kramdown, and which is being ported
+   next. What only the publisher's run knows is classed, not made: when it ran (the date a
+   definition that states none is given, fhir.json's genDate), which tool, the error count, the
+   git remote, its terminology server, the dependency versions its package cache resolved, and
+   the guide's own file by its absolute path. The definition as the publisher publishes it
+   (`published-resource`) is explicit: the guide's metadata by its apply-* parameters, a date and
+   status where it states none, and the guide's maturity and standards status by propagate-status,
+   marked as inherited. related.json (other guides the IG names) and the page stubs are next.
 3. **Fragments, kind by kind**, in the order the pages include them: the resource header and
    narrative; for profiles the differential, snapshot, key elements and must-support tables and
    the dictionary; value sets and code systems; the rest. Each held to the official fragment
