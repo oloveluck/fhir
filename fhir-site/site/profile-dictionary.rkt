@@ -4,7 +4,8 @@
 ;;; functions they call (compareString, compareMarkdown, describeCardinality, describeTypes,
 ;;; describeBinding, renderValueDetail, invariants, getMapping, renderDictMappings, generateSlicing,
 ;;; describeObligations, describeXml), read from their source. The `dict`, `dict-active`,
-;;; `dict-diff`, `dict-key` and `dict-ms` fragments.
+;;; `dict-diff`, `dict-key` and `dict-ms` fragments; and, sharing its reading of mapping spaces, the
+;;; publisher's mappingsClassic (`maps-classic`, `-all`, `-diff`, `-diff-all`).
 ;;;
 ;;; Data:
 ;;;   A Mode is the renderer's number, kept because the renderer reuses it: 1 the snapshot, 2 the
@@ -29,7 +30,8 @@
          (submod fhir/site/profile-table shared))
 
 (provide (contract-out
-          [dictionary (->* (ctx? hash? (listof hash?) (integer-in 1 4) string?) (#:profiled-out? boolean?) string?)]))
+          [dictionary (->* (ctx? hash? (listof hash?) (integer-in 1 4) string?) (#:profiled-out? boolean?) string?)]
+          [classic-mappings (-> string? hash? boolean? boolean? string?)]))
 
 (define (ref h k [d #f]) (if (hash? h) (hash-ref h k d) d))
 (define (str h k) (let ([v (ref h k)]) (and (string? v) v)))
@@ -835,6 +837,97 @@
         [(and u (linkable? u)) u]
         [else #f]))
 (define (linkable? u) (regexp-match? #rx"^(https?|ftp)://" u))
+
+;; ---- mappingsClassic -------------------------------------------------------------------------
+;; classic-mappings : string Profile boolean boolean -> string   the publisher's mappingsClassic: a
+;; table for each mapping the profile declares that some element maps or comments on, its elements
+;; in order (an element no map reaches, or that the profile prohibits, left out with what is below
+;; it, unless `complete`); the differential's elements when `diff`
+(define (classic-mappings core sd complete? diff?)
+  (define snapshot (lst (ref sd 'snapshot) 'element))
+  (define elements (if diff? (lst (ref sd 'differential) 'element) snapshot))
+  (define spaces (mapping-spaces sd))
+  (define md (spec-links core (spec-targets sd)))
+  (define (maps-of e id) (for/list ([m (in-list (lst e 'mapping))] #:when (equal? (str m 'identity) id)) m))
+  ;; hasMappings: the element or one after it in the snapshot below its path (indexOf, -1 for an
+  ;; element the snapshot does not hold, so every element from the first)
+  (define (has-mappings? e id)
+    (or (pair? (maps-of e id))
+        (let ([after (let loop ([xs snapshot]) (cond [(null? xs) snapshot] [(eq? (car xs) e) (cdr xs)] [else (loop (cdr xs))]))])
+          (for/or ([t (in-list after)])
+            (and (string-prefix? (path-of t) (string-append (path-of e) ".")) (pair? (maps-of t id)))))))
+  ;; walk : string (Element -> void) -> void   the elements the table shows, in order
+  (define (shown id visit)
+    (for/fold ([skip #f]) ([e (in-list elements)])
+      (cond
+        [(and skip (string-prefix? (path-of e) skip)) skip]
+        [(or (equal? (str e 'max) "0") (not (or complete? (has-mappings? e id)))) (string-append (path-of e) ".")]
+        [else (visit e) #f]))
+    (void))
+  (define (esc s) (escape-xml-text s))
+  (cond
+    [(null? (lst sd 'mapping)) (string-append "<p>" (phrase "STRUC_DEF_NO_MAPPINGS") "</p>")]
+    [else
+     (define out (open-output-string))
+     (define any?
+       (for/fold ([any? #f]) ([map (in-list (lst sd 'mapping))])
+         (define id (str map 'identity))
+         ;; whether any element shown (or skipped at its head) maps or comments
+         (define-values (comments? maps?)
+           (for/fold ([c? #f] [m? #f] [skip #f] #:result (values c? m?)) ([e (in-list elements)])
+             (cond
+               [(and skip (string-prefix? (path-of e) skip)) (values c? m? skip)]
+               [else
+                (define skip* (and (or (equal? (str e 'max) "0") (not (or complete? (has-mappings? e id))))
+                                   (string-append (path-of e) ".")))
+                (values (if skip* c? (or (for/or ([m (in-list (maps-of e id))]) (has? m 'comment)) c?))
+                        (or (for/or ([m (in-list (maps-of e id))]) (has? m 'map)) m?)
+                        skip*)])))
+         (cond
+           [(not (or maps? comments?)) any?]
+           [else
+            (define url (mapping-link map spaces))
+            (define name (esc (or (str map 'name) "")))
+            (define uri (esc (or (str map 'uri) "")))
+            (write-string (string-append "<a name=\"" id "\"> </a><h3>"
+                                         (if url
+                                             (phrase "SD_SUMMARY_MAPPINGS" name uri (string-append "<a href=\"" (esc url) "\">") "</a>")
+                                             (phrase "SD_SUMMARY_MAPPINGS" name uri "" ""))
+                                         "</h3>")
+                          out)
+            (when (has? map 'comment) (write-string (string-append "<p>" (esc (str map 'comment)) "</p>") out))
+            (write-string "<table class=\"grid\">\r\n" out)
+            (write-string (string-append " <tr><td colspan=\"3\"><b>" (esc (or (str sd 'name) "")) "</b></td></tr>\r\n") out)
+            (shown id
+                   (lambda (e)
+                     (define p (path-of e))
+                     (define dots (for/sum ([c (in-string p)]) (if (char=? c #\.) 1 0)))
+                     (define ms (maps-of e id))
+                     (write-string
+                      (string-append
+                       " <tr><td>"
+                       (apply string-append (for/list ([_ (in-range dots)]) "&nbsp;&nbsp;&nbsp;"))
+                       (if (zero? dots) p (tail p))
+                       (if (has? e 'sliceName) (string-append " (" (esc (str e 'sliceName)) ")") "")
+                       "</td>"
+                       (if (null? ms) "<td></td>"
+                           (string-append "<td>" (string-join (for/list ([m (in-list ms)]) (esc (or (str m 'map) ""))) ", ") "</td>"))
+                       (if comments?
+                           (if (null? ms) "<td></td>"
+                               (string-append "<td>" (string-join (for/list ([m (in-list ms)])
+                                                                    (if (str m 'comment) (or (commonmark->html (md (str m 'comment))) "") ""))
+                                                                  ", ")
+                                              "</td>"))
+                           "")
+                       " </tr>\r\n")
+                      out)))
+            (write-string "</table>\r\n" out)
+            #t])))
+     (unless any? (write-string (string-append "<p>" (phrase "STRUC_DEF_ALL_MAP_KEY") "</p>") out))
+     (get-output-string out)]))
+
+;; escape-xml-text : string -> string   Utilities.escapeXml (an apostrophe stays)
+(define (escape-xml-text s) (escape-xml s))
 
 ;; spec-targets : Profile -> (setof string)   the pages the core package's spec.internals lists
 (define targets-cache (make-hash))

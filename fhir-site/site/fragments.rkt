@@ -53,7 +53,7 @@
          (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
          (only-in fhir/site/profile-invariants invariants-table)
          (only-in fhir/site/profile-terminology terminology-table tx)
-         (only-in fhir/site/profile-dictionary dictionary)
+         (only-in fhir/site/profile-dictionary dictionary classic-mappings)
          (only-in (submod fhir/site/profile-table shared) table-context)
          (only-in fhir/site/template ig-parameter)
          (only-in fhir/site/stubs replaced)
@@ -558,7 +558,17 @@
         (cons "dict-active" (sd-only (lambda (p r s) (dictionary-view p r s 'snapshot #f))))
         (cons "dict-diff" (sd-only (lambda (p r s) (dictionary-view p r s 'diff #t))))
         (cons "dict-key" (sd-only (lambda (p r s) (dictionary-view p r s 'key #t))))
-        (cons "dict-ms" (sd-only (lambda (p r s) (dictionary-view p r s 'must-support #t))))))
+        (cons "dict-ms" (sd-only (lambda (p r s) (dictionary-view p r s 'must-support #t))))
+        (cons "maps-classic" (sd-only (lambda (p r s) (classic-mappings-view r s #f #f))))
+        (cons "maps-classic-all" (sd-only (lambda (p r s) (classic-mappings-view r s #t #f))))
+        (cons "maps-classic-diff" (sd-only (lambda (p r s) (classic-mappings-view r s #f #t))))
+        (cons "maps-classic-diff-all" (sd-only (lambda (p r s) (classic-mappings-view r s #t #t))))))
+
+;; classic-mappings-view : Resource Site boolean boolean -> string|#f   maps-classic: the mappings
+;; of the snapshot the site draws, or of the differential
+(define (classic-mappings-view r s complete? diff?)
+  (define sd ((site-snapshot s) r))
+  (and sd (classic-mappings (string-append (site-spec-path s) "/") sd complete? diff?)))
 
 ;; dictionary-view : Published Resource Site View boolean -> string|#f   dict: the data dictionary of
 ;; the elements a view shows (the snapshot's, with or without what the profile prohibits; the

@@ -71,7 +71,10 @@
     ("tx-diff" "of the differential's elements") ("tx-diff-must-support" "of those the differential marks must-support")
     ("dict" "the data dictionary: a table of each element's definition, cardinality, binding, types, values, invariants and mappings (profile-dictionary.rkt)")
     ("dict-active" "the same without what the profile prohibits") ("dict-diff" "of the differential's elements")
-    ("dict-key" "of the key elements") ("dict-ms" "of the must-support elements")))
+    ("dict-key" "of the key elements") ("dict-ms" "of the must-support elements")
+    ("maps-classic" "a table for each mapping the profile declares: each element's map and comment (profile-dictionary.rkt, classic-mappings)")
+    ("maps-classic-all" "with every element") ("maps-classic-diff" "of the differential's elements")
+    ("maps-classic-diff-all" "of the differential's elements, every one")))
 
 ;; XML and Turtle, not made by decision
 (define out (quote ("xml-html" "ttl-html" "pseudo-xml" "pseudo-ttl" "template-xml" "template-ttl")))
