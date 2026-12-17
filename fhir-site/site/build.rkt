@@ -33,29 +33,29 @@
     (hash-ref! includes name
                (lambda ()
                  (define f (build-path src "_includes" name))
-                 (and (file-exists? f) (parse-liquid (file->string f))))))
+                 (and (file-exists? f) (parse-liquid/bytes (file->bytes f))))))
   (define warnings (make-hash))
   (define-values (pages copied)
     (for/fold ([pages 0] [copied 0]) ([rel (in-list (site-files src))] #:when (only rel))
       (define from (build-path src rel))
-      (define text (file->bytes from))
-      (define fm (and (front-matter? text) (front-matter-split (bytes->string/utf-8 text #\?))))
+      (define fm (and (front-matter? (file-head from))
+                      (front-matter-split (bytes->string/utf-8 (file->bytes from) #\?))))
       (cond
         [fm
          (define out-rel (if (regexp-match? #rx"[.]md$" (path->string rel))
                              (path-replace-extension rel #".html")
                              rel))
          (define ctx (liquid-context (page-globals data rel (car fm)) include-of markdown (box '())))
+         (define md? (regexp-match? #rx"[.]md$" (path->string rel)))
          (define html
-           (with-handlers ([exn:fail:liquid? (lambda (e) (note! warnings (format "~a: ~a" rel (exn-message e))) "")])
-             (render-liquid (cdr fm) ctx)))
+           (with-handlers ([exn:fail:liquid? (lambda (e) (note! warnings (format "~a: ~a" rel (exn-message e))) #"")])
+             (render-template/bytes (parse-liquid (cdr fm)) ctx)))
          (for ([w (in-list (unbox (liquid-context-warnings ctx)))]) (note! warnings w))
          (write-out (build-path dst out-rel)
-                    (string->bytes/utf-8
-                     (if (regexp-match? #rx"[.]md$" (path->string rel)) (markdown html) html)))
+                    (if md? (string->bytes/utf-8 (markdown (bytes->string/utf-8 html #\?))) html))
          (values (add1 pages) copied)]
         [else
-         (write-out (build-path dst rel) text)
+         (copy-out from (build-path dst rel))
          (values pages (add1 copied))])))
   (report pages copied
           (sort (hash->list warnings) > #:key cdr)
@@ -82,14 +82,29 @@
 ;; front-matter-split : string -> (cons hasheq string)   the front matter's keys (simple `key: value`
 ;; lines; the IG Publisher writes none) and the rest
 (define (front-matter-split s)
-  (match (regexp-match #px"^---[ \t]*\r?\n(.*?)\r?\n?---[ \t]*\r?\n?(.*)$" s)
-    [(list _ head body)
-     (cons (for*/hasheq ([line (in-list (string-split head "\n"))]
+  (match (front-matter-bounds s)
+    [(list head-start head-end body-start)
+     (cons (for*/hasheq ([line (in-list (string-split (substring s head-start head-end) "\n"))]
                          [m (in-value (regexp-match #px"^([A-Za-z_][\\w-]*):\\s*(.*?)\\s*$" line))]
                          #:when m)
              (values (string->symbol (cadr m)) (unquote-yaml (caddr m))))
-           body)]
+           (substring s body-start))]
     [_ (cons (hasheq) s)]))
+
+;; front-matter-bounds : string -> (list natural natural natural)|#f   where the front matter's
+;; lines begin and end, and where the body begins: the text between a first line `---` and the
+;; next line that is `---` (trailing blanks allowed)
+(define (front-matter-bounds s)
+  (define first (regexp-match-positions #px"^---[ \t]*\r?\n" s))
+  (and first
+       (let loop ([i (cdar first)])
+         (define at (and (< i (string-length s)) (regexp-match-positions #px"^---[ \t]*(?:\r?\n|$)" s i)))
+         (cond
+           [at (list (cdar first) (max (cdar first) (sub1 i)) (cdar at))]
+           [else (define nl (let find ([k i]) (cond [(>= k (string-length s)) #f]
+                                                    [(char=? (string-ref s k) #\newline) k]
+                                                    [else (find (add1 k))])))
+                 (and nl (loop (add1 nl)))]))))
 
 (define (unquote-yaml v)
   (cond [(regexp-match #px"^\"(.*)\"$" v) => cadr]
@@ -119,6 +134,15 @@
       (hash-set h k v)))
   (make-hasheq (list (cons 'site (hasheq 'data data)) (cons 'page page))))
 
+;; file-head : path -> bytes   a file's first bytes, enough to see front matter
+(define (file-head f) (call-with-input-file f (lambda (i) (let ([b (read-bytes 8 i)]) (if (eof-object? b) #"" b)))))
+
+;; copy-out : path path -> void   a file copied as it is
+(define (copy-out from to)
+  (define-values (dir _n _d) (split-path to))
+  (when (path? dir) (make-directory* dir))
+  (copy-file from to #t))
+
 ;; write-out : path bytes -> void
 (define (write-out f b)
   (define-values (dir _n _d) (split-path f))
@@ -129,6 +153,9 @@
   (require rackunit)
   (check-equal? (front-matter-split "---\n---\nbody") (cons (hasheq) "body"))
   (check-equal? (front-matter-split "---\ntitle: \"A\"\nn: x\n---\nb") (cons (hasheq 'title "A" 'n "x") "b"))
+  (check-equal? (front-matter-split "---\r\nn: x\r\n---\r\nb\n---\nc") (cons (hasheq 'n "x") "b\n---\nc"))
+  (check-equal? (front-matter-split "---\nn: x\n") (cons (hasheq) "---\nn: x\n"))
+  (check-equal? (front-matter-split "---\n---") (cons (hasheq) ""))
   ;; a small site: a page with an include and site.data, a static file, a hidden folder
   (define src (make-temporary-file "site~a" 'directory))
   (define dst (make-temporary-file "out~a" 'directory))

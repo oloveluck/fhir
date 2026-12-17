@@ -110,8 +110,10 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    The converter needs the IG Publisher's kramdown settings, which it writes into the only
    configuration Jekyll reads (toc levels 1–3, plain quotes, `<<` and `>>` left as typed).
    Markdown in Racket is next (a port of kramdown with its GFM parser, held to kramdown's own
-   test cases and to IPS's texts, Jekyll's converter as the oracle at test time). Rendering takes
-   14–16 s against Jekyll's 7 s: speed is still to do.
+   test cases and to IPS's texts, Jekyll's converter as the oracle at test time). Rendering the
+   whole IPS site takes 3.1 s against Jekyll's 7 s (it took 14–16 s until what `{% raw %}` holds,
+   the pre-rendered fragments, was kept as bytes from file to page: 440 MB that were decoded and
+   searched as text).
 2. **`_data` and the page stubs**, from the guide's resources: held to the official `_data/*.json`
    and stubs. Then the renderer gives a site with every page, whose fragments are still the
    official ones.

@@ -28,7 +28,7 @@
 (require racket/string racket/list racket/match racket/math json racket/date)
 
 (provide (struct-out liquid-context)
-         parse-liquid render-liquid render-template
+         parse-liquid parse-liquid/bytes render-liquid render-template render-template/bytes
          value->string truthy? liquid-escape liquid-escape-once
          (struct-out exn:fail:liquid))
 
@@ -102,14 +102,14 @@
   (and m (caar m)))
 
 (define (find-string s needle from)
-  (define m (regexp-match-positions (regexp (regexp-quote needle)) s from))
+  (define m (regexp-match-positions (hash-ref! literal-rxs needle (lambda () (regexp (regexp-quote needle)))) s from))
   (and m (caar m)))
+(define literal-rxs (make-hash))
 
 ;; find-end-tag : string natural string -> (values body-end after-end trim-after?)
 ;; for comment, nested comments count; raw does not nest
 (define (find-end-tag s from name)
-  (define open-rx (pregexp (string-append "\\{%-?\\s*" name "\\s*-?%\\}")))
-  (define end-rx (pregexp (string-append "\\{%(-?)\\s*end" name "\\s*(-?)%\\}")))
+  (define-values (open-rx end-rx) (apply values (hash-ref! end-tag-rxs name (lambda () (end-tag-patterns name)))))
   (let loop ([from from] [depth 0])
     (define e (regexp-match-positions end-rx s from))
     (unless e (liquid-error "a {% ~a %} with no {% end~a %}" name name))
@@ -118,6 +118,12 @@
       [(and o (< (caar o) (caar e))) (loop (cdar o) (add1 depth))]
       [(> depth 0) (loop (cdar e) (sub1 depth))]
       [else (values (caar e) (cdar e) (and (cadr e) (< (caadr e) (cdadr e))))])))
+
+;; end-tag-patterns : string -> (list regexp regexp)   a block tag's opening and closing tags
+(define (end-tag-patterns name)
+  (list (pregexp (string-append "\\{%-?\\s*" name "\\s*-?%\\}"))
+        (pregexp (string-append "\\{%(-?)\\s*end" name "\\s*(-?)%\\}"))))
+(define end-tag-rxs (make-hash))
 
 ;; ---------------------------------------------------------------------------------------------
 ;; Expressions: a small lexer, then descent
@@ -260,6 +266,46 @@
   (when end (liquid-error "an unexpected {% ~a %}" end))
   nodes)
 
+;; parse-liquid/bytes : bytes -> Template
+;; a template given as UTF-8 bytes. What `{% raw %}` holds stays bytes, read and written as it is
+;; (the IG Publisher wraps every fragment so, and fragments are most of a site's text): text up to
+;; the first other tag, and each raw block, need no decoding. From any other tag on, the rest is
+;; parsed as text by `parse-liquid`. A raw tag with whitespace control is such another tag.
+(define (parse-liquid/bytes b)
+  (let loop ([i 0] [acc '()])
+    (define p (find-opener b i))
+    (define (text from to acc) (if (< from to) (cons (subbytes b from to) acc) acc))
+    (define after (and p (raw-open-end b p)))
+    (define e (and after (raw-close b after)))
+    (cond
+      [(not p) (reverse (text i (bytes-length b) acc))]
+      [e (loop (cdr e) (text after (car e) (text i p acc)))]
+      [else (append (reverse (text i p acc)) (parse-liquid (bytes->string/utf-8 (subbytes b p) #\?)))])))
+
+;; find-opener : bytes natural -> natural|#f   the next `{{` or `{%`
+(define (find-opener b from)
+  (define n (bytes-length b))
+  (let loop ([i from])
+    (cond [(>= (add1 i) n) #f]
+          [(and (eq? (bytes-ref b i) 123) (memv (bytes-ref b (add1 i)) '(123 37))) i]
+          [else (loop (add1 i))])))
+
+;; raw-open-end : bytes natural -> natural|#f   past `{% raw %}` (no whitespace control) at `p`
+(define (raw-open-end b p)
+  (define m (regexp-match-positions #rx#"^{%[ \t\r\n]*raw[ \t\r\n]*%}" b p (min (bytes-length b) (+ p 40))))
+  (and m (cdar m)))
+
+;; raw-close : bytes natural -> (cons natural natural)|#f   where the first `{% endraw %}` begins
+;; and ends; one with whitespace control is #f (the text route says what it trims)
+(define (raw-close b from)
+  (let loop ([i from])
+    (define p (find-opener b i))
+    (cond
+      [(not p) #f]
+      [(regexp-match-positions #rx#"^{%(-?)[ \t\r\n]*endraw[ \t\r\n]*(-?)%}" b p (min (bytes-length b) (+ p 40)))
+       => (lambda (m) (and (= (caadr m) (cdadr m)) (= (caaddr m) (cdaddr m)) (cons p (cdar m))))]
+      [else (loop (+ p 2))])))
+
 ;; parse-nodes : (listof Tok) (listof string) -> (values Template (string|#f) (listof Tok))
 ;; the nodes up to one of the end words (consumed and answered, with its tag's rest in the result's head)
 (define (parse-nodes toks ends)
@@ -387,7 +433,8 @@
 ;; A LiquidContext:
 ;;   globals   : mutable hasheq symbol -> Value   (assign, capture, and what the caller gives)
 ;;   include   : (string -> string|Template|#f)  an include file by its path: its text, or its
-;;               template already parsed (a caller that keeps them, by path), #f when there is none
+;;               template already parsed (a caller that keeps them, by path; its text nodes may be
+;;               bytes: parse-liquid/bytes), #f when there is none
 ;;   markdown  : (string -> string)     what `markdownify` does
 ;;   warnings  : (box (listof string))  unknown filters, includes not found
 (struct liquid-context (globals include markdown warnings) #:transparent)
@@ -396,12 +443,15 @@
 (define (render-liquid text ctx) (render-template (parse-liquid text) ctx))
 
 ;; render-template : Template LiquidContext -> string
-(define (render-template tpl ctx)
-  (define out (open-output-string))
+(define (render-template tpl ctx) (bytes->string/utf-8 (render-template/bytes tpl ctx) #\?))
+
+;; render-template/bytes : Template LiquidContext -> bytes   the same, as UTF-8 (nothing decoded)
+(define (render-template/bytes tpl ctx)
+  (define out (open-output-bytes))
   (parameterize ([current-frames '()] [current-ctx ctx])
     (let/ec escape
       (parameterize ([current-jump escape]) (render-nodes tpl out))))
-  (get-output-string out))
+  (get-output-bytes out))
 
 (define current-frames (make-parameter '()))   ; (listof mutable-hasheq): for-loop and include scopes
 (define current-ctx (make-parameter #f))
@@ -416,6 +466,7 @@
 (define (render-node n out)
   (match n
     [(? string? s) (write-string s out)]
+    [(? bytes? b) (write-bytes b out)]
     [(output e fs) (write-string (value->string (apply-filters (eval-expr e) fs)) out)]
     [(if-node branches else-body)
      (let loop ([bs branches])
@@ -775,6 +826,14 @@
   (check-equal? (r "{{ x | default: 'none' }}") "none")
   (check-equal? (r "{{ 1 | plus: 1 }}") "2")
   (check-equal? (r "{{ '*x*' | markdownify }}") "<p>*x*</p>")
+  ;; a template read as bytes renders as the same template read as text
+  (for ([t (in-list (list "" "plain é text" "a{% raw %}{{ x }} é{% endraw %}b" "{% raw %}{% if %}{% endraw %}"
+                          "x{% raw %}1{% endraw %}{{ x }}{% raw %}2{% endraw %}"
+                          "{% raw %}1{%- endraw %}  b" "{% raw -%}  1{% endraw %}" "{% if x %}{% raw %}y{% endraw %}{% endif %}"
+                          "{%raw%}a{% endraw   %}{{x}}"))])
+    (define c (ctx '((x . "X"))))
+    (check-equal? (render-template (parse-liquid/bytes (string->bytes/utf-8 t)) c) (render-liquid t c) t))
+  (check-equal? (parse-liquid/bytes #"a{% raw %}b{% endraw %}c") (list #"a" #"b" #"c"))
   (check-equal? (r "{{ l | map: 'n' | join: ',' }}" `((l . ,(list (hasheq 'n 1) (hasheq 'n 2))))) "1,2")
   (check-equal? (r "{{ l | where: 'n', 2 | size }}" `((l . ,(list (hasheq 'n 1) (hasheq 'n 2))))) "1")
   (check-equal? (r "{{ l | find: 'n', 2 }}" `((l . ,(list (hasheq 'n 1) (hasheq 'n 2))))) "{\"n\":2}")
