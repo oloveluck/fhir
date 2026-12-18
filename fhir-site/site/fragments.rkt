@@ -109,9 +109,9 @@
 ;; escape-xml : string|#f -> string   HL7's Utilities.escapeXml: < > & " (not ')
 (define (escape-xml s)
   (if (not s) ""
-      (let* ([s (string-replace s "&" "&amp;")] [s (string-replace s "<" "&lt;")]
+      (if (for/or ([c (in-string s)]) (memv c '(#\& #\< #\> #\"))) (let* ([s (string-replace s "&" "&amp;")] [s (string-replace s "<" "&lt;")]
              [s (string-replace s ">" "&gt;")] [s (string-replace s "\"" "&quot;")])
-        s)))
+        s) s)))
 
 ;; ---------------------------------------------------------------------------------------------
 ;; the kinds
@@ -1280,7 +1280,11 @@
 ;; with what it carries from the guide, its canonicals pinned when the guide asks, the narrative it
 ;; writes and, for a profile, what generating the snapshot makes (the snapshot, the mappings it
 ;; inherits, the differential as the generator leaves it)
+;; (asked by several kinds of one resource: made once a Site and published resource)
+(define written-cache (make-weak-hasheq))
 (define (as-written p r s)
+  (hash-ref! (hash-ref! written-cache s make-weak-hasheq) p (lambda () (as-written* p r s))))
+(define (as-written* p r s)
   (let* ([p (if (guide? r s) (published-guide (site-ig s)) (published-json p (site-ig s)))]
          [p (pinned-canonicals p s)]
          [text (or (generated-narrative r s) ((site-narrative s) r))]
@@ -1346,10 +1350,14 @@
 ;; from: the Site's, its canonicals pinned as the IG Publisher pins the published resource (a
 ;; snapshot is pinned too: the core's `targetProfile` of Organization is `Organization|4.0.1`
 ;; there); made once a StructureDefinition
+;; drawn once a Site and resource: every profile table of a resource is drawn from it, and a Site's
+;; `snapshot` may read or generate the definition anew at each call
 (define drawn-cache (make-weak-hasheq))
 (define (drawn-snapshot s r)
-  (define sd ((site-snapshot s) r))
-  (and sd (hash-ref! drawn-cache sd (lambda () (pinned-canonicals sd s)))))
+  (hash-ref! (hash-ref! drawn-cache s make-weak-hasheq) r
+             (lambda ()
+               (define sd ((site-snapshot s) r))
+               (and sd (pinned-canonicals sd s)))))
 
 ;; load-order : (listof string)   the order the IG Publisher loads definitions in, by type
 ;; (PublisherBase.metadataResourceNames; ConceptMap and SearchParameter are named twice there, so

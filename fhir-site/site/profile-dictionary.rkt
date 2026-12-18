@@ -43,7 +43,9 @@
 (define (has? h k) (let ([v (ref h k)]) (and v (not (null? v)) (not (equal? v "")))))
 (define (path-of e) (or (str e 'path) ""))
 (define (id-of e) (or (str e 'id) (path-of e)))
-(define (tail p) (let ([m (regexp-match #rx"[^.]*$" p)]) (car m)))
+(define (tail p)   ; what follows the last dot
+  (let loop ([i (string-length p)])
+    (cond [(zero? i) p] [(char=? (string-ref p (sub1 i)) #\.) (substring p i)] [else (loop (sub1 i))])))
 (define (capitalize s) (if (string=? s "") s (string-append (string-upcase (substring s 0 1)) (substring s 1))))
 (define (has-extension? h url) (for/or ([x (in-list (lst h 'extension))]) (equal? (str x 'url) url)))
 (define (ext-url d) (extension-definition-url d))
@@ -114,8 +116,11 @@
                            all)))))
 ;; markdown-nodes : string -> (listof Node)   processMarkdown read back by parseMDFragment; its
 ;; relative links to the specification's pages made absolute first (preProcessMarkdown)
+;; (a description is rendered for every table of a profile that shows it: its HTML is kept by its text)
+(define markdown-html (make-weak-hash))
 (define (markdown-nodes md)
-  (define html (or (commonmark->html ((current-spec-links) md)) ""))
+  (define html (let ([text ((current-spec-links) md)])
+                 (hash-ref! markdown-html text (lambda () (or (commonmark->html text) "")))))
   (or (parse-xhtml-fragment html) (list (txt html))))
 
 ;; font-fixed : (listof Node) -> (listof Node)   fixFontSizes: p and li with no style take 11px
@@ -802,7 +807,7 @@
             (compare-string (escape-xml (or new "")) #f (and old (escape-xml old)) #f mode))])]))
 
 (define (escape-xml s)
-  (let* ([s (string-replace s "&" "&amp;")] [s (string-replace s "<" "&lt;")] [s (string-replace s ">" "&gt;")] [s (string-replace s "\"" "&quot;")]) s))
+  (if (for/or ([c (in-string s)]) (memv c '(#\& #\< #\> #\"))) (let* ([s (string-replace s "&" "&amp;")] [s (string-replace s "<" "&lt;")] [s (string-replace s ">" "&gt;")] [s (string-replace s "\"" "&quot;")]) s) s))
 
 ;; dict-mappings : ctx Profile Element (hash string -> Space) -> Content   renderDictMappings
 (define (dict-mappings cx sd d spaces)

@@ -158,7 +158,10 @@
                 (if core-version (hash-set b 'version core-version) b))
               (string-append core-web base-page) #f #f #f)))
   ;; a canonical with `|version` names that version where a package holds it, else the first
-  (lambda (u)
+  ;; each canonical answered once (a page asks the same ones many times)
+  (define answered (make-hash))
+  (define (look-up u) (hash-ref! answered u (lambda () (look-up* u))))
+  (define (look-up* u)
     (define parts (string-split u "|"))
     (define url (car parts))
     (define version (and (pair? (cdr parts)) (cadr parts)))
@@ -189,7 +192,8 @@
         (and (pair? ds)
              (for/fold ([best (car ds)]) ([d (in-list (cdr ds))])
                (if (version<? (str (def-resource best) 'version) (str (def-resource d) 'version)) d best)))
-        (and (string=? url base-url) base))))
+        (and (string=? url base-url) base)))
+  look-up)
 
 (module+ test
   (require rackunit)

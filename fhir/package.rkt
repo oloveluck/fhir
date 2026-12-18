@@ -17,7 +17,7 @@
 
 (require racket/contract racket/list racket/string
          file/untar file/gunzip
-         (only-in json bytes->jsexpr)
+         (only-in "serialize/fast-json.rkt" fast-bytes->jsexpr)
          (only-in "serialize/read-json.rkt" string->fhir-jsexpr))
 
 (define entry/c (cons/c string? hash?))
@@ -32,7 +32,7 @@
   (define examples '())
   (define (parse bs)
     (with-handlers ([exn:fail? (lambda (_) #f)])
-      (if exact? (string->fhir-jsexpr (bytes->string/utf-8 bs #\?)) (bytes->jsexpr bs))))
+      (if exact? (string->fhir-jsexpr (bytes->string/utf-8 bs #\?)) (fast-bytes->jsexpr bs))))
   (define-values (pin pout) (make-pipe (* 1024 1024)))
   (define inflate (thread (lambda ()
                             (call-with-input-file tgz (lambda (gz) (gunzip-through-ports gz pout)))

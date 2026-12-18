@@ -681,13 +681,17 @@
 
 ;; markdown-definitions? : CodeSystem -> boolean   hasMarkdownInDefinitions: the code system says so
 ;; (codesystem-use-markdown), else one of its definitions is probably Markdown
+;; (asked for each row of an expansion: answered once a code system)
+(define markdown-memo (make-weak-hasheq))
 (define (markdown-definitions? cs)
-  (define stated (extension-values cs ext:codesystem-use-markdown))
-  (if (pair? stated)
-      (eq? #t (car stated))
-      (let walk ([cs (lst cs 'concept)])
-        (for/or ([c (in-list cs)])
-          (or (let ([d (str c 'definition)]) (and d (probably-markdown? d))) (walk (lst c 'concept)))))))
+  (hash-ref! markdown-memo cs
+             (lambda ()
+               (define stated (extension-values cs ext:codesystem-use-markdown))
+               (if (pair? stated)
+                   (eq? #t (car stated))
+                   (let walk ([cs (lst cs 'concept)])
+                     (for/or ([c (in-list cs)])
+                       (or (let ([d (str c 'definition)]) (and d (probably-markdown? d))) (walk (lst c 'concept)))))))))
 
 ;; relative-urls : string string|#f -> string   processRelativeUrls: a link `](url)` that is not
 ;; absolute (and does not climb with ..) made relative to the page the text belongs to

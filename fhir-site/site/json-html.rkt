@@ -85,9 +85,9 @@
 
 ;; escape-xml : string -> string   Utilities.escapeXml: < > & " (not ')
 (define (escape-xml s)
-  (let* ([s (string-replace s "&" "&amp;")] [s (string-replace s "<" "&lt;")]
+  (if (for/or ([c (in-string s)]) (memv c '(#\& #\< #\> #\"))) (let* ([s (string-replace s "&" "&amp;")] [s (string-replace s "<" "&lt;")]
          [s (string-replace s ">" "&gt;")] [s (string-replace s "\"" "&quot;")])
-    s))
+    s) s))
 
 ;; ---------------------------------------------------------------------------------------------
 ;; the definitions
@@ -148,25 +148,30 @@
 ;; fields : StructureDefinition string hash -> (listof Field)   an object's children as the element
 ;; model holds them, in the definition's order: each element's values under its name (a choice's
 ;; under each member's name the object uses), with their `_name` siblings
+;; A Slot is (vector name key _key ed type repeats?): a name an object may hold a child under, worked
+;; out once a definition and path (`slots`), since every object at the path asks the same
+(define slots-memo (make-weak-hasheq))
+(define (slots sd path)
+  (hash-ref! (hash-ref! slots-memo sd make-hash) path
+             (lambda ()
+               (for*/list ([ed (in-list (children-of sd path))]
+                           [nm (in-list (let ([n (tail (ed-path ed))])
+                                          (if (string-suffix? n "[x]")
+                                              (let ([stem (substring n 0 (- (string-length n) 3))])
+                                                (for/list ([t (in-list (type-codes ed))]) (cons (string-append stem (capitalized t)) t)))
+                                              (list (cons n (let ([ts (type-codes ed)]) (if (pair? ts) (car ts) #f)))))))])
+                 (vector (car nm) (string->symbol (car nm)) (string->symbol (string-append "_" (car nm))) ed (cdr nm) (repeats? ed))))))
+
 (define (fields sd path obj)
-  (append*
-   (for/list ([ed (in-list (children-of sd path))])
-     (define n (tail (ed-path ed)))
-     (define names
-       (if (string-suffix? n "[x]")
-           (let ([stem (substring n 0 (- (string-length n) 3))])
-             (for/list ([t (in-list (type-codes ed))]) (cons (string-append stem (capitalized t)) t)))
-           (list (cons n (let ([ts (type-codes ed)]) (if (pair? ts) (car ts) #f))))))
-     (for*/list ([nm (in-list names)]
-                 #:when (or (hash-has-key? obj (string->symbol (car nm)))
-                            (hash-has-key? obj (string->symbol (string-append "_" (car nm))))))
-       (define v (hash-ref obj (string->symbol (car nm)) 'none))
-       (define m (hash-ref obj (string->symbol (string-append "_" (car nm))) 'none))
-       (define vs (cond [(eq? v 'none) '()] [(list? v) v] [else (list v)]))
-       (define ms (cond [(eq? m 'none) '()] [(list? m) m] [else (list m)]))
-       (define k (max (length vs) (length ms)))
-       (define (pad l) (append l (make-list (- k (length l)) (json-null))))
-       (field (car nm) ed (cdr nm) (repeats? ed) (pad vs) (pad ms))))))
+  (for*/list ([sl (in-list (slots sd path))]
+              [v (in-value (hash-ref obj (vector-ref sl 1) 'none))]
+              [m (in-value (hash-ref obj (vector-ref sl 2) 'none))]
+              #:unless (and (eq? v 'none) (eq? m 'none)))
+    (define vs (cond [(eq? v 'none) '()] [(list? v) v] [else (list v)]))
+    (define ms (cond [(eq? m 'none) '()] [(list? m) m] [else (list m)]))
+    (define k (max (length vs) (length ms)))
+    (define (pad l) (append l (make-list (- k (length l)) (json-null))))
+    (field (vector-ref sl 0) (vector-ref sl 3) (vector-ref sl 4) (vector-ref sl 5) (pad vs) (pad ms))))
 
 (define (json-null) 'null)
 (define (json-null? v) (eq? v 'null))

@@ -17,7 +17,8 @@
 ;;; and whose answer is "e: " and the expanded ValueSet (its `source` written unquoted, which is
 ;;; read). An Expanded is a procedure (url -> (listof Contains) | #f), the expansion's `contains`.
 
-(require racket/contract racket/string racket/list racket/file json)
+(require racket/contract racket/string racket/list racket/file json
+         (only-in fhir/serialize/fast-json fast-string->jsexpr))
 
 (provide (contract-out
           [txcache-displays (-> path-string? (-> string? (or/c string? #f) string? (or/c string? #f)))]
@@ -29,29 +30,82 @@
 
 ;; txcache-entries : string -> (listof (cons Request Answer))   a cache file's answered entries
 (define (txcache-entries text)
-  (for*/list ([chunk (in-list (regexp-split #rx"(?m:^-+\r?$)" text))]
-              [parts (in-value (regexp-match #rx"^(.*)####\r?\nv: (.*)$" (string-trim chunk)))]
-              #:when parts
-              [req (in-value (parse (cadr parts)))]
-              [ans (in-value (parse (caddr parts)))]
+  (for*/list ([e (in-list (entry-texts text))]
+              #:when (eq? (car e) 'v)
+              [req (in-value (parse (cadr e)))]
+              [ans (in-value (parse (caddr e)))]
               #:when (and (hash? req) (hash? ans)))
     (cons req ans)))
 
-(define (parse s) (with-handlers ([exn:fail? (λ (_) #f)]) (string->jsexpr s)))
+;; entry-texts : string -> (listof (list kind string string))   a cache file's entries: the
+;; request's text and the answer's, for each entry `<request>####` then a line `v: ` or `e: `;
+;; entries are separated by lines of dashes. A scan, not a regular expression over each entry
+;; (the entries hold whole expansions: matching `(.*)####` backtracked over each, seconds a guide)
+(define (entry-texts text)
+  (define n (string-length text))
+  ;; dash-line? : index index -> boolean   whether text[a, b) is a line of dashes (a `\r` may end it)
+  (define (dash-line? a b)
+    (let ([b (if (and (> b a) (char=? (string-ref text (sub1 b)) #\return)) (sub1 b) b)])
+      (and (> b a) (for/and ([i (in-range a b)]) (char=? (string-ref text i) #\-)))))
+  ;; the chunks between separator lines, as [start, end) pairs
+  (define chunks
+    (let loop ([line 0] [start 0] [acc '()])
+      (cond
+        [(>= line n) (reverse (cons (cons start n) acc))]
+        [else
+         (define nl (let find ([i line]) (cond [(>= i n) n] [(char=? (string-ref text i) #\newline) i] [else (find (add1 i))])))
+         (if (dash-line? line nl)
+             (loop (add1 nl) (add1 nl) (cons (cons start line) acc))
+             (loop (add1 nl) start acc))])))
+  (for*/list ([c (in-list chunks)]
+              [chunk (in-value (string-trim (substring text (car c) (cdr c))))]
+              [at (in-value (let ([m (regexp-match-positions #rx"####\r?\n([ve]): " chunk)]) m))]
+              #:when at)
+    (list (string->symbol (substring chunk (car (cadr at)) (cdr (cadr at))))
+          (substring chunk 0 (car (car at)))
+          (substring chunk (cdr (car at))))))
+
+(define (parse s) (with-handlers ([exn:fail? (λ (_) #f)]) (fast-string->jsexpr s)))
+
+;; An Answer is (vector kind Request Answer): an entry of a cache file, kind 'v (an answer) or 'e
+;; (an error, which holds a whole expansion when one was asked: its `source` written unquoted)
+
+;; cache-answers : path -> (listof Answer)   every entry of the folder's *.cache files, in the files'
+;; order, read once for as long as no file changed (each reader asks the same folder)
+(define answers-memo (make-hash))
+(define (cache-answers dir)
+  (define files (if (directory-exists? dir)
+                    (for/list ([f (in-list (sort (directory-list dir #:build? #t) string<? #:key path->string))]
+                               #:when (regexp-match? #rx"[.]cache$" (path->string f)))
+                      f)
+                    '()))
+  (define stamp (for/list ([f (in-list files)]) (list (path->string f) (file-or-directory-modify-seconds f) (file-size f))))
+  (define key (path->string (path->complete-path dir)))
+  (define kept (hash-ref answers-memo key #f))
+  (if (and kept (equal? (car kept) stamp))
+      (cdr kept)
+      (let ([answers (for*/list ([f (in-list files)]
+                                 [e (in-list (entry-texts (file->string f)))]
+                                 [kind (in-value (car e))]
+                                 [req (in-value (parse (cadr e)))]
+                                 [ans (in-value (parse (if (eq? kind 'e)
+                                                           (regexp-replace #rx"\"source\" : ([^\",\r\n]+)," (caddr e) "\"source\" : \"\\1\",")
+                                                           (caddr e))))]
+                                 #:when (and (hash? req) (hash? ans)))
+                       (vector kind req ans))])
+        (hash-set! answers-memo key (cons stamp answers))
+        answers)))
 
 ;; txcache-displays : path -> Displays   the displays the cache's answers give, by system, version
 ;; and code (a code asked without a version is found by any)
 (define (txcache-displays dir)
   (define table (make-hash))
-  (when (directory-exists? dir)
-    (for ([f (in-list (sort (directory-list dir #:build? #t) string<? #:key path->string))]
-          #:when (regexp-match? #rx"[.]cache$" (path->string f)))
-      (for ([e (in-list (txcache-entries (file->string f)))])
-        (define c (hash-ref (car e) 'code #f))
-        (define d (hash-ref (cdr e) 'display #f))
-        (when (and (hash? c) (string? d) (string? (hash-ref c 'system #f)) (string? (hash-ref c 'code #f)))
-          (define k (list (hash-ref c 'system) (hash-ref c 'version #f) (hash-ref c 'code)))
-          (unless (hash-has-key? table k) (hash-set! table k d))))))
+  (for ([a (in-list (cache-answers dir))] #:when (eq? (vector-ref a 0) 'v))
+    (define c (hash-ref (vector-ref a 1) 'code #f))
+    (define d (hash-ref (vector-ref a 2) 'display #f))
+    (when (and (hash? c) (string? d) (string? (hash-ref c 'system #f)) (string? (hash-ref c 'code #f)))
+      (define k (list (hash-ref c 'system) (hash-ref c 'version #f) (hash-ref c 'code)))
+      (unless (hash-has-key? table k) (hash-set! table k d))))
   (λ (system version code)
     (or (hash-ref table (list system version code) #f)
         (and version (hash-ref table (list system #f code) #f)))))
@@ -80,38 +134,25 @@
 ;; several answers for one url, the one with the most codes (a page asked of a large one is fewer)
 (define (txcache-expansions dir)
   (define table (make-hash))
-  (when (directory-exists? dir)
-    (for ([f (in-list (sort (directory-list dir #:build? #t) string<? #:key path->string))]
-          #:when (regexp-match? #rx"[.]cache$" (path->string f)))
-      (for* ([chunk (in-list (regexp-split #rx"(?m:^-+\r?$)" (file->string f)))]
-             [parts (in-value (regexp-match #rx"^(.*)####\r?\ne: (.*)$" (string-trim chunk)))]
-             #:when parts
-             [req (in-value (parse (cadr parts)))]
-             [ans (in-value (parse (regexp-replace #rx"\"source\" : ([^\",\r\n]+)," (caddr parts) "\"source\" : \"\\1\",")))]
-             #:when (and (hash? req) (string? (hash-ref req 'url #f)) (hash? ans) (hash? (hash-ref ans 'valueSet #f))))
-        (define ex (hash-ref (hash-ref ans 'valueSet) 'expansion (hash)))
-        (define cs (let ([c (and (hash? ex) (hash-ref ex 'contains '()))]) (if (list? c) c '())))
-        (define u (hash-ref req 'url))
-        (when (> (length cs) (length (hash-ref table u '())))
-          (hash-set! table u cs))
-        (unless (hash-has-key? table u) (hash-set! table u cs)))))
+  (for ([a (in-list (cache-answers dir))]
+        #:when (and (eq? (vector-ref a 0) 'e) (string? (hash-ref (vector-ref a 1) 'url #f))
+                    (hash? (hash-ref (vector-ref a 2) 'valueSet #f))))
+    (define ex (hash-ref (hash-ref (vector-ref a 2) 'valueSet) 'expansion (hash)))
+    (define cs (let ([c (and (hash? ex) (hash-ref ex 'contains '()))]) (if (list? c) c '())))
+    (define u (hash-ref (vector-ref a 1) 'url))
+    (when (> (length cs) (length (hash-ref table u '())))
+      (hash-set! table u cs))
+    (unless (hash-has-key? table u) (hash-set! table u cs)))
   (λ (url) (hash-ref table url #f)))
 
 ;; expansion-answers : path -> (listof (list Request ValueSet source))   every entry of the cache
 ;; whose answer is an expanded ValueSet ("e: " and its `valueSet`, with the server that made it), in
 ;; the files' order
 (define (expansion-answers dir)
-  (if (directory-exists? dir)
-      (for*/list ([f (in-list (sort (directory-list dir #:build? #t) string<? #:key path->string))]
-                  #:when (regexp-match? #rx"[.]cache$" (path->string f))
-                  [chunk (in-list (regexp-split #rx"(?m:^-+\r?$)" (file->string f)))]
-                  [parts (in-value (regexp-match #rx"^(.*)####\r?\ne: (.*)$" (string-trim chunk)))]
-                  #:when parts
-                  [req (in-value (parse (cadr parts)))]
-                  [ans (in-value (parse (regexp-replace #rx"\"source\" : ([^\",\r\n]+)," (caddr parts) "\"source\" : \"\\1\",")))]
-                  #:when (and (hash? req) (hash? ans) (hash? (hash-ref ans 'valueSet #f))))
-        (list req (hash-ref ans 'valueSet) (let ([v (hash-ref ans 'source #f)]) (and (string? v) v))))
-      '()))
+  (for/list ([a (in-list (cache-answers dir))]
+             #:when (and (eq? (vector-ref a 0) 'e) (hash? (hash-ref (vector-ref a 2) 'valueSet #f))))
+    (define ans (vector-ref a 2))
+    (list (vector-ref a 1) (hash-ref ans 'valueSet) (let ([v (hash-ref ans 'source #f)]) (and (string? v) v)))))
 
 ;; txcache-expanded-value-sets : path -> (url language -> (cons ValueSet source|#f) | #f)   the
 ;; expansion a page shows, and the server that made it: the IG Publisher asks the server for a value set by url, hierarchical, in the page's

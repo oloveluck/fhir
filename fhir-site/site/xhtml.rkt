@@ -109,6 +109,13 @@
     [else (write-element n indent xml? pretty? out)]))
 
 (define (write-text s xml? out)
+  (if (for/and ([c (in-string s)])
+        (let ([ci (char->integer c)])
+          (and (< ci #xA0) (not (memv c '(#\& #\< #\>))) (not (and xml? (char=? c #\"))))))
+      (write-string s out)
+      (write-text/escaped s xml? out)))
+
+(define (write-text/escaped s xml? out)
   (for ([c (in-string s)])
     (define ci (char->integer c))
     (cond
@@ -118,20 +125,31 @@
       [(char=? c #\>) (write-string "&gt;" out)]
       [xml? (if (char=? c #\") (write-string "&quot;" out) (write-char c out))]
       [else
-       (write-string
-        (case ci
-          [(#xA0) "&nbsp;"] [(#xA7) "&sect;"] [(169) "&copy;"] [(8482) "&trade;"] [(956) "&mu;"] [(174) "&reg;"]
-          [else (string c)])
-        out)])))
+       (case ci
+         [(#xA0) (write-string "&nbsp;" out)] [(#xA7) (write-string "&sect;" out)] [(169) (write-string "&copy;" out)]
+         [(8482) (write-string "&trade;" out)] [(956) (write-string "&mu;" out)] [(174) (write-string "&reg;" out)]
+         [else (write-char c out)])])))
 
-(define (escape-attribute s)
-  (for/fold ([o ""]) ([c (in-string s)])
-    (string-append o (case c [(#\<) "&lt;"] [(#\>) "&gt;"] [(#\") "&quot;"] [(#\&) "&amp;"] [else (string c)]))))
+;; write-attribute-value : string port -> void   an attribute's value, escaped
+(define (write-attribute-value s o)
+  (define n (string-length s))
+  (let loop ([i 0] [from 0])
+    (cond
+      [(= i n) (write-string s o from n)]
+      [else
+       (define r (case (string-ref s i) [(#\<) "&lt;"] [(#\>) "&gt;"] [(#\") "&quot;"] [(#\&) "&amp;"] [else #f]))
+       (if r
+           (begin (write-string s o from i) (write-string r o) (loop (add1 i) (add1 i)))
+           (loop (add1 i) from))])))
 
-(define (attributes e)
-  (apply string-append
-         (for/list ([a (in-list (hash-map-order (filter cdr (el-attrs e))))])
-           (string-append " " (car a) "=\"" (escape-attribute (cdr a)) "\""))))
+;; write-attributes : el port -> void   an element's attributes, in the order a Java HashMap gives them
+(define (write-attributes e o)
+  (define as (el-attrs e))
+  (unless (null? as)
+    (define given (filter cdr as))
+    (for ([a (in-list (if (or (null? given) (null? (cdr given))) given (hash-map-order given)))])
+      (write-char #\space o) (write-string (car a) o) (write-string "=\"" o)
+      (write-attribute-value (cdr a) o) (write-char #\" o))))
 
 ;; hash-map-order : (listof (cons string any)) -> (listof (cons string any))
 ;; the pairs as java.util.HashMap iterates its keys (none removed): bucket by bucket
@@ -145,9 +163,12 @@
   (map caddr (sort keyed (lambda (a b) (or (< (car a) (car b)) (and (= (car a) (car b)) (< (cadr a) (cadr b))))))))
 
 ;; java-string-hash : string -> exact-nonnegative-integer   String.hashCode as an unsigned 32-bit value
+(define java-hashes (make-weak-hash))   ; attribute names: a few, asked for every element
 (define (java-string-hash s)
-  (for/fold ([h 0]) ([c (in-string s)])
-    (bitwise-and (+ (* 31 h) (char->integer c)) #xFFFFFFFF)))
+  (hash-ref! java-hashes s
+             (lambda ()
+               (for/fold ([h 0]) ([c (in-string s)])
+                 (bitwise-and (+ (* 31 h) (char->integer c)) #xFFFFFFFF)))))
 
 ;; not-pretty : el -> el   marks an element whose children are written without layout (XhtmlNode.notPretty:
 ;; the publisher marks the div around a value's pre so)
@@ -174,10 +195,11 @@
     ;; in XML an element holding nothing but empty text closes itself, as the publisher's output has it
     [(or (and (null? children) (member name void-names))
          (and xml? (andmap (lambda (c) (and (txt? c) (equal? (txt-content c) "") (not (hash-ref kept c #f)))) children)))
-     (write-string (string-append ind "<" name (attributes e) "/>" nl) out)]
+     (write-string ind out) (write-char #\< out) (write-string name out) (write-attributes e out) (write-string "/>" out) (write-string nl out)]
     [else
      (define all-text? (andmap txt? children))
-     (write-string (string-append ind "<" name (attributes e) ">" (if (or all-text? (not pretty?)) "" "\r\n")) out)
+     (write-string ind out) (write-char #\< out) (write-string name out) (write-attributes e out) (write-char #\> out)
+     (unless (or all-text? (not pretty?)) (write-string "\r\n" out))
      (if (and all-text? (member name '("script" "style")))
          (write-string (apply string-append (map txt-content children)) out)
          ;; XhtmlNode.makeTag marks an inline element "not pretty": its children are written on

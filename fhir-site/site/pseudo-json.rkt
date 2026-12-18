@@ -40,9 +40,9 @@
 ;; escape-xml : string|#f -> string   Utilities.escapeXml (of nothing, nothing)
 (define (escape-xml s)
   (if (not s) ""
-      (let* ([s (string-replace s "&" "&amp;")] [s (string-replace s "<" "&lt;")]
+      (if (for/or ([c (in-string s)]) (memv c '(#\& #\< #\> #\"))) (let* ([s (string-replace s "&" "&amp;")] [s (string-replace s "<" "&lt;")]
              [s (string-replace s ">" "&gt;")] [s (string-replace s "\"" "&quot;")])
-        s)))
+        s) s)))
 
 ;; escape-json : string -> string   Utilities.escapeJson
 (define (escape-json s)

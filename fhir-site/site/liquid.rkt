@@ -97,14 +97,24 @@
 (define (maybe-lstrip t strip?) (if strip? (string-trim t #:right? #f) t))
 
 ;; find-open : string natural -> natural|#f   the next `{{` or `{%`
+;; (scans of characters: a regular expression matched on a string from an offset costs the rest
+;; of the string each time, and a page is scanned tag by tag)
 (define (find-open s i)
-  (define m (regexp-match-positions #rx"{[{%]" s i))
-  (and m (caar m)))
+  (define n (string-length s))
+  (let loop ([k i])
+    (cond [(>= (add1 k) n) #f]
+          [(and (char=? (string-ref s k) #\{) (memv (string-ref s (add1 k)) '(#\{ #\%))) k]
+          [else (loop (add1 k))])))
 
+;; find-string : string string natural -> natural|#f   where a needle of two characters stands next
 (define (find-string s needle from)
-  (define m (regexp-match-positions (hash-ref! literal-rxs needle (lambda () (regexp (regexp-quote needle)))) s from))
-  (and m (caar m)))
-(define literal-rxs (make-hash))
+  (define n (string-length s))
+  (define a (string-ref needle 0))
+  (define b (string-ref needle 1))
+  (let loop ([k from])
+    (cond [(>= (add1 k) n) #f]
+          [(and (char=? (string-ref s k) a) (char=? (string-ref s (add1 k)) b)) k]
+          [else (loop (add1 k))])))
 
 ;; find-end-tag : string natural string -> (values body-end after-end trim-after?)
 ;; for comment, nested comments count; raw does not nest
@@ -330,9 +340,15 @@
 
 ;; tag-parts : string -> (values string string)
 (define (tag-parts body)
-  (define m (regexp-match #px"^\\s*(\\w+)\\s*(.*?)\\s*$" body))
-  (unless m (liquid-error "an empty tag"))
-  (values (cadr m) (caddr m)))
+  (define n (string-length body))
+  (define (word-char? c) (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (char=? c #\_)))
+  (define (space? c) (memv c '(#\space #\tab #\newline #\vtab #\page #\return)))   ; \s: ASCII's
+  (define start (let loop ([i 0]) (if (and (< i n) (space? (string-ref body i))) (loop (add1 i)) i)))
+  (define end (let loop ([i start]) (if (and (< i n) (word-char? (string-ref body i))) (loop (add1 i)) i)))
+  (when (= start end) (liquid-error "an empty tag"))
+  (define from (let loop ([i end]) (if (and (< i n) (space? (string-ref body i))) (loop (add1 i)) i)))
+  (define to (let loop ([i n]) (if (and (> i from) (space? (string-ref body (sub1 i)))) (loop (sub1 i)) i)))
+  (values (substring body start end) (substring body from to)))
 
 ;; parse-tag : string string (listof Tok) -> (values Node|#f (listof Tok))
 (define (parse-tag word args rest)
@@ -406,6 +422,10 @@
       [(equal? t ",") (next! c) (loop params)]
       [else (liquid-error "unexpected ~s in a for tag" t)])))
 
+;; two? : string natural char -> boolean   whether the character stands twice at i
+(define (two? s i c)
+  (and (< (add1 i) (string-length s)) (char=? (string-ref s i) c) (char=? (string-ref s (add1 i)) c)))
+
 ;; parse-include : string -> Node   `path key=value key="text" …`; the path may hold {{ }}
 (define (parse-include args)
   (define s (string-trim args))
@@ -413,8 +433,8 @@
     (let loop ([i 0] [depth 0])
       (cond [(>= i (string-length s)) i]
             [(and (= depth 0) (char-whitespace? (string-ref s i))) i]
-            [(regexp-match? #rx"^{{" s i) (loop (+ i 2) (add1 depth))]
-            [(regexp-match? #rx"^}}" s i) (loop (+ i 2) (max 0 (sub1 depth)))]
+            [(two? s i #\{) (loop (+ i 2) (add1 depth))]
+            [(two? s i #\}) (loop (+ i 2) (max 0 (sub1 depth)))]
             [else (loop (add1 i) depth)])))
   (define path-text (let ([p (substring s 0 path-end)]) (if (regexp-match? #px"^['\"].*['\"]$" p) (substring p 1 (sub1 (string-length p))) p)))
   (define rest (substring s path-end))
