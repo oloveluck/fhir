@@ -17,7 +17,8 @@ The official tool's dependencies, as it runs: Java (publisher.jar), Ruby and Jek
 a template package, the dependency packages, and tx.fhir.org over the network (terminology). This
 toolkit's: one standalone program (`build-tools.sh`), the packages, nothing on the network.
 
-Nothing in this plan is built. Step 0 measures the official tool first.
+Built so far (2026-12-18): steps 0 to 2, most of step 3, the value sets' narratives of step 4,
+and step 8 — `raco fhir-site build` (section 4's end has the command and its measurements).
 
 ## 1. The input: what a published package holds
 
@@ -568,7 +569,8 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).
 7. **More guides**: mCODE 4.0.0 and US Core 8, each with its own baseline.
-8. **Incremental builds**: an unchanged resource is not rendered again.
+8. **Incremental builds**: an unchanged resource is not rendered again. *Done* (below, "One
+   command, worker processes, incremental builds").
 
 At the end of step 3 the whole site is this toolkit's own, from FSH and JSON to HTML, with
 nothing of Java, Node or Ruby.
@@ -595,9 +597,90 @@ Liquid's scanner matched from an offset for every tag); racket/json where the fa
 reader is held equal to it (read-package, the cache); and the terminology cache read four times.
 Tried and not kept: Racket's parallel threads (4 threads 53 s against 15 s on one: the shared
 heap), as the CQL notes found. What remains is spread thin (the largest parts: writing XHTML,
-the JSON view, the dictionary). Next, by size: one command that builds the site whole (today
-the steps run through the comparison harnesses), then step 8 (a resource's fragments kept by
-what they read), then worker processes (each would build its own context: about 7 s).
+the JSON view, the dictionary).
+
+**One command, worker processes, incremental builds** (2026-12-18; step 8, with what it needed
+first. The owner: "I still think there is room for improvements to the efficiency of this tool
+while making the functionality just as good as the official one").
+
+`raco fhir-site build <project> [-o <out>] [--jobs n] [--snapshots own|published] [--full]`
+builds a guide's site whole. IPS 2.0.1, one machine (4 cores), this toolkit's own snapshots:
+
+| build | time | made |
+|---|---|---|
+| the official IG Publisher | 206–213 s | |
+| from nothing, one process | 23.4 s | 6,960 fragments, 1,316 page stubs, 13 data files, 1,788 pages |
+| from nothing, `--jobs 4` | 11.8 s | the same files, byte for byte |
+| again, nothing changed | 0.3 s | nothing |
+| again, an example's value changed | 2.1 s | 80 fragments, 1 page |
+| again, a value set's title changed | 2.0 s | 174 fragments, 10 pages |
+| again, a profile's cardinality changed | 5.0 s | 424 fragments, 3 pages |
+| again, the Patient profile's short text changed | 5.1 s | 492 fragments, 3 pages |
+
+*As built.*
+- **A project** (`fhir/site/project`, `open-project`): a guide's project directory as SUSHI and
+  the template's scripts leave it (`fsh-generated/resources`, `template/`, `input-cache/`), read
+  as what a site is made from: `project-data`, `project-stubs`, `project-units`. The comparison
+  harnesses of steps 2 and 3 read the guide through it, so what is compared with the official run
+  is what the command builds. **What this toolkit does not make yet is read in place** from the
+  official run's `temp/pages` when the project has one (`build-site #:base`): the template's own
+  files, the fragment kinds of step 3 not made, the XML and Turtle pages — and the command says
+  how many (IPS: 2,563 files, 504 includes). A guide with no official run builds what is made
+  here alone (`fhir-site/tests/fixture-guide.rkt`: 14 pages, 400 fragments, 6 s). Still taken from
+  an official run, a known limit: the ImplementationGuide as the template is handed it
+  (`template/onGenerate-ig-working.json`) and the narratives of resources other than value sets.
+- **Worker processes** (`--jobs n`; `fhir/parallel`'s pool): each opens the project itself and
+  makes the fragments of the resources it is dealt; the data files, the stubs and then the pages
+  are this process's. It needed one decision. The IG Publisher keeps ONE table of tree images
+  (the lines beside a table's rows) for a whole run, so which image file a row names depends on
+  every table drawn before it: a fragment's bytes were a function of the build's order. A build
+  now names each row's own image (`table.rkt` `current-tree-images` #f); the comparison harness
+  gives a run-wide table and reproduces the official bytes as before (58 fragments differ between
+  the two readings, in an image's file name alone).
+- **Opening a guide's context**: 5–6 s -> 2 s (a package's definitions are read when asked for,
+  `definitions.rkt` `def`; the terminology cache trimmed by a scan; JSON files read whole, then
+  decoded once), then the three things every build asked of the core package and that never
+  change are kept once a machine (`project.rkt` `kept-of`: its manifest, its `spec.internals` —
+  both near the END of the archive, a second of inflating each — and each definition's kind,
+  derivation and type, which `fhir.json` lists). The data files: 2.6 s -> 0.3 s.
+- **Incremental builds** (`build-project.rkt`, `reads.rkt`). A UNIT is a resource's fragments of
+  one kind. While a unit is made, whatever answers its questions records a READ: another resource
+  of the guide looked up by canonical or id (`held`: whether there is one), each top-level element
+  read of it (`field`: a looked-up resource is handed out as a chaperone that tells — so a table
+  that links to a profile depends on its title, not on its elements), a resource walked whole
+  (`ref`), every resource of a type (`type`), which resources there are (`names`), a file of the
+  project (`file`), and the snapshot generated here for a profile (`snapshot`, stamped by the
+  snapshot's own content: an edit that leaves a profile's snapshot as it was reaches nobody
+  through it). A value kept from an earlier computation brings its reads to every later asker
+  (`tracked`, `kept/reads`). The build keeps, under `<out>/.fhir-site/state`, each unit's files
+  and reads with a stamp (a SHA-1) of everything read; the next build makes again the units for
+  which a stamp differs, and everything when what no Read names differs (the template, the
+  ImplementationGuide, the terminology cache, the dependencies, this toolkit's own code). A
+  generated snapshot is asked for again only when something it can depend on changed (every
+  guide StructureDefinition it names, transitively: more than it reads, never less). Pages the
+  same way: a page records the includes it asked for and each key it looked up in `site.data`
+  (`build.rkt` `watched`), and is rendered again when its stub, one of those files or one of
+  those values changed.
+- **THE LAW**: the site built again after an edit is, file for file, the site built from nothing
+  over the edited guide; with the edit undone, the first site again. Held on a small guide
+  written for it (`fhir-site/tests/build-project-test.rkt`: an example, a profile another is
+  built on, a value set a profile binds to, a resource taken out) and on IPS for fifteen edits
+  (fhir-examples `ig-site/incremental-law.rkt`: examples changed, added and removed; a profile's
+  short text, cardinality and title; a datatype profile; a profile added; a value set's title and
+  description; an actor's title; a Bundle's entry; an operation's and a capability statement's
+  description): the law holds for every one. It caught one mistake on the way: a page whose stub
+  is no longer made here but that the official run still holds was not rendered again.
+- **What a build no longer leaves behind**: each build wrote its generated snapshots as a
+  throwaway package, which the machine's package cache then kept for ever (38,780 files, 2.9 GB
+  found). An archive under the temporary directory is read into memory (`fhir/package-store`),
+  and the throwaway package is deleted as soon as it is read.
+
+*Limits, named.* A unit still depends on a resource it walks whole (a "used by" list reads every
+StructureDefinition: cheap units, made again for any profile edit); an actor's title reaches
+every obligation table (2,344 fragments). What a build costs when one example changes is now
+mostly fixed: opening the context (0.7 s), the stubs (0.5 s, all written again though few
+differ). Not seen by the record: how many keys an object has when nothing is looked up in it.
+A change to `input/pagecontent` is not followed where the page comes from the official run.
 
 ## 5. Decisions for the owner
 

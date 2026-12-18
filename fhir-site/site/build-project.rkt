@@ -61,7 +61,7 @@
 (struct built (fragments kept stubs data pages copied official warnings phases) #:transparent)
 (struct official (pages includes data) #:transparent)
 
-(define state-version 2)
+(define state-version 3)
 
 ;; write-if-changed! : path bytes -> boolean   the file holds these bytes; #t when it was written
 (define (write-if-changed! f bs)
@@ -107,17 +107,25 @@
   (writer-of (open-project (first init) #:snapshots (second init) #:formats (third init))
              (string->path (fourth init))))
 
-;; writer-of : Project path -> ((listof Job) -> (listof Made))   the same, of a project already open
+;; writer-of : Project path -> ((listof Job) -> (listof Made))   the same, of a project already open.
+;; A Made is (list key kind files reads stamps): the unit's files, each with whether its bytes
+;; changed, what making it read, and the stamps of the snapshots among its reads (generated where
+;; the unit was made, so stamped there).
 (define (writer-of p includes)
   (define resources (list->vector (project-resources p)))
   (define keys (list->vector (project-keys p)))
+  (define stamp (project-stamper p))
   (lambda (jobs)
     (for*/list ([j (in-list jobs)]
                 [u (in-list (project-units p (vector-ref resources (first j)) #:kinds (second j)))])
       (list (vector-ref keys (first j)) (first u)
             (for/list ([f (in-list (second u))])
               (cons (car f) (write-if-changed! (build-path includes (car f)) (string->bytes/utf-8 (cdr f)))))
-            (third u)))))
+            (third u)
+            (for/list ([r (in-list (third u))] #:when (snapshot-read? r)) (cons r (stamp r)))))))
+
+;; snapshot-read? : Read -> boolean
+(define (snapshot-read? r) (and (pair? r) (eq? (car r) 'snapshot)))
 
 ;; batches : (listof X) natural -> (listof (listof X))   the list in runs of at most `size`
 (define (batches items size)
@@ -180,8 +188,14 @@
   (define old-stamps (if old (hash-ref old 'stamps) (hash)))
   (define old-units (if old (hash-ref old 'units) (hash)))
   (define verdicts (make-hash))
+  ;; a snapshot generated here is asked for (which generates it) only when something it can
+  ;; depend on changed: most edits reach few
   (define (changed? read)
-    (hash-ref! verdicts read (lambda () (not (equal? (stamp read) (hash-ref old-stamps read #f))))))
+    (hash-ref! verdicts read
+               (lambda ()
+                 (and (or (not (snapshot-read? read))
+                          (ormap changed? (project-snapshot-needs p (cdr read))))
+                      (not (equal? (stamp read) (hash-ref old-stamps read #f)))))))
   (define jobs-to-do
     (for*/list ([(key i) (in-parallel (in-list keys) (in-naturals))]
                 [stale (in-value (stale-kinds (hash-ref old-units key #f) kind-names changed?))]
@@ -287,11 +301,20 @@
   ;; ---- what the next build needs
   (define all-reads
     (for*/hash ([(key ks) (in-hash units)] [(k u) (in-hash ks)] [read (in-list (cdr u))]) (values read #t)))
+  ;; a snapshot's stamp: as whoever generated it now said, else the last build's while nothing it
+  ;; can depend on changed, else worked out here
+  (define made-stamps (for*/hash ([m (in-list made)] [s (in-list (fifth m))]) (values (car s) (cdr s))))
+  (define (stamp-now read)
+    (if (snapshot-read? read)
+        (or (hash-ref made-stamps read #f)
+            (and (not (changed? read)) (hash-ref old-stamps read #f))
+            (stamp read))
+        (stamp read)))
   (define state
     (hash 'version state-version
           'global global
           'all (stamp 'all)
-          'stamps (for/hash ([read (in-hash-keys all-reads)]) (values read (stamp read)))
+          'stamps (for/hash ([read (in-hash-keys all-reads)]) (values read (stamp-now read)))
           'units units
           'pages (for/fold ([h (for/hash ([(page last) (in-hash old-pages)]
                                           #:unless (member page gone-files))

@@ -32,7 +32,7 @@
          (only-in fhir/package read-package)
          (only-in fhir/package-set find-package package-manifest [package-file named-package])
          (only-in fhir/sd/sd-index current-sd-packages)
-         fhir/spec-package (only-in fhir/core/r4/codes code:type-derivation-rule)
+         fhir/spec-package (only-in fhir/core/r4/codes code:type-derivation-rule code:structure-definition-kind)
          fhir/site/fragments fhir/site/txcache fhir/site/expansions fhir/site/template fhir/site/pages
          fhir/site/definitions fhir/site/data fhir/site/reads
          (only-in file/sha1 sha1-bytes bytes->hex-string) (only-in fhir/canonical canonical-url)
@@ -49,6 +49,8 @@
           [generation-facts (-> string? (or/c hash? #f))]
           [project-keys (-> project? (listof string?))]
           [project-stamper (-> project? (-> read/c string?))]
+          [project-snapshot-stamp (-> project? string? string?)]
+          [project-snapshot-needs (-> project? string? (listof read/c))]
           [project-global-stamp (-> project? string?)]
           [project-units (->* (project? hash?) (#:kinds (or/c #f (listof string?)))
                               (listof (list/c string? (listof (cons/c string? string?)) (listof read/c))))]
@@ -57,13 +59,21 @@
           [dependency-order (-> (listof (cons/c string? string?)) (-> string? string? (listof (cons/c string? string?)))
                                 (listof (cons/c string? string?)))]))
 
-(struct project (dir template ig config resources hashes guide example? languages r5-type? core site-promise snapshots formats))
+(struct project (dir template ig config resources hashes guide example? languages r5-type? core site-promise snapshots formats needs))
 (struct core (file manifest internals definitions))
 (define core-manifest* core-manifest)
 (define core-internals* core-internals)
 
 ;; project-site : Project -> Site   the Site, made at its first use
-(define (project-site p) (force (project-site-promise p)))
+(define (project-site p) (car (force (project-site-promise p))))
+
+;; project-snapshot-stamp : Project string -> Stamp   of the snapshot this build generates for the
+;; guide's StructureDefinition "Type/id" (generated here when it has not been)
+(define (project-snapshot-stamp p key) ((cdr (force (project-site-promise p))) key))
+
+;; project-snapshot-needs : Project string -> Reads   what that snapshot can depend on, and more
+;; (`structure-needs`): while none of it changed, neither did the snapshot
+(define (project-snapshot-needs p key) ((project-needs p) key))
 
 ;; ---- packages ---------------------------------------------------------------------------------
 
@@ -181,14 +191,58 @@
   (hash-ref! cores file (lambda () (read-core* file))))
 (define (read-core* file)
   (core file
-        (fast-bytes->jsexpr (string->bytes/utf-8 (package-file file (list "package/package.json"))))
+        (package-manifest file)
+        ;; the archive holds this file near its end: its text is kept once a machine
         (fast-bytes->jsexpr
          (string->bytes/utf-8
-          (regexp-replace #rx"^\uFEFF" (package-file file (list "other/spec.internals" "package/other/spec.internals")) "")))
+          (kept-of file "internals"
+                   (lambda ()
+                     (regexp-replace #rx"^\uFEFF" (package-file file (list "other/spec.internals" "package/other/spec.internals")) "")))))
         (for/hash ([e (in-list (package-entries file))]
                    #:when (and (member (package-entry-kind e) '("StructureDefinition" "ValueSet" "CodeSystem"))
                                (package-entry-url e)))
           (values (package-entry-url e) (delay (fast-bytes->jsexpr (entry-bytes e)))))))
+
+;; kept-of : path string (-> X) -> X   something worked out from a package's archive, once a
+;; machine: kept in the cache directory under the archive's path, size and time and what it is
+;; (X is written and read back as Racket data; a cache that cannot be read or written is not used)
+(define kept-format 1)
+(define (kept-of file what work-out)
+  (define key (format "~a|~a|~a|~a|~a" kept-format what (path->string (path->complete-path file))
+                      (file-size file) (file-or-directory-modify-seconds file)))
+  (hash-ref! kept-read key
+             (lambda ()
+               (define dir (build-path (fhir-cache-directory) "site"))
+               (define kept (build-path dir (string-append (sha1-hex (string->bytes/utf-8 key)) "." what)))
+               (define found
+                 (with-handlers ([exn:fail? (lambda (x) #f)])
+                   (and (file-exists? kept)
+                        (let ([v (call-with-input-file kept read)])
+                          (and (pair? v) (equal? (car v) key) v)))))
+               (cond
+                 [found (cdr found)]
+                 [else
+                  (define v (work-out))
+                  (with-handlers ([exn:fail? void])
+                    (make-directory* dir)
+                    (define tmp (make-temporary-file "kept~a" #f dir))
+                    (call-with-output-file tmp #:exists 'truncate/replace (lambda (o) (write (cons key v) o)))
+                    (rename-file-or-directory tmp kept #t))
+                  v]))))
+(define kept-read (make-hash))
+
+;; structure-facts : path -> (listof (list url kind derivation type))
+;; each StructureDefinition of a package with the three things a site says of every type of a FHIR
+;; release (data.rkt's fhir.json; which types R5 has); reading every definition of a core package
+;; takes a second, so: once a machine
+(define (structure-facts file)
+  (kept-of file "facts"
+           (lambda ()
+             (for*/list ([e (in-list (package-entries file))]
+                         #:when (and (equal? (package-entry-kind e) "StructureDefinition") (package-entry-url e))
+                         [j (in-value (with-handlers ([exn:fail? (lambda (x) #f)]) (fast-bytes->jsexpr (entry-bytes e))))]
+                         #:when (hash? j))
+               (list (package-entry-url e) (hash-ref j 'kind #f) (hash-ref j 'derivation #f) (hash-ref j 'type #f))))))
 
 ;; open-project : path #:snapshots #:formats -> Project
 ;; `snapshots`: 'own draws each profile from the snapshot generated here; 'published from the one the
@@ -214,18 +268,21 @@
   ;; R5's resource types (a resource of a type R5 lacks has no page of its own in an R5 reading)
   (define r5-types
     (delay
-      (for/hash ([e (in-list (package-entries (spec-package-path "hl7.fhir.r5.core.tgz")))]
-                 #:when (and (equal? (package-entry-kind e) "StructureDefinition") (package-entry-url e)
-                             (regexp-match? #rx#"\"kind\" *: *\"resource\"" (entry-bytes e))))
-        (values (last (string-split (package-entry-url e) "/")) #t))))
+      (for/hash ([f (in-list (structure-facts (spec-package-path "hl7.fhir.r5.core.tgz")))]
+                 #:when (equal? (second f) (code:structure-definition-kind "resource")))
+        (values (last (string-split (first f) "/")) #t))))
   (define (r5-type? t) (hash-ref (force r5-types) t #f))
   (define the-core (delay (read-core)))
   (define the-site
     (delay (make-site dir ig config resources example? r5-type? (force the-core) snapshots formats)))
-  (project dir template ig config resources hashes guide example? (ig-languages ig) r5-type? the-core the-site snapshots formats))
+  (define needed (structure-needs resources))
+  (define by-key (for/hash ([r (in-list resources)]) (values (resource-key r) r)))
+  (define (needs key) (let ([r (hash-ref by-key key #f)]) (if r (needed r) (list (cons 'ref key)))))
+  (project dir template ig config resources hashes guide example? (ig-languages ig) r5-type? the-core the-site snapshots formats needs))
 
 ;; make-site : path IG Config (listof Resource) (Resource -> boolean) (string -> boolean) Core symbol
-;;             (listof string) -> Site
+;;             (listof string) -> (cons Site (string -> Stamp))
+;; the Site, and the stamp of the snapshot generated for the guide's StructureDefinition "Type/id"
 (define (make-site dir ig config resources example? r5-type? the-core snapshots formats)
   (define core-manifest (core-manifest* the-core))
   (define core-internals (core-internals* the-core))
@@ -246,9 +303,21 @@
       #:packages (cons (list core-manifest core-internals (core-definitions the-core)) (filter values (map content linked)))))
   ;; a definition asked for by its canonical is a read of the guide's resource of that canonical,
   ;; held or not (reads.rkt): the guide's own answer first
+  ;; … and what it answers of the guide's own tells which of its elements are read
+  (define own-id (hash-ref ig 'packageId #f))
+  (define observed-defs (make-weak-hasheq))
   (define (definitions u)
-    (when (recording?) (read! (cons 'url (canonical-url u))))
-    (index u))
+    (define d (index u))
+    (cond
+      [(not (recording?)) d]
+      [else
+       (read! (cons 'held (canonical-url u)))
+       (if (and d own-id (equal? (def-package-id d) own-id) (not (def-package d)))
+           (hash-ref! observed-defs d
+                      (lambda ()
+                        (define r (def-resource d))
+                        (def (observed r (resource-key r)) (def-path d) (def-package-id d) (def-package-web d) (def-package d))))
+           d)]))
   ;; every search parameter in context: the guide's own, the core's (no page), and those of every
   ;; extensions package the guide or a dependency was built with
   (define extension-packages
@@ -278,7 +347,12 @@
     (define f (build-path dir rel))
     (read! (cons 'file rel))
     (and (file-exists? f) (call-with-input-file f fast-read-json)))
-  (define needed (structure-needs resources))
+  (define by-key (for/hash ([r (in-list resources)]) (values (resource-key r) r)))
+  (define (snapshot-stamp key)
+    (define r (hash-ref by-key key #f))
+    (define sd (and own r (own r r)))
+    (if (and sd (not (eq? sd r))) (sha1-hex (stable-bytes (hash-ref sd 'snapshot))) absent))
+  (cons
   (site ig (hash-ref ig 'packageId) (hash-ref core-manifest 'url) "dev"
         example?
         (lambda (r) (for/and ([t (in-list (types-in r))]) (r5-type? t)))
@@ -288,9 +362,11 @@
         ;; definition as published (the official run's, where there is one), or that one whole
         (lambda (r)
           (define p (or (published r) (and own r)))
-          ;; a snapshot generated here reads the guide's structures the definition is built on
-          (when own (replay! (needed r)))
-          (and p (if own (own p r) p)))
+          ;; a snapshot generated here is a read of its own (whatever generating it opened)
+          (cond [(and p own)
+                 (read! (cons 'snapshot (without-reads (lambda () (resource-key r)))))
+                 (without-reads (lambda () (own p r)))]
+                [else p]))
         (txcache-displays txcache) (txcache-value-sets txcache)
         (lambda () (read! (cons 'type "SearchParameter")) (force search-parameters))
         ;; the expanders keep their answers: each is kept here with what making it read
@@ -303,7 +379,20 @@
           (define f (build-path dir rel))
           (read! (cons 'file rel))
           (and (file-exists? f)
-               (hash-ref (read-fhir-json (open-input-string (regexp-replace #rx"^\uFEFF" (file->string f) ""))) 'text #f)))))
+               (hash-ref (read-fhir-json (open-input-string (regexp-replace #rx"^\uFEFF" (file->string f) ""))) 'text #f))))
+  snapshot-stamp))
+
+;; stable-bytes : json -> bytes   a value written one way whatever order its objects are held in
+(define (stable-bytes j)
+  (define o (open-output-bytes))
+  (let out ([j j])
+    (cond [(hash? j)
+           (write-string "{" o)
+           (for ([k (in-list (sort (hash-keys j) symbol<?))]) (write k o) (write-string ":" o) (out (hash-ref j k)))
+           (write-string "}" o)]
+          [(list? j) (write-string "[" o) (for ([x (in-list j)]) (out x) (write-string "," o)) (write-string "]" o)]
+          [else (write j o)]))
+  (get-output-bytes o))
 
 ;; sha1-hex : bytes -> string
 (define (sha1-hex bs) (bytes->hex-string (sha1-bytes bs)))
@@ -440,6 +529,9 @@
   (define by-ref (for/hash ([r (in-list resources)] [h (in-list hashes)]) (values (resource-key r) h)))
   (define by-url (for/hash ([r (in-list resources)] [h (in-list hashes)] #:when (string? (hash-ref r 'url #f)))
                    (values (hash-ref r 'url) h)))
+  (define by-key (for/hash ([r (in-list resources)]) (values (resource-key r) r)))
+  (define key-by-url (for/hash ([r (in-list resources)] #:when (string? (hash-ref r 'url #f)))
+                       (values (hash-ref r 'url) (resource-key r))))
   (define (group keep describe)
     (sha1-hex (string->bytes/utf-8
                (apply string-append
@@ -457,6 +549,13 @@
                     (case (car key)
                       [(ref) (hash-ref by-ref v absent)]
                       [(url) (hash-ref by-url v absent)]
+                      [(held) (or (hash-ref key-by-url v #f) (and (hash-ref by-key v #f) v) absent)]
+                      [(field)
+                       (define m (regexp-match #rx"^([^ ]*) (.*)$" v))
+                       (define r (and m (hash-ref by-key (caddr m) #f)))
+                       (define element (and m (string->symbol (cadr m))))
+                       (if (and r (hash-has-key? r element)) (sha1-hex (stable-bytes (hash-ref r element))) absent)]
+                      [(snapshot) (project-snapshot-stamp p v)]
                       [(type) (group (of-type? v) (lambda (r h) (string-append (resource-key r) " " h)))]
                       [(names) (group (of-type? v)
                                       (lambda (r h) (format "~s" (list (hash-ref r 'id #f) (hash-ref r 'url #f) (hash-ref r 'name #f)))))]
@@ -539,12 +638,10 @@
   (define core-manifest (core-manifest* the-core))
   (define core-internals (core-internals* the-core))
   (define (by-url u) (let ([d (hash-ref (core-definitions the-core) u #f)]) (and d (force d))))
+  ;; of each core definition, what fhir.json says of the release's types
   (define core-sds
-    (for*/list ([e (in-list (package-entries (core-file the-core)))]
-                #:when (and (equal? (package-entry-kind e) "StructureDefinition") (package-entry-url e))
-                [j (in-value (by-url (package-entry-url e)))]
-                #:when (hash? j))
-      j))
+    (for/list ([f (in-list (structure-facts (core-file the-core)))])
+      (hasheq 'kind (second f) 'derivation (third f) 'type (fourth f))))
   (list
    (cons "info.json" (info-json ig))
    (cons "artifacts.json" (artifacts-json ig))

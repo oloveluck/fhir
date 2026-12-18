@@ -6605,3 +6605,37 @@ committed first): 12 pass, 15 fail, 21 skip before; 45 pass, 3 fail after, the t
 data's CVX display. Found on the way: the HTTP layer answered `202 OK`. `tests/bulk-export-test.rkt`.
 Not done, named: `_elements`, `includeAssociatedData`, the manifest's `deleted`, jobs that outlive
 the process, files split by size, a type read whole into memory before it is written.
+
+## A guide's web site, built here (fhir-site; 2026-12-17/18; `docs/ig-publisher-plan.md`)
+The owner: the IG Publisher is "very slow and requires a lot of heavy dependencies"; recreate its
+site generation with "all of the same powerful features", JSON and FSH only. The plan has the
+steps, each held to an official run of IPS 2.0.1 (fhir-examples `ig-site/`: `data-compare`,
+`stubs-compare`, `fragments-compare`, `jekyll-compare`, `incremental-law`). In `fhir-site/`
+(collection `fhir`, modules `fhir/site/…`):
+- **The pipeline**: `project.rkt` (a project directory read: `open-project`, `project-data`,
+  `project-stubs`, `project-units`) -> `data.rkt` (`_data/*.json`), `stubs.rkt` (page stubs),
+  `fragments.rkt` (a resource's fragments by kind; `fragment-features.rkt` is the coverage table)
+  -> `build.rkt` (`build-site`: Liquid and Markdown in Racket, what Jekyll does) ->
+  `build-project.rkt` + `cli.rkt` (`raco fhir-site build <project> [-o out] [--jobs n]
+  [--snapshots own|published] [--full]`).
+- **Measured on IPS** (4 cores): the official tool 206–213 s; from nothing 11.8 s on four worker
+  processes (23.4 s on one); nothing changed 0.3 s; after one edit 2 to 5 s.
+- **Incremental builds** rest on `reads.rkt`: whatever answers a fragment maker's question
+  records a Read (`read!`); a memo must bring its reads to later askers (`tracked`,
+  `kept/reads`); a resource looked up is handed out `observed` (a chaperone telling which
+  elements are read). THE LAW (a site built again = the site built from nothing, file for file)
+  is `tests/build-project-test.rkt` on a small guide and `incremental-law.rkt` on IPS. **When
+  adding a fragment kind or a look-up: every way it reaches another resource, a file or a
+  generated snapshot must record a Read, or the law breaks** (run the law, it finds it).
+- **Lessons**: (1) the IG Publisher's run-wide tree-image table made a fragment's bytes depend on
+  drawing order: builds use each row's own image, the comparison harness reproduces the table;
+  (2) a file near the end of a core package's archive costs a second to reach: keep what is asked
+  of it once a machine (`kept-of`); (3) the package store cached every throwaway archive for ever
+  (2.9 GB): an archive under the temporary directory is read into memory; (4) the engine's own
+  sources are part of the state's stamp, so editing fhir-site while an incremental build is being
+  measured rebuilds everything — measure with the tree at rest; (5) after `project`'s or
+  `report`'s struct changes, `raco make` fhir-examples' `ig-site/*.rkt` (`instantiate-linklet:
+  mismatch` otherwise).
+- **Not done** (the plan's step list): the fragment kinds still read from the official run, other
+  resource types' narratives, the QA report, the products (package, zips), more guides; and the
+  ImplementationGuide as the template is handed it still comes from an official run.

@@ -137,21 +137,28 @@
 (define by-url-tables (make-weak-hasheq))
 (define by-ref-tables (make-weak-hasheq))
 
+;; looked-up : Resource|#f -> Resource|#f   a guide resource found by a look-up, telling what is
+;; read of it (reads.rkt `observed`)
+(define (looked-up g)
+  (and g (if (recording?) (observed g (format "~a/~a" (hash-ref g 'resourceType #f) (hash-ref g 'id #f))) g)))
+
 ;; guide-by-url : Site string -> Resource|#f   the guide's resource with this canonical
 (define (guide-by-url s url)
-  (read! (cons 'url url))
-  (hash-ref (hash-ref! by-url-tables s
-                       (lambda () (for/hash ([g (in-list (site-guide-resources s))] #:when (hash-ref g 'url #f))
-                                    (values (hash-ref g 'url) g))))
-            url #f))
+  (read! (cons 'held url))
+  (looked-up
+   (hash-ref (hash-ref! by-url-tables s
+                        (lambda () (for/hash ([g (in-list (site-guide-resources s))] #:when (hash-ref g 'url #f))
+                                     (values (hash-ref g 'url) g))))
+             url #f)))
 
 ;; guide-by-ref : Site string -> Resource|#f   the guide's resource "Type/id"
 (define (guide-by-ref s ref)
-  (read! (cons 'ref ref))
-  (hash-ref (hash-ref! by-ref-tables s
-                       (lambda () (for/hash ([g (in-list (site-guide-resources s))])
-                                    (values (format "~a/~a" (hash-ref g 'resourceType #f) (hash-ref g 'id #f)) g))))
-            ref #f))
+  (read! (cons 'held ref))
+  (looked-up
+   (hash-ref (hash-ref! by-ref-tables s
+                        (lambda () (for/hash ([g (in-list (site-guide-resources s))])
+                                     (values (format "~a/~a" (hash-ref g 'resourceType #f) (hash-ref g 'id #f)) g))))
+             ref #f)))
 
 ;; standards-display : string|#f -> string   how the IG Publisher names a standards status (its
 ;; StandardsStatus.toDisplay, which writes "Trial Use" where the code system says "Trial-Use")

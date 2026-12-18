@@ -16,13 +16,21 @@
 ;;;
 ;;; Data:
 ;;;   A Read is one of
-;;;     (cons 'url string)    a guide resource asked for by canonical (no `|version`)
-;;;     (cons 'ref string)    a guide resource asked for as "Type/id"
+;;;     (cons 'url string)    a guide resource asked for by canonical (no `|version`), read whole
+;;;     (cons 'ref string)    a guide resource "Type/id", read whole
+;;;     (cons 'held string)   whether the guide holds a resource of this canonical or "Type/id", and which
+;;;     (cons 'field string)  one top-level element of a guide resource: "<element> <Type/id>"
+;;;     (cons 'snapshot string)  the snapshot the build generates for the guide's StructureDefinition "Type/id"
 ;;;     (cons 'type string)   every guide resource of a type
 ;;;     'all                  every guide resource
 ;;;     (cons 'names string)  which resources of a type the guide holds: each one's id, url and name
 ;;;     (cons 'file string)   a file of the project, by its path relative to the project
 ;;;   A Reads is a list of Reads with no repeat.
+;;;
+;;; A resource LOOKED UP on the way (a profile a table links to, a value set a binding names) is
+;;; handed out `observed`: the same value, telling which of its top-level elements are read. A
+;;; table that shows another profile's title depends on that title, not on the profile's elements,
+;;; and is kept when only those change.
 
 (require racket/contract)
 
@@ -32,11 +40,13 @@
           [replay! (-> (listof read/c) void?)]
           [tracked (-> procedure? procedure?)]
           [kept/reads (-> hash? any/c (-> any/c) any/c)]
-          [recording? (-> boolean?)])
+          [recording? (-> boolean?)]
+          [without-reads (-> (-> any/c) any/c)]
+          [observed (-> (and/c hash? immutable?) string? hash?)])
          read/c)
 
 (define read/c
-  (or/c 'all (cons/c (or/c 'url 'ref 'type 'names 'file) string?)))
+  (or/c 'all (cons/c (or/c 'url 'ref 'type 'names 'file 'held 'field 'snapshot) string?)))
 
 ;; the reads of the computation in hand: #f (nobody asks), or a table Read -> #t
 (define current-reads (make-parameter #f))
@@ -48,6 +58,34 @@
 (define (read! key)
   (define h (current-reads))
   (when h (hash-set! h key #t)))
+
+;; without-reads : (-> X) -> X   a computation whose reads are nobody's (its caller records what it
+;; stands for by another Read)
+(define (without-reads thunk) (parameterize ([current-reads #f]) (thunk)))
+
+;; observed : Resource string -> Resource   the resource "Type/id" as a value that tells what is
+;; read of it: an element looked up, there or not, is a `field` Read; going through its elements
+;; is a read of the whole (`ref`). One observed value a resource (it is found again by identity).
+;; Not told, for nothing here can see it: how many elements it has, asked without a look-up.
+(define observed-resources (make-weak-hasheq))
+(define (observed r key)
+  (hash-ref! observed-resources r
+             (lambda ()
+               (define fields (make-hasheq))
+               (define whole (cons 'ref key))
+               (define (as-is h k v) v)
+               (chaperone-hash r
+                               (lambda (h k)
+                                 (define now (current-reads))
+                                 (when now
+                                   (hash-set! now (hash-ref! fields k (lambda () (cons 'field (format "~a ~a" k key)))) #t))
+                                 (values k as-is))
+                               (lambda (h k v) (values k v))
+                               (lambda (h k) k)
+                               (lambda (h k)
+                                 (define now (current-reads))
+                                 (when now (hash-set! now whole #t))
+                                 k)))))
 
 ;; replay! : Reads -> void   the reads of a kept answer, for whoever uses it now
 (define (replay! keys)
@@ -117,4 +155,21 @@
     (let-values ([(v keys) (call/reads (lambda () (f "a")))])
       (check-equal? (list v keys) (list "a!" (list (cons 'url "a")))))
     (check-equal? calls 1)
-    (check-equal? (f "a") "a!")))
+    (check-equal? (f "a") "a!"))
+  ;; an observed resource: the same value, each element looked up told, a walk told as the whole
+  (let* ([r (hasheq 'id "a" 'title "T" 'differential (hasheq 'element '()))]
+         [o (observed r "StructureDefinition/a")])
+    (check-eq? (observed r "StructureDefinition/a") o)
+    (check-equal? o r)
+    (let-values ([(v keys) (call/reads (lambda () (list (hash-ref o 'title) (hash-ref o 'name #f))))])
+      (check-equal? v '("T" #f))
+      (check-equal? (sorted keys) (sorted (list (cons 'field "title StructureDefinition/a") (cons 'field "name StructureDefinition/a")))))
+    (let-values ([(v keys) (call/reads (lambda () (hash-keys o)))])
+      (check-not-false (member (cons 'ref "StructureDefinition/a") keys)))
+    ;; with an element set it still tells
+    (let-values ([(v keys) (call/reads (lambda () (hash-ref (hash-set o 'x 1) 'id)))])
+      (check-equal? (list v keys) (list "a" (list (cons 'field "id StructureDefinition/a")))))
+    ;; nobody asks: nothing is told, the value is the same
+    (check-equal? (hash-ref o 'title) "T")
+    (let-values ([(v keys) (call/reads (lambda () (without-reads (lambda () (hash-ref o 'title)))))])
+      (check-equal? (list v keys) '("T" ())))))
