@@ -31,7 +31,10 @@
          ext:structuredefinition-type-characteristics
          ext:structuredefinition-wg
          ext:translation
+         ext:valueset-concept-comments
          ext:valueset-concept-definition
+         ext:valueset-expand-group
+         ext:valueset-expand-rules
          ext:valueset-expansion-parameter
          ext:valueset-supplement
          ext:valueset-toocostly
@@ -223,12 +226,36 @@
                          (extension-part "content" '("markdown" "string") 1 "1"))
                         '("string" "code" "markdown")
                         "hl7.fhir.r4.core"))
+(define ext:valueset-concept-comments
+  (extension-definition "valueset-concept-comments"
+                        "http://hl7.org/fhir/StructureDefinition/valueset-concept-comments"
+                        '("string")
+                        (list)
+                        '("ValueSet.compose.include.concept")
+                        "hl7.fhir.r4.core"))
 (define ext:valueset-concept-definition
   (extension-definition "valueset-concept-definition"
                         "http://hl7.org/fhir/StructureDefinition/valueset-concept-definition"
                         '("string")
                         (list)
                         '("ValueSet.compose.include.concept" "ValueSet.expansion.contains")
+                        "hl7.fhir.r4.core"))
+(define ext:valueset-expand-group
+  (extension-definition "valueset-expand-group"
+                        "http://hl7.org/fhir/StructureDefinition/valueset-expand-group"
+                        '()
+                        (list
+                         (extension-part "code" '("code") 0 "1")
+                         (extension-part "display" '("string") 0 "1")
+                         (extension-part "member" '("code") 1 "*"))
+                        '("ValueSet.compose.include")
+                        "hl7.fhir.r4.core"))
+(define ext:valueset-expand-rules
+  (extension-definition "valueset-expand-rules"
+                        "http://hl7.org/fhir/StructureDefinition/valueset-expand-rules"
+                        '("code")
+                        (list)
+                        '("ValueSet.compose.include")
                         "hl7.fhir.r4.core"))
 (define ext:valueset-expansion-parameter
   (extension-definition "valueset-expansion-parameter"
@@ -287,7 +314,10 @@
    ext:structuredefinition-type-characteristics
    ext:structuredefinition-wg
    ext:translation
+   ext:valueset-concept-comments
    ext:valueset-concept-definition
+   ext:valueset-expand-group
+   ext:valueset-expand-rules
    ext:valueset-expansion-parameter
    ext:valueset-supplement
    ext:valueset-toocostly

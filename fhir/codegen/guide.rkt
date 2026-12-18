@@ -277,7 +277,9 @@
                          ;; how a guide's page is made (the site generator: fhir-site)
                          "http://hl7.org/fhir/ValueSet/guide-page-generation"
                          ;; how an element is written in XML (the data dictionary's XML Format row)
-                         "http://hl7.org/fhir/ValueSet/property-representation"))
+                         "http://hl7.org/fhir/ValueSet/property-representation"
+                         ;; a narrative's status (the site generator writes the narratives it makes)
+                         "http://hl7.org/fhir/ValueSet/narrative-status"))
                '("http://hl7.org/fhir/StructureDefinition/elementdefinition-bestpractice"
                  "http://hl7.org/fhir/StructureDefinition/minValue"
                  "http://hl7.org/fhir/StructureDefinition/maxValue"
@@ -285,6 +287,11 @@
                  "http://hl7.org/fhir/StructureDefinition/valueset-expansion-parameter"
                  "http://hl7.org/fhir/StructureDefinition/valueset-unclosed"
                  "http://hl7.org/fhir/StructureDefinition/valueset-concept-definition"
+                 ;; what makes a value set's written narrative say `extensions` (its listed
+                 ;; codes' comments; the rules an include is expanded by)
+                 "http://hl7.org/fhir/StructureDefinition/valueset-concept-comments"
+                 "http://hl7.org/fhir/StructureDefinition/valueset-expand-rules"
+                 "http://hl7.org/fhir/StructureDefinition/valueset-expand-group"
                  ;; an expansion the server could not finish, or would not make (the site's
                  ;; expansion fragment), and a translation of a code's display
                  "http://hl7.org/fhir/StructureDefinition/valueset-toocostly"

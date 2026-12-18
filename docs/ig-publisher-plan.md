@@ -555,10 +555,16 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    when drawn for the page (two), and two `-en` copies the publisher makes again in the language
    (Flag's attributes written in another order; Immunization's, whose author wrote it in French,
    generated afresh in English). Not made, 86: profiles (64) and the capability statement,
-   guide, operation definition, actors and Bundles (22), whose renderers are not here. The
-   narratives themselves are still the official run's: generating them (a generic renderer
-   driven by each type's definition, and the renderers the canonical types have of their own)
-   is what remains of this step.
+   guide, operation definition, actors and Bundles (22), whose renderers are not here.
+   *The value sets' narratives are this build's own* (2026-12-18): the narrative written into
+   each value set (its `json-html` and the published JSON) is `valueset-render`'s, with the
+   header line a written narrative begins with and none of the page's `data-fhir` marks; its
+   status is `extensions` when a listed code has a definition, a comment or a standards status,
+   or an include is expanded by rules (ValueSetRenderer.genInclude), else `generated`. json-html
+   208 of 236, as when the narratives were copied from the official run, now with all 72 value
+   set copies made here. The other types' narratives are still the official run's: generating
+   them (a generic renderer driven by each type's definition, and the renderers the canonical
+   types have of their own) is what remains of this step.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).
 7. **More guides**: mCODE 4.0.0 and US Core 8, each with its own baseline.

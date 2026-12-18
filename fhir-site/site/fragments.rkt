@@ -72,7 +72,7 @@
          (only-in fhir/site/json-html json-html xml-size map-primitives)
          (only-in fhir/site/pseudo-json pseudo-json)
          (only-in fhir/site/element-table element-table)
-         (only-in fhir/site/valueset-render valueset-cld valueset-expansion valueset-narrative)
+         (only-in fhir/site/valueset-render valueset-cld valueset-expansion valueset-narrative narrative-status)
          (only-in fhir/site/profile-mappings profile-mappings)
          (only-in fhir/site/profile-dictionary mapping-spaces)
          (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
@@ -1283,7 +1283,7 @@
 (define (as-written p r s)
   (let* ([p (if (guide? r s) (published-guide (site-ig s)) (published-json p (site-ig s)))]
          [p (pinned-canonicals p s)]
-         [text ((site-narrative s) r)]
+         [text (or (generated-narrative r s) ((site-narrative s) r))]
          [p (if text (hash-set p 'text text) p)]
          [sd (and (structure-definition? r) (drawn-snapshot s r))]
          [p (if (and sd (hash-ref sd 'snapshot #f))
@@ -1291,6 +1291,21 @@
                   (hash-set p k (hash-ref sd k)))
                 p)])
     p))
+
+;; generated-narrative : Resource Site -> Narrative|#f   the narrative this build writes into a
+;; resource of a type it draws (step 4 of the plan): a value set's, by valueset-render with the
+;; header line a generated narrative begins with. #f for any other: the Site's `narrative` then.
+(define (generated-narrative r s)
+  (and (equal? (hash-ref r 'resourceType #f) "ValueSet")
+       (let* ([pin (ig-parameter (site-ig s) (code:ig-parameters "pin-canonicals"))]
+              [vs (pinned-value-set (site-definitions s) pin r)])
+         (hasheq 'status (narrative-status vs (site-definitions s)
+                                           #:fetched (site-fetched-value-set s) #:code-display (site-code-display s))
+                 'div (compose-xhtml (valueset-narrative vs (site-definitions s)
+                                                         #:fetched (site-fetched-value-set s) #:code-display (site-code-display s)
+                                                         #:pin (lambda (u) (pinned (site-definitions s) pin u))
+                                                         #:written? #t)
+                                     #:xml? #t #:pretty? #f)))))
 
 ;; guide? : Resource Site -> boolean   whether a resource is the guide being built (published as the
 ;; ImplementationGuide the IG Publisher holds, `site-ig`)

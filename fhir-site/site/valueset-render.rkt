@@ -24,8 +24,8 @@
 
 (require racket/contract racket/list racket/string racket/set racket/match
          fhir/kernel/extension-definition
-         (only-in fhir/core/r4/extensions ext:valueset-concept-definition ext:valueset-unclosed ext:valueset-toocostly ext:translation ext:codesystem-use-markdown)
-         (only-in fhir/core/r4/codes code:codesystem-content-mode code:filter-operator code:issue-severity)
+         (only-in fhir/core/r4/extensions ext:valueset-concept-definition ext:valueset-concept-comments ext:valueset-expand-rules ext:valueset-expand-group ext:structuredefinition-standards-status ext:valueset-unclosed ext:valueset-toocostly ext:translation ext:codesystem-use-markdown)
+         (only-in fhir/core/r4/codes code:codesystem-content-mode code:filter-operator code:issue-severity code:narrative-status)
          (only-in fhir/site/commonmark commonmark->html)
          fhir/site/xhtml fhir/site/phrases fhir/site/definitions)
 
@@ -34,8 +34,12 @@
                                    (#:fetched (-> string? (or/c (cons/c hash? string?) #f))
                                     #:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
                                     #:pin (-> string? string?)
-                                    #:xmlns? any/c)
+                                    #:xmlns? any/c #:written? any/c)
                                    el?)]
+          [narrative-status (->* (hash? (-> string? (or/c def? #f)))
+                                 (#:fetched (-> string? (or/c (cons/c hash? string?) #f))
+                                  #:code-display (-> string? (or/c string? #f) string? (or/c string? #f)))
+                                 string?)]
           [valueset-cld (->* (hash? (-> string? (or/c def? #f)))
                              (#:fetched (-> string? (or/c (cons/c hash? string?) #f))
                               #:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
@@ -214,17 +218,27 @@
     [else (list (txt code))]))
 
 ;; concepts-table : Include Found|#f code-display -> el   the table of an include's listed codes
-(define (concepts-table inc cs code-display)
+;; listed-concepts : Include Found|#f code-display -> (listof (cons Concept Concept|#f))   each code the
+;; include lists, beside its code system's concept (getConceptsForCodes): from the code system at
+;; hand, else a display a terminology server gave
+(define (listed-concepts inc cs code-display)
   (define system (str inc 'system))
   (define version (str inc 'version))
   (define (definition-of code)
     (or (and cs (concept-of (lst (found-resource cs) 'concept) code))
         (let ([d (code-display system version code)]) (and d (hasheq 'code code 'display d)))))
-  (define concepts (for/list ([c (in-list (lst inc 'concept))]) (cons c (definition-of (or (str c 'code) "")))))
-  ;; a concept's own definition (the valueset-concept-definition extension), else its code system's
-  (define (definition-text c cc)
-    (or (extension-string c ext-concept-definition)
-        (and cc (let ([d (str cc 'definition)]) (and d (not (equal? d "")) d)))))
+  (for/list ([c (in-list (lst inc 'concept))]) (cons c (definition-of (or (str c 'code) "")))))
+
+;; definition-text : Concept Concept|#f -> string|#f   a listed concept's own definition (the
+;; valueset-concept-definition extension), else its code system's
+(define (definition-text c cc)
+  (or (extension-string c ext-concept-definition)
+      (and cc (let ([d (str cc 'definition)]) (and d (not (equal? d "")) d)))))
+
+(define (concepts-table inc cs code-display)
+  (define system (str inc 'system))
+  (define version (str inc 'version))
+  (define concepts (listed-concepts inc cs code-display))
   (define definitions? (for/or ([p (in-list concepts)]) (and (definition-text (car p) (cdr p)) #t)))
   (define head
     (el "tr" '()
@@ -366,13 +380,47 @@
                 (el "ul" '() (for/list ([i (in-list excludes)]) (item i (phrase "VALUE_SET_EXCL")))))
           '()))]))
 
-;; valueset-narrative : ValueSet Definitions #:fetched #:code-display #:pin #:xmlns? -> el   the
-;; narrative's div (with the XHTML namespace as a cld fragment writes it; without, as a page's
-;; `html` fragment does)
+;; narrative-status : ValueSet Definitions #:fetched #:code-display -> string   the status the build
+;; writes on the narrative it makes (ValueSetRenderer.genInclude): `extensions` when a listed code of
+;; an include or exclude has a definition, a comment or a standards status, or an include is expanded
+;; by rules; else `generated`
+(define (narrative-status vs defs #:fetched [fetched (λ (u) #f)] #:code-display [code-display (λ (s v c) #f)])
+  (define compose (if (hash? (hash-ref vs 'compose #f)) (hash-ref vs 'compose) (hasheq)))
+  (define (has-ext? x d) (for/or ([e (in-list (lst x 'extension))]) (equal? (str e 'url) (extension-definition-url d))))
+  (define (says-more? inc)
+    (define system (str inc 'system))
+    (or (and system (pair? (lst inc 'concept))
+             (for/or ([p (in-list (listed-concepts inc (code-system defs fetched system) code-display))])
+               (or (and (definition-text (car p) (cdr p)) #t)
+                   (has-ext? (car p) ext:valueset-concept-comments)
+                   (has-ext? (car p) ext:structuredefinition-standards-status))))
+        (has-ext? inc ext:valueset-expand-rules)
+        (has-ext? inc ext:valueset-expand-group)))
+  (if (ormap says-more? (append (lst compose 'include) (lst compose 'exclude)))
+      (code:narrative-status "extensions")
+      (code:narrative-status "generated")))
+
+;; valueset-narrative : ValueSet Definitions #:fetched #:code-display #:pin #:xmlns? #:written? -> el
+;; the narrative's div: with the XHTML namespace as a cld fragment writes it, without as a page's
+;; `html` fragment does; or, `written?`, as the build writes it into the value set (the namespace
+;; alone, and the header line saying what it is: renderResourceHeader, PROF_DRIV_GEN_NARR_TECH)
 (define (valueset-narrative vs defs #:fetched [fetched (λ (u) #f)] #:code-display [code-display (λ (s v c) #f)]
-                            #:pin [pin values] #:xmlns? [xmlns? #t])
-  (el "div" (if xmlns? '(("xmlns" . "http://www.w3.org/1999/xhtml") ("data-fhir" . "generated")) '(("data-fhir" . "generated")))
-      (append (tech-details vs defs pin) (composition vs defs fetched code-display))))
+                            #:pin [pin values] #:xmlns? [xmlns? #t] #:written? [written? #f])
+  (define details (tech-details vs defs pin))
+  (define header (el "p" '(("class" . "res-header-id"))
+                     (list (el "b" '() (list (txt (phrase "PROF_DRIV_GEN_NARR_TECH" "ValueSet" (or (str vs 'id) ""))))))))
+  (define body (append (if written? (cons header (cdr details)) details) (composition vs defs fetched code-display)))
+  (cond
+    [written? (el "div" '(("xmlns" . "http://www.w3.org/1999/xhtml")) (map unmarked body))]
+    [xmlns? (el "div" '(("xmlns" . "http://www.w3.org/1999/xhtml") ("data-fhir" . "generated")) body)]
+    [else (el "div" '(("data-fhir" . "generated")) body)]))
+
+;; unmarked : Node -> Node   without the `data-fhir` marks a page's rendering carries: a narrative
+;; written into a resource has none
+(define (unmarked n)
+  (if (el? n)
+      (el (el-name n) (filter (lambda (a) (not (equal? (car a) "data-fhir"))) (el-attrs n)) (map unmarked (el-children n)))
+      n))
 
 ;; valueset-cld : ValueSet Definitions #:fetched #:code-display -> string|#f   the cld fragment's text
 ;; (ValueSetRenderer.cld in the IG Publisher): the narrative of a copy with no expansion, under its
@@ -890,6 +938,16 @@
   (check-true (string-contains? out "Profile: <code>http://x/p</code>"))
   (check-true (string-contains? out "where concept  is-a 1 (One)"))
   (check-true (string-contains? out "version Not Stated (use latest from terminology server)"))
+  ;; the status a written narrative carries: `extensions` once a listed code has a definition
+  (define listed (hasheq 'resourceType "ValueSet" 'compose (hasheq 'include (list (hasheq 'system "http://s" 'concept (list (hasheq 'code "a")))))))
+  (check-equal? (narrative-status listed (λ (u) #f)) "generated")
+  (check-equal? (narrative-status (hash-set listed 'compose
+                                            (hasheq 'include (list (hasheq 'system "http://s" 'concept
+                                                                           (list (hasheq 'code "a" 'extension
+                                                                                         (list (hasheq 'url (extension-definition-url ext-concept-definition) 'valueString "A"))))))))
+                                  (λ (u) #f))
+                "extensions")
+  (check-equal? (narrative-status vs (λ (u) #f)) "generated" "a filter says nothing more")
   (check-equal? (nmtokenize "a b/c") "a.b.c")
   (check-equal? (code-cell (found (hasheq 'content "complete" 'id "c") "p.html" "p.html" #t) "s" #f "x")
                 (list (el "a" '(("href" . "p.html#c-x")) (list (txt "x"))))

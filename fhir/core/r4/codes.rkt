@@ -36,6 +36,7 @@
          codes:map-source-list-mode code:map-source-list-mode
          codes:map-target-list-mode code:map-target-list-mode
          codes:map-transform code:map-transform
+         codes:narrative-status code:narrative-status
          codes:operation-parameter-use code:operation-parameter-use
          codes:property-representation code:property-representation
          codes:provenance-activity-type code:provenance-activity-type
@@ -386,6 +387,13 @@
   ("http://hl7.org/fhir/map-transform" "qty" "qty")
   ("http://hl7.org/fhir/map-transform" "id" "id")
   ("http://hl7.org/fhir/map-transform" "cp" "cp"))
+(define-code-set narrative-status
+  "http://hl7.org/fhir/ValueSet/narrative-status"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://hl7.org/fhir/narrative-status" "generated" "Generated")
+  ("http://hl7.org/fhir/narrative-status" "extensions" "Extensions")
+  ("http://hl7.org/fhir/narrative-status" "additional" "Additional")
+  ("http://hl7.org/fhir/narrative-status" "empty" "Empty"))
 (define-code-set operation-parameter-use
   "http://hl7.org/fhir/ValueSet/operation-parameter-use"
   "hl7.fhir.r4.core#4.0.1"
@@ -628,6 +636,7 @@
    codes:map-source-list-mode
    codes:map-target-list-mode
    codes:map-transform
+   codes:narrative-status
    codes:operation-parameter-use
    codes:property-representation
    codes:provenance-activity-type
