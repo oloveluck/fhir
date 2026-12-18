@@ -510,8 +510,33 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    differential alone (no constraints, no definition); an extension element with slices inside a
    slice had no slicing; and dived elements kept the marks a datatype does not pass on. The
    snapshot conformance suite compares more elements now (cardinality 556 of 558, types 275 of
-   276; it was 476 of 478 and 235 of 236), with the same misses. The whole census takes 116 s either way. Logical models are still drawn from the
-   official output (their snapshot is a specialization's, not a differential laid over a base).
+   276; it was 476 of 478 and 235 of 236), with the same misses. The whole census takes 116 s either way.
+   Logical models are drawn from this toolkit's snapshots too. R4 has no StructureDefinition for
+   Base, and the publisher's context makes one when no package has it (BaseWorkerContext
+   .finishLoading, ProfileUtilities.makeBaseDefinition): one element, 0..*, no modifier, nothing
+   else. A logical model built on Base (directly, or on another that is) has its root laid over
+   that element, and its snapshot names Base's version, the context's FHIR version
+   (`fhir/site/snapshot`'s `on-made-base`; `fhir/site/definitions` gives the made Base that
+   element, so a dictionary compares a root with it: the three IPS logical models' `dict-key`
+   now 64 of 64).
+
+   *The gaps after it, read by cause* (each with the publisher's source where it decided):
+   - `expansion` and `expansion-oids`, 136 and 72 of 136 and 72. One value set
+     (results-radiology-component) was not in the server's kept answers: the publisher expanded
+     it itself, include by include (an import as that value set's own answer; DICOM's codes from
+     the core package; LOINC's and SNOMED CT's includes sent alone and kept as `<url>-inc-<i>`),
+     at most 1,000 codes, the total every code the parts gave (1,037). `fhir/site/expansions`
+     composes it the same way when nothing else answers (`composed`; `txcache-include-expansions`
+     reads the per-include answers).
+   - `search-params`, 38 of 64, and not changed: the 26 others each list one parameter whose code
+     two packages define (the extensions package 5.2.0, which IPA depends on, and 5.3.0, which
+     IPS does; or R4's own copy), all with the same number of bases. Which the publisher shows is
+     the order of a Java hash set of objects; this toolkit takes the newest.
+   - the twelve obligation kinds, 62 of 64 each, and not changed: the two are Coding-uv-ips
+     (and its `-en` copy), where the publisher wraps each cell's one obligation in a list. Its
+     rule (StructureDefinitionRenderer.scanObligations: lists when an element names one actor
+     twice) gives no lists over the snapshot it published, and no other IPS profile differs; the
+     duplicate is in the publisher's memory when it draws that table, not in anything it wrote.
 4. **Narratives** for resources that have none, held to the official ones.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).

@@ -25,7 +25,7 @@
 (require racket/contract racket/list racket/string
          (only-in fhir/sd/snapshot generate-snapshot shipped-snapshot current-differential-merger)
          (only-in fhir/sd/sd-index resolve-sd-raw)
-         (only-in fhir/canonical canonical-url)
+         (only-in fhir/canonical canonical-url core-definition-url)
          (only-in fhir/kernel/extension-definition extension-definition-url extension-json)
          (only-in fhir/igtools/extensions ext:type-profile-constraints ext:obligation ext:snapshot-source
                        ext:snapshot-base-version ext:additional-binding)
@@ -45,18 +45,47 @@
 (define (published-snapshot sd #:base-link [base-link #f])
   (define els (with-obligation-sources
                 (map loaded-element
-                     (parameterize ([current-differential-merger publisher-merge])
-                       (generate-snapshot sd)))
+                     (on-made-base
+                      (parameterize ([current-differential-merger publisher-merge])
+                        (generate-snapshot sd))
+                      sd))
                 sd))
   (if base-link (linked-from-base els sd base-link) els))
 
+;; ---------------------------------------------------------------------------------------------
+;; Base, which R4 lacks: the IG Publisher's context makes one when no package has it
+;; (BaseWorkerContext.finishLoading, ProfileUtilities.makeBaseDefinition), one element 0..* that is
+;; no modifier. A logical model built on Base (directly, or on another built on it) has its root
+;; laid over that element, so the root is 0..* with that base where its differential says nothing.
+
+;; made-base-root : Element   the made Base's one element
+(define made-base-root (hasheq 'id "Base" 'path "Base" 'min 0 'max "*"
+                               'base (hasheq 'path "Base" 'min 0 'max "*") 'isModifier #f))
+
+;; on-made-base : (listof Element) SD -> (listof Element)   the root laid over the made Base's when
+;; the definitions it is built on end at a Base nothing here defines
+(define (on-made-base els sd)
+  (define (ends-at-made-base? s seen)
+    (define b (and s (hash-ref s 'baseDefinition #f)))
+    (cond
+      [(or (not (string? b)) (memq s seen)) #f]
+      [(resolve-sd-raw b) => (lambda (p) (ends-at-made-base? p (cons s seen)))]
+      [else (equal? (canonical-url b) (core-definition-url "Base"))]))
+  (if (and (pair? els) (ends-at-made-base? sd '()))
+      (cons (for/fold ([r (car els)]) ([k (in-list '(min max base isModifier))])
+              (if (hash-has-key? r k) r (hash-set r k (hash-ref made-base-root k))))
+            (cdr els))
+      els))
+
 ;; snapshot-extensions : SD -> (listof Extension)   what a generated snapshot carries itself
 ;; (ProfileUtilities.generateSnapshot): the version of the definition it was built on, when that
-;; definition has one
+;; definition has one (the made Base has the context's FHIR version, the definition's own)
 (define (snapshot-extensions sd)
   (define b (hash-ref sd 'baseDefinition #f))
   (define base (and (string? b) (resolve-sd-raw b)))
-  (define v (and base (hash-ref base 'version #f)))
+  (define v (cond [base (hash-ref base 'version #f)]
+                  [(and (string? b) (equal? (canonical-url b) (core-definition-url "Base"))) (hash-ref sd 'fhirVersion #f)]
+                  [else #f]))
   (if (string? v) (list (extension-json ext:snapshot-base-version v)) '()))
 
 ;; ---------------------------------------------------------------------------------------------
@@ -590,3 +619,18 @@
     (check-equal? (parameterize ([current-sd-packages (list r4)])
                     (snapshot-extensions (hasheq 'baseDefinition "http://hl7.org/fhir/StructureDefinition/Patient")))
                   (list (hasheq 'url (extension-definition-url ext:snapshot-base-version) 'valueString "4.0.1")))))
+
+(module+ test
+  ;; a logical model on Base, which R4 lacks: its root laid over the made Base, and the snapshot
+  ;; names Base's version, the definition's FHIR version
+  (require (only-in fhir/spec-package spec-package-path) (only-in fhir/sd/sd-index current-sd-packages))
+  (define lm (hasheq 'resourceType "StructureDefinition" 'url "http://x/StructureDefinition/LM" 'name "LM" 'type "http://x/StructureDefinition/LM"
+                     'kind "logical" 'derivation "specialization" 'fhirVersion "4.0.1"
+                     'baseDefinition (core-definition-url "Base")
+                     'differential (hasheq 'element (list (hasheq 'id "LM" 'path "LM" 'short "LM")
+                                                          (hasheq 'id "LM.a" 'path "LM.a" 'min 1 'max "1" 'type (list (hasheq 'code "string")))))))
+  (parameterize ([current-sd-packages (list (spec-package-path "hl7.fhir.r4.core.tgz"))])
+    (define root (car (published-snapshot lm)))
+    (check-equal? (list (hash-ref root 'min #f) (hash-ref root 'max #f) (hash-ref root 'base #f))
+                  (list 0 "*" (hasheq 'path "Base" 'min 0 'max "*")))
+    (check-equal? (snapshot-extensions lm) (list (extension-json ext:snapshot-base-version "4.0.1")))))

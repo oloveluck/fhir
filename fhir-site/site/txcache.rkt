@@ -24,7 +24,8 @@
           [txcache-entries (-> string? (listof (cons/c hash? hash?)))]
           [txcache-value-sets (-> path-string? (-> string? (or/c (cons/c hash? string?) #f)))]
           [txcache-expansions (-> path-string? (-> string? (or/c (listof hash?) #f)))]
-          [txcache-expanded-value-sets (-> path-string? (-> string? string? (or/c (cons/c hash? (or/c string? #f)) #f)))]))
+          [txcache-expanded-value-sets (-> path-string? (-> string? string? (or/c (cons/c hash? (or/c string? #f)) #f)))]
+          [txcache-include-expansions (-> path-string? (-> string? string? (or/c (cons/c hash? (or/c string? #f)) #f)))]))
 
 ;; txcache-entries : string -> (listof (cons Request Answer))   a cache file's answered entries
 (define (txcache-entries text)
@@ -127,6 +128,20 @@
           t)))
   (λ (url lang) (hash-ref table (cons url lang) #f)))
 
+;; txcache-include-expansions : path -> (url language -> (cons ValueSet source|#f) | #f)   the
+;; server's answer for one include of a value set the IG Publisher expands itself: it sends that
+;; include alone, as a value set given in the request, and the answer is named `<url>-inc-<i>`
+;; (i the include's place, from 0)
+(define (txcache-include-expansions dir)
+  (define table
+    (for/fold ([t (hash)]) ([e (in-list (expansion-answers dir))])
+      (define u (hash-ref (cadr e) 'url #f))
+      (define lang (hash-ref (car e) 'language #f))
+      (if (and (string? u) (string? lang) (regexp-match? #rx"-inc-[0-9]+$" u) (not (hash-has-key? t (cons u lang))))
+          (hash-set t (cons u lang) (cons (cadr e) (caddr e)))
+          t)))
+  (λ (url lang) (hash-ref table (cons url lang) #f)))
+
 (module+ test
   (require rackunit)
   (define (call-with-output-file* p f) (void (call-with-output-file p f)))
@@ -163,4 +178,12 @@
   (check-equal? (hash-ref (car (ex "http://x/vs" "en")) 'id) "tree")
   (check-equal? (cdr (ex "http://x/vs" "en")) "tx.example")
   (check-false (ex "http://x/vs" "fr"))
+  (call-with-output-file* (build-path dir "y.cache")
+    (λ (o) (write-string (string-append
+                          "-------------------------------------------------------------------------------------\n"
+                          "{\"hierarchical\" : false, \"language\": \"en\", \"valueSet\" : {\"resourceType\": \"ValueSet\"}}####\n"
+                          "e: {\"source\" : tx.example,\n\"valueSet\" : {\"resourceType\": \"ValueSet\", \"url\": \"http://x/vs-inc-2\"}}\n") o)))
+  (define inc (txcache-include-expansions dir))
+  (check-equal? (hash-ref (car (inc "http://x/vs-inc-2" "en")) 'url) "http://x/vs-inc-2")
+  (check-false (inc "http://x/vs" "en"))
   (delete-directory/files dir))

@@ -20,7 +20,8 @@
 ;;;   A Definitions is (string -> Def|#f), a canonical (a `|version` ignored) to its Def.
 
 (require racket/contract racket/list racket/string
-         (only-in fhir/core/r4/codes code:type-derivation-rule code:codesystem-content-mode)
+         (only-in fhir/core/r4/codes code:type-derivation-rule code:codesystem-content-mode
+                  code:publication-status code:structure-definition-kind)
          (only-in fhir/site/data with-guide-defaults package-paths))
 
 (provide (struct-out def)
@@ -33,9 +34,12 @@
 
 (define (str r k) (let ([v (hash-ref r k #f)]) (and (string? v) v)))
 
-;; the Base R4 lacks, as the IG Publisher makes it
+;; the Base R4 lacks, as the IG Publisher makes it (ProfileUtilities.makeBaseDefinition): its one
+;; element is 0..*, as its base is, and no modifier; it says nothing else
 (define base-url "http://hl7.org/fhir/StructureDefinition/Base")
 (define base-page "types.html#Base")
+(define base-root (hasheq 'id "Base" 'path "Base" 'min 0 'max "*"
+                          'base (hasheq 'path "Base" 'min 0 'max "*") 'isModifier #f))
 
 ;; pinned : Definitions policy string -> string   a canonical as the IG Publisher pins it when the
 ;; guide asks (its `pin-canonicals` parameter; PublisherBase.CanonicalVisitor): under "pin-all" a
@@ -145,8 +149,12 @@
   ;; the made Base is of the core's version (a pinned canonical names it `|4.0.1`)
   (define base
     (and core-web
-         (def (let ([b (hasheq 'resourceType "StructureDefinition" 'url base-url 'name "Base"
-                               'derivation (code:type-derivation-rule "specialization"))])
+         (def (let ([b (hasheq 'resourceType "StructureDefinition" 'id "Base" 'url base-url 'name "Base"
+                               'status (code:publication-status "active")
+                               'kind (code:structure-definition-kind "complex-type") 'abstract #t 'type "Base"
+                               'derivation (code:type-derivation-rule "specialization")
+                               'snapshot (hasheq 'element (list base-root))
+                               'differential (hasheq 'element (list (hasheq 'id "Base" 'path "Base" 'min 0 'max "*"))))])
                 (if core-version (hash-set b 'version core-version) b))
               (string-append core-web base-page) #f #f #f)))
   ;; a canonical with `|version` names that version where a package holds it, else the first
