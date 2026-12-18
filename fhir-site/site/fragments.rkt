@@ -63,7 +63,7 @@
          (only-in fhir/core/r4/codes code:standards-status code:structure-definition-kind
                   code:type-derivation-rule code:publication-status code:extension-context-type
                   code:contact-point-system code:codesystem-content-mode)
-         fhir/site/phrases fhir/site/xhtml fhir/site/definitions
+         fhir/site/phrases fhir/site/xhtml fhir/site/definitions fhir/site/reads
          (only-in fhir/site/commonmark commonmark->html)
          (only-in fhir/site/profile-dictionary spec-links spec-targets)
          (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
@@ -95,6 +95,8 @@
          (contract-out
           [kinds (listof (cons/c string? procedure?))]
           [resource-fragments (-> hash? site? (listof (cons/c string? string?)))]
+          [resource-units (->* (hash? site?) (#:kinds (or/c #f (listof string?)))
+                               (listof (list/c string? (listof (cons/c string? string?)) (listof read/c))))]
           [wrap-liquid (-> string? string?)]
           [escape-xml (-> (or/c string? #f) string?)]))
 
@@ -118,6 +120,38 @@
 
 (define (domain? r) (not (member (hash-ref r 'resourceType) not-domain-resources)))
 (define (structure-definition? r) (equal? (hash-ref r 'resourceType) "StructureDefinition"))
+
+;; ---- the guide's other resources, asked for --------------------------------------------------
+;; A fragment that names another resource of the guide asks for it here, so that what it read is
+;; recorded (reads.rkt): every resource, those of a type, one by its canonical, one by "Type/id".
+
+;; guide-all : Site -> (listof Resource)
+(define (guide-all s) (read! 'all) (site-guide-resources s))
+
+;; guide-of-type : Site string -> (listof Resource)   in the guide's order
+(define (guide-of-type s type)
+  (read! (cons 'type type))
+  (filter (lambda (x) (equal? (hash-ref x 'resourceType #f) type)) (site-guide-resources s)))
+
+;; the guide's resources by canonical and by "Type/id", made once a Site (of two with one key, the later)
+(define by-url-tables (make-weak-hasheq))
+(define by-ref-tables (make-weak-hasheq))
+
+;; guide-by-url : Site string -> Resource|#f   the guide's resource with this canonical
+(define (guide-by-url s url)
+  (read! (cons 'url url))
+  (hash-ref (hash-ref! by-url-tables s
+                       (lambda () (for/hash ([g (in-list (site-guide-resources s))] #:when (hash-ref g 'url #f))
+                                    (values (hash-ref g 'url) g))))
+            url #f))
+
+;; guide-by-ref : Site string -> Resource|#f   the guide's resource "Type/id"
+(define (guide-by-ref s ref)
+  (read! (cons 'ref ref))
+  (hash-ref (hash-ref! by-ref-tables s
+                       (lambda () (for/hash ([g (in-list (site-guide-resources s))])
+                                    (values (format "~a/~a" (hash-ref g 'resourceType #f) (hash-ref g 'id #f)) g))))
+            ref #f))
 
 ;; standards-display : string|#f -> string   how the IG Publisher names a standards status (its
 ;; StandardsStatus.toDisplay, which writes "Trial Use" where the code system says "Trial-Use")
@@ -311,7 +345,7 @@
   (define url (hash-ref p 'url #f))
   (define (this? u) (and (string? u) (equal? (car (string-split u "|")) url)))
   (define others
-    (sort (filter structure-definition? (site-guide-resources s)) string<? #:key (lambda (x) (hash-ref x 'url ""))))
+    (sort (guide-of-type s "StructureDefinition") string<? #:key (lambda (x) (hash-ref x 'url ""))))
   (define (listed rs)
     (string-join
      (for/list ([x (in-list rs)])
@@ -544,7 +578,7 @@
   (define url (hash-ref p 'url #f))
   (define (this? u) (and (string? u) (equal? (regexp-replace #rx"[|].*$" u "") url)))
   (define resources (filter (lambda (x) (not (equal? (hash-ref x 'resourceType #f) "ImplementationGuide")))
-                            (site-guide-resources s)))
+                            (guide-all s)))
   (define (of-type t) (filter (lambda (x) (equal? (hash-ref x 'resourceType #f) t)) resources))
   (define (page x) (format "~a-~a.html" (hash-ref x 'resourceType) (hash-ref x 'id)))
   (define sds (of-type "StructureDefinition"))
@@ -631,10 +665,10 @@
 (define (structure-expansion p r s)
   (define sd (drawn-snapshot s r))
   (define defs (site-definitions s))
-  (define own (for/hash ([x (in-list (site-guide-resources s))] #:when (structure-definition? x)) (values (hash-ref x 'url #f) x)))
+  (define (own c) (let ([x (guide-by-url s c)]) (and x (structure-definition? x) x)))
   (define (structure u)
     (define c (canonical-url u))
-    (cond [(hash-ref own c #f) => (lambda (x) (drawn-snapshot s x))]
+    (cond [(own c) => (lambda (x) (drawn-snapshot s x))]
           [(defs u) => (lambda (d) (let ([x (def-resource d)]) (and (equal? (hash-ref x 'resourceType #f) "StructureDefinition") x)))]
           [else #f]))
   (and sd (hash-ref sd 'snapshot #f)
@@ -647,7 +681,7 @@
                                           (string-append (hash-ref r 'url) "|" (hash-ref r 'version))))))
   (define (this? u) (and (string? u) (member u urls) #t))
   (define (of-type t)
-    (sort (filter (lambda (x) (equal? (hash-ref x 'resourceType #f) t)) (site-guide-resources s))
+    (sort (guide-of-type s t)
           string<? #:key (lambda (x) (let ([u (hash-ref x 'url #f)]) (if (string? u) u "")))))
   (define (page x) (format "~a-~a.html" (hash-ref x 'resourceType) (hash-ref x 'id)))
   (define (entry words x)
@@ -1143,7 +1177,7 @@
   (define sd (drawn-snapshot s r))
   (define defs (site-definitions s))
   (define (resolve u) (let ([d (defs u)]) (and d (cons (def-resource d) (def-path d)))))
-  (define own (filter structure-definition? (site-guide-resources s)))
+  (define own (guide-of-type s "StructureDefinition"))
   (define own-urls (for/hash ([x (in-list own)]) (values (hash-ref x 'url #f) #t)))
   (define spaces (mapping-spaces sd))
   (define (table mode letter)
@@ -1283,7 +1317,7 @@
 ;; (asked by several kinds of one resource: made once a Site and published resource)
 (define written-cache (make-weak-hasheq))
 (define (as-written p r s)
-  (hash-ref! (hash-ref! written-cache s make-weak-hasheq) p (lambda () (as-written* p r s))))
+  (kept/reads (hash-ref! written-cache s make-weak-hasheq) p (lambda () (as-written* p r s))))
 (define (as-written* p r s)
   (let* ([p (if (guide? r s) (published-guide (site-ig s)) (published-json p (site-ig s)))]
          [p (pinned-canonicals p s)]
@@ -1330,11 +1364,9 @@
      ;; a definition of the guide's own is in the IG Publisher's context only once loaded:
      ;; definitions load type by type (PublisherBase.metadataResourceNames), a type's files in name
      ;; order, and a definition is pinned as it loads (a profile once every one has loaded)
-     (define own (for/hash ([g (in-list (site-guide-resources s))] #:when (hash-ref g 'url #f))
-                   (values (hash-ref g 'url) g)))
      (define here (load-rank p))
      (define (loaded? url)
-       (define g (hash-ref own (canonical-url url) #f))
+       (define g (guide-by-url s (canonical-url url)))
        (or (not g) (equal? (hash-ref p 'resourceType #f) "StructureDefinition")
            (let ([there (load-rank g)]) (and here there (rank<? there here)))))
      (define loaded (lambda (u) (and (loaded? u) (defs u))))
@@ -1354,10 +1386,10 @@
 ;; `snapshot` may read or generate the definition anew at each call
 (define drawn-cache (make-weak-hasheq))
 (define (drawn-snapshot s r)
-  (hash-ref! (hash-ref! drawn-cache s make-weak-hasheq) r
-             (lambda ()
-               (define sd ((site-snapshot s) r))
-               (and sd (pinned-canonicals sd s)))))
+  (kept/reads (hash-ref! drawn-cache s make-weak-hasheq) r
+              (lambda ()
+                (define sd ((site-snapshot s) r))
+                (and sd (pinned-canonicals sd s)))))
 
 ;; load-order : (listof string)   the order the IG Publisher loads definitions in, by type
 ;; (PublisherBase.metadataResourceNames; ConceptMap and SearchParameter are named twice there, so
@@ -1452,15 +1484,13 @@
 ;; page (the `base` property, else `Type-id.html`)
 (define (site-reference s)
   (define canonical (regexp-replace #rx"/ImplementationGuide/[^/]*$" (hash-ref (site-ig s) 'url "") ""))
-  (define own (for/hash ([g (in-list (site-guide-resources s))])
-                (values (format "~a/~a" (hash-ref g 'resourceType #f) (hash-ref g 'id #f)) g)))
   (lambda (ref)
     (define d ((site-definitions s) ref))
     (cond
       [(and d (def-path d)) (def-path d)]
       [else
        (define rel (if (string-prefix? ref (string-append canonical "/")) (substring ref (add1 (string-length canonical))) ref))
-       (define g (and (= (length (string-split rel "/" #:trim? #f)) 2) (hash-ref own rel #f)))
+       (define g (and (= (length (string-split rel "/" #:trim? #f)) 2) (guide-by-ref s rel)))
        (and g (let ([base ((site-property s) g "base")])
                 (if base
                     (string-replace (string-replace base "{{[id]}}" (hash-ref g 'id)) "{{[type]}}" (hash-ref g 'resourceType))
@@ -1535,7 +1565,7 @@
 
 ;; guide-actors : Site -> (listof ActorDefinition)   the ActorDefinitions the guide holds
 (define (guide-actors s)
-  (for/list ([a (in-list (site-guide-resources s))] #:when (equal? (hash-ref a 'resourceType #f) "ActorDefinition")) a))
+  (guide-of-type s "ActorDefinition"))
 ;; guide-actor-urls : Site -> (listof string)   the actor list a table is drawn with (the publisher's
 ;; white list: the guide's actors; the actors an obligation names that are defined elsewhere are
 ;; not added yet)
@@ -1584,31 +1614,46 @@
 ;; put before a view's anchor prefix and table id suffix
 (define (mode-letter mode) (case mode [(bindings) "b"] [(obligations) "o"] [else ""]))
 
-;; resource-fragments : Resource Site -> (listof Fragment)   every fragment of `kinds` the IG
-;; Publisher writes for the resource
-(define (resource-fragments r s)
+;; A Unit is (list kind files reads): one kind's fragments of one resource — (name . text) each —
+;; and what making them read (reads.rkt), the resource itself among it. A unit is what a later
+;; build keeps or makes again.
+
+;; resource-units : Resource Site #:kinds (listof string)|#f -> (listof Unit)   the resource's
+;; fragments kind by kind, in the order of `kinds`; with `#:kinds`, those kinds alone
+(define (resource-units r s #:kinds [only #f])
   (define p (published-resource r (site-ig s) #:example? (and ((site-example? s) r) #t)
                                 #:run-date (site-run-date s)))
   (define base (format "~a-~a" (hash-ref r 'resourceType) (hash-ref r 'id)))
-  (append*
-   (for/list ([k (in-list kinds)])
-     (define text ((cdr k) p r s))
-     (cond
-       [(not text) '()]
-       [(per-language? text)
-        (append
-         (for/list ([l (in-list (site-languages s))])
-           (cons (string-append base "-" (car k) "-" l ".xhtml") (wrap-liquid ((per-language-each text) l))))
-         (list (cons (string-append base "-" (car k) ".xhtml") (wrap-liquid (per-language-plain text)))))]
-       ;; a kind of a computed part (`<actor>`): a fragment for each, in no other language
-       [(list? text)
-        (for/list ([t (in-list text)] #:when (cdr t))
-          (cons (string-append base "-" (string-replace (car k) "<actor>" (car t)) ".xhtml") (wrap-liquid (cdr t))))]
-       [else
-         (let ([wrapped (wrap-liquid text)])
-           (append
-            (for/list ([l (in-list (site-languages s))]) (cons (string-append base "-" (car k) "-" l ".xhtml") wrapped))
-            (list (cons (string-append base "-" (car k) ".xhtml") wrapped))))]))))
+  (define self (cons 'ref (format "~a/~a" (hash-ref r 'resourceType) (hash-ref r 'id))))
+  (for/list ([k (in-list kinds)] #:when (or (not only) (member (car k) only)))
+    (define-values (files reads)
+      (call/reads (lambda () (read! self) (kind-files k p r s base))))
+    (list (car k) files reads)))
+
+;; kind-files : (cons string Maker) Resource Resource Site string -> (listof Fragment)   a kind's
+;; fragments of a resource, named as the IG Publisher names them
+(define (kind-files k p r s base)
+  (define text ((cdr k) p r s))
+  (cond
+    [(not text) '()]
+    [(per-language? text)
+     (append
+      (for/list ([l (in-list (site-languages s))])
+        (cons (string-append base "-" (car k) "-" l ".xhtml") (wrap-liquid ((per-language-each text) l))))
+      (list (cons (string-append base "-" (car k) ".xhtml") (wrap-liquid (per-language-plain text)))))]
+    ;; a kind of a computed part (`<actor>`): a fragment for each, in no other language
+    [(list? text)
+     (for/list ([t (in-list text)] #:when (cdr t))
+       (cons (string-append base "-" (string-replace (car k) "<actor>" (car t)) ".xhtml") (wrap-liquid (cdr t))))]
+    [else
+     (let ([wrapped (wrap-liquid text)])
+       (append
+        (for/list ([l (in-list (site-languages s))]) (cons (string-append base "-" (car k) "-" l ".xhtml") wrapped))
+        (list (cons (string-append base "-" (car k) ".xhtml") wrapped))))]))
+
+;; resource-fragments : Resource Site -> (listof Fragment)   every fragment of `kinds` the IG
+;; Publisher writes for the resource
+(define (resource-fragments r s) (append* (map cadr (resource-units r s))))
 
 (module+ test
   (require rackunit)

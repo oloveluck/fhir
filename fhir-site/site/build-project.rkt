@@ -1,5 +1,6 @@
 #lang racket/base
-;;; build-project.rkt — an implementation guide's site built whole, by one call.
+;;; build-project.rkt — an implementation guide's site built whole, by one call; and built again
+;;; after a change by making only what the change reaches.
 ;;;
 ;;;   (build-project <project> <out>)        raco fhir-site build <project> -o <out>
 ;;;
@@ -7,7 +8,7 @@
 ;;;   pages/          the site's source, as the IG Publisher hands one to Jekyll: `_data/*.json`,
 ;;;                   a page stub for each page, `_includes/` with each resource's fragments
 ;;;   site/           the pages rendered (build.rkt: Liquid and Markdown)
-;;;   .fhir-site/     what this build wrote, for the next one
+;;;   .fhir-site/     what this build made and what each part read, for the next one
 ;;;
 ;;; What this toolkit does not make yet — the template's own files, the fragment kinds with no
 ;;; generator here (fragment-features.rkt lists them), the pages of the XML and Turtle views — is
@@ -16,30 +17,51 @@
 ;;; fragments and data files were the official run's. With no official run the site holds what is
 ;;; made here, and a page that includes something else says so in the warnings.
 ;;;
-;;; The fragments are most of a build's work and each resource's are made apart from every other's,
-;;; so with `#:jobs n` they are made by n worker processes (fhir/parallel), each of which opens the
-;;; project itself; the answer is the same files.
+;;; WORKERS. The fragments are most of a build's work and each resource's are made apart from
+;;; every other's, so with `#:jobs n` they are made by n worker processes (fhir/parallel), each of
+;;; which opens the project itself; the files are the same.
+;;;
+;;; BUILDING AGAIN. A fragment is made by one kind's maker for one resource: a Unit (fragments.rkt).
+;;; While it is made, everything it asks of the rest of the guide is recorded (reads.rkt): another
+;;; resource by its canonical or its id, every resource of a type, a file of the official run. The
+;;; build keeps, in <out>/.fhir-site/state, each unit's files and reads and the Stamp of everything
+;;; read (project.rkt). The next build makes a unit again only when a stamp of something it read
+;;; differs — or the project's global stamp does (the template, the terminology cache, the
+;;; packages, the toolkit's own code: then everything is made). The data files and page stubs are
+;;; made whenever any resource changed (they are cheap); a page is rendered again when its stub,
+;;; an include file it asked for, or a data file changed. The law, held by test: after any change,
+;;; building again leaves exactly the files a build from nothing writes.
 ;;;
 ;;; Data:
-;;;   A Built is (built fragments stubs data pages copied official warnings phases): how many
-;;;   fragments, page stubs and data files were made here; pages rendered and files copied; an
-;;;   Official — (official pages includes data): the pages, include files and data files taken from
-;;;   the official run — ; Liquid's warnings (text . count); and the seconds each phase took
-;;;   (name . seconds), in order.
+;;;   A Built is (built fragments kept stubs data pages copied official warnings phases):
+;;;   fragment files made in this build and kept from the one before; page stubs and data files
+;;;   made; pages rendered and files copied; an Official — (official pages includes data): the
+;;;   pages, include files and data files taken from the official run — ; Liquid's warnings
+;;;   (text . count); and the seconds each phase took (name . seconds), in order.
+;;;   A State is a hash: 'version; 'global (the project's global stamp); 'all (the stamp of every
+;;;   resource together); 'stamps (Read -> Stamp, of every read of every unit); 'units ("Type/id"
+;;;   -> (kind -> (cons files reads))); 'pages (page -> the include files it asked for); 'files
+;;;   (the data files and stubs written, relative to pages/).
+;;;   A Job is (list index kinds): a resource by its place in the project and the kinds to make
+;;;   (#f: every kind). A Made is (list key kind files reads) with files (name . written?).
 
-(require racket/contract racket/file racket/list racket/path racket/string json
+(require racket/contract racket/file racket/list racket/path racket/string racket/fasl json
          (only-in fhir/parallel make-worker-pool pool-map close-worker-pool)
-         fhir/site/project fhir/site/build (only-in fhir/site/markdown markdown->html))
+         fhir/site/project fhir/site/build (only-in fhir/site/markdown markdown->html)
+         (only-in fhir/site/fragments kinds)
+         (only-in fhir/serialize/fast-json fast-bytes->jsexpr))
 
 (provide (struct-out built) (struct-out official)
          (contract-out
           [build-project (->* (path-string? path-string?)
-                              (#:jobs exact-positive-integer? #:snapshots (or/c 'own 'published))
+                              (#:jobs exact-positive-integer? #:snapshots (or/c 'own 'published) #:full? boolean?)
                               built?)])
          fragment-writer)
 
-(struct built (fragments stubs data pages copied official warnings phases) #:transparent)
+(struct built (fragments kept stubs data pages copied official warnings phases) #:transparent)
 (struct official (pages includes data) #:transparent)
+
+(define state-version 2)
 
 ;; write-if-changed! : path bytes -> boolean   the file holds these bytes; #t when it was written
 (define (write-if-changed! f bs)
@@ -50,6 +72,27 @@
      (call-with-output-file f #:exists 'truncate/replace (lambda (o) (write-bytes bs o)))
      #t]))
 
+;; write-data! : path bytes -> #f | #t | (hasheq key #t)
+;; a `_data` file holds this JSON; what of it changed: nothing, the keys of its object whose values
+;; did (those added and those gone among them), or — a new file, or one that is no object — all
+(define (write-data! f bs)
+  (define old (and (file-exists? f) (file->bytes f)))
+  (cond
+    [(equal? old bs) #f]
+    [else
+     (write-if-changed! f bs)
+     (define before (and old (with-handlers ([exn:fail? (lambda (e) #f)]) (fast-bytes->jsexpr old))))
+     (define after (fast-bytes->jsexpr bs))
+     (if (and (hash? before) (hash? after))
+         (for/fold ([h (for/hasheq ([(k v) (in-hash after)] #:unless (equal? v (hash-ref before k absent))) (values k #t))])
+                   ([k (in-hash-keys before)] #:unless (hash-has-key? after k))
+           (hash-set h k #t))
+         #t)]))
+(define absent (string->uninterned-symbol "absent"))
+
+;; data-name : string -> symbol   "_data/fhir.json" as Liquid names it: fhir
+(define (data-name rel) (string->symbol (regexp-replace #rx"[.]json$" (substring rel (string-length "_data/")) "")))
+
 ;; official-formats : path|#f -> (listof string)   the views the pages link: the official run's
 ;; pages name the XML and Turtle views as well when it wrote them
 (define (official-formats base)
@@ -57,24 +100,53 @@
       '("xml" "json" "ttl")
       '("json")))
 
-;; fragment-writer : (list dir snapshots formats includes) -> ((listof natural) -> (listof string))
-;; in a worker process: the project opened once, then for each batch of resources (by their place
-;; in the project's list) their fragments written, the names answered
+;; fragment-writer : (list dir snapshots formats includes) -> ((listof Job) -> (listof Made))
+;; the project opened once in a worker process, then for each batch of jobs the units made and
+;; their files written
 (define (fragment-writer init)
-  (define p (open-project (first init) #:snapshots (second init) #:formats (third init)))
+  (writer-of (open-project (first init) #:snapshots (second init) #:formats (third init))
+             (string->path (fourth init))))
+
+;; writer-of : Project path -> ((listof Job) -> (listof Made))   the same, of a project already open
+(define (writer-of p includes)
   (define resources (list->vector (project-resources p)))
-  (define includes (string->path (fourth init)))
-  (lambda (indexes)
-    (for*/list ([i (in-list indexes)] [f (in-list (project-fragments p (vector-ref resources i)))])
-      (write-if-changed! (build-path includes (car f)) (string->bytes/utf-8 (cdr f)))
-      (car f))))
+  (define keys (list->vector (project-keys p)))
+  (lambda (jobs)
+    (for*/list ([j (in-list jobs)]
+                [u (in-list (project-units p (vector-ref resources (first j)) #:kinds (second j)))])
+      (list (vector-ref keys (first j)) (first u)
+            (for/list ([f (in-list (second u))])
+              (cons (car f) (write-if-changed! (build-path includes (car f)) (string->bytes/utf-8 (cdr f)))))
+            (third u)))))
 
-;; batches : natural natural -> (listof (listof natural))   0 … n-1 in runs of at most `size`
-(define (batches n size)
-  (for/list ([start (in-range 0 n size)]) (range start (min n (+ start size)))))
+;; batches : (listof X) natural -> (listof (listof X))   the list in runs of at most `size`
+(define (batches items size)
+  (if (null? items)
+      '()
+      (let-values ([(head tail) (split-at items (min size (length items)))])
+        (cons head (batches tail size)))))
 
-;; build-project : path path #:jobs #:snapshots -> Built
-(define (build-project dir out #:jobs [jobs 1] #:snapshots [snapshots 'own])
+;; read-state : path -> State|#f   the last build's, when it is one of this version
+(define (read-state f)
+  (and (file-exists? f)
+       (with-handlers ([exn:fail? (lambda (e) #f)])
+         (let ([s (call-with-input-file f fasl->s-exp)])
+           (and (hash? s) (equal? (hash-ref s 'version #f) state-version) s)))))
+
+;; stale-kinds : (kind -> (cons files reads))|#f (listof string) (Read -> boolean) -> (listof string)|#f|'none
+;; the kinds of a resource to make again: #f for every kind (nothing is kept of it), 'none when
+;; every kind is current
+(define (stale-kinds units kind-names changed?)
+  (cond
+    [(not units) #f]
+    [else
+     (define stale (for/list ([k (in-list kind-names)]
+                              #:unless (let ([u (hash-ref units k #f)]) (and u (not (ormap changed? (cdr u))))))
+                     k))
+     (cond [(null? stale) 'none] [(= (length stale) (length kind-names)) #f] [else stale])]))
+
+;; build-project : path path #:jobs #:snapshots #:full? -> Built
+(define (build-project dir out #:jobs [jobs 1] #:snapshots [snapshots 'own] #:full? [full? #f])
   (define phases '())
   (define (timed name thunk)
     (define t0 (current-inexact-milliseconds))
@@ -84,63 +156,187 @@
   (define formats (official-formats base))
   (define pages (build-path out "pages"))
   (define includes (build-path pages "_includes"))
+  (define site (build-path out "site"))
+  (define state-file (build-path out ".fhir-site" "state"))
+  (define p (open-project dir #:snapshots snapshots #:formats formats))
+  (define keys (project-keys p))
+  (define kind-names (map car kinds))
+  ;; ---- what the last build left, and what of it still stands
+  (define-values (old global stamp)
+    (timed "changes"
+           (lambda ()
+             (define global (project-global-stamp p))
+             (define s (and (not full?) (read-state state-file)))
+             (values (and s (equal? (hash-ref s 'global #f) global)
+                          (directory-exists? site)
+                          s)
+                     global (project-stamper p)))))
+  ;; a build from nothing starts from nothing: what an earlier build of this toolkit's left under
+  ;; <out> (its mark is the state folder) is removed, so no file of it outlives what made it
+  (when (and (not old) (directory-exists? (build-path out ".fhir-site")))
+    (for ([d (in-list (list pages site))]) (delete-directory/files d #:must-exist? #f)))
   (make-directory* includes)
-  (define p (timed "guide" (lambda () (open-project dir #:snapshots snapshots #:formats formats))))
-  (define count (length (project-resources p)))
-  ;; the fragments: here, or on worker processes (which start while this process goes on)
+  (make-directory* (build-path out ".fhir-site"))
+  (define old-stamps (if old (hash-ref old 'stamps) (hash)))
+  (define old-units (if old (hash-ref old 'units) (hash)))
+  (define verdicts (make-hash))
+  (define (changed? read)
+    (hash-ref! verdicts read (lambda () (not (equal? (stamp read) (hash-ref old-stamps read #f))))))
+  (define jobs-to-do
+    (for*/list ([(key i) (in-parallel (in-list keys) (in-naturals))]
+                [stale (in-value (stale-kinds (hash-ref old-units key #f) kind-names changed?))]
+                #:unless (eq? stale 'none))
+      (list i stale)))
+  (define same-inputs? (and old (equal? (hash-ref old 'all #f) (stamp 'all))))
+  ;; ---- the fragments: here, or on worker processes (which start while this process goes on)
   (define init (list (path->string (path->complete-path dir)) snapshots formats
                      (path->string (path->complete-path includes))))
-  (define pool (and (> jobs 1)
+  (define pool (and (> jobs 1) (>= (length jobs-to-do) (* 4 jobs))
                     (make-worker-pool (list 'fhir/site/build-project 'fragment-writer) #:workers jobs #:init init)))
-  (define fragment-names
-    (if pool
-        (let ([result #f])
-          (define t (thread (lambda () (set! result (append* (pool-map pool (batches count 4)))))))
-          (begin0 (lambda () (thread-wait t) (close-worker-pool pool) result)))
-        #f))
-  (define data
-    (timed "data"
+  (define made-later
+    (and pool
+         (let ([result #f] [failure #f])
+           (define t (thread (lambda ()
+                               (with-handlers ([(lambda (e) #t) (lambda (e) (set! failure e))])
+                                 (set! result (append* (pool-map pool (batches jobs-to-do 4))))))))
            (lambda ()
-             (for/list ([d (in-list (project-data p #:run-facts? #t))])
-               (write-if-changed! (build-path pages "_data" (car d)) (jsexpr->bytes (cdr d)))
-               (car d)))))
-  (define stubs
-    (timed "stubs"
-           (lambda ()
-             (for/list ([s (in-list (project-stubs p))])
-               (write-if-changed! (build-path pages (car s)) (string->bytes/utf-8 (cdr s)))
-               (car s)))))
-  (define fragments
+             (thread-wait t)
+             (close-worker-pool pool)
+             (when failure (raise failure))
+             result))))
+  ;; ---- the data files and the page stubs, whenever anything changed
+  (define old-files (if old (hash-ref old 'files '()) '()))
+  (define-values (data stubs changed-stubs)
+    (cond
+      [same-inputs? (values (for/list ([f (in-list old-files)] #:when (string-prefix? f "_data/")) (cons f #f))
+                            (filter (lambda (f) (not (string-prefix? f "_data/"))) old-files)
+                            '())]
+      [else
+       (define data
+         (timed "data"
+                (lambda ()
+                  (for/list ([d (in-list (project-data p #:run-facts? #t))])
+                    (cons (string-append "_data/" (car d))
+                          (write-data! (build-path pages "_data" (car d)) (jsexpr->bytes (cdr d))))))))
+       (define stubs
+         (timed "stubs"
+                (lambda ()
+                  (for/list ([s (in-list (project-stubs p))])
+                    (cons (car s) (write-if-changed! (build-path pages (car s)) (string->bytes/utf-8 (cdr s))))))))
+       (values data (map car stubs)
+               (for/list ([s (in-list stubs)] #:when (cdr s)) (car s)))]))
+  (define made
     (timed "fragments"
            (lambda ()
-             (if fragment-names
-                 (fragment-names)
-                 ((fragment-writer init) (range count))))))
-  ;; what an earlier build wrote and this one did not is no part of the site
-  (define state (build-path out ".fhir-site"))
-  (define wrote (append (map (lambda (n) (string-append "_data/" n)) data) stubs
-                        (map (lambda (n) (string-append "_includes/" n)) fragments)))
-  (define before (let ([f (build-path state "files")]) (if (file-exists? f) (file->lines f) '())))
-  (let ([now (for/hash ([w (in-list wrote)]) (values w #t))])
-    (for ([b (in-list before)] #:unless (hash-ref now b #f))
-      (define f (build-path pages b))
+             (cond [made-later (made-later)]
+                   [(null? jobs-to-do) '()]
+                   [else ((writer-of p includes) jobs-to-do)]))))
+  ;; ---- the units as they stand now: the last build's for the resources still here, with those
+  ;; made now in their places
+  (define units
+    (for/fold ([h (for/hash ([key (in-list keys)] #:when (hash-ref old-units key #f))
+                    (values key (hash-ref old-units key)))])
+              ([m (in-list made)])
+      (hash-update h (first m) (lambda (ks) (hash-set ks (second m) (cons (map car (third m)) (fourth m)))) (hash))))
+  (define (files-of table)
+    (for*/hash ([(key ks) (in-hash table)] [(k u) (in-hash ks)] [f (in-list (car u))]) (values f #t)))
+  (define now-fragments (files-of units))
+  ;; a fragment file no unit writes any more (its unit makes other files now; its resource is gone)
+  (define gone-fragments
+    (for/list ([f (in-hash-keys (files-of old-units))] #:unless (hash-ref now-fragments f #f)) f))
+  (for ([f (in-list gone-fragments)])
+    (define file (build-path includes f))
+    (when (file-exists? file) (delete-file file)))
+  (define written-fragments (for*/list ([m (in-list made)] [f (in-list (third m))] #:when (cdr f)) (car f)))
+  ;; data files and stubs an earlier build wrote and this one does not
+  (define wrote (append (map car data) stubs))
+  (define gone-files
+    (let ([now (for/hash ([w (in-list wrote)]) (values w #t))])
+      (for/list ([b (in-list old-files)] #:unless (hash-ref now b #f)) b)))
+  (for ([b (in-list gone-files)])
+    (for ([f (in-list (list (build-path pages b) (build-path site b)))])
       (when (file-exists? f) (delete-file f))))
-  (make-directory* state)
-  (display-lines-to-file wrote (build-path state "files") #:exists 'truncate/replace)
-  (define site (build-path out "site"))
-  (define r (timed "pages" (lambda () (build-site pages site #:markdown markdown->html #:base base))))
-  (built (length fragments) (length stubs) (length data) (report-pages r) (report-copied r)
+  ;; ---- the pages: all of them, or those a change reaches
+  (define old-pages (if old (hash-ref old 'pages (hash)) (hash)))
+  (define r
+    (timed "pages"
+           (lambda ()
+             (cond
+               [(not old) (build-site pages site #:markdown markdown->html #:base base)]
+               [else
+                (define touched (for/hash ([f (in-list (append written-fragments gone-fragments))]) (values f #t)))
+                ;; a page whose source changed: its stub was written anew, or is no longer made here
+                ;; (the base may still hold a page of that name, which is then the page's source)
+                (define restubbed (for/hash ([s (in-list (append changed-stubs gone-files))]) (values s #t)))
+                ;; the data files that changed: wholly (#t), or in these keys
+                (define data-changes
+                  (for/fold ([h (for/hasheq ([d (in-list data)] #:when (cdr d)) (values (data-name (car d)) (cdr d)))])
+                            ([g (in-list gone-files)] #:when (string-prefix? g "_data/"))
+                    (hash-set h (data-name g) #t)))
+                (define (looked-up-changed? read)
+                  (define c (if (eq? (car read) '*) (positive? (hash-count data-changes)) (hash-ref data-changes (car read) #f)))
+                  (and c (or (eq? c #t) (eq? (cdr read) #t) (hash-ref c (cdr read) #f))))
+                (define (again? rel)
+                  (define name (path->string rel))
+                  (define last (hash-ref old-pages name #f))      ; (cons includes look-ups)
+                  (and (or last (hash-ref restubbed name #f))      ; a page, not a file copied
+                       (or (hash-ref restubbed name #f)
+                           (and last (or (for/or ([i (in-list (car last))]) (hash-ref touched i #f))
+                                         (ormap looked-up-changed? (cdr last)))))))
+                (build-site pages site #:markdown markdown->html #:base base #:only again?)]))))
+  ;; ---- what the next build needs
+  (define all-reads
+    (for*/hash ([(key ks) (in-hash units)] [(k u) (in-hash ks)] [read (in-list (cdr u))]) (values read #t)))
+  (define state
+    (hash 'version state-version
+          'global global
+          'all (stamp 'all)
+          'stamps (for/hash ([read (in-hash-keys all-reads)]) (values read (stamp read)))
+          'units units
+          'pages (for/fold ([h (for/hash ([(page last) (in-hash old-pages)]
+                                          #:unless (member page gone-files))
+                                 (values page last))])
+                           ([(page asked) (in-hash (report-includes r))])
+                   (hash-set h page (cons asked (hash-ref (report-reads r) page '()))))
+          'files wrote))
+  (timed "state"
+         (lambda ()
+           (define tmp (build-path out ".fhir-site" "state.tmp"))
+           (call-with-output-file tmp #:exists 'truncate/replace (lambda (o) (s-exp->fasl state o)))
+           (rename-file-or-directory tmp state-file #t)))
+  (define made-files (for*/sum ([m (in-list made)]) (length (third m))))
+  (built made-files (- (hash-count now-fragments) made-files)
+         (if same-inputs? 0 (length stubs)) (if same-inputs? 0 (length data))
+         (report-pages r) (report-copied r)
          (let ([b (report-from-base r)]) (official (first b) (second b) (third b)))
          (report-warnings r) (reverse phases)))
 
 (module+ test
   (require rackunit)
-  (check-equal? (batches 5 2) '((0 1) (2 3) (4)))
-  (check-equal? (batches 0 2) '())
+  (check-equal? (batches '(1 2 3 4 5) 2) '((1 2) (3 4) (5)))
+  (check-equal? (batches '() 2) '())
   (check-equal? (official-formats #f) '("json"))
+  ;; which kinds of a resource to make again
+  (let ([units (hash "a" (cons '("f") (list (cons 'url "u"))) "b" (cons '() (list 'all)))])
+    (check-equal? (stale-kinds #f '("a" "b") (lambda (r) #f)) #f)
+    (check-equal? (stale-kinds units '("a" "b") (lambda (r) #f)) 'none)
+    (check-equal? (stale-kinds units '("a" "b") (lambda (r) (eq? r 'all))) '("b"))
+    (check-equal? (stale-kinds units '("a" "b") (lambda (r) #t)) #f)
+    ;; a kind the last build did not know
+    (check-equal? (stale-kinds units '("a" "b" "c") (lambda (r) #f)) '("c")))
   (let ([d (make-temporary-file "fhir-site-w~a" 'directory)])
     (check-true (write-if-changed! (build-path d "a" "b.txt") #"x"))
     (check-false (write-if-changed! (build-path d "a" "b.txt") #"x"))
     (check-true (write-if-changed! (build-path d "a" "b.txt") #"y"))
     (check-equal? (file->bytes (build-path d "a" "b.txt")) #"y")
+    (check-false (read-state (build-path d "nothing")))
+    ;; a data file: new, the same, changed in one key, with a key added and one gone, no object
+    (let ([f (build-path d "_data" "x.json")])
+      (check-equal? (write-data! f #"{\"a\":1,\"b\":{\"c\":2}}") #t)
+      (check-equal? (write-data! f #"{\"a\":1,\"b\":{\"c\":2}}") #f)
+      (check-equal? (write-data! f #"{\"a\":1,\"b\":{\"c\":3}}") (hasheq 'b #t))
+      (check-equal? (write-data! f #"{\"b\":{\"c\":3},\"d\":0}") (hasheq 'a #t 'd #t))
+      (check-equal? (write-data! f #"[1]") #t)
+      (check-equal? (file->bytes f) #"[1]"))
+    (check-equal? (data-name "_data/fhir.json") 'fhir)
     (delete-directory/files d)))

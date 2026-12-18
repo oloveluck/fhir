@@ -12,15 +12,18 @@
 ;;; Data:
 ;;;   A Site is (site src data includes) — the source folder, `site.data` as a hasheq, and a table
 ;;;   path -> Template|#f of the includes read so far.
-;;;   A Report is (report pages copied warnings seconds from-base): pages rendered, files copied, what Liquid
-;;;   said (unknown filters, includes not found) with how often, the time taken.
+;;;   A Report is (report pages copied warnings seconds from-base includes reads): pages rendered,
+;;;   files copied, what Liquid said (unknown filters, includes not found) with how often, the time
+;;;   taken, what came from the base, and for each page rendered the include files it asked for,
+;;;   found or not, and what it looked up in `site.data` (`watched`, below): a page is the same
+;;;   while its source, those files and those values are.
 
 (require racket/file racket/path racket/string racket/list racket/match json
          "liquid.rkt" (only-in fhir/serialize/fast-json fast-read-json))
 
 (provide build-site (struct-out report) read-site-data front-matter-split)
 
-(struct report (pages copied warnings seconds from-base) #:transparent)
+(struct report (pages copied warnings seconds from-base includes reads) #:transparent)
 
 ;; build-site : path path #:markdown (string -> string) #:only (path -> boolean) -> Report
 ;; every page of `src` rendered into `dst`, every other file copied. `only` keeps the files to
@@ -32,6 +35,10 @@
   (define own-data (read-site-data src))
   (define base-data (if base (read-site-data base #:but own-data) (hasheq)))
   (define data (for/fold ([d base-data]) ([(k v) (in-hash own-data)]) (hash-set d k v)))
+  ;; what the page being rendered looks up in `site.data`
+  (define looked-up (box (make-hash)))
+  (define seen-data (watched data (lambda (file key) (hash-set! (unbox looked-up) (cons file key) #t))))
+  (define page-reads (make-hash))
   (define includes (make-hash))
   (define base-includes 0)
   (define (include-of name)
@@ -44,6 +51,7 @@
                                (set! base-includes (add1 base-includes)))
                              (parse-liquid/bytes (file->bytes f)))))))
   (define warnings (make-hash))
+  (define page-includes (make-hash))
   (define own-files (site-files src))
   (define files
     (if base
@@ -61,12 +69,18 @@
          (define out-rel (if (regexp-match? #rx"[.]md$" (path->string rel))
                              (path-replace-extension rel #".html")
                              rel))
-         (define ctx (liquid-context (page-globals data rel (car fm)) include-of markdown (box '())))
+         (define asked (make-hash))
+         (set-box! looked-up (make-hash))
+         (define ctx (liquid-context (page-globals seen-data rel (car fm))
+                                     (lambda (name) (hash-set! asked name #t) (include-of name))
+                                     markdown (box '())))
          (define md? (regexp-match? #rx"[.]md$" (path->string rel)))
          (define html
            (with-handlers ([exn:fail:liquid? (lambda (e) (note! warnings (format "~a: ~a" rel (exn-message e))) #"")])
              (render-template/bytes (parse-liquid (cdr fm)) ctx)))
          (for ([w (in-list (unbox (liquid-context-warnings ctx)))]) (note! warnings w))
+         (hash-set! page-includes (path->string rel) (hash-keys asked))
+         (hash-set! page-reads (path->string rel) (hash-keys (unbox looked-up)))
          (write-out (build-path dst out-rel)
                     (if md? (string->bytes/utf-8 (markdown (bytes->string/utf-8 html #\?))) html))
          (values (add1 pages) copied)]
@@ -80,7 +94,32 @@
           ;; read from it, its `_data` files
           (list (for/sum ([rel (in-list files)] #:when (only rel)) (if (own? rel) 0 1))
                 base-includes
-                (hash-count base-data))))
+                (hash-count base-data))
+          (for/hash ([(k v) (in-hash page-includes)]) (values k v))
+          (for/hash ([(k v) (in-hash page-reads)]) (values k v))))
+
+;; watched : hasheq (symbol symbol|#t -> void) -> hasheq   `site.data` with each look-up told: a key
+;; of a file that is an object as (file key) — found or not —, a file read any other way (one that
+;; is no object, an object gone through key by key, its `size`) as (file #t), the files gone
+;; through as ('* #t). The values are the data's own (a chaperone tells and changes nothing).
+;; Not told, for nothing here can see it: how many keys an object has, asked without a look-up.
+(define (watched data tell)
+  (define (as-is h k v) v)
+  (define files
+    (for/hasheq ([(name v) (in-hash data)] #:when (and (hash? v) (immutable? v)))
+      (values name
+              (chaperone-hash v
+                              (lambda (h k) (tell name (if (eq? k 'size) #t k)) (values k as-is))
+                              (lambda (h k v) (values k v))
+                              (lambda (h k) k)
+                              (lambda (h k) (tell name #t) k)))))
+  (chaperone-hash data
+                  (lambda (h k)
+                    (unless (hash-ref files k #f) (tell k #t))
+                    (values k (lambda (h k v) (hash-ref files k v))))
+                  (lambda (h k v) (values k v))
+                  (lambda (h k) k)
+                  (lambda (h k) (tell '* #t) k)))
 
 (define (note! table w) (hash-update! table w add1 0))
 
@@ -195,5 +234,21 @@
   (check-equal? (file->string (build-path dst "logo.png")) "PNG")
   (check-false (directory-exists? (build-path dst "_includes")))
   (check-equal? (list (report-pages r) (report-copied r)) '(1 1))
+  ;; what the page asked for: its include, and one key of one data file
+  (check-equal? (hash-ref (report-includes r) "en/index.html") '("hi.html"))
+  (check-equal? (hash-ref (report-reads r) "en/index.html") (list (cons 'info 'title)))
+  ;; each way of looking into site.data is told: a key found or not, a file that is no object or
+  ;; is not there, an object gone through, its size
+  (let* ([told '()]
+         [d (watched (hasheq 'a (hasheq 'x 1 'y 2) 'l '(1 2)) (lambda (f k) (set! told (cons (cons f k) told))))]
+         [asked (lambda (thunk) (set! told '()) (thunk) (reverse told))])
+    (check-equal? (asked (lambda () (hash-ref (hash-ref d 'a) 'x))) '((a . x)))
+    (check-equal? (asked (lambda () (hash-ref (hash-ref d 'a) 'z #f))) '((a . z)))
+    (check-equal? (asked (lambda () (hash-has-key? (hash-ref d 'a) 'size))) '((a . #t)))
+    (check-equal? (asked (lambda () (hash-ref d 'l))) '((l . #t)))
+    (check-equal? (asked (lambda () (hash-ref d 'none #f))) '((none . #t)))
+    (check-not-false (member '(a . #t) (asked (lambda () (for ([(k v) (in-hash (hash-ref d 'a))]) k)))))
+    (check-not-false (member '(* . #t) (asked (lambda () (hash-keys d)))))
+    (check-equal? (hash-ref (hash-ref d 'a) 'y) 2))
   (delete-directory/files src)
   (delete-directory/files dst))

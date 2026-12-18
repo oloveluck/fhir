@@ -1,7 +1,7 @@
 #lang racket/base
 ;;; cli.rkt — `raco fhir-site`: an implementation guide's site from its project directory.
 ;;;
-;;;   raco fhir-site build <project> [-o <out>] [--jobs n] [--snapshots own|published]
+;;;   raco fhir-site build <project> [-o <out>] [--jobs n] [--snapshots own|published] [--full]
 ;;;
 ;;; <project> is a guide's directory (project.rkt says what it holds); the site is written to
 ;;; <out>/site (default: <project>/fhir-site). The summary says what was made here, what was taken
@@ -14,14 +14,16 @@
 
 (define usage
   (string-append
-   "usage: raco fhir-site build <project> [-o <out>] [--jobs n] [--snapshots own|published]\n"
+   "usage: raco fhir-site build <project> [-o <out>] [--jobs n] [--snapshots own|published] [--full]\n"
    "  <project>    a guide's directory: fsh-generated/resources, template/, input/\n"
    "  -o <out>     where the site goes (<out>/site; default <project>/fhir-site)\n"
    "  --jobs n     worker processes for the fragments (default: one per core)\n"
    "  --snapshots  own: each profile drawn from the snapshot generated here (the default);\n"
-   "               published: from the one an official run wrote into <project>/output\n"))
+   "               published: from the one an official run wrote into <project>/output\n"
+   "  --full       make everything, whatever the last build into <out> left\n"
+   "Building into the same <out> again makes only what a change since reaches.\n"))
 
-;; A Command is (list 'build project out jobs snapshots) | (list 'help) | (list 'error message)
+;; A Command is (list 'build project out jobs snapshots full?) | (list 'help) | (list 'error message)
 
 ;; parse-args : (listof string) -> Command
 (define (parse-args args)
@@ -30,28 +32,29 @@
     [(or (null? args) (member (car args) '("-h" "--help"))) (list 'help)]
     [(not (equal? (car args) "build")) (list 'error (format "unknown command `~a`" (car args)))]
     [else
-     (let loop ([rest (cdr args)] [project #f] [out #f] [jobs #f] [snapshots 'own])
+     (let loop ([rest (cdr args)] [project #f] [out #f] [jobs #f] [snapshots 'own] [full? #f])
        (cond
          [(null? rest)
           (if project
-              (list 'build project (or out (path->string (build-path project "fhir-site"))) (or jobs (default-workers)) snapshots)
+              (list 'build project (or out (path->string (build-path project "fhir-site"))) (or jobs (default-workers)) snapshots full?)
               (list 'error "no project directory given"))]
          [(member (car rest) '("-h" "--help")) (list 'help)]
          [(member (car rest) '("-o" "--out"))
-          (if (option-value rest "-o") (loop (cddr rest) project (cadr rest) jobs snapshots) (list 'error "-o needs a directory"))]
+          (if (option-value rest "-o") (loop (cddr rest) project (cadr rest) jobs snapshots full?) (list 'error "-o needs a directory"))]
+         [(equal? (car rest) "--full") (loop (cdr rest) project out jobs snapshots #t)]
          [(equal? (car rest) "--jobs")
           (let ([n (and (option-value rest "--jobs") (string->number (cadr rest)))])
             (if (exact-positive-integer? n)
-                (loop (cddr rest) project out n snapshots)
+                (loop (cddr rest) project out n snapshots full?)
                 (list 'error "--jobs needs a whole number of 1 or more")))]
          [(equal? (car rest) "--snapshots")
           (let ([v (option-value rest "--snapshots")])
             (if (member v '("own" "published"))
-                (loop (cddr rest) project out jobs (string->symbol v))
+                (loop (cddr rest) project out jobs (string->symbol v) full?)
                 (list 'error "--snapshots is own or published")))]
          [(string-prefix? (car rest) "-") (list 'error (format "unknown option `~a`" (car rest)))]
          [project (list 'error (format "one project directory is built at a time (got `~a` and `~a`)" project (car rest)))]
-         [else (loop (cdr rest) (car rest) out jobs snapshots)]))]))
+         [else (loop (cdr rest) (car rest) out jobs snapshots full?)]))]))
 
 ;; seconds : real -> string
 (define (seconds s) (~r s #:precision '(= 1)))
@@ -63,7 +66,9 @@
   (string-append
    (format "~a -> ~a\n" project (path->string (build-path out "site")))
    (format "  ~a pages rendered, ~a files copied\n" (built-pages b) (built-copied b))
-   (format "  made here: ~a fragments, ~a page stubs, ~a data files\n" (built-fragments b) (built-stubs b) (built-data b))
+   (format "  made here: ~a fragments~a, ~a page stubs, ~a data files\n" (built-fragments b)
+           (if (zero? (built-kept b)) "" (format " (~a kept from the last build)" (built-kept b)))
+           (built-stubs b) (built-data b))
    (if (zero? (+ (official-pages o) (official-includes o) (official-data o)))
        ""
        (format "  taken from the official run (~a): ~a files, ~a includes, ~a data files\n"
@@ -91,7 +96,7 @@
        (unless (or (directory-exists? (build-path project needed)) (file-exists? (build-path project needed)))
          (eprintf "fhir-site: ~a has no ~a (a project is a guide's directory after SUSHI and the template's scripts have run)\n" project needed)
          (exit 2)))
-     (define b (build-project project (third c) #:jobs (fourth c) #:snapshots (fifth c)))
+     (define b (build-project project (third c) #:jobs (fourth c) #:snapshots (fifth c) #:full? (sixth c)))
      (display (summary project (third c) b))]))
 
 (module+ main
@@ -100,12 +105,15 @@
 (module+ test
   (require rackunit)
   (check-equal? (parse-args '()) '(help))
-  (check-equal? (parse-args '("build" "g" "-o" "out" "--jobs" "2")) '(build "g" "out" 2 own))
-  (check-equal? (parse-args '("build" "g" "--snapshots" "published" "--jobs" "1")) (list 'build "g" (path->string (build-path "g" "fhir-site")) 1 'published))
+  (check-equal? (parse-args '("build" "g" "-o" "out" "--jobs" "2")) '(build "g" "out" 2 own #f))
+  (check-equal? (parse-args '("build" "g" "--full" "-o" "out" "--jobs" "2")) '(build "g" "out" 2 own #t))
+  (check-equal? (parse-args '("build" "g" "--snapshots" "published" "--jobs" "1")) (list 'build "g" (path->string (build-path "g" "fhir-site")) 1 'published #f))
   (check-equal? (car (parse-args '("build"))) 'error)
   (check-equal? (car (parse-args '("build" "g" "--jobs" "0"))) 'error)
   (check-equal? (car (parse-args '("build" "g" "h"))) 'error)
   (check-equal? (car (parse-args '("render" "g"))) 'error)
   (check-equal? (car (parse-args '("build" "g" "--frob"))) 'error)
   (check-true (regexp-match? #rx"made here: 3 fragments, 2 page stubs, 1 data files"
-                             (summary "g" "o" (built 3 2 1 4 5 (official 0 0 0) '() '(("guide" . 0.5)))))))
+                             (summary "g" "o" (built 3 0 2 1 4 5 (official 0 0 0) '() '(("guide" . 0.5))))))
+  (check-true (regexp-match? #rx"made here: 3 fragments \\(7 kept from the last build\\)"
+                             (summary "g" "o" (built 3 7 2 1 4 5 (official 0 0 0) '() '(("guide" . 0.5)))))))

@@ -34,7 +34,8 @@
          (only-in fhir/sd/sd-index current-sd-packages)
          fhir/spec-package (only-in fhir/core/r4/codes code:type-derivation-rule)
          fhir/site/fragments fhir/site/txcache fhir/site/expansions fhir/site/template fhir/site/pages
-         fhir/site/definitions fhir/site/data
+         fhir/site/definitions fhir/site/data fhir/site/reads
+         (only-in file/sha1 sha1-bytes bytes->hex-string) (only-in fhir/canonical canonical-url)
          (only-in fhir/site/stubs property page-stubs)
          (only-in fhir/site/snapshot published-snapshot snapshot-extensions)
          (only-in fhir/site/profile-dictionary package-file))
@@ -46,12 +47,17 @@
           [open-project (->* (path-string?) (#:snapshots (or/c 'own 'published) #:formats (listof string?)) project?)]
           [project-data (->* (project?) (#:run-date string? #:generated string? #:run-facts? boolean?) (listof (cons/c string? any/c)))]
           [generation-facts (-> string? (or/c hash? #f))]
+          [project-keys (-> project? (listof string?))]
+          [project-stamper (-> project? (-> read/c string?))]
+          [project-global-stamp (-> project? string?)]
+          [project-units (->* (project? hash?) (#:kinds (or/c #f (listof string?)))
+                              (listof (list/c string? (listof (cons/c string? string?)) (listof read/c))))]
           [project-stubs (-> project? (listof (cons/c string? string?)))]
           [project-fragments (-> project? hash? (listof (cons/c string? string?)))]
           [dependency-order (-> (listof (cons/c string? string?)) (-> string? string? (listof (cons/c string? string?)))
                                 (listof (cons/c string? string?)))]))
 
-(struct project (dir template ig config resources guide example? languages r5-type? core site-promise))
+(struct project (dir template ig config resources hashes guide example? languages r5-type? core site-promise snapshots formats))
 (struct core (file manifest internals definitions))
 (define core-manifest* core-manifest)
 (define core-internals* core-internals)
@@ -167,9 +173,13 @@
         [else '()]))
 
 ;; read-core : -> Core   the R4 core specification's package: its manifest, its spec.internals and
-;; its StructureDefinitions, ValueSets and CodeSystems by canonical, each read when first forced
+;; its StructureDefinitions, ValueSets and CodeSystems by canonical, each read when first forced;
+;; one Core a process (a program that builds a guide again and again reads the package once)
+(define cores (make-hash))
 (define (read-core)
   (define file (spec-package-path "hl7.fhir.r4.core.tgz"))
+  (hash-ref! cores file (lambda () (read-core* file))))
+(define (read-core* file)
   (core file
         (fast-bytes->jsexpr (string->bytes/utf-8 (package-file file (list "package/package.json"))))
         (fast-bytes->jsexpr
@@ -189,10 +199,12 @@
   (define template (build-path dir "template"))
   (define ig (call-with-input-file (build-path template "onGenerate-ig-working.json") fast-read-json))
   (define config (call-with-input-file (build-path template "config.json") fast-read-json))
-  (define resources
+  (define files
     (for/list ([f (in-list (sort (directory-list (build-path dir "fsh-generated" "resources") #:build? #t) path<?))]
                #:when (regexp-match? #rx"[.]json$" (path->string f)))
-      (call-with-input-file f fast-read-json)))
+      (file->bytes f)))
+  (define resources (map fast-bytes->jsexpr files))
+  (define hashes (map sha1-hex files))
   (define guide (for/first ([r (in-list resources)] #:when (equal? (hash-ref r 'resourceType) "ImplementationGuide")) r))
   (define examples
     (for/hash ([e (in-list (hash-ref (hash-ref guide 'definition) 'resource '()))]
@@ -210,7 +222,7 @@
   (define the-core (delay (read-core)))
   (define the-site
     (delay (make-site dir ig config resources example? r5-type? (force the-core) snapshots formats)))
-  (project dir template ig config resources guide example? (ig-languages ig) r5-type? the-core the-site))
+  (project dir template ig config resources hashes guide example? (ig-languages ig) r5-type? the-core the-site snapshots formats))
 
 ;; make-site : path IG Config (listof Resource) (Resource -> boolean) (string -> boolean) Core symbol
 ;;             (listof string) -> Site
@@ -229,9 +241,14 @@
     (and m
          (list m (or (package-json (car d) (cdr d) "other/spec.internals") (hasheq))
                (package-definitions (car d) (cdr d)))))
-  (define definitions
+  (define index
     (definition-index resources ig
       #:packages (cons (list core-manifest core-internals (core-definitions the-core)) (filter values (map content linked)))))
+  ;; a definition asked for by its canonical is a read of the guide's resource of that canonical,
+  ;; held or not (reads.rkt): the guide's own answer first
+  (define (definitions u)
+    (when (recording?) (read! (cons 'url (canonical-url u))))
+    (index u))
   ;; every search parameter in context: the guide's own, the core's (no page), and those of every
   ;; extensions package the guide or a dependency was built with
   (define extension-packages
@@ -257,8 +274,11 @@
                    (own-snapshots resources (hash-ref ig 'version) (core-file the-core) core-manifest core-internals
                                   (for/first ([d (in-list direct)] #:when (extensions? (car d))) d))))
   (define (published r)
-    (define f (build-path dir "output" (format "StructureDefinition-~a.json" (hash-ref r 'id))))
+    (define rel (format "output/StructureDefinition-~a.json" (hash-ref r 'id)))
+    (define f (build-path dir rel))
+    (read! (cons 'file rel))
     (and (file-exists? f) (call-with-input-file f fast-read-json)))
+  (define needed (structure-needs resources))
   (site ig (hash-ref ig 'packageId) (hash-ref core-manifest 'url) "dev"
         example?
         (lambda (r) (for/and ([t (in-list (types-in r))]) (r5-type? t)))
@@ -268,17 +288,68 @@
         ;; definition as published (the official run's, where there is one), or that one whole
         (lambda (r)
           (define p (or (published r) (and own r)))
+          ;; a snapshot generated here reads the guide's structures the definition is built on
+          (when own (replay! (needed r)))
           (and p (if own (own p r) p)))
         (txcache-displays txcache) (txcache-value-sets txcache)
-        (lambda () (force search-parameters))
-        (make-expander (txcache-expansions txcache) definitions)
-        (make-page-expander (txcache-expanded-value-sets txcache) definitions
-                            #:parts (txcache-include-expansions txcache))
+        (lambda () (read! (cons 'type "SearchParameter")) (force search-parameters))
+        ;; the expanders keep their answers: each is kept here with what making it read
+        (tracked (make-expander (txcache-expansions txcache) definitions))
+        (tracked (make-page-expander (txcache-expanded-value-sets txcache) definitions
+                                     #:parts (txcache-include-expansions txcache)))
         ;; a narrative this toolkit does not generate: the one the official run published
         (lambda (r)
-          (define f (build-path dir "output" (format "~a-~a.json" (hash-ref r 'resourceType) (hash-ref r 'id))))
+          (define rel (format "output/~a-~a.json" (hash-ref r 'resourceType) (hash-ref r 'id)))
+          (define f (build-path dir rel))
+          (read! (cons 'file rel))
           (and (file-exists? f)
                (hash-ref (read-fhir-json (open-input-string (regexp-replace #rx"^\uFEFF" (file->string f) ""))) 'text #f)))))
+
+;; sha1-hex : bytes -> string
+(define (sha1-hex bs) (bytes->hex-string (sha1-bytes bs)))
+
+;; resource-key : Resource -> string   "Type/id"
+(define (resource-key r) (format "~a/~a" (hash-ref r 'resourceType #f) (hash-ref r 'id #f)))
+
+;; strings-in : json -> (listof string)   every string a resource holds
+(define (strings-in j)
+  (cond [(string? j) (list j)]
+        [(hash? j) (append* (map strings-in (hash-values j)))]
+        [(list? j) (append* (map strings-in j))]
+        [else '()]))
+
+;; structure-needs : (listof Resource) -> (Resource -> Reads)   what generating a structure's snapshot
+;; reads of the guide: every StructureDefinition of the guide that the structure names — by its
+;; canonical, its name or its id, as a definition is resolved — and those they name in turn; and
+;; which structures the guide holds at all (one added under a name already asked for is seen).
+;; More than the generator opens, never less: it resolves only what a definition it has opened names.
+(define (structure-needs resources)
+  (define sds (filter (lambda (r) (equal? (hash-ref r 'resourceType #f) "StructureDefinition")) resources))
+  (define named
+    (for*/fold ([h (hash)]) ([r (in-list sds)] [k (in-list '(url name id))]
+                             #:when (string? (hash-ref r k #f)))
+      (hash-update h (hash-ref r k) (lambda (l) (cons r l)) '())))
+  (define direct (make-hasheq))
+  (define (names r)
+    (hash-ref! direct r
+               (lambda ()
+                 (remove-duplicates
+                  (for*/list ([v (in-list (strings-in r))]
+                              [x (in-list (append (hash-ref named v '()) (hash-ref named (canonical-url v) '())))]
+                              #:unless (eq? x r))
+                    x)
+                  eq?))))
+  (define closures (make-hasheq))
+  (lambda (r)
+    (hash-ref! closures r
+               (lambda ()
+                 (define seen (make-hasheq))
+                 (let visit ([x r])
+                   (unless (hash-ref seen x #f)
+                     (hash-set! seen x #t)
+                     (for-each visit (names x))))
+                 (cons (cons 'names "StructureDefinition")
+                       (for/list ([x (in-hash-keys seen)]) (cons 'ref (resource-key x))))))))
 
 ;; own-snapshots : (listof Resource) string path Manifest Internals Dependency|#f -> (SD SD -> SD)
 ;; the snapshot this toolkit generates for a profile or logical model of the guide, put on the
@@ -294,6 +365,10 @@
       (lambda (o) (write-json (hash-set r 'version version) o))))
   (define tgz (build-path tmp "own.tgz"))
   (parameterize ([current-directory tmp]) (tar-gzip tgz "package"))
+  ;; the archive is read into memory here (the package store keeps nothing of an archive in the
+  ;; temporary directory, and answers this path from what it read), so its files can go at once
+  (void (package-entries tgz))
+  (delete-directory/files tmp #:must-exist? #f)
   (define context (filter values (list tgz (and extensions (find-package (car extensions) (cdr extensions))) core)))
   ;; the core specification's pages (its spec.internals' targets) and web root (its manifest's url)
   (define root (hash-ref core-manifest 'url))
@@ -341,6 +416,98 @@
 
 ;; project-fragments : Project Resource -> (listof (cons name text))   a resource's fragments
 (define (project-fragments p r) (resource-fragments r (project-site p)))
+
+;; project-units : Project Resource #:kinds -> (listof Unit)   a resource's fragments kind by kind,
+;; each with what making it read (fragments.rkt `resource-units`)
+(define (project-units p r #:kinds [kinds #f]) (resource-units r (project-site p) #:kinds kinds))
+
+;; project-keys : Project -> (listof string)   each resource as "Type/id", in the project's order
+(define (project-keys p) (map resource-key (project-resources p)))
+
+;; ---- what changed since ------------------------------------------------------------------------
+;; A Stamp is a string that is the same exactly while what it is of is the same: a file's or a
+;; resource's content by its SHA-1, a group of them by the SHA-1 of theirs.
+
+;; the Stamp of what is not there
+(define absent "absent")
+
+;; project-stamper : Project -> (Read -> Stamp)   the state, in the project as opened, of what a
+;; Read names (reads.rkt); each worked out once
+(define (project-stamper p)
+  (define dir (project-dir p))
+  (define resources (project-resources p))
+  (define hashes (project-hashes p))
+  (define by-ref (for/hash ([r (in-list resources)] [h (in-list hashes)]) (values (resource-key r) h)))
+  (define by-url (for/hash ([r (in-list resources)] [h (in-list hashes)] #:when (string? (hash-ref r 'url #f)))
+                   (values (hash-ref r 'url) h)))
+  (define (group keep describe)
+    (sha1-hex (string->bytes/utf-8
+               (apply string-append
+                      (for/list ([r (in-list resources)] [h (in-list hashes)] #:when (keep r))
+                        (string-append (describe r h) "\n"))))))
+  (define (of-type? t) (lambda (r) (equal? (hash-ref r 'resourceType #f) t)))
+  (define kept (make-hash))
+  (lambda (key)
+    (hash-ref! kept key
+               (lambda ()
+                 (cond
+                   [(eq? key 'all) (group (lambda (r) #t) (lambda (r h) (string-append (resource-key r) " " h)))]
+                   [else
+                    (define v (cdr key))
+                    (case (car key)
+                      [(ref) (hash-ref by-ref v absent)]
+                      [(url) (hash-ref by-url v absent)]
+                      [(type) (group (of-type? v) (lambda (r h) (string-append (resource-key r) " " h)))]
+                      [(names) (group (of-type? v)
+                                      (lambda (r h) (format "~s" (list (hash-ref r 'id #f) (hash-ref r 'url #f) (hash-ref r 'name #f)))))]
+                      [(file) (let ([f (build-path dir v)]) (if (file-exists? f) (sha1-hex (file->bytes f)) absent))]
+                      [else absent])])))))
+
+;; listing : path -> string   a folder's files with their sizes and times of writing, to any depth
+;; ("" when it is not there): the same while no file of it was added, removed or written
+(define (listing dir)
+  (if (directory-exists? dir)
+      (apply string-append
+             (for/list ([f (in-list (sort (for/list ([f (in-directory dir)] #:when (file-exists? f)) f) path<?))])
+               (format "~a ~a ~a\n" (path->string f) (file-size f) (file-or-directory-modify-seconds f))))
+      ""))
+
+;; engine-stamp : -> string   the toolkit's own code a fragment's bytes come from: the modules of
+;; this package, of the snapshot generator and of the terminology service, by their files' sizes
+;; and times (an installation without sources: its compiled files')
+(define (engine-stamp)
+  (define (folder-of file collection)
+    (with-handlers ([exn:fail? (lambda (e) #f)])
+      (let-values ([(base name must-be-dir?) (split-path (collection-file-path file collection))]) base)))
+  (apply string-append
+         (version)
+         (for/list ([d (in-list (remove-duplicates
+                                 (filter values (list (folder-of "site/fragments.rkt" "fhir")
+                                                      (folder-of "sd/snapshot.rkt" "fhir")
+                                                      (folder-of "serialize/fhir-json.rkt" "fhir")
+                                                      (folder-of "terminology/service.rkt" "fhir")))))])
+           (listing d))))
+
+;; project-global-stamp : Project -> Stamp   everything a fragment may depend on that is no resource
+;; of the guide and no file a Read names: how the project was opened, the ImplementationGuide the
+;; template was handed, the template and its configuration, the terminology cache, the packages
+;; the guide is built on (by name and version: a package of a version does not change), and the
+;; toolkit's own code. While it is the same, a fragment is the same when what it read is.
+(define (project-global-stamp p)
+  (define dir (project-dir p))
+  (define ig (project-ig p))
+  (sha1-hex
+   (string->bytes/utf-8
+    (string-append
+     (format "~s ~s\n" (project-snapshots p) (project-formats p))
+     (sha1-hex (file->bytes (build-path (project-template p) "onGenerate-ig-working.json"))) "\n"
+     (listing (project-template p))
+     (listing (build-path dir "input-cache" "txcache"))
+     (format "~s\n" (for/list ([d (in-list (hash-ref ig 'dependsOn '()))])
+                      (list (hash-ref d 'packageId #f) (hash-ref d 'version #f))))
+     (let ([g (project-guide p)])
+       (if g ((project-stamper p) (cons 'ref (resource-key g))) ""))
+     (engine-stamp)))))
 
 ;; project-stubs : Project -> (listof Stub)   the page stubs (stubs.rkt)
 (define (project-stubs p)

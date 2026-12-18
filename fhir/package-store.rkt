@@ -14,7 +14,9 @@
 ;;; of what stands where, keyed by the archive's path, size and time of writing. A later process
 ;;; reads the index (a few milliseconds) and then only the resources it looks up, by position.
 ;;; A cache that cannot be written or read is not used: the bytes are then kept in memory, read
-;;; from the archive once a process (`FHIR_PACKAGE_CACHE=0` asks for that).
+;;; from the archive once a process (`FHIR_PACKAGE_CACHE=0` asks for that). An archive under the
+;;; system's temporary directory is read into memory too, unless `FHIR_PACKAGE_CACHE=1`: it is
+;;; some program's own, made for one run.
 ;;;
 ;;; A PackageEntry is (package-entry kind url name id read):
 ;;;   kind : one of `entry-kinds` — the resource type, from the file's name
@@ -54,9 +56,25 @@
 (define loaded (make-hash))                      ; complete path -> (listof PackageEntry)
 (define (package-entries tgz)
   (define p (simplify-path (path->complete-path tgz)))
-  (hash-ref! loaded p (lambda () (or (and (cache-wanted?) (kept-entries p)) (memory-entries (read-archive p))))))
+  (hash-ref! loaded p (lambda () (or (and (cache-wanted? p) (kept-entries p)) (memory-entries (read-archive p))))))
 
-(define (cache-wanted?) (not (equal? (getenv "FHIR_PACKAGE_CACHE") "0")))
+;; cache-wanted? : path -> boolean   whether an archive's files are kept in the cache directory:
+;; never when FHIR_PACKAGE_CACHE is 0, always when it is 1; else for every archive but one under
+;; the system's temporary directory. Such an archive is made by a program for one run (a guide
+;; packed to be served, the structures a site build draws, a test's package): kept, each would
+;; leave two files in the cache for good, under a key no later run asks for again.
+(define (cache-wanted? p)
+  (define asked (getenv "FHIR_PACKAGE_CACHE"))
+  (cond [(equal? asked "0") #f]
+        [(equal? asked "1") #t]
+        [else (not (temporary? p))]))
+
+;; temporary? : path -> boolean   is the (complete, simplified) path under the temporary directory
+(define (temporary? p)
+  (define tmp (explode-path (simplify-path (path->complete-path (find-system-path 'temp-dir)))))
+  (define parts (explode-path p))
+  (and (> (length parts) (length tmp))
+       (for/and ([a (in-list tmp)] [b (in-list parts)]) (equal? a b))))
 
 ;; ---- reading the archive -------------------------------------------------------------------------
 ;; A Raw is (vector kind url name id bytes): one kept file of the archive
@@ -263,6 +281,12 @@
    void
    (lambda ()
      (putenv "FHIR_CACHE_DIR" (path->string cache))
+     ;; an archive in the temporary directory is nobody's to keep: nothing is written
+     (environment-variables-set! (current-environment-variables) #"FHIR_PACKAGE_CACHE" #f)
+     (check-true (temporary? (simplify-path (path->complete-path tgz))))
+     (check-false (temporary? (simplify-path (path->complete-path (find-system-path 'temp-dir)))))
+     (check-equal? (facts (fresh (lambda () (package-entries tgz)))) expected)
+     (check-equal? (stored) 0)
      ;; in memory when asked: nothing is written
      (putenv "FHIR_PACKAGE_CACHE" "0")
      (check-equal? (facts (fresh (lambda () (package-entries tgz)))) expected)
