@@ -1,0 +1,9 @@
+fhir-publisher-scripts.js
+
+What it is: the IG Publisher's own page scripts (the column toggles and other actions its
+generated tables name in data- attributes). The publisher writes it beside the pages from its own
+jar (`/scripts/fhir-publisher-scripts.js`); it is in no FHIR package.
+
+From: the HL7 FHIR IG Publisher 3.0.11 (publisher.jar, resource scripts/fhir-publisher-scripts.js),
+https://github.com/HL7/fhir-ig-publisher, licence Apache-2.0. Byte-identical to the file the
+official run of IPS 2.0.1 wrote (temp/pages/fhir-publisher-scripts.js).

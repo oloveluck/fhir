@@ -38,7 +38,8 @@
          (only-in file/sha1 sha1-bytes bytes->hex-string) (only-in fhir/canonical canonical-url)
          (only-in fhir/site/stubs property page-stubs)
          (only-in fhir/site/snapshot published-snapshot snapshot-extensions)
-         (only-in fhir/site/kept kept-of package-file kept-package-file))
+         (only-in fhir/site/kept kept-of package-file kept-package-file)
+         (only-in fhir/site/templates guide-template template-config template-file template-stamp))
 
 (provide project? project-dir project-template project-ig project-config project-resources
          project-guide project-example? project-languages
@@ -231,9 +232,9 @@
 ;; pages also name "xml" and "ttl"). Opening reads the guide's own files; the packages it is built
 ;; on are read when the Site is first asked for.
 (define (open-project dir #:snapshots [snapshots 'own] #:formats [formats '("json")])
-  (define template (build-path dir "template"))
-  (define ig (call-with-input-file (build-path template "onGenerate-ig-working.json") fast-read-json))
-  (define config (call-with-input-file (build-path template "config.json") fast-read-json))
+  (define template (guide-template dir))
+  (define ig (call-with-input-file (build-path dir "template" "onGenerate-ig-working.json") fast-read-json))
+  (define config (template-config template))
   (define files
     (for/list ([f (in-list (sort (directory-list (build-path dir "fsh-generated" "resources") #:build? #t) path<?))]
                #:when (regexp-match? #rx"[.]json$" (path->string f)))
@@ -586,8 +587,8 @@
    (string->bytes/utf-8
     (string-append
      (format "~s ~s\n" (project-snapshots p) (project-formats p))
-     (sha1-hex (file->bytes (build-path (project-template p) "onGenerate-ig-working.json"))) "\n"
-     (listing (project-template p))
+     (sha1-hex (file->bytes (build-path dir "template" "onGenerate-ig-working.json"))) "\n"
+     (template-stamp (project-template p)) "\n"
      (listing (build-path dir "input-cache" "txcache"))
      (format "~s\n" (for/list ([d (in-list (hash-ref ig 'dependsOn '()))])
                       (list (hash-ref d 'packageId #f) (hash-ref d 'version #f))))
@@ -595,15 +596,29 @@
        (if g ((project-stamper p) (cons 'ref (resource-key g))) ""))
      (engine-stamp)))))
 
+;; groupings-of : Template -> (listof Grouping)   its scripts/groupings.txt
+(define (groupings-of t) (template-groupings (bytes->string/utf-8 (or (template-file t "scripts/groupings.txt") #""))))
+
+;; template-json : Template string -> jsexpr   one of its JSON files
+(define (template-json t rel) (fast-bytes->jsexpr (template-file t rel)))
+
+;; guide-file : Project string -> string   a file a template's configuration names, relative to the
+;; guide's folder: under template/ the template's own, else the guide's
+(define (guide-file p f)
+  (if (regexp-match? #rx"^template/" f)
+      (bytes->string/utf-8 (or (template-file (project-template p) (substring f 9))
+                               (raise-user-error 'fhir-site "the template has no ~a" (substring f 9))))
+      (file->string (build-path (project-dir p) f))))
+
 ;; project-stubs : Project -> (listof Stub)   the page stubs (stubs.rkt)
 (define (project-stubs p)
   (define dir (project-dir p))
   (define config (project-config p))
   (define cache (make-hash))
-  (page-stubs (finished-ig (grouped-ig (project-ig p) (template-groupings (project-template p)))) (project-resources p)
+  (page-stubs (finished-ig (grouped-ig (project-ig p) (groupings-of (project-template p)))) (project-resources p)
               (hash-ref config 'defaults)
               (for/list ([t (in-list (hash-ref config 'extraTemplates '()))]) (hash-ref t 'name))
-              (lambda (f) (hash-ref! cache f (lambda () (file->string (build-path dir f)))))
+              (lambda (f) (hash-ref! cache f (lambda () (guide-file p f))))
               #:example? (project-example? p)
               #:languages (project-languages p)))
 
@@ -620,7 +635,7 @@
   (define resources (project-resources p))
   (define guide (project-guide p))
   (define languages (project-languages p))
-  (define grouped (grouped-ig ig (template-groupings template)))
+  (define grouped (grouped-ig ig (groupings-of template)))
   (define the-core (force (project-core p)))
   (define core-manifest (core-manifest* the-core))
   (define core-internals (core-internals* the-core))
@@ -634,8 +649,7 @@
    (cons "artifacts.json" (artifacts-json ig))
    (cons "artifactsTable.json" (artifacts-table grouped))
    (cons "stringsArtifacts.json"
-         (strings-artifacts ig (template-groupings template)
-                            (call-with-input-file (build-path template "translations" "stringsArtifacts.json") read-json)))
+         (strings-artifacts ig (groupings-of template) (template-json template "translations/stringsArtifacts.json")))
    (cons "canonicals.json" (canonicals resources guide))
    (cons "structuredefinitions.json"
          (structure-definitions resources guide
@@ -645,7 +659,7 @@
                                 #:languages languages #:generated generated))
    (cons "languages.json"
          (languages-json ig (by-url "http://hl7.org/fhir/ValueSet/languages")))
-   (cons "stringsBase.json" (call-with-input-file (build-path template "translations" "stringsBase.json") read-json))
+   (cons "stringsBase.json" (template-json template "translations/stringsBase.json"))
    (cons "resources.json"
          (let ([files (sort (for/list ([r (in-list resources)])
                               (cons (format "fsh-generated/resources/~a-~a.json" (hash-ref r 'resourceType) (hash-ref r 'id)) r))

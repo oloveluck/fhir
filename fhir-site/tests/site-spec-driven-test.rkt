@@ -42,6 +42,22 @@
                        '(("http://hl7.org/fhir/ValueSet/languages"
                           . "the core package's value set languages.json is made from, looked up in the package: as a generated code set its codes (en, de …) would be codes wherever the family writes a language")))
      '()))
+  (test-case "site/inputs.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/inputs.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("fragment" . "a page keyword of the IG Publisher's ({% fragment … %}), not a content mode")
+                         ("dataset" . "a page keyword of the IG Publisher's ({% dataset … %}), not a parameter")
+                         ("draft" . "the text of a comment the template's processPages.xslt turns into its work-in-progress note")))
+     '()))
+  (test-case "site/templates.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/templates.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '())
+     '()))
   (test-case "site/build-project.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/build-project.rkt" "fhir")

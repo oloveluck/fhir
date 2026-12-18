@@ -32,7 +32,7 @@
           [published-guide (-> hash? hash?)]
           [info-json (-> hash? hash?)]
           [artifacts-json (-> hash? hash?)]
-          [template-groupings (-> path-string? (listof grouping?))]
+          [template-groupings (-> string? (listof grouping?))]
           [grouped-ig (-> hash? (listof grouping?) hash?)]
           [artifacts-table (-> hash? (listof hash?))]
           [ig-languages (-> hash? (listof string?))]
@@ -180,10 +180,9 @@
 ;; ---------------------------------------------------------------------------------------------
 ;; groupings (onGenerate.group.xslt, onGenerate.groupSort.xslt, onGenerate.final.xslt)
 
-;; template-groupings : path -> (listof Grouping)   scripts/groupings.txt of a template directory
-(define (template-groupings dir)
-  (define f (build-path dir "scripts" "groupings.txt"))
-  (for/list ([m (in-list (regexp-match* #px"<grouping[^>]*\\bid=\"([^\"]*)\"[^>]*\\bname=\"([^\"]*)\"" (file->string f)
+;; template-groupings : string -> (listof Grouping)   a template's scripts/groupings.txt
+(define (template-groupings text)
+  (for/list ([m (in-list (regexp-match* #px"<grouping[^>]*\\bid=\"([^\"]*)\"[^>]*\\bname=\"([^\"]*)\"" text
                                          #:match-select cdr))])
     (grouping (car m) (cadr m))))
 
