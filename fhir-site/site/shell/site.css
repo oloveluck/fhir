@@ -1,0 +1,122 @@
+/* fhir-site's page shell: one stylesheet, loaded after the guide template's.
+   A page's content is the template's and the publisher's markup, untouched; this restyles it.
+   The one colour that is a guide's own is its accent: the template family's menu colour. */
+:root {
+  --fs-ink: #1c2530;
+  --fs-soft: #5b6877;
+  --fs-line: #dfe4ea;
+  --fs-wash: #f5f7f9;
+  --fs-accent: var(--navbar-bg-color, #2f5d8a);
+  --fs-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --fs-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* the template's own switches */
+  --link-color: #1a5fb4;
+  --link-hover-color: #0f3f7d;
+  --publish-box-bg-color: #fff8e1;
+  --publish-box-border: 1px solid #f0dfa0;
+  --toc-box-bg-color: var(--fs-wash);
+  --toc-box-border: 1px solid var(--fs-line);
+  --breadcrumb-bg-color: transparent;
+  --breadcrumb-text-color: var(--fs-soft);
+  --footer-bg-color: var(--fs-wash);
+  --footer-container-bg-color: transparent;
+  --footer-text-color: var(--fs-soft);
+  --footer-hyperlink-text-color: var(--link-color);
+  --footer-highlight-text-color: var(--fs-soft);
+}
+
+/* ---- type ---- */
+body, p, li, td, th, div, dd, dt { font-family: var(--fs-sans) !important; }
+body { color: var(--fs-ink); font-size: 15px; line-height: 1.6; background: #fff; }
+code, pre, tt, kbd, .copy-text { font-family: var(--fs-mono) !important; }
+h1, h2, h3, h4, h5, h6 { font-family: var(--fs-sans) !important; color: var(--fs-ink); font-weight: 650; letter-spacing: -.015em; line-height: 1.25; }
+h2 { font-size: 28px; margin-top: 1.1em; }
+h3 { font-size: 21px; margin-top: 1.6em; }
+h4 { font-size: 17px; }
+h2:before, h3:before, h4:before, h5:before, h6:before { color: #b8c1cc; font-weight: 400; font-size: .7em; margin-right: .35em; }
+pre { border: 1px solid var(--fs-line); border-radius: 8px; background: var(--fs-wash); font-size: 12.5px; }
+code { background: var(--fs-wash); border: 1px solid var(--fs-line); border-radius: 4px; color: var(--fs-ink); padding: 1px 5px; font-size: .88em; }
+pre code { border: 0; padding: 0; }
+
+/* ---- the frame: header, menu, breadcrumb, footer ---- */
+.segment > .container, nav.navbar > .container { max-width: 1240px; width: auto; padding: 0 24px; }
+#segment-header { background: #fff; border-bottom: 1px solid var(--fs-line); }
+#segment-header > .container { background: transparent; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; padding-top: 14px; padding-bottom: 12px; }
+.fs-title { font-size: 18px; font-weight: 650; letter-spacing: -.01em; color: var(--fs-ink); }
+.fs-title:hover, .fs-title:focus { color: var(--fs-accent); text-decoration: none; }
+.fs-version { font-size: 13px; color: var(--fs-soft); }
+.fs-jurisdiction { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--fs-line); border-radius: 4px; font-size: 11.5px; }
+
+#segment-navbar { background: #fff; border-bottom: 1px solid var(--fs-line); position: sticky; top: 0; z-index: 50; }
+.navbar-inverse { background: transparent; border: 0; margin: 0; min-height: 0; border-radius: 0; }
+.navbar-nav { margin-left: -14px; }
+.navbar-inverse .navbar-nav > li > a { color: var(--fs-ink); font-size: 14px; font-weight: 500; padding: 12px 14px; text-shadow: none; }
+.navbar-inverse .navbar-nav > li > a:hover, .navbar-inverse .navbar-nav > li > a:focus,
+.navbar-inverse .navbar-nav > .open > a, .navbar-inverse .navbar-nav > .open > a:hover,
+.navbar-inverse .navbar-nav > .open > a:focus { background: var(--fs-wash); color: var(--fs-accent); }
+.dropdown-menu { border: 1px solid var(--fs-line); border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 30, 45, .12); padding: 6px; }
+.dropdown-menu > li > a { border-radius: 5px; padding: 6px 10px; font-size: 14px; }
+.dropdown-menu > li > a:hover, .dropdown-menu > li > a:focus { background: var(--fs-wash); color: var(--fs-accent); }
+.navbar-inverse .navbar-toggle { border-color: var(--fs-line); background: #fff; margin-right: 0; }
+.navbar-inverse .navbar-toggle:hover, .navbar-inverse .navbar-toggle:focus { background: var(--fs-wash); }
+.navbar-inverse .navbar-toggle .icon-bar { background: var(--fs-ink); }
+#language, #language div { color: var(--fs-soft) !important; }
+
+.breadcrumb { padding: 14px 0 0; font-size: 13px; }
+.breadcrumb a, .breadcrumb b { font-weight: 500; }
+.breadcrumb li:last-child b { color: var(--fs-ink); }
+.fs-pager { float: var(--ig-right); font-size: 13px; }
+
+#segment-footer { border-top: 1px solid var(--fs-line); margin-top: 48px; }
+#segment-footer > .container .inner-wrapper { padding: 16px 0 24px; }
+#segment-footer p, #segment-footer a { font-size: 12.5px; }
+#segment-footer .fs-pager { float: none; text-align: center; margin: 12px 0 0; }
+
+/* ---- a page's own parts ---- */
+#publish-box { border-radius: 8px; padding: 8px 14px; font-size: 13.5px; margin-top: 14px; }
+div.markdown-toc, ul.markdown-toc { border-radius: 8px; padding: 10px 12px; font-size: 13.5px; }
+
+/* tabs across a page, and the views of a profile: underlined, not boxed */
+.nav-tabs { border-bottom: 1px solid var(--fs-line); margin-top: 10px; }
+.nav-tabs > li > a, .nav-tabs > li > a:hover, .nav-tabs > li > a:focus,
+.nav-tabs > li.active > a, .nav-tabs > li.active > a:hover, .nav-tabs > li.active > a:focus { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--fs-soft); font-size: 14px; padding: 9px 14px; }
+.nav-tabs > li.active > a, .nav-tabs > li.active > a:hover, .nav-tabs > li.active > a:focus,
+.nav-tabs > li > a:hover { color: var(--fs-accent); border-bottom-color: var(--fs-accent); }
+.ui-tabs { border: 1px solid var(--fs-line); border-radius: 10px; padding: 0; background: #fff; overflow: hidden; }
+.ui-tabs .ui-tabs-nav { background: var(--fs-wash); border: 0; border-bottom: 1px solid var(--fs-line); border-radius: 0; padding: 0 8px; }
+.ui-tabs .ui-tabs-nav li, .ui-tabs .ui-tabs-nav li.ui-tabs-active { border: 0; background: transparent; margin: 0; top: 0; }
+.ui-tabs .ui-tabs-nav li a { font-family: var(--fs-sans); font-size: 13.5px; font-weight: 500; color: var(--fs-soft); padding: 10px 12px; border-bottom: 2px solid transparent; }
+.ui-tabs .ui-tabs-nav li.ui-tabs-active a { color: var(--fs-accent); border-bottom-color: var(--fs-accent); }
+.ui-tabs .ui-tabs-panel { padding: 14px 16px; overflow-x: auto; }
+
+/* the facts under a title: one table class to a standards status */
+table[class^="cols"] { border: 1px solid var(--fs-line) !important; border-radius: 10px; border-collapse: separate; border-spacing: 0; background: var(--fs-wash) !important; width: 100%; overflow: hidden; font-size: 13.5px; }
+table[class^="cols"] td { border: 0 !important; border-bottom: 1px solid var(--fs-line) !important; background: transparent !important; padding: 9px 14px !important; }
+table[class^="cols"] tr:last-child td { border-bottom: 0 !important; }
+table[class^="cols"] i { font-style: normal; color: var(--fs-soft); }
+.copy-text { font-size: 13px; font-weight: 600; }
+
+/* the element tables the publisher draws */
+table.hierarchy td, table.hierarchy th { font-size: 13px !important; padding-top: 3px !important; padding-bottom: 3px !important; line-height: 1.45 !important; }
+table.hierarchy th { position: sticky; top: 44px; z-index: 5; background: #fff !important; border-bottom: 1px solid var(--fs-line) !important; color: var(--fs-soft); font-size: 11.5px !important; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+table.hierarchy th a { color: inherit; }
+table.hierarchy tr:hover > td { background-color: #eef4fb !important; }
+table.hierarchy td a { font-weight: 500; }
+table.grid, table.list { border-color: var(--fs-line); font-size: 13.5px; }
+table.grid td, table.grid th { border-color: var(--fs-line) !important; padding: 6px 10px; }
+table.grid th { background: var(--fs-wash); }
+
+/* ---- a phone ---- */
+@media (max-width: 767px) {
+  .segment > .container, nav.navbar > .container { padding: 0 16px; }
+  .fs-title { font-size: 16px; }
+  #segment-navbar { position: static; }
+  .navbar-inverse { min-height: 48px; }
+  .navbar-inverse .navbar-nav { margin: 0 0 8px; }
+  h2 { font-size: 23px; }
+  table[class^="cols"], table[class^="cols"] tbody, table[class^="cols"] tr, table[class^="cols"] td { display: block; width: auto; }
+  .nav-tabs, .ui-tabs .ui-tabs-nav { display: flex; overflow-x: auto; white-space: nowrap; }
+  .nav-tabs > li, .ui-tabs .ui-tabs-nav li { float: none !important; flex: none; }
+  table.hierarchy th { position: static; }
+  #segment-content .col-12 { overflow-x: auto; }
+}

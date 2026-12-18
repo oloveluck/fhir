@@ -1,0 +1,56 @@
+          </div>
+        </div>
+      </div>
+    </main>
+{% comment %}fhir-site's own page shell: what a page ends with. The scripts a page's content calls
+(tabs, the tables' filters, copy buttons) are the template's and load as they did; the syntax
+highlighter, three fifths of a page's script, is fetched by site.js only where a page has code.{% endcomment %}
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/jquery.js"> </script>
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/jquery-ui.min.js"> </script>
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/flags.js"> </script>
+{% if includetabscripts %}
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/tabs.js"> </script>
+{% endif %}
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/window-hash.js"> </script>
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/togglechanges.js"> </script>
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/requirements-table.js"> </script>
+    <a name="bottom"> </a>
+    <footer id="segment-footer" igtool="footer" class="segment">
+      <div class="container" data-fhir="generated">
+{% if shownav == 'y' %}
+        <p class="fs-pager">
+{% if site.data.pages[localPage].previous %}
+          <a href="{{site.data.pages[localPage].previous | escape}}">{{site.data.stringsBase[include.lang]['PrevPage'] | escape_once}}</a> |
+{% endif %}
+          <a href="#top">{{site.data.stringsBase[include.lang]['PageTop'] | escape_once}}</a>
+{% if site.data.pages[localPage].next %}
+          | <a href="{{site.data.pages[localPage].next | escape}}">{{site.data.stringsBase[include.lang]['NextPage'] | escape_once}}</a>
+{% endif %}
+        </p>
+{% endif %}
+        <div class="inner-wrapper">
+          <p>
+{% capture pkg %}{{site.data.fhir.packageId | escape}}#{{site.data.fhir.igVer | escape}}{% endcapture %}
+{% capture fhirver %}<a href="{{site.data.fhir.path | escape}}">FHIR {{site.data.fhir.version | escape}}</a>{% endcapture %}
+{% capture gendate %}<span title="{{ site.data.fhir.genDate | date: "%Y-%m-%d %H:%M:%S %z" | escape }}">{{ site.data.fhir.genDate | date: "%Y-%m-%d" | escape }}</span>{% endcapture %}
+            {{site.data.stringsBase[include.lang]['IGCopyright'] | replace: "%YEAR%", site.data.info.copyrightyear | escape_once}}{% comment %}the guide's own link: only http, https, mailto or relative{% endcomment %}{% assign contactUrl = site.data.fhir.ig.contact[0].telecom[0] | strip %}{% assign linkScheme = contactUrl | split: ':' | first | downcase %}{% if contactUrl contains ':' and linkScheme != 'http' and linkScheme != 'https' and linkScheme != 'mailto' %}{% assign contactUrl = '' %}{% endif %}{% if contactUrl != '' %} <a href="{{contactUrl | escape}}">{{site.data.fhir.ig.publisher | escape}}</a>{% else %} {{site.data.fhir.ig.publisher | escape}}{% endif %}.
+            {{site.data.stringsBase[include.lang]['IGPackage'] | escape_once | replace: "%PKG%", pkg | replace: "%FHIRVER%", fhirver}}
+            {{site.data.stringsBase[include.lang]['GeneratedDate'] | escape_once | replace: "%DATE%", gendate}}
+            <br/>
+            <span class="fs-links">
+              {% include fragment-footer.html lang=include.lang %}
+            </span>
+          </p>
+        </div>
+      </div>
+    </footer>
+
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/bootstrap.min.js"> </script>
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/anchor.min.js"> </script>
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/clipboard.min.js"> </script>
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/clipboard-btn.js"> </script>
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/anchor-hover.js"> </script>
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/js/mermaid-init.js"> </script>
+    <script type="text/javascript" src="{{site.data.info.assets | escape}}assets/fhir-site/site.js"> </script>
+  </body>
+</html>

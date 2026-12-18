@@ -17,6 +17,11 @@
 ;;; fragments and data files were the official run's. With no official run the site holds what is
 ;;; made here, and a page that includes something else says so in the warnings.
 ;;;
+;;; THE SHELL. What stands around a page's content — the header, the menu, the footer, the
+;;; stylesheets and scripts — is fhir-site's own (shell.rkt) unless `#:shell 'template` asks for the
+;;; guide template's: its files are written into the source, where they are read before the
+;;; template's files of the same names.
+;;;
 ;;; WORKERS. The fragments are most of a build's work and each resource's are made apart from
 ;;; every other's, so with `#:jobs n` they are made by n worker processes (fhir/parallel), each of
 ;;; which opens the project itself; the files are the same.
@@ -48,13 +53,14 @@
 (require racket/contract racket/file racket/list racket/path racket/string racket/fasl json
          (only-in fhir/parallel make-worker-pool pool-map close-worker-pool)
          fhir/site/project fhir/site/build (only-in fhir/site/markdown markdown->html)
-         (only-in fhir/site/fragments kinds)
+         (only-in fhir/site/fragments kinds) (only-in fhir/site/shell shell-files)
          (only-in fhir/serialize/fast-json fast-bytes->jsexpr))
 
 (provide (struct-out built) (struct-out official)
          (contract-out
           [build-project (->* (path-string? path-string?)
-                              (#:jobs exact-positive-integer? #:snapshots (or/c 'own 'published) #:full? boolean?)
+                              (#:jobs exact-positive-integer? #:snapshots (or/c 'own 'published) #:full? boolean?
+                               #:shell (or/c 'own 'template))
                               built?)])
          fragment-writer)
 
@@ -124,6 +130,11 @@
             (third u)
             (for/list ([r (in-list (third u))] #:when (snapshot-read? r)) (cons r (stamp r)))))))
 
+;; folder-of : string -> string   the folder of a file of the source ("" for its root)
+(define (folder-of rel)
+  (define-values (dir name must-be-dir?) (split-path rel))
+  (if (path? dir) (regexp-replace #rx"/$" (path->string dir) "") ""))
+
 ;; snapshot-read? : Read -> boolean
 (define (snapshot-read? r) (and (pair? r) (eq? (car r) 'snapshot)))
 
@@ -153,8 +164,8 @@
                      k))
      (cond [(null? stale) 'none] [(= (length stale) (length kind-names)) #f] [else stale])]))
 
-;; build-project : path path #:jobs #:snapshots #:full? -> Built
-(define (build-project dir out #:jobs [jobs 1] #:snapshots [snapshots 'own] #:full? [full? #f])
+;; build-project : path path #:jobs #:snapshots #:full? #:shell -> Built
+(define (build-project dir out #:jobs [jobs 1] #:snapshots [snapshots 'own] #:full? [full? #f] #:shell [shell 'own])
   (define phases '())
   (define (timed name thunk)
     (define t0 (current-inexact-milliseconds))
@@ -173,7 +184,9 @@
   (define-values (old global stamp)
     (timed "changes"
            (lambda ()
-             (define global (project-global-stamp p))
+             ;; the shell is part of what every page is made of (its files are this package's,
+             ;; which the project's stamp covers)
+             (define global (format "~a ~a" (project-global-stamp p) shell))
              (define s (and (not full?) (read-state state-file)))
              (values (and s (equal? (hash-ref s 'global #f) global)
                           (directory-exists? site)
@@ -239,6 +252,10 @@
                     (cons (car s) (write-if-changed! (build-path pages (car s)) (string->bytes/utf-8 (cdr s))))))))
        (values data (map car stubs)
                (for/list ([s (in-list stubs)] #:when (cdr s)) (car s)))]))
+  ;; ---- the shell: its includes, and its stylesheet and script beside each folder of pages
+  (when (eq? shell 'own)
+    (for ([f (in-list (shell-files (remove-duplicates (map folder-of stubs))))])
+      (write-if-changed! (build-path pages (car f)) (cdr f))))
   (define made
     (timed "fragments"
            (lambda ()
@@ -339,6 +356,7 @@
   (check-equal? (batches '(1 2 3 4 5) 2) '((1 2) (3 4) (5)))
   (check-equal? (batches '() 2) '())
   (check-equal? (official-formats #f) '("json"))
+  (check-equal? (map folder-of '("index.html" "en/index.html" "a/b/c.html")) '("" "en" "a/b"))
   ;; which kinds of a resource to make again
   (let ([units (hash "a" (cons '("f") (list (cons 'url "u"))) "b" (cons '() (list 'all)))])
     (check-equal? (stale-kinds #f '("a" "b") (lambda (r) #f)) #f)

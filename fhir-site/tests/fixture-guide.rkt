@@ -85,12 +85,28 @@
                          'page (list (hasheq 'nameUrl "index.html" 'title "Home" 'generation "markdown")))
            'parameter (list (hasheq 'code "path-resource" 'value "input/resources")))))
 
-;; a layout: the page of a resource, with two of its fragments
-(define (layout kinds)
+;; a layout: the page of a resource, with some of its fragments. `framed?`: between the two
+;; includes a template's layouts reach the page's frame through (else a bare page of its own)
+(define (layout kinds [framed? #f])
   (string-append
-   "---\n---\n<html><body>\n<h1>{{[title]}}</h1>\n"
+   "---\n---\n"
+   (if framed?
+       "{% assign localPage = page.path | split: \"/\" | last %}{% include fragment-pagebegin.html lang=\"en\" %}\n"
+       "<html><body>\n")
+   "<h1>{{[title]}}</h1>\n"
    (apply string-append (for/list ([k (in-list kinds)]) (format "{% include {{[type]}}-{{[id]}}-~a.xhtml %}\n" k)))
-   "</body></html>\n"))
+   (if framed? "{% include fragment-pageend.html lang=\"en\" %}\n" "</body></html>\n")))
+
+;; what a template's scripts leave in the site's source for a page's frame (an official run's
+;; `temp/pages/_includes`): the template's own frame, with its logo, and the parts a guide adds to
+;; whatever frame it is given: its stylesheet, its menu, its footer links
+(define frame-includes
+  '(("fragment-pagebegin.html" . "<html><body><img src=\"template-logo.png\"/>{% include fragment-css.html %}{% include en/menu.xml %}\n")
+    ("fragment-pageend.html" . "<p>{% include fragment-footer.html %}</p></body></html>\n")
+    ("fragment-css.html" . "<link href=\"guide.css\" rel=\"stylesheet\"/>")
+    ("fragment-language.html" . "")
+    ("fragment-footer.html" . "<a href=\"issues.html\">Propose a change</a>")
+    ("en/menu.xml" . "<ul class=\"nav navbar-nav\"><li><a href=\"index.html\">Home</a></li></ul>")))
 
 (define config
   (hasheq 'extraTemplates '()
@@ -109,9 +125,10 @@
 (define (write-resource! dir stem json)
   (put! dir (format "fsh-generated/resources/~a.json" stem) (jsexpr->string json)))
 
-;; write-fixture! : path [#:resources (listof (cons file-stem json))] -> void
-;; the project, written under `dir` (made, or made empty); the guide comes first among the resources
-(define (write-fixture! dir #:resources [resources fixture-resources])
+;; write-fixture! : path [#:resources (listof (cons file-stem json))] [#:framed? boolean] -> void
+;; the project, written under `dir` (made, or made empty); the guide comes first among the resources.
+;; `framed?`: its pages stand in a template's frame, whose files an official run left (temp/pages)
+(define (write-fixture! dir #:resources [resources fixture-resources] #:framed? [framed? #f])
   (delete-directory/files dir #:must-exist? #f)
   (for ([r (in-list resources)]) (write-resource! dir (car r) (cdr r)))
   (put! dir "template/onGenerate-ig-working.json" (jsexpr->string (working-guide resources)))
@@ -120,6 +137,9 @@
         "<grouping xmlns=\"http://hl7.org/fhir\" id=\"-str-resource\" name=\"Resource\"/>\n")
   (put! dir "template/translations/stringsArtifacts.json" "{}")
   (put! dir "template/translations/stringsBase.json" "{}")
-  (put! dir "template/layouts/layout-instance.html" (layout '("json-html")))
-  (put! dir "template/layouts/layout-profile.html" (layout '("summary-table" "snapshot" "tx" "uses" "sd-xref")))
-  (put! dir "template/layouts/layout-valueset.html" (layout '("summary-table" "cld" "xref"))))
+  (put! dir "template/layouts/layout-instance.html" (layout '("json-html") framed?))
+  (put! dir "template/layouts/layout-profile.html" (layout '("summary-table" "snapshot" "tx" "uses" "sd-xref") framed?))
+  (put! dir "template/layouts/layout-valueset.html" (layout '("summary-table" "cld" "xref") framed?))
+  (when framed?
+    (for ([f (in-list frame-includes)])
+      (put! dir (string-append "temp/pages/_includes/" (car f)) (cdr f)))))

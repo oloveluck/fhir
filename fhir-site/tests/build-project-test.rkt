@@ -6,7 +6,8 @@
 ;;; fixture-guide.rkt (seven resources, built in seconds), for an edit of each kind of link a
 ;;; build follows: an example's own value; a profile another profile is built on; a value set a
 ;;; profile binds to; a resource taken out of the guide. (fhir-examples' ig-site/incremental-law.rkt
-;;; holds the same law on a published guide, where an official run is at hand.)
+;;; holds the same law on a published guide, where an official run is at hand.) And the page shell:
+;;; fhir-site's own by default, the guide template's when asked for.
 
 (require rackunit racket/file racket/list racket/string racket/path
          fhir/site/build-project
@@ -116,5 +117,35 @@
   (define full (build-project (at "guide") (at "out") #:full? #t))
   (check-equal? (built-kept full) 0)
   (check-true (> (built-fragments full) 0)))
+
+(test-case "the page shell: fhir-site's own, or the guide template's"
+  (define page "site/en/Patient-bob.html")
+  (define (shell-files t) (filter (lambda (f) (regexp-match? #rx"fhir-site/" f)) (hash-keys t)))
+  (write-fixture! (at "framed") #:framed? #t)
+  ;; its own: the page names the shell's stylesheet and script, which stand beside the page, and
+  ;; shows the guide's title where the template shows its logo
+  (define own (build-project (at "framed") (at "framed-out")))
+  (define own-tree (tree (at "framed-out")))
+  (check-equal? (built-warnings own) '())
+  (check-true ((page-holds page "assets/fhir-site/site.css") own-tree))
+  (check-true ((page-holds page "assets/fhir-site/site.js") own-tree))
+  (check-true (hash-has-key? own-tree "site/en/assets/fhir-site/site.css"))
+  (check-true ((page-holds page "class=\"fs-title\"") own-tree))
+  (check-false ((page-holds page "template-logo.png") own-tree))
+  ;; what the guide adds to any frame is kept: its stylesheet, its menu, its footer links
+  (for ([kept (in-list '("guide.css" "<a href=\"index.html\">Home</a>" "Propose a change"))])
+    (check-true ((page-holds page kept) own-tree) kept))
+  ;; the template's, asked for: everything is made again, nothing of the other shell is left, and
+  ;; the site is the one a build from nothing writes
+  (define template (build-project (at "framed") (at "framed-out") #:shell 'template))
+  (define template-tree (tree (at "framed-out")))
+  (check-equal? (built-kept template) 0)
+  (check-true ((page-holds page "template-logo.png") template-tree))
+  (check-equal? (shell-files template-tree) '())
+  (build-project (at "framed") (at "framed-fresh") #:shell 'template #:full? #t)
+  (check-equal? (differing template-tree (tree (at "framed-fresh"))) '())
+  ;; and back
+  (build-project (at "framed") (at "framed-out"))
+  (check-equal? (differing (tree (at "framed-out")) own-tree) '()))
 
 (delete-directory/files root #:must-exist? #f)
