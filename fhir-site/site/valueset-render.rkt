@@ -33,7 +33,8 @@
           [valueset-narrative (->* (hash? (-> string? (or/c def? #f)))
                                    (#:fetched (-> string? (or/c (cons/c hash? string?) #f))
                                     #:code-display (-> string? (or/c string? #f) string? (or/c string? #f))
-                                    #:pin (-> string? string?))
+                                    #:pin (-> string? string?)
+                                    #:xmlns? any/c)
                                    el?)]
           [valueset-cld (->* (hash? (-> string? (or/c def? #f)))
                              (#:fetched (-> string? (or/c (cons/c hash? string?) #f))
@@ -365,10 +366,12 @@
                 (el "ul" '() (for/list ([i (in-list excludes)]) (item i (phrase "VALUE_SET_EXCL")))))
           '()))]))
 
-;; valueset-narrative : ValueSet Definitions #:fetched #:code-display -> el   the narrative's div
+;; valueset-narrative : ValueSet Definitions #:fetched #:code-display #:pin #:xmlns? -> el   the
+;; narrative's div (with the XHTML namespace as a cld fragment writes it; without, as a page's
+;; `html` fragment does)
 (define (valueset-narrative vs defs #:fetched [fetched (λ (u) #f)] #:code-display [code-display (λ (s v c) #f)]
-                            #:pin [pin values])
-  (el "div" '(("xmlns" . "http://www.w3.org/1999/xhtml") ("data-fhir" . "generated"))
+                            #:pin [pin values] #:xmlns? [xmlns? #t])
+  (el "div" (if xmlns? '(("xmlns" . "http://www.w3.org/1999/xhtml") ("data-fhir" . "generated")) '(("data-fhir" . "generated")))
       (append (tech-details vs defs pin) (composition vs defs fetched code-display))))
 
 ;; valueset-cld : ValueSet Definitions #:fetched #:code-display -> string|#f   the cld fragment's text

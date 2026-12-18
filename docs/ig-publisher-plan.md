@@ -538,6 +538,27 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
      twice) gives no lists over the snapshot it published, and no other IPS profile differs; the
      duplicate is in the publisher's memory when it draws that table, not in anything it wrote.
 4. **Narratives** for resources that have none, held to the official ones.
+
+   *Measured first.* Every narrative of IPS 2.0.1 is the publisher's own: none of the 118
+   resources SUSHI writes has one (33 + 3 value sets, 32 profiles, 13 Observations, 25 other
+   resources of 19 types, three ActorDefinitions, one each of CapabilityStatement,
+   ImplementationGuide and OperationDefinition; five Bundles keep none and their entries get
+   theirs). The `html` fragment is that narrative as the page shows it: for 42 resources the
+   narrative without its header line, for the canonical resources a rendering again (a value
+   set's is its `cld` narrative, a profile's its differential table in the narrative's mode:
+   prefix `X`, links to the definitions page, non-breaking spaces), for a Bundle the document it
+   is.
+
+   *As built so far.* The `html` kind: a value set's drawn by `valueset-render` (its box saying
+   the language in a language's copy), any other's the narrative the build writes without its
+   header line, 146 of 236 the same. Differing, 4: DiagnosticReport's heading is a level lower
+   when drawn for the page (two), and two `-en` copies the publisher makes again in the language
+   (Flag's attributes written in another order; Immunization's, whose author wrote it in French,
+   generated afresh in English). Not made, 86: profiles (64) and the capability statement,
+   guide, operation definition, actors and Bundles (22), whose renderers are not here. The
+   narratives themselves are still the official run's: generating them (a generic renderer
+   driven by each type's definition, and the renderers the canonical types have of their own)
+   is what remains of this step.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).
 7. **More guides**: mCODE 4.0.0 and US Core 8, each with its own baseline.

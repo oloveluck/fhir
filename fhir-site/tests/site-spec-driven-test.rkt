@@ -70,6 +70,8 @@
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed
                        '(("D" . "the table id suffix the IG Publisher gives a profile's differential view (StructureDefinitionRenderer.diff)")
+                         ("html" . "a kind of fragment the IG Publisher writes (its file name's part): the narrative as a page shows it")
+                         ("Basic" . "a resource type's name: R4 holds an ActorDefinition as a Basic")
                          ("C" . "the table id suffix the IG Publisher gives a profile's class table (classTable)")
                          ("generated" . "the value of the data-fhir attribute the IG Publisher marks a generated table with (an HTML attribute, no code)")
                          ("0" . "an ElementDefinition's max that prohibits it (span: an element no instance holds)")
@@ -185,7 +187,8 @@
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed
-                       '(("history" . "a kind of fragment the IG Publisher writes (its file name's part)")))
+                       '(("history" . "a kind of fragment the IG Publisher writes (its file name's part)")
+                         ("html" . "a kind of fragment the IG Publisher writes (its file name's part)")))
      '()))
   (test-case "site/xhtml.rkt"
     (check-equal?

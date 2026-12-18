@@ -72,7 +72,7 @@
          (only-in fhir/site/json-html json-html xml-size map-primitives)
          (only-in fhir/site/pseudo-json pseudo-json)
          (only-in fhir/site/element-table element-table)
-         (only-in fhir/site/valueset-render valueset-cld valueset-expansion)
+         (only-in fhir/site/valueset-render valueset-cld valueset-expansion valueset-narrative)
          (only-in fhir/site/profile-mappings profile-mappings)
          (only-in fhir/site/profile-dictionary mapping-spaces)
          (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
@@ -1270,6 +1270,7 @@
         (cons "grid" (sd-only grid-view))
         (cons "pseudo-json" (sd-only pseudo-json-view))
         (cons "json-html" (lambda (p r s) (json-view p r s)))
+        (cons "html" (lambda (p r s) (narrative-view p r s)))
         (cons "maps" (sd-only maps))
         (cons "changes" (lambda (p r s) (and (member (hash-ref r 'resourceType #f) '("ValueSet" "CodeSystem"))
                                              (change-summary p r s))))))
@@ -1367,6 +1368,38 @@
               [reference (site-reference s)]
               [view (lambda (w) (json-html w structure reference #:prism? (< (xml-size w structure) prism-size-limit)))])
          (per-language (view w) (lambda (l) (view (in-language w l)))))))
+
+;; narrative-view : Maker   the `html` fragment: the resource's narrative as its page shows it
+;; (PublisherGenerator renders it again for the page, without the header line a generated
+;; narrative begins with). A value set's is drawn by valueset-render's narrative, in each language
+;; as the resource is switched to it (its box then says the language). A resource of a type drawn
+;; for its page by a renderer of its own that is not here (a profile's tables in the narrative's
+;; mode, a capability statement, an implementation guide, an operation definition, an actor, a
+;; Bundle as the document it is) is not made. Any other's is its narrative, the one the build
+;; writes into it (the Site's `narrative`), without the header line, the same in every language.
+(define narrative-redrawn
+  '("StructureDefinition" "CapabilityStatement" "ImplementationGuide" "OperationDefinition" "Basic"
+    "ActorDefinition" "Bundle"))
+(define (narrative-view p r s)
+  (define type (hash-ref r 'resourceType #f))
+  (cond
+    [(equal? type "ValueSet")
+     (define pin (ig-parameter (site-ig s) (code:ig-parameters "pin-canonicals")))
+     (define (view vs)
+       (compose-xhtml (valueset-narrative (pinned-value-set (site-definitions s) pin vs) (site-definitions s)
+                                          #:fetched (site-fetched-value-set s) #:code-display (site-code-display s)
+                                          #:pin (lambda (u) (pinned (site-definitions s) pin u))
+                                          #:xmlns? #f)
+                     #:xml? #t #:pretty? #f))
+     (per-language (view r) (lambda (l) (view (in-language r l))))]
+    [(member type narrative-redrawn) #f]
+    [else
+     (define text ((site-narrative s) r))
+     (define div (and (hash? text) (hash-ref text 'div #f)))
+     (and (string? div) (regexp-replace header-line div ""))]))
+
+;; header-line : regexp   the line a generated narrative begins with (renderResourceHeader)
+(define header-line #rx"<p class=\"res-header-id\"><b>[^<]*</b></p>")
 
 ;; in-language : json string -> json   a resource switched to a language (LanguageUtils.switchLanguage
 ;; with markLanguage): it and every resource inside it but a contained one say they are in it.
