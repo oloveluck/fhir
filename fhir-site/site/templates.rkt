@@ -189,9 +189,12 @@
 
 ;; template-site-files : Template (listof lang) -> (listof (cons rel bytes))   what the template puts
 ;; in the site's source: its content at the top and in each language's folder; its includes
-;; (onGenerate.processIncludes: the folder's own files) in `_includes`
+;; (onGenerate.processIncludes: the folder's own files) in `_includes`, and those of them its
+;; onGenerate reports as generated (`generated-includes`) also in each language's folder of
+;; includes, where the IG Publisher puts the files a template's script reports
 (define (template-site-files t languages)
   (define files (template-files t))
+  (define generated? (generated-includes t))
   (sort
    (append
     (for*/list ([(k v) (in-hash files)]
@@ -199,10 +202,23 @@
                 [where (in-list (cons #f languages))])
       (define rel (substring k 8))
       (cons (if where (string-append where "/" rel) rel) v))
-    (for/list ([(k v) (in-hash files)]
-               #:when (regexp-match? #rx"^includes/[^/]+$" k))
-      (cons (string-append "_" k) v)))
+    (for*/list ([(k v) (in-hash files)]
+                #:when (regexp-match? #rx"^includes/[^/]+$" k)
+                [where (in-list (cons #f (if (generated? (substring k 9)) languages '())))])
+      (cons (if where (string-append "_includes/" where "/" (substring k 9)) (string-append "_" k)) v)))
    string<? #:key car))
+
+;; generated-includes : Template -> (string -> boolean)   whether an include's file name is one the
+;; template's onGenerate reports as made: the files its script's `<include name=…>` patterns name
+;; in the folder of includes (`${dir.temp.includes}/artifacts.xml`, `…/*.svg`)
+(define (generated-includes t)
+  (define script (or (template-file t "scripts/ant.xml") #""))
+  (define patterns
+    (for/list ([m (in-list (regexp-match* #rx#"<include +name=\"[$][{]dir[.]temp[.]includes[}]/([^\"/]+)\""
+                                          script #:match-select cadr))])
+      (pregexp (string-append "^" (string-join (map regexp-quote (string-split (bytes->string/utf-8 m) "*" #:trim? #f)) ".*")
+                              "$"))))
+  (lambda (name) (for/or ([rx (in-list patterns)]) (regexp-match? rx name))))
 
 (module+ test
   (require rackunit)
@@ -211,5 +227,12 @@
   (check-equal? (lay-over (hash "includes/f.html" #"a") (hash "includes/_append.f.html" #"b"))
                 (hash "includes/f.html" #"a\r\nb" "includes/_append.f.html" #"b"))
   (check-equal? (lay-over (hash) (hash "includes/_append.g.html" #"b")) (hash "includes/_append.g.html" #"b"))
+  (let ([generated? (generated-includes
+                     (template '() (hash "scripts/ant.xml" #"<include name=\"${dir.temp.includes}/artifacts.xml\"/><include name=\"${dir.temp.includes}/*.svg\"/>")
+                               (hasheq)))])
+    (check-true (generated? "artifacts.xml"))
+    (check-true (generated? "a.svg"))
+    (check-false (generated? "a.xsvg.html"))
+    (check-false (generated? "fragment-pagebegin.html")))
   (check-equal? (made-accessible #"a\n  [%accessibility-routines%]\nb" '()) #"a\nb")
   (check-equal? (made-accessible #"a\r\n  [%accessibility-routines%]\r\nb" '("x.y")) #"a\r\n  x.y(accessible);\r\nb"))

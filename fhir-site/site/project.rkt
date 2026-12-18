@@ -37,6 +37,7 @@
          (only-in fhir/kernel/extension-definition extension-definition-url)
          (only-in fhir/core/r4/extensions ext:structuredefinition-wg)
          (only-in fhir/site/lists resource-lists list-constants)
+         (only-in fhir/site/toc toc-includes)
          fhir/site/fragments fhir/site/txcache fhir/site/expansions fhir/site/template fhir/site/pages
          fhir/site/definitions fhir/site/data fhir/site/reads
          (only-in file/sha1 sha1-bytes bytes->hex-string) (only-in fhir/canonical canonical-url)
@@ -723,8 +724,9 @@
                           (and (not (equal? (hash-ref (cdr b) 'resourceType) "ImplementationGuide"))
                                (string<? (car a) (car b)))))))
 
-;; project-lists : Project -> (listof (cons name string))   the guide's lists of its resources
-;; (lists.rkt), for every resource type of its FHIR release
+;; project-lists : Project -> (listof (cons name string))   the includes of the guide as a whole:
+;; its lists of its resources (lists.rkt), for every resource type of its FHIR release, and its
+;; table of contents (toc.rkt)
 (define (project-lists p)
   (define the-core (force (project-core p)))
   (define file (core-file the-core))
@@ -740,7 +742,10 @@
                           #:work-group-url (lambda (wg) (hash-ref work-groups wg #f))
                           ;; the publisher's own types are Basic resources in a release that lacks them
                           #:converted-types converted-types)
-          (list-constants)))
+          (list-constants)
+          ;; the table of contents (createToc), of the finished page tree
+          (toc-includes (hash-ref (hash-ref (finished-ig (grouped-ig ig (groupings-of (project-template p)))) 'definition) 'page)
+                        (project-languages p))))
 
 ;; publisher-types : the resource types the IG Publisher knows in a release that lacks them
 ;; (SpecialTypeHandler.SPECIAL_TYPES_OTHER: R5's, carried for guides of earlier releases); each is
