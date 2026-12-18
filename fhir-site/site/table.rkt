@@ -34,7 +34,7 @@
          piece-style-as! cell-add! cell-add-text! row-add-cell! row-add-sub!
          style-names
          normal-table custom-table generate prefix-anchor set-model-active?! set-column-toggles!
-         set-model-layout! set-model-inline! set-model-no-css! current-tree-images generate-attribute
+         set-model-layout! set-model-inline! set-model-no-css! current-tree-images current-named-backgrounds generate-attribute
          (contract-out
           [java-hash-order (-> (listof string?) (listof string?))]))
 
@@ -549,10 +549,18 @@
      (hash-ref! row-images (list indents has-children? line-color)
                 (lambda () (or (inline) (background-name indents has-children? line-color))))]))
 
+;; current-named-backgrounds : (parameter (box (listof string)) | #f)   where the names of the tree
+;; images a table names (rather than holds inline) are put as it is drawn: the IG Publisher draws
+;; each such image as a file beside the page (HierarchicalTableGenerator.checkExists)
+(define current-named-backgrounds (make-parameter #f))
+
 ;; background-name : (listof int) boolean int -> string   the tree lines' image of a row
 (define (background-name indents has-children? line-color)
-  (string-append "tbl_bck" (apply string-append (map number->string indents))
-                 (number->string (+ (* 2 line-color) (if has-children? 1 0))) ".png"))
+  (define name (string-append "tbl_bck" (apply string-append (map number->string indents))
+                              (number->string (+ (* 2 line-color) (if has-children? 1 0))) ".png"))
+  (define named (current-named-backgrounds))
+  (when named (set-box! named (cons name (unbox named))))
+  name)
 
 (module+ test
   (require rackunit)

@@ -131,11 +131,14 @@
       [(guide) (write-includes (project-guide-includes (force project)) (build-path pages "_includes"))]
       [(pages) (render-files (force source) site (cdr message) #:markdown markdown->html)])))
 
+;; as-bytes : string|bytes -> bytes   a file's content as written
+(define (as-bytes c) (if (bytes? c) c (string->bytes/utf-8 c)))
+
 ;; write-includes : (listof (cons name string)) path -> (listof (cons name boolean))   includes
 ;; written where they changed, each with whether it did
 (define (write-includes files includes)
   (for/list ([f (in-list files)])
-    (cons (car f) (write-if-changed! (build-path includes (car f)) (string->bytes/utf-8 (cdr f))))))
+    (cons (car f) (write-if-changed! (build-path includes (car f)) (as-bytes (cdr f))))))
 
 ;; later : Pool (listof Message) -> (-> (listof Answer))   the messages given to the pool now, on a
 ;; thread; the answers, when asked for (what went wrong on the way is raised then)
@@ -163,7 +166,7 @@
                 [u (in-list (project-units p (vector-ref resources (first j)) #:kinds (second j)))])
       (list (vector-ref keys (first j)) (first u)
             (for/list ([f (in-list (second u))])
-              (cons (car f) (write-if-changed! (build-path includes (car f)) (string->bytes/utf-8 (cdr f)))))
+              (cons (car f) (write-if-changed! (build-path includes (car f)) (as-bytes (cdr f)))))
             (third u)
             (for/list ([r (in-list (third u))] #:when (snapshot-read? r)) (cons r (stamp r)))))))
 

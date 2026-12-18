@@ -65,7 +65,7 @@
           [project-snapshot-needs (-> project? string? (listof read/c))]
           [project-global-stamp (-> project? string?)]
           [project-units (->* (project? hash?) (#:kinds (or/c #f (listof string?)))
-                              (listof (list/c string? (listof (cons/c string? string?)) (listof read/c))))]
+                              (listof (list/c string? (listof (cons/c string? (or/c string? bytes?))) (listof read/c))))]
           [project-stubs (-> project? (listof (cons/c string? string?)))]
           [project-lists (-> project? (listof (cons/c string? string?)))]
           [project-guide-includes (-> project? (listof (cons/c string? string?)))]

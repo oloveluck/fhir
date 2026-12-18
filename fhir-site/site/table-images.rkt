@@ -16,6 +16,7 @@
 (provide (contract-out
           [tree-background (-> (listof exact-nonnegative-integer?) boolean? exact-nonnegative-integer? (or/c bytes? #f))]
           [static-image (-> string? (or/c bytes? #f))]
+          [named-background (-> string? (or/c bytes? #f))]
           [data-uri (-> bytes? string?)]))
 
 ;; ---- zlib ---------------------------------------------------------------------------------------
@@ -67,6 +68,16 @@
          (when (and has-children? (<= line-color 2)) (line! (+ 12 (* 16 (length indents))) line-color))
          (png 800 2 px))))
 
+;; named-background : string -> bytes|#f   the image a table names by its file
+;; (`tbl_bck<indents><2 x colour + children>.png`: HierarchicalTableGenerator.checkExists), drawn
+;; as the generator draws it; #f for a name of no such form
+(define (named-background name)
+  (define m (regexp-match #rx"^tbl_bck([0-5]*)([0-5])[.]png$" name))
+  (and m
+       (let ([indents (for/list ([c (in-string (cadr m))]) (- (char->integer c) 48))]
+             [flag (- (char->integer (string-ref (caddr m) 0)) 48)])
+         (tree-background indents (odd? flag) (quotient flag 2)))))
+
 ;; ---- the static images --------------------------------------------------------------------------
 ;; images : -> (hash string -> bytes)   pubpack's `package/other/` images, read once
 (define images
@@ -96,6 +107,9 @@
 (define (data-uri bs) (string-append "data:image/png;base64," (bytes->string/latin-1 (base64-encode bs #""))))
 
 (module+ test
+  (check-equal? (named-background "tbl_bck155.png") (tree-background '(1 5) #t 2))
+  (check-equal? (named-background "tbl_bck0.png") (tree-background '() #f 0))
+  (check-false (named-background "tbl_bck.png"))
   (require rackunit)
   ;; an image the official run wrote inline: a level that continues as an element's, with children
   (when compress2

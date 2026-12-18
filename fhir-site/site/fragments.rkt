@@ -48,7 +48,8 @@
 ;;;   says so: PublisherGenerator.saveDirectResourceOutputs' copyToLanguage).
 ;;;   #f when the IG Publisher writes no such fragment for the resource; a list for a kind of a
 ;;;   computed part (`<actor>`).
-;;;   A Fragment is (cons file-name text), the name relative to `_includes`.
+;;;   A Fragment is (cons file-name text), the name relative to `_includes`; a file of the pages
+;;;   themselves is named `../<file>`, and its text may be bytes (an image).
 
 (require racket/contract racket/list racket/string racket/match
          fhir/kernel/extension-definition
@@ -71,6 +72,7 @@
          (only-in fhir/canonical canonical-url core-definition-url)
          (only-in fhir/site/json-html json-html json-compact json-download xml-size map-primitives)
          (only-in fhir/site/cross-version r5-definition as-basic publisher-types)
+         (only-in fhir/site/table-images static-image named-background)
          (only-in fhir/site/pseudo-json pseudo-json)
          (only-in fhir/site/element-table element-table)
          (only-in fhir/site/valueset-render valueset-cld valueset-expansion valueset-narrative narrative-status)
@@ -87,6 +89,7 @@
          (only-in fhir/site/template ig-parameter published-guide)
          (only-in fhir/site/ip-statements ip-statements guide-ip-statements)
          (only-in fhir/site/table model title make-row text-cell make-piece row-add-cell! row-add-sub!
+                  current-named-backgrounds
                   set-row-icon! set-row-hint! set-row-anchor! set-model-rows! generate)
          (only-in fhir/site/stubs replaced)
          (only-in fhir/igtools/codes code:ig-parameters)
@@ -96,9 +99,9 @@
 (provide (struct-out site)
          (contract-out
           [kinds (listof (cons/c string? procedure?))]
-          [resource-fragments (-> hash? site? (listof (cons/c string? string?)))]
+          [resource-fragments (-> hash? site? (listof (cons/c string? (or/c string? bytes?))))]
           [resource-units (->* (hash? site?) (#:kinds (or/c #f (listof string?)))
-                               (listof (list/c string? (listof (cons/c string? string?)) (listof read/c))))]
+                               (listof (list/c string? (listof (cons/c string? (or/c string? bytes?))) (listof read/c))))]
           [wrap-liquid (-> string? string?)]
           [guide-ip-statements-text (-> site? (listof hash?) string?)]
           [escape-xml (-> (or/c string? #f) string?)]))
@@ -1739,27 +1742,51 @@
       (call/reads (lambda () (read! self) (kind-files k p r s base))))
     (list (car k) files reads)))
 
+;; drawing : (-> X) -> (values X (listof string))   the thunk's value, and the names of the tree
+;; lines' images the tables it drew name (table.rkt `current-named-backgrounds`)
+(define (drawing thunk)
+  (define named (box '()))
+  (define v (parameterize ([current-named-backgrounds named]) (thunk)))
+  (values v (unbox named)))
+
+;; drawn-backgrounds : (listof string) string -> (listof (cons string bytes))   of the images
+;; named, those the publication pack does not hold — the IG Publisher draws them as it writes a
+;; table — as files of the pages in a folder ("" the top, "en/" a language's)
+(define (drawn-backgrounds names folder)
+  (for*/list ([n (in-list (remove-duplicates names))]
+              #:unless (static-image n)
+              [image (in-value (named-background n))] #:when image)
+    (cons (string-append "../" folder n) image)))
+
 ;; kind-files : (cons string Maker) Resource Resource Site string -> (listof Fragment)   a kind's
 ;; fragments of a resource, named as the IG Publisher names them
 (define (kind-files k p r s base)
-  (define text ((cdr k) p r s))
+  (define-values (text named) (drawing (lambda () ((cdr k) p r s))))
+  (define (folder l) (string-append l "/"))
   (cond
     [(not text) '()]
-    [(named? text) (named-files text)]
+    [(named? text) (append (named-files text) (drawn-backgrounds named ""))]
     [(per-language? text)
      (append
-      (for/list ([l (in-list (site-languages s))])
-        (cons (string-append base "-" (car k) "-" l ".xhtml") (wrap-liquid ((per-language-each text) l))))
-      (list (cons (string-append base "-" (car k) ".xhtml") (wrap-liquid (per-language-plain text)))))]
+      (append*
+       (for/list ([l (in-list (site-languages s))])
+         (define-values (each named-here) (drawing (lambda () ((per-language-each text) l))))
+         (cons (cons (string-append base "-" (car k) "-" l ".xhtml") (wrap-liquid each))
+               (drawn-backgrounds named-here (folder l)))))
+      (list (cons (string-append base "-" (car k) ".xhtml") (wrap-liquid (per-language-plain text))))
+      (drawn-backgrounds named ""))]
     ;; a kind of a computed part (`<actor>`): a fragment for each, in no other language
     [(list? text)
-     (for/list ([t (in-list text)] #:when (cdr t))
-       (cons (string-append base "-" (string-replace (car k) "<actor>" (car t)) ".xhtml") (wrap-liquid (cdr t))))]
+     (append
+      (for/list ([t (in-list text)] #:when (cdr t))
+        (cons (string-append base "-" (string-replace (car k) "<actor>" (car t)) ".xhtml") (wrap-liquid (cdr t))))
+      (drawn-backgrounds named ""))]
     [else
      (let ([wrapped (wrap-liquid text)])
        (append
         (for/list ([l (in-list (site-languages s))]) (cons (string-append base "-" (car k) "-" l ".xhtml") wrapped))
-        (list (cons (string-append base "-" (car k) ".xhtml") wrapped))))]))
+        (list (cons (string-append base "-" (car k) ".xhtml") wrapped))
+        (append* (for/list ([f (in-list (cons "" (map folder (site-languages s))))]) (drawn-backgrounds named f)))))]))
 
 ;; resource-fragments : Resource Site -> (listof Fragment)   every fragment of `kinds` the IG
 ;; Publisher writes for the resource

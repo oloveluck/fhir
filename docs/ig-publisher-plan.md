@@ -806,6 +806,14 @@ and once from a bare copy of its project (`fsh-generated/`, `input/`, `sushi-con
   in its JSON file and download the Basic the publisher's version converter writes
   (`cross-version.rkt`: each element a cross-version extension, in R5's order, R5's definitions
   read from its core package). IPS: 448 of 472 of these files the same as the official run's.
+- **The tree lines' images a table names** (`table.rkt` `current-named-backgrounds`,
+  `table-images.rkt` `named-background`, `fragments.rkt` `drawing`): a hierarchical table that
+  is not inline names an image per row (`tbl_bck<indents><colour and children>.png`); the
+  publication pack holds 306 of them and the IG Publisher draws the others as it writes the
+  table. A unit writes those its tables named and the pack lacks, beside the pages: the images a
+  language's text named in that language's folder, the plain text's at the top. IPS: the bare
+  build has the official run's 699 images exactly (48 drawn here, at zlib level 4 as the
+  publisher's own are; the pack's are level 9), byte for byte.
 
 *What still differs, named.* The five example Bundles (their entries carry narratives the
 publisher generates, which this build does not make: their JSON, JSON tab and downloads); one
@@ -814,7 +822,7 @@ ActorDefinition (the publisher's in-memory model of it is part R6: `capabilities
 their R5 form, with "X" anchors into R5's pages). A bare build still lacks the narratives of
 resources other than value sets (49 includes), the expansions only a terminology server makes
 (24), the guide-level JSON reports (`canonicals.json`, the code system and value set lists,
-`usage-stats.json`, the OpenAPI file), the table background images, the spreadsheets and CSV
+`usage-stats.json`, the OpenAPI file), the spreadsheets and CSV
 files, the Schematron, the package downloads; the XML and Turtle forms are out of scope.
 
 ## 5. Decisions for the owner
