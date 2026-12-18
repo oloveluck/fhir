@@ -39,13 +39,14 @@
          (only-in fhir/site/stubs property page-stubs)
          (only-in fhir/site/snapshot published-snapshot snapshot-extensions)
          (only-in fhir/site/kept kept-of package-file kept-package-file)
-         (only-in fhir/site/templates guide-template template-config template-file template-stamp))
+         (only-in fhir/site/templates guide-template template-config template-file template-stamp)
+         (only-in fhir/site/working-ig working-ig template-defaults))
 
 (provide project? project-dir project-template project-ig project-config project-resources
          project-guide project-example? project-languages
          (contract-out
           [project-site (-> project? site?)]
-          [open-project (->* (path-string?) (#:snapshots (or/c 'own 'published) #:formats (listof string?)) project?)]
+          [open-project (->* (path-string?) (#:snapshots (or/c 'own 'published) #:formats (listof string?) #:now (or/c string? #f)) project?)]
           [project-data (->* (project?) (#:run-date string? #:generated string? #:run-facts? boolean?) (listof (cons/c string? any/c)))]
           [generation-facts (-> string? (or/c hash? #f))]
           [project-keys (-> project? (listof string?))]
@@ -231,9 +232,8 @@
 ;; official run wrote into output/. `formats`: the views a page links ("json"; the official run's
 ;; pages also name "xml" and "ttl"). Opening reads the guide's own files; the packages it is built
 ;; on are read when the Site is first asked for.
-(define (open-project dir #:snapshots [snapshots 'own] #:formats [formats '("json")])
+(define (open-project dir #:snapshots [snapshots 'own] #:formats [formats '("json")] #:now [now #f])
   (define template (guide-template dir))
-  (define ig (call-with-input-file (build-path dir "template" "onGenerate-ig-working.json") fast-read-json))
   (define config (template-config template))
   (define files
     (for/list ([f (in-list (sort (directory-list (build-path dir "fsh-generated" "resources") #:build? #t) path<?))]
@@ -242,6 +242,17 @@
   (define resources (map fast-bytes->jsexpr files))
   (define hashes (map sha1-hex files))
   (define guide (for/first ([r (in-list resources)] #:when (equal? (hash-ref r 'resourceType) "ImplementationGuide")) r))
+  ;; the ImplementationGuide as the template is handed it: the one an official run left, else made
+  ;; here from the guide's own (working-ig.rkt), dated `now` (else the time of the run)
+  (define working (build-path dir "template" "onGenerate-ig-working.json"))
+  (define ig
+    (cond
+      [(file-exists? working) (call-with-input-file working fast-read-json)]
+      [guide (apply working-ig guide resources
+                    (template-defaults (or (template-file template "scripts/onLoad.xslt") #"<x/>"))
+                    config
+                    (if now (list #:now now) '()))]
+      [else (raise-user-error 'fhir-site "~a: the guide has no ImplementationGuide among its resources" dir)]))
   (define examples
     (for/hash ([e (in-list (hash-ref (hash-ref guide 'definition) 'resource '()))]
                #:when (or (eq? (hash-ref e 'exampleBoolean #f) #t) (hash-ref e 'exampleCanonical #f)))
@@ -587,7 +598,8 @@
    (string->bytes/utf-8
     (string-append
      (format "~s ~s\n" (project-snapshots p) (project-formats p))
-     (sha1-hex (file->bytes (build-path dir "template" "onGenerate-ig-working.json"))) "\n"
+     ;; the guide as handed the template, but for the time of the run
+     (sha1-hex (string->bytes/utf-8 (format "~s" (sorted-json (hash-remove ig 'date))))) "\n"
      (template-stamp (project-template p)) "\n"
      (listing (build-path dir "input-cache" "txcache"))
      (format "~s\n" (for/list ([d (in-list (hash-ref ig 'dependsOn '()))])
@@ -609,6 +621,13 @@
       (bytes->string/utf-8 (or (template-file (project-template p) (substring f 9))
                                (raise-user-error 'fhir-site "the template has no ~a" (substring f 9))))
       (file->string (build-path (project-dir p) f))))
+
+;; sorted-json : jsexpr -> any   the value with each object's keys in order (a stamp that does not
+;; depend on a table's order)
+(define (sorted-json j)
+  (cond [(hash? j) (for/list ([k (in-list (sort (hash-keys j) symbol<?))]) (cons k (sorted-json (hash-ref j k))))]
+        [(list? j) (map sorted-json j)]
+        [else j]))
 
 ;; project-stubs : Project -> (listof Stub)   the page stubs (stubs.rkt)
 (define (project-stubs p)

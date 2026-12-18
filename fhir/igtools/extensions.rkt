@@ -8,7 +8,9 @@
 (provide extension-definitions
          ext:additional-binding
          ext:binding-definition
+         ext:ig-internal-dependency
          ext:ig-parameter
+         ext:implementationguide-dependency-comment
          ext:implementationguide-resource-logical
          ext:implied-type-slice
          ext:inherit-obligations
@@ -48,6 +50,13 @@
                         (list)
                         '("ElementDefinition.binding")
                         "hl7.fhir.uv.tools.r4"))
+(define ext:ig-internal-dependency
+  (extension-definition "ig-internal-dependency"
+                        "http://hl7.org/fhir/tools/StructureDefinition/ig-internal-dependency"
+                        '("code")
+                        (list)
+                        '("ImplementationGuide.definition")
+                        "hl7.fhir.uv.tools.r4"))
 (define ext:ig-parameter
   (extension-definition "ig-parameter"
                         "http://hl7.org/fhir/tools/StructureDefinition/ig-parameter"
@@ -56,6 +65,13 @@
                          (extension-part "code" '("code" "string") 1 "1")
                          (extension-part "value" '("string") 1 "*"))
                         '("ImplementationGuide.definition")
+                        "hl7.fhir.uv.tools.r4"))
+(define ext:implementationguide-dependency-comment
+  (extension-definition "implementationguide-dependency-comment"
+                        "http://hl7.org/fhir/tools/StructureDefinition/implementationguide-dependency-comment"
+                        '("markdown")
+                        (list)
+                        '("ImplementationGuide.dependsOn")
                         "hl7.fhir.uv.tools.r4"))
 (define ext:implementationguide-resource-logical
   (extension-definition "implementationguide-resource-logical"
@@ -199,7 +215,9 @@
   (list
    ext:additional-binding
    ext:binding-definition
+   ext:ig-internal-dependency
    ext:ig-parameter
+   ext:implementationguide-dependency-comment
    ext:implementationguide-resource-logical
    ext:implied-type-slice
    ext:inherit-obligations

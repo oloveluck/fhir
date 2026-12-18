@@ -58,13 +58,14 @@
          (only-in fhir/parallel make-worker-pool pool-map close-worker-pool)
          fhir/site/project fhir/site/build (only-in fhir/site/markdown markdown->html)
          (only-in fhir/site/fragments kinds) (only-in fhir/site/shell shell-files)
+         (only-in fhir/site/working-ig current-run-time)
          (only-in fhir/serialize/fast-json fast-bytes->jsexpr))
 
 (provide (struct-out built) (struct-out official)
          (contract-out
           [build-project (->* (path-string? path-string?)
                               (#:jobs exact-positive-integer? #:snapshots (or/c 'own 'published) #:full? boolean?
-                               #:shell (or/c 'own 'template))
+                               #:shell (or/c 'own 'template) #:now (or/c string? #f))
                               built?)])
          site-worker)
 
@@ -110,16 +111,16 @@
       '("xml" "json" "ttl")
       '("json")))
 
-;; site-worker : (list dir snapshots formats pages site base) -> (Message -> Answer)
+;; site-worker : (list dir snapshots formats pages site base now) -> (Message -> Answer)
 ;; what a worker process of a build does. A Message is (cons 'fragments (listof Job)), answered
 ;; with the units made and their files written (listof Made); or (cons 'pages (listof File)),
 ;; answered with those pages rendered into the site (a Report). The project is opened at the
 ;; first batch of jobs and the site's source at the first batch of pages (by then every fragment
 ;; and data file is written).
 (define (site-worker init)
-  (define-values (dir snapshots formats pages site base) (apply values init))
+  (define-values (dir snapshots formats pages site base now) (apply values init))
   (define write-fragments
-    (delay (writer-of (open-project dir #:snapshots snapshots #:formats formats)
+    (delay (writer-of (open-project dir #:snapshots snapshots #:formats formats #:now now)
                       (build-path pages "_includes"))))
   (define source (delay (open-source pages #:base base)))
   (lambda (message)
@@ -230,19 +231,22 @@
                      k))
      (cond [(null? stale) 'none] [(= (length stale) (length kind-names)) #f] [else stale])]))
 
-;; build-project : path path #:jobs #:snapshots #:full? #:shell -> Built
-(define (build-project dir out #:jobs [jobs 1] #:snapshots [snapshots 'own] #:full? [full? #f] #:shell [shell 'own])
+;; build-project : path path #:jobs #:snapshots #:full? #:shell #:now -> Built
+;; `now` dates the guide when it is made here (else the time the build starts, the same in every
+;; worker process)
+(define (build-project dir out #:jobs [jobs 1] #:snapshots [snapshots 'own] #:full? [full? #f] #:shell [shell 'own]
+                       #:now [now #f])
   ;; the worker processes a build starts are closed when it ends, however it ends
   (define pools '())
   (define (started pool) (set! pools (cons pool pools)) pool)
   (dynamic-wind
    void
-   (lambda () (build dir out jobs snapshots full? shell started))
+   (lambda () (build dir out jobs snapshots full? shell (or now (current-run-time)) started))
    (lambda () (for-each close-worker-pool pools))))
 
-;; build : path path natural symbol boolean symbol (Pool -> Pool) -> Built   the build itself;
+;; build : path path natural symbol boolean symbol string (Pool -> Pool) -> Built   the build itself;
 ;; `started` is told each pool of workers it starts
-(define (build dir out jobs snapshots full? shell started)
+(define (build dir out jobs snapshots full? shell now started)
   (define phases '())
   (define (timed name thunk)
     (define t0 (current-inexact-milliseconds))
@@ -254,7 +258,7 @@
   (define includes (build-path pages "_includes"))
   (define site (build-path out "site"))
   (define state-file (build-path out ".fhir-site" "state"))
-  (define p (open-project dir #:snapshots snapshots #:formats formats))
+  (define p (open-project dir #:snapshots snapshots #:formats formats #:now now))
   (define keys (project-keys p))
   (define kind-names (map car kinds))
   ;; ---- what the last build left, and what of it still stands
@@ -298,7 +302,7 @@
                     (started
                      (make-worker-pool (list 'fhir/site/build-project 'site-worker) #:workers jobs
                                        #:init (list (absolute dir) snapshots formats (absolute pages) (absolute site)
-                                                    (and base (absolute base)))))))
+                                                    (and base (absolute base)) now)))))
   (define made-later
     (and pool (later pool (for/list ([b (in-list (batches jobs-to-do 4))]) (cons 'fragments b)))))
   ;; ---- the data files and the page stubs, whenever anything changed

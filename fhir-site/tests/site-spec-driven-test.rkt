@@ -58,6 +58,15 @@
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '())
      '()))
+  (test-case "site/working-ig.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/working-ig.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("value" . "the name of a parameter of onLoad.xslt's setParameter template")
+                         ("supplement" . "the name of a parameter of onLoad.xslt's setParameter template")))
+     '()))
   (test-case "site/build-project.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/build-project.rkt" "fhir")

@@ -370,6 +370,10 @@
                 ;; implementation guide's web site reads (fhir-site's template.rkt): a guide of no
                 ;; code here, so only what is named is generated
                 '("http://hl7.org/fhir/tools/StructureDefinition/ig-parameter"
+                  ;; what the IG Publisher adds to the guide it hands the template (fhir-site's
+                  ;; working-ig.rkt): an automatic dependency's comment, the tools it was built with
+                  "http://hl7.org/fhir/tools/StructureDefinition/implementationguide-dependency-comment"
+                  "http://hl7.org/fhir/tools/StructureDefinition/ig-internal-dependency"
                   "http://hl7.org/fhir/tools/StructureDefinition/implementationguide-resource-logical"
                   "http://hl7.org/fhir/tools/StructureDefinition/resource-sort"
                   ;; where a mapping's target is described (the mappings view's column links)
