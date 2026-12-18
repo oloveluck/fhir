@@ -59,6 +59,8 @@
          fhir/site/project fhir/site/build (only-in fhir/site/markdown markdown->html)
          (only-in fhir/site/fragments kinds) (only-in fhir/site/shell shell-files)
          (only-in fhir/site/working-ig current-run-time)
+         (only-in fhir/site/inputs input-files pubpack-files)
+         (only-in fhir/site/templates template-site-files)
          (only-in fhir/serialize/fast-json fast-bytes->jsexpr))
 
 (provide (struct-out built) (struct-out official)
@@ -72,7 +74,7 @@
 (struct built (fragments kept stubs data pages copied official warnings phases) #:transparent)
 (struct official (pages includes data) #:transparent)
 
-(define state-version 3)
+(define state-version 4)
 
 ;; write-if-changed! : path bytes -> boolean   the file holds these bytes; #t when it was written
 (define (write-if-changed! f bs)
@@ -327,9 +329,34 @@
        (values data (map car stubs)
                (for/list ([s (in-list stubs)] #:when (cdr s)) (car s)))]))
   ;; ---- the shell: its includes, and its stylesheet and script beside each folder of pages
-  (when (eq? shell 'own)
-    (for ([f (in-list (shell-files (remove-duplicates (map folder-of stubs))))])
-      (write-if-changed! (build-path pages (car f)) (cdr f))))
+  (define shell-written
+    (if (eq? shell 'own) (shell-files (remove-duplicates (map folder-of stubs))) '()))
+  (for ([f (in-list shell-written)])
+    (write-if-changed! (build-path pages (car f)) (cdr f)))
+  ;; ---- what the site takes as it stands: the guide's own folders (its pages processed, its
+  ;; includes and images), the publication pack, the template's content and includes. What is
+  ;; made here (a stub, a data file, the shell's) is not overwritten by them.
+  (define-values (layer-files layer-findings)
+    (timed "files"
+           (lambda ()
+             (define made-here
+               (for/hash ([f (in-list (append stubs (map car data) (map car shell-written)))]) (values f #t)))
+             (define-values (inputs findings)
+               (input-files dir (project-config p) (project-languages p)))
+             (define all
+               (append (template-site-files (project-template p) (project-languages p))
+                       (pubpack-files (project-languages p))
+                       inputs))
+             ;; the later of two files of one name wins (the guide's own over the template's)
+             (define by-name
+               (for/fold ([h (hash)]) ([f (in-list all)] #:unless (hash-ref made-here (car f) #f))
+                 (hash-set h (car f) (cdr f))))
+             (values (for/list ([(rel content) (in-hash by-name)])
+                       (cons rel (write-if-changed! (build-path pages rel)
+                                                    (if (bytes? content) content (file->bytes content)))))
+                     findings))))
+  (define changed-layer (for/list ([f (in-list layer-files)] #:when (cdr f)) (car f)))
+  (define (included-name f) (and (string-prefix? f "_includes/") (substring f 10)))
   (define made
     (timed "fragments"
            (lambda ()
@@ -355,9 +382,12 @@
   (define written-fragments (for*/list ([m (in-list made)] [f (in-list (third m))] #:when (cdr f)) (car f)))
   ;; data files and stubs an earlier build wrote and this one does not
   (define wrote (append (map car data) stubs))
+  (define layer-names (map car layer-files))
   (define gone-files
-    (let ([now (for/hash ([w (in-list wrote)]) (values w #t))])
-      (for/list ([b (in-list old-files)] #:unless (hash-ref now b #f)) b)))
+    (let ([now (for/hash ([w (in-list (append wrote layer-names))]) (values w #t))])
+      (for/list ([b (in-list (append old-files (if old (hash-ref old 'layer '()) '())))]
+                 #:unless (hash-ref now b #f))
+        b)))
   (for ([b (in-list gone-files)])
     (for ([f (in-list (list (build-path pages b) (build-path site b)))])
       (when (file-exists? f) (delete-file f))))
@@ -372,8 +402,11 @@
                [else
                 (build-site pages site #:markdown markdown->html #:base base
                             #:only (stale-page? old-pages
-                                                #:fragments (append written-fragments gone-fragments)
-                                                #:stubs changed-stubs #:data data #:gone gone-files))]))))
+                                                #:fragments (append written-fragments gone-fragments
+                                                                    (filter-map included-name changed-layer))
+                                                #:stubs (append changed-stubs
+                                                                (filter (lambda (f) (not (included-name f))) changed-layer))
+                                                #:data data #:gone gone-files))]))))
   ;; ---- what the next build needs
   (define all-reads
     (for*/hash ([(key ks) (in-hash units)] [(k u) (in-hash ks)] [read (in-list (cdr u))]) (values read #t)))
@@ -397,7 +430,8 @@
                                  (values page last))])
                            ([(page asked) (in-hash (report-includes r))])
                    (hash-set h page (cons asked (hash-ref (report-reads r) page '()))))
-          'files wrote))
+          'files wrote
+          'layer layer-names))
   (timed "state"
          (lambda ()
            (define tmp (build-path out ".fhir-site" "state.tmp"))
@@ -408,7 +442,8 @@
          (if same-inputs? 0 (length stubs)) (if same-inputs? 0 (length data))
          (report-pages r) (report-copied r)
          (let ([b (report-from-base r)]) (official (first b) (length (second b)) (third b)))
-         (report-warnings r) (reverse phases)))
+         (append (for/list ([w (in-list layer-findings)]) (cons w 1)) (report-warnings r))
+         (reverse phases)))
 
 (module+ test
   (require rackunit)

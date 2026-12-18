@@ -40,7 +40,7 @@
          (only-in fhir/site/snapshot published-snapshot snapshot-extensions)
          (only-in fhir/site/kept kept-of package-file kept-package-file)
          (only-in fhir/site/templates guide-template template-config template-file template-stamp)
-         (only-in fhir/site/working-ig working-ig template-defaults))
+         (only-in fhir/site/working-ig working-ig template-defaults current-run-time))
 
 (provide project? project-dir project-template project-ig project-config project-resources
          project-guide project-example? project-languages
@@ -248,10 +248,10 @@
   (define ig
     (cond
       [(file-exists? working) (call-with-input-file working fast-read-json)]
-      [guide (apply working-ig guide resources
-                    (template-defaults (or (template-file template "scripts/onLoad.xslt") #"<x/>"))
-                    config
-                    (if now (list #:now now) '()))]
+      [guide (working-ig guide resources
+                         (template-defaults (or (template-file template "scripts/onLoad.xslt") #"<x/>"))
+                         config
+                         #:now (or now (current-run-time)))]
       [else (raise-user-error 'fhir-site "~a: the guide has no ImplementationGuide among its resources" dir)]))
   (define examples
     (for/hash ([e (in-list (hash-ref (hash-ref guide 'definition) 'resource '()))]
