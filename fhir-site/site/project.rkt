@@ -25,7 +25,8 @@
 ;;;   definitions by canonical — and the Site the fragments are drawn from (fragments.rkt).
 ;;;   A Dependency is (cons name version): a package the guide is built on.
 
-(require racket/contract racket/file racket/list racket/string racket/promise json file/tar
+(require (only-in fhir/site/cross-version publisher-types)
+         racket/contract racket/file racket/list racket/string racket/promise json file/tar
          (only-in fhir/serialize/fast-json fast-read-json fast-bytes->jsexpr)
          (only-in fhir/serialize/read-json read-fhir-json)
          (only-in fhir/package-store package-entries package-entry-kind package-entry-url entry-bytes)
@@ -814,10 +815,6 @@
      (append (for/list ([l (in-list languages)]) (cons (format "ip-statements-~a.xhtml" l) body))
              (list (cons "ip-statements.xhtml" body))))))
 
-;; publisher-types : the resource types the IG Publisher knows in a release that lacks them
-;; (SpecialTypeHandler.SPECIAL_TYPES_OTHER: R5's, carried for guides of earlier releases); each is
-;; a canonical resource
-(define publisher-types '("ActorDefinition" "Requirements" "SubscriptionTopic" "TestPlan"))
 
 ;; resource-types : path -> (values (listof string) (listof string) (listof string))   the release's
 ;; resource types, the canonical ones among them, and the publisher's own types the release lacks

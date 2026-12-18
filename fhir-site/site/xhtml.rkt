@@ -28,7 +28,8 @@
           [compose-xhtml (->* ((or/c el? txt? comment? (listof (or/c el? txt? comment?)))) (#:xml? any/c #:pretty? any/c #:breaks? any/c) string?)]
           [attr (-> el? string? (or/c string? #f) el?)]
           [add (-> el? (or/c el? txt? comment?) el?)]
-          [parse-xhtml-fragment (-> string? (or/c (listof (or/c el? txt? comment?)) #f))]))
+          [parse-xhtml-fragment (-> string? (or/c (listof (or/c el? txt? comment?)) #f))]
+          [rewritten-xhtml (-> string? (or/c string? #f))]))
 
 (struct el (name attrs children) #:transparent)
 ;; parse-xhtml-fragment : string -> (listof Node)|#f   XhtmlParser over "<div>…</div>": the nodes
@@ -53,6 +54,22 @@
      (txt (if (number? v) (string (integer->char v)) (hash-ref named-entities v (format "&~a;" v))))]
     [(x:comment? n) (comment (x:comment-text n))]
     [else (txt "")]))
+;; rewritten-xhtml : string -> string|#f   a narrative's div parsed by XhtmlParser and written
+;; again by XhtmlComposer (what a resource read and written again holds, as a language copy of
+;; it does): an element with no content closed in its tag, attributes in the order its HashMap
+;; keeps them, the namespace put after the attributes the parser read before it; #f when the text
+;; is not well-formed
+(define (rewritten-xhtml s)
+  (define doc
+    (with-handlers ([exn:fail? (lambda (e) #f)])
+      (parameterize ([x:collapse-whitespace #f] [x:read-comments #t])
+        (x:read-xml (open-input-string s)))))
+  (and doc
+       (let* ([root (from-xml (x:document-element doc))]
+              [ns (assoc "xmlns" (el-attrs root))]
+              [root (if ns (el (el-name root) (append (remove ns (el-attrs root)) (list ns)) (el-children root)) root)])
+         (compose-xhtml root #:xml? #t))))
+
 ;; merge-text : (listof Node) -> (listof Node)   adjacent text as one node, as the parser keeps it
 (define (merge-text ns)
   (let loop ([ns ns] [acc '()])
@@ -231,4 +248,7 @@
   (check-equal? (compose-xhtml (el "p" '() (list (txt "\"q\""))) #:xml? #t) "<p>&quot;q&quot;</p>")
   (check-equal? (compose-xhtml (el "div" '() (list (el "p" '() (list (txt "a"))) (el "ul" '() (list (el "li" '() (list (txt "x"))) (el "li" '() (list (txt "y"))))))))
                 "<div><p>a</p>\r\n<ul><li>x</li>\r\n<li>y</li></ul></div>")
-  (check-equal? (compose-xhtml (el "p" '() (list (txt "\U1F600")))) "<p>&#x1F600;</p>"))
+  (check-equal? (compose-xhtml (el "p" '() (list (txt "\U1F600")))) "<p>&#x1F600;</p>")
+  (check-equal? (rewritten-xhtml "<div xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\" xml:lang=\"en\"><td></td><p>a</p></div>")
+                "<div xml:lang=\"en\" xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\"><td/><p>a</p></div>")
+  (check-false (rewritten-xhtml "<div><p></div>")))

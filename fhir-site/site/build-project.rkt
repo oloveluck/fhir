@@ -185,10 +185,13 @@
 ;; last time was made or removed (`fragments`); when something it looked up in `site.data` last
 ;; time changed — a DataChange is #f (the file is as it was), #t (all of it changed) or the keys
 ;; of its object that did, and a data file no longer written (`gone`) changed wholly. A file that
-;; was no page last time and has no new stub was copied, and is not written again.
+;; was no page last time and has no new stub was copied, and is not written again, unless a unit
+;; wrote it anew among the pages (a fragment named `../<file>`).
 (define (stale-page? old-pages #:fragments fragments #:stubs stubs #:data data #:gone gone)
   (define touched (for/hash ([f (in-list fragments)]) (values f #t)))
-  (define restubbed (for/hash ([s (in-list (append stubs gone))]) (values s #t)))
+  ;; a unit's file named `../<file>` (a download) is a file of the pages themselves
+  (define made-pages (for/list ([f (in-list (append fragments gone))] #:when (string-prefix? f "../")) (substring f 3)))
+  (define restubbed (for/hash ([s (in-list (append stubs gone made-pages))]) (values s #t)))
   (define data-changes
     (for/fold ([h (for/hasheq ([d (in-list data)] #:when (cdr d)) (values (data-name (car d)) (cdr d)))])
               ([g (in-list gone)] #:when (string-prefix? g "_data/"))
@@ -408,7 +411,11 @@
     (for/list ([f (in-hash-keys (files-of old-units))] #:unless (hash-ref now-fragments f #f)) f))
   (for ([f (in-list gone-fragments)])
     (define file (build-path includes f))
-    (when (file-exists? file) (delete-file file)))
+    (when (file-exists? file) (delete-file file))
+    ;; a file of the pages (a download) was copied into the site as well
+    (when (string-prefix? f "../")
+      (define copied (build-path site (substring f 3)))
+      (when (file-exists? copied) (delete-file copied))))
   (define written-fragments (for*/list ([m (in-list made)] [f (in-list (third m))] #:when (cdr f)) (car f)))
   ;; data files and stubs an earlier build wrote and this one does not
   (define wrote (append (map car data) stubs))

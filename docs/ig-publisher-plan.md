@@ -768,6 +768,55 @@ one). A new test builds a guide with worker processes and without and holds the 
 and it found a slip at once: include files read from the official run were counted once a
 worker.
 
+**A build that needs no official run** (2026-12-18. The owner, of the next steps: "Do this" —
+a site built from SUSHI's output alone, no Java, no Ruby, no `temp/pages` to read from). Each
+piece is held to the official run's file, byte for byte, before it replaces it; IPS 2.0.1 is
+built twice, once beside its official run (where the run still answers what is not made yet)
+and once from a bare copy of its project (`fsh-generated/`, `input/`, `sushi-config.yaml` and
+`ig.ini` only).
+
+*As built* (each a commit of that day):
+- **The guide's own folders and the template** (`inputs.rkt`, `templates.rkt`): the template's
+  pre-processing of pages (its `processPages.xslt`, done in Racket), the guide's includes and
+  images, the publication pack's files by the publisher's own rule; the template assembled from
+  its packages as the publisher's TemplateManager does (base first, `_append` files joined,
+  configs merged). IPS: 60 input files, 906 pack files and 226 template files the same.
+- **The working ImplementationGuide** (`working-ig.rkt`): what the publisher's loader does to a
+  guide before the template sees it (the template's parameter defaults, the automatic
+  dependencies, licence, language, page statuses). Equal to the official
+  `onGenerate-ig-working.json` but for its date and narrative.
+- **The resource lists** (`lists.rkt`: list-, list-simple-, table-, the grids of each canonical
+  type, the -mm variants; 8,264 files), **the table of contents** (`toc.rkt`) and the template's
+  generated includes, **the cross-version analysis, global profiles and IP statements**
+  (`guide-includes.rkt`), **the dependency tables** (`dependency-table.rkt`, the publisher's
+  DependencyRenderer: the long and short tables and the plain one): all the same as the official
+  run's, the dependency tables but for the publisher's run-wide tree images and an absolute path
+  it puts before an inline image.
+- **A resource's JSON files** (`fragments.rkt` `json-includes`, `json-html.rkt`): its compact
+  `.json` include and its `.escaped.json`; and the file a reader DOWNLOADS, `R.json` at the
+  pages' root and in each language's folder, in the element model's pretty printing (a third
+  style of the JSON writer: objects indented, an array's items on its line). A unit may now write
+  a file of the pages themselves (named `../<file>` among its files: a rebuild copies it again,
+  a gone one is taken out of the site too — the incremental law caught the first). The language
+  copy is the resource as the publisher holds it: switched to the language (a value's
+  translations taken away, one into the language in its place), a narrative it READ (one the
+  source holds, any of a definition's) written again by its XHTML writer (`xhtml.rkt`
+  `rewritten-xhtml`: an empty element closed in its tag, attributes in HashMap order), a
+  narrative in another language left out. **An R5 type in an R4 guide** (an ActorDefinition) is
+  in its JSON file and download the Basic the publisher's version converter writes
+  (`cross-version.rkt`: each element a cross-version extension, in R5's order, R5's definitions
+  read from its core package). IPS: 448 of 472 of these files the same as the official run's.
+
+*What still differs, named.* The five example Bundles (their entries carry narratives the
+publisher generates, which this build does not make: their JSON, JSON tab and downloads); one
+ActorDefinition (the publisher's in-memory model of it is part R6: `capabilities` dropped, an R6
+`baseDefinition` added); the JSON tab of the three ActorDefinitions (drawn by the publisher in
+their R5 form, with "X" anchors into R5's pages). A bare build still lacks the narratives of
+resources other than value sets (49 includes), the expansions only a terminology server makes
+(24), the guide-level JSON reports (`canonicals.json`, the code system and value set lists,
+`usage-stats.json`, the OpenAPI file), the table background images, the spreadsheets and CSV
+files, the Schematron, the package downloads; the XML and Turtle forms are out of scope.
+
 ## 5. Decisions for the owner
 
 1. **Terminology**: offline (no network; what this toolkit does now) is the default; expansions

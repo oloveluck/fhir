@@ -6679,3 +6679,31 @@ efficiency, and aesthetics of how it is rendered".
   strings. Tried and taken out: the parsed terminology cache kept once a machine (0.35 s a
   process to parse; its kept form, 5 MB of fasl, reads back in 0.2 to 0.3 s: nothing gained —
   a first trial on part of it had said 13 ms).
+
+## A guide's site with no official run (2026-12-18; `docs/ig-publisher-plan.md`, "A build that needs no official run")
+The owner, of the next steps: "Do this" — a site built from SUSHI's output alone. Made here now,
+each held byte for byte to the official run's file before it replaced it: the guide's input
+folders and the template (`inputs.rkt`, `templates.rkt`), the working ImplementationGuide
+(`working-ig.rkt`), the resource lists, the table of contents, the cross-version analysis, the
+global profiles, the IP statements and the dependency tables (`lists.rkt`, `toc.rkt`,
+`guide-includes.rkt`, `dependency-table.rkt`), a resource's `.json`/`.escaped.json` includes and
+the `R.json` a reader downloads (root and each language's folder).
+- **A unit may write a file of the pages** (a fragment named `../<file>`, relative to
+  `_includes`): `stale-page?` re-copies it when written, a gone one is deleted from the site too.
+  The incremental law caught the first omission. Use this for any per-resource download.
+- **The JSON writer has three styles** (`json-html.rkt`: 'html, 'compact, 'download): the
+  download's arrays keep their items on their line, indented by the objects around them only.
+- **A language copy** (`fragments.rkt` `in-language`): translations taken away (one into the
+  language in the value's place), a narrative the publisher READ (the source's, any definition's:
+  `read-narrative?`) written again by `xhtml.rkt` `rewritten-xhtml` (empty elements closed in
+  their tag, attributes in Java HashMap order, the namespace after what the parser read before
+  it), a narrative in another language dropped. One the publisher generated keeps its order.
+- **An R5 type in an R4 guide** (`cross-version.rkt`, `publisher-types`): its JSON file and
+  download are the version converter's Basic (cross-version extensions in R5's order); its JSON
+  tab is NOT (the publisher draws its R5 form there).
+- What a bare IPS build still lacks is listed in the plan: other types' narratives, server-made
+  expansions, the guide-level JSON reports, tree background images, spreadsheets, CSV,
+  Schematron, the package downloads.
+- Method: the publisher's in-memory model of R5 types is part R6 (`capabilities` gone, an R6
+  `baseDefinition` added): an official file is evidence of the publisher, not of the
+  specification — say such a difference, do not copy it.

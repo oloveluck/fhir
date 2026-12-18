@@ -54,7 +54,7 @@
          fhir/kernel/extension-definition
          (only-in fhir/igtools/extensions ext:structuredefinition-fmm)
          (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status)
-         (only-in fhir/core/r4/extensions ext:obligation-profile-flag ext:structuredefinition-wg)
+         (only-in fhir/core/r4/extensions ext:obligation-profile-flag ext:structuredefinition-wg ext:translation)
          (only-in fhir/igtools/extensions ext:obligation-profile ext:inherit-obligations
                   ext:structuredefinition-imposeProfile ext:structuredefinition-compliesWithProfile
                   ext:web-source)
@@ -69,7 +69,8 @@
          (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
          (only-in fhir/site/profile-expansion profile-expansion)
          (only-in fhir/canonical canonical-url core-definition-url)
-         (only-in fhir/site/json-html json-html json-compact xml-size map-primitives)
+         (only-in fhir/site/json-html json-html json-compact json-download xml-size map-primitives)
+         (only-in fhir/site/cross-version r5-definition as-basic publisher-types)
          (only-in fhir/site/pseudo-json pseudo-json)
          (only-in fhir/site/element-table element-table)
          (only-in fhir/site/valueset-render valueset-cld valueset-expansion valueset-narrative narrative-status)
@@ -1352,6 +1353,14 @@
                 p)])
     p))
 
+;; cross-version : Published Site -> Published   a resource of one of the IG Publisher's own types
+;; the guide's release lacks (publisher-types), as the Basic its JSON file and download hold (its
+;; JSON tab writes it in R5's form) the IG Publisher's version converter writes (cross-version.rkt)
+(define (cross-version p s)
+  (define type (hash-ref p 'resourceType #f))
+  (define r5 (and (member type publisher-types) (not ((site-structure s) type)) (r5-definition type)))
+  (if r5 (as-basic p r5) p))
+
 ;; generated-narrative : Resource Site -> Narrative|#f   the narrative this build writes into a
 ;; resource of a type it draws (step 4 of the plan): a value set's, by valueset-render with the
 ;; header line a generated narrative begins with. #f for any other: the Site's `narrative` then.
@@ -1446,10 +1455,11 @@
               [reference (site-reference s)]
               [view (lambda (w) (json-html w structure reference
                                        #:prism? (< (xml-size w structure #:up-to prism-size-limit) prism-size-limit)))])
-         (per-language (view w) (lambda (l) (view (in-language w l)))))))
+         (per-language (view w) (lambda (l) (view (in-language w l #:parsed? (read-narrative? r s))))))))
 
 ;; Named is (named (listof (cons string string))): a kind's files under names of their own, not a
-;; fragment's (the resource's base, the kind and the language)
+;; fragment's (the resource's base, the kind and the language). A name is relative to the pages'
+;; `_includes`: a file the site serves as it stands (a download) is named `../<file>`
 (struct named (files))
 
 ;; json-includes : Maker   the resource as its JSON file holds it, compact, as an include (R.json),
@@ -1458,11 +1468,50 @@
 (define (json-includes p r s)
   (and (member "json" (site-formats s))
        (let* ([base (format "~a-~a" (hash-ref r 'resourceType) (hash-ref r 'id))]
-              [w (as-written p r s)]
-              [w (if (guide? r s) (hash-set w 'definition (hash-ref (published-guide (site-ig s) #:pages? #t) 'definition)) w)]
-              [text (wrap-liquid (json-compact w (site-structure s)))])
-         (named (list (cons (string-append base ".json") text)
-                      (cons (string-append base ".escaped.json") (escape-xml text)))))))
+              [written (cross-version (as-written p r s) s)]
+              ;; the guide's include keeps the page each listed resource is on; its download does not
+              [guide (lambda (pages?) (hash-set written 'definition (hash-ref (published-guide (site-ig s) #:pages? pages?) 'definition)))]
+              [w (if (guide? r s) (guide #t) written)]
+              [d (if (guide? r s) (guide #f) written)]
+              [text (wrap-liquid (json-compact w (site-structure s)))]
+              [download (lambda (w) (json-download w (site-structure s)))])
+         (named (append (list (cons (string-append base ".json") text)
+                              (cons (string-append base ".escaped.json") (escape-xml text))
+                              (cons (string-append "../" base ".json") (download d)))
+                        (for/list ([l (in-list (site-languages s))])
+                          (cons (string-append "../" l "/" base ".json") (download (in-language d l #:parsed? (read-narrative? r s))))))))))
+
+;; translated : json-object string -> json-object   an object's primitives switched to a language:
+;; a primitive whose `_` sibling carries a translation into it takes the translation's content,
+;; and every translation is taken away (a sibling left with nothing is left out)
+(define (translated o lang)
+  (for/fold ([o o]) ([(k sib) (in-hash o)]
+                     #:when (and (hash? sib) (regexp-match? #rx"^_" (symbol->string k))
+                                 (pair? (extensions-of sib ext:translation))))
+    (define base (string->symbol (substring (symbol->string k) 1)))
+    (define into (for/first ([t (in-list (extensions-of sib ext:translation))]
+                             #:when (let ([l (part-value t ext:translation "lang")])
+                                      (and (string? l) (string-ci=? l lang))))
+                   (part-value t ext:translation "content")))
+    (define rest (filter (lambda (e) (not (memq e (extensions-of sib ext:translation)))) (hash-ref sib 'extension '())))
+    (define sib* (if (null? rest) (hash-remove sib 'extension) (hash-set sib 'extension rest)))
+    (let* ([o (if (string? into) (hash-set o base into) o)]
+           [o (if (zero? (hash-count sib*)) (hash-remove o k) (hash-set o k sib*))])
+      o)))
+
+;; read-narrative? : Resource Site -> (string -> boolean)   whether a narrative's div is one the
+;; IG Publisher read rather than kept as it made it: one the resource's source holds, and any of a
+;; resource that is no example (a definition's narrative is made as text and read)
+(define (read-narrative? r s)
+  (if (not ((site-example? s) r))
+      (lambda (div) #t)
+      (let ([held (let walk ([v r] [acc (hash)])
+                    (cond [(hash? v) (for/fold ([acc (let ([d (hash-ref v 'div #f)]) (if (string? d) (hash-set acc d #t) acc))])
+                                               ([x (in-hash-values v)])
+                                       (walk x acc))]
+                          [(list? v) (for/fold ([acc acc]) ([x (in-list v)]) (walk x acc))]
+                          [else acc]))])
+        (lambda (div) (hash-ref held div #f)))))
 
 ;; narrative-view : Maker   the `html` fragment: the resource's narrative as its page shows it
 ;; (PublisherGenerator renders it again for the page, without the header line a generated
@@ -1497,15 +1546,35 @@
 (define header-line #rx"<p class=\"res-header-id\"><b>[^<]*</b></p>")
 
 ;; in-language : json string -> json   a resource switched to a language (LanguageUtils.switchLanguage
-;; with markLanguage): it and every resource inside it but a contained one say they are in it.
-;; (What else switching does — a translation put in a text's place, a generated narrative made
-;; again in the language — needs translations or narratives this build does not have.)
-(define (in-language j lang)
+;; with markLanguage): it and every resource inside it but a contained one say they are in it; the
+;; copy is the resource as the publisher holds it, written: a value's translations are taken away
+;; (translated), one into the language taking the value's place; a narrative it read (`parsed?`:
+;; read-narrative?) is its XHTML written again
+;; (rewritten-xhtml), one it made is as it made it; a narrative that says it is in another language
+;; is left out of a resource switched (the status stays). (What else switching does — a translation put in a
+;; text's place, a generated narrative made again in the language — needs translations or
+;; narratives this build does not have.)
+(define (in-language j lang #:parsed? [parsed? (lambda (div) #t)])
+  (define (primary t) (car (string-split (string-downcase t) "-")))
+  (define (other-language? div)
+    (define m (regexp-match #rx"^<div[^>]*[ \t\r\n](?:xml:lang|lang)=\"([^\"]*)\"" div))
+    (and m (not (equal? (cadr m) "")) (not (equal? (primary (cadr m)) (primary lang)))))
+  (define (narrative t switched?)
+    (define div (hash-ref t 'div #f))
+    (cond
+      [(not (string? div)) t]
+      [(and switched? (other-language? div)) (hash-remove t 'div)]
+      [(parsed? div) (hash-set t 'div (or (rewritten-xhtml div) div))]
+      [else t]))
   (let walk ([v j] [contained? #f])
     (cond
       [(hash? v)
-       (define inner (for/hasheq ([(k x) (in-hash v)]) (values k (walk x (eq? k 'contained)))))
-       (if (and (string? (hash-ref v 'resourceType #f)) (not contained?)) (hash-set inner 'language lang) inner)]
+       (define resource? (string? (hash-ref v 'resourceType #f)))
+       (define inner (for/hasheq ([(k x) (in-hash (translated v lang))])
+                       (values k (if (and resource? (eq? k 'text) (hash? x))
+                                     (narrative x (not contained?))
+                                     (walk x (eq? k 'contained))))))
+       (if (and resource? (not contained?)) (hash-set inner 'language lang) inner)]
       [(list? v) (for/list ([x (in-list v)]) (walk x contained?))]
       [else v])))
 
@@ -1736,16 +1805,35 @@
                   "Patient-ex-contained-index-en.xhtml" "Patient-ex-contained-index.xhtml"
                   "Patient-ex-ip-statements-en.xhtml" "Patient-ex-ip-statements.xhtml"
                   "Patient-ex-json-html-en.xhtml" "Patient-ex-json-html.xhtml"
-                  "Patient-ex.json" "Patient-ex.escaped.json"))
+                  "Patient-ex.json" "Patient-ex.escaped.json" "../Patient-ex.json" "../en/Patient-ex.json"))
   ;; (this Site knows no definitions: a resource's elements are written by its type's)
   (check-equal? (cdr (assoc "Patient-ex.json" fr)) "{% raw %}{\"resourceType\":\"Patient\"}{% endraw %}")
   (check-equal? (cdr (assoc "Patient-ex.escaped.json" fr)) "{% raw %}{&quot;resourceType&quot;:&quot;Patient&quot;}{% endraw %}")
+  ;; the file a reader downloads, pretty printed, and its copy in each language
+  (check-equal? (cdr (assoc "../Patient-ex.json" fr)) "{\r\n  \"resourceType\" : \"Patient\"\r\n}")
   ;; the JSON tab: with no definitions here, the resource's type alone; a language's copy is the
   ;; resource switched to it (a resource inside it too, a contained one not)
   (check-true (string-contains? (cdr (assoc "Patient-ex-json-html.xhtml" fr)) "\"resourceType\" : \"Patient\""))
   (check-equal? (in-language (hasheq 'resourceType "Bundle" 'entry (list (hasheq 'resource (hasheq 'resourceType "Patient" 'contained (list (hasheq 'resourceType "Basic")))))) "en")
                 (hasheq 'resourceType "Bundle" 'language "en"
                         'entry (list (hasheq 'resource (hasheq 'resourceType "Patient" 'language "en" 'contained (list (hasheq 'resourceType "Basic")))))))
+  ;; a copy in a language: a read narrative written again, one in another language left out, a
+  ;; translation into the language in the value's place and every translation taken away
+  (define (tr l c) (hasheq 'url (extension-definition-url ext:translation)
+                           'extension (list (hasheq 'url "lang" 'valueCode l) (hasheq 'url "content" 'valueString c))))
+  (check-equal? (in-language (hasheq 'resourceType "Patient"
+                                     'text (hasheq 'status "generated" 'div "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p></p></div>")
+                                     'gender "x" '_gender (hasheq 'extension (list (tr "en" "y") (tr "fr" "z"))))
+                             "en")
+                (hasheq 'resourceType "Patient" 'language "en" 'gender "y"
+                        'text (hasheq 'status "generated" 'div "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p/></div>")))
+  (check-equal? (in-language (hasheq 'resourceType "Patient"
+                                     'text (hasheq 'status "generated" 'div "<div xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"fr-LU\"><p></p></div>"))
+                             "en" #:parsed? (lambda (d) #f))
+                (hasheq 'resourceType "Patient" 'language "en" 'text (hasheq 'status "generated")))
+  (check-equal? (in-language (hasheq 'resourceType "Patient" 'text (hasheq 'status "generated" 'div "<div><p></p></div>")) "en"
+                             #:parsed? (lambda (d) #f))
+                (hasheq 'resourceType "Patient" 'language "en" 'text (hasheq 'status "generated" 'div "<div><p></p></div>")))
   (check-equal? (cdr (assoc "Patient-ex-ip-statements.xhtml" fr)) "{% raw %}No use of external IP (other than from the FHIR specification){% endraw %}")
   (check-equal? (cdr (assoc "Patient-ex-maturity.xhtml" fr)) "{% raw %}{% endraw %}")
   (check-equal? (cdr (assoc "Patient-ex-status.xhtml" fr))

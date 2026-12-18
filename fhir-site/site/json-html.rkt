@@ -42,6 +42,7 @@
                           string?)]
           [escape-json (-> string? string?)]
           [json-compact (-> hash? (-> string? (or/c (cons/c hash? string?) #f)) string?)]
+          [json-download (-> hash? (-> string? (or/c (cons/c hash? string?) #f)) string?)]
           [xml-size (->* (hash? (-> string? (or/c (cons/c hash? string?) #f))) (#:up-to (or/c exact-nonnegative-integer? #f))
                          exact-nonnegative-integer?)]
           [map-primitives (-> hash? (-> string? (or/c (cons/c hash? string?) #f)) (-> string? string? any/c any/c) hash?)]))
@@ -182,15 +183,26 @@
 ;; the writer (JsonXhtmlRenderer)
 
 (struct level (array? [started? #:mutable]))
-;; A Writer writes into `out`; compact? the element model's JsonParser with no pretty printing
-;; and no html (a resource's .json include): no line breaks, no indents, `"name":`, text unescaped
-(struct writer (out [levels #:mutable] [href #:mutable] [compact? #:auto #:mutable]) #:auto-value #f)
+;; A Style is one of:
+;; - 'html      JsonXhtmlRenderer: every level indented, text escaped as XML, names may be links
+;; - 'compact   the element model's JsonParser with no pretty printing (a resource's .json
+;;              include): no line breaks, no indents, `"name":`, text unescaped
+;; - 'download  the element model's JsonParser pretty printing (the R.json a reader downloads):
+;;              objects indented, an array's items on the array's line or after `,` and a line
+;;              break at the indent of the objects around them, text unescaped
+;; A Writer writes into `out` in its style.
+(struct writer (out [levels #:mutable] [href #:mutable] [style #:auto #:mutable]) #:auto-value 'html)
 
 (define indent "  ")
 (define (put w s) (write-string s (writer-out w)))
-(define (indents w) (unless (writer-compact? w) (for ([_ (in-list (writer-levels w))]) (put w indent))))
-(define (break w) (unless (writer-compact? w) (put w "\r\n")))
-(define (html w s) (if (writer-compact? w) s (escape-xml s)))
+(define (html-style? w) (eq? (writer-style w) 'html))
+(define (indents w)
+  (case (writer-style w)
+    [(html) (for ([_ (in-list (writer-levels w))]) (put w indent))]
+    [(download) (for ([l (in-list (writer-levels w))] #:unless (level-array? l)) (put w indent))]
+    [else (void)]))
+(define (break w) (unless (eq? (writer-style w) 'compact) (put w "\r\n")))
+(define (html w s) (if (html-style? w) (escape-xml s) s))
 
 (define (check-in-array w)
   (define ls (writer-levels w))
@@ -214,13 +226,12 @@
 (define (begin-array w)
   (check-in-array w)
   (set-writer-levels! w (cons (level #t #f) (writer-levels w)))
-  (put w "[") (break w)
-  (indents w))
+  (put w "[")
+  (unless (eq? (writer-style w) 'download) (break w) (indents w)))
 
 (define (end-array w)
   (set-writer-levels! w (cdr (writer-levels w)))
-  (break w)
-  (indents w)
+  (unless (eq? (writer-style w) 'download) (break w) (indents w))
   (put w "]"))
 
 (define (name! w n)
@@ -233,7 +244,7 @@
   (when href (put w (string-append "<a href=\"" href "\">")))
   (put w (html w n))
   (when href (put w "</a>"))
-  (put w (if (writer-compact? w) "\":" "\" : "))
+  (put w (if (eq? (writer-style w) 'compact) "\":" "\" : "))
   (set-writer-href! w #f))
 
 (define (value-string! w s)
@@ -451,10 +462,18 @@
 
 ;; json-compact : Resource Structure -> string   the resource as the element model's JsonParser
 ;; writes it with no pretty printing: its .json include (and, escaped, its .escaped.json)
-(define (json-compact r structure)
+(define (json-compact r structure) (json-plain r structure 'compact))
+
+;; json-download : Resource Structure -> string   the resource as the element model's JsonParser
+;; writes it pretty printed: the R.json a reader downloads
+(define (json-download r structure) (json-plain r structure 'download))
+
+;; json-plain : Resource Structure Style -> string   the resource written, with no links, in a
+;; style that is not html
+(define (json-plain r structure style)
   (define o (open-output-string))
   (define w (writer o '() #f))
-  (set-writer-compact?! w #t)
+  (set-writer-style! w style)
   (define c (context structure (lambda (_) #f) #f #t))
   (define type (str r 'resourceType))
   (define s (structure type))
@@ -636,6 +655,14 @@
   ;; a primitive's extensions under its `_name`, after its value
   (define with-ext (hash-set r '_active (hasheq 'id "x")))
   (check-true (regexp-match? #rx"active</a>\" : true,\r\n  \"<a href=\"p.html#Patient.active\">_active</a>\" : {" (json-html with-ext structure ref)))
+  ;; the element model's JsonParser: compact (an include), and pretty printed (a download): objects
+  ;; indented, an array's items on its line or after `,` at the indent of the objects around them
+  (check-equal? (json-compact r structure)
+                "{\"resourceType\":\"Patient\",\"id\":\"p\",\"active\":true,\"name\":[{\"family\":\"O\\\"Brien\",\"given\":[\"A\",\"B\"]}],\"generalPractitioner\":[{\"reference\":\"Practitioner/a\"}]}")
+  (check-equal? (json-download (hash-set r 'name (list (hasheq 'given (list "A" "B")) (hasheq 'family "C"))) structure)
+                (string-append "{\r\n  \"resourceType\" : \"Patient\",\r\n  \"id\" : \"p\",\r\n  \"active\" : true,\r\n"
+                               "  \"name\" : [{\r\n    \"given\" : [\"A\",\r\n    \"B\"]\r\n  },\r\n  {\r\n    \"family\" : \"C\"\r\n  }],\r\n"
+                               "  \"generalPractitioner\" : [{\r\n    \"reference\" : \"Practitioner/a\"\r\n  }]\r\n}"))
   ;; escapeJson
   (check-equal? (escape-json "a\"b\\c\nd\u00A0") "a\\\"b\\\\c\\nd\\u00a0")
   ;; the XML's size: header, root with its namespace, primitives as value attributes
