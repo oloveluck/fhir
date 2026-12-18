@@ -747,8 +747,8 @@
                                (string<? (car a) (car b)))))))
 
 ;; project-lists : Project -> (listof (cons name string))   the includes of the guide as a whole:
-;; its lists of its resources (lists.rkt), for every resource type of its FHIR release, and its
-;; table of contents (toc.rkt)
+;; its lists of its resources (lists.rkt), for every resource type of its FHIR release, its table
+;; of contents (toc.rkt), and `../canonicals.json`, a file of the pages (data.rkt)
 (define (project-lists p)
   (define the-core (force (project-core p)))
   (define file (core-file the-core))
@@ -767,7 +767,9 @@
           (list-constants)
           ;; the table of contents (createToc), of the finished page tree
           (toc-includes (hash-ref (hash-ref (finished-ig (grouped-ig ig (groupings-of (project-template p)))) 'definition) 'page)
-                        (project-languages p))))
+                        (project-languages p))
+          ;; the guide's canonical resources as a page of their own, beside the site's data
+          (list (cons "../canonicals.json" (canonicals-text (canonicals (project-resources p) (project-guide p)))))))
 
 ;; project-guide-includes : Project -> (listof (cons name string))   the "Cross" fragments of the
 ;; guide as a whole (guide-includes.rkt): the cross-version analysis of an R4 or R4B guide over its

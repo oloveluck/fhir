@@ -13,7 +13,7 @@
 ;;;   page of the package that publishes it).
 ;;;   A Known is (url -> Base | #f): the definitions a site can link to.
 
-(require racket/contract racket/list racket/string racket/match racket/date
+(require racket/contract (only-in json jsexpr->string) racket/list racket/string racket/match racket/date
          fhir/kernel/extension-definition
          (only-in fhir/igtools/extensions ext:structuredefinition-fmm ext:obligation
                   ext:structuredefinition-conformance-derivedFrom)
@@ -29,6 +29,8 @@
 (provide (struct-out base)
          (contract-out
           [canonicals (-> (listof hash?) hash? (listof hash?))]
+          [canonicals-text (-> (listof hash?) string?)]
+          [java-json (->* (any/c) (#:order (listof symbol?)) string?)]
           [with-guide-defaults (-> hash? hash? hash?)]
           [package-paths (-> hash? hash? hash?)]
           [known-definitions (->* ((listof hash?) hash?)
@@ -83,6 +85,45 @@
       (hasheq 'id (hash-ref r 'id) 'type (hash-ref r 'resourceType) 'url (hash-ref r 'url)
               'version (hash-ref r 'version 'null) 'name (hash-ref r 'name 'null))))
   (sort rows string<? #:key (lambda (row) (hash-ref row 'url))))
+
+;; canonicals-text : (listof json) -> string   the same rows as the page `canonicals.json` at the
+;; site's root, which the publisher writes with its own JSON writer (pretty, keys in the order it
+;; put them, a line break at the end)
+(define (canonicals-text rows)
+  (string-append (java-json rows #:order '(id type url version name oids alt-urls)) "\n"))
+
+;; java-json : json #:order (listof symbol) -> string   a value as the IG Publisher's own JSON
+;; writer prints it pretty (org.hl7.fhir.utilities.json.parser.JsonParser.compose): two spaces an
+;; object level, ` : ` after a name, an array's items one after another at its object's indent,
+;; nothing after the last. An object's keys come in `order`, the others after it in name order.
+(define (java-json v #:order [order '()])
+  (define (rank k) (or (index-of order k) (length order)))
+  (define (before? a b)
+    (let ([ra (rank a)] [rb (rank b)])
+      (if (= ra rb) (string<? (symbol->string a) (symbol->string b)) (< ra rb))))
+  (define o (open-output-string))
+  (define (indent d) (write-string (make-string (* 2 d) #\space) o))
+  (let value ([v v] [d 0])
+    (cond
+      [(hash? v)
+       (write-string "{" o)
+       (for ([k (in-list (sort (hash-keys v) before?))] [i (in-naturals)])
+         (write-string (if (zero? i) "\n" ",\n") o)
+         (indent (add1 d))
+         (write-string (jsexpr->string (symbol->string k)) o)
+         (write-string " : " o)
+         (value (hash-ref v k) (add1 d)))
+       (write-string "\n" o)
+       (indent d)
+       (write-string "}" o)]
+      [(list? v)
+       (write-string "[" o)
+       (for ([x (in-list v)] [i (in-naturals)])
+         (unless (zero? i) (write-string ",\n" o) (indent d))
+         (value x d))
+       (write-string "]" o)]
+      [else (write-string (jsexpr->string v) o)]))
+  (get-output-string o))
 
 ;; ---------------------------------------------------------------------------------------------
 ;; where definitions are on the web
@@ -662,6 +703,10 @@
   (check-equal? (hash-ref e 'date) "now")
   (check-equal? (map (lambda (r) (hash-ref r 'id)) (canonicals (list p1 ig lm) ig))
                 '("g" "LM" "p1"))
+  (check-equal? (java-json (list (hasheq 'url "u" 'id "a" 'zz 1 'name 'null) (hasheq)) #:order '(id url))
+                "[{\n  \"id\" : \"a\",\n  \"url\" : \"u\",\n  \"name\" : null,\n  \"zz\" : 1\n},\n{\n}]")
+  (check-equal? (java-json (hasheq 'a (list 1 (hasheq 'b 2)))) "{\n  \"a\" : [1,\n  {\n    \"b\" : 2\n  }]\n}")
+  (check-equal? (canonicals-text '()) "[]\n")
   ;; resources.json: a definition inherits the guide's maturity and standards status (marked so),
   ;; its publisher and version; an example that is no definition is informative
   (define ig* (hash-set* ig 'publisher "P" 'contact (list (hasheq 'telecom (list (hasheq 'system "url" 'value "http://p"))))

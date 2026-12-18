@@ -398,7 +398,11 @@
       (for/list ([l (in-list (if old (hash-ref old 'lists '()) '()))] #:unless (hash-ref now l #f)) l)))
   (for ([l (in-list gone-lists)])
     (define f (build-path includes l))
-    (when (file-exists? f) (delete-file f)))
+    (when (file-exists? f) (delete-file f))
+    ;; a list that is a file of the pages was copied into the site as well
+    (when (string-prefix? l "../")
+      (define copied (build-path site (substring l 3)))
+      (when (file-exists? copied) (delete-file copied))))
   ;; ---- the units as they stand now: the last build's for the resources still here, with those
   ;; made now in their places
   (define units
