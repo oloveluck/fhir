@@ -9,6 +9,17 @@
 (module+ test
   (require rackunit fhir/kernel/spec-driven (prefix-in core: fhir/core/r4/codes)
            (prefix-in tools: fhir/igtools/codes))
+  (test-case "site/terminology-lists.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/terminology-lists.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("http://terminology.hl7.org/CodeSystem/v3-"
+                          . "a prefix of the IG Publisher's own table of where a code system comes from (CrossViewRenderer.describeSource, written there by hand)")
+                         ("http://terminology.hl7.org/CodeSystem/v2-"
+                          . "a prefix of the same table")))
+     '()))
   (test-case "site/narrative.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/narrative.rkt" "fhir")

@@ -862,9 +862,28 @@ ActorDefinition (the publisher's in-memory model of it is part R6: `capabilities
 their R5 form, with "X" anchors into R5's pages). A bare build still lacks the narratives of
 the four types this build redraws (actors, Bundles, the server statement, the operation;
 10 includes), the expansions only a terminology server makes
-(24), the guide-level JSON reports (the code system and value set lists, the OpenAPI file),
-the spreadsheets and CSV
+(24), the OpenAPI file, the spreadsheets and CSV
 files, the Schematron, the package downloads; the XML and Turtle forms are out of scope.
+
+*The value set and code system lists* (`terminology-lists.rkt`; PublisherGenerator's
+`generateSummaryOutputsBefore`, `saveVSList`, `saveCSList`, and CrossViewRenderer's
+`buildDefined…List`, `buildUsed…List`, `renderVSList`, `renderCSList`, `describeSource`). Six
+lists, each a fragment (and one a language) and, beside the site, a JSON file and a CSV file:
+the guide's own value sets and code systems; those its definitions bind in their differentials
+(and every value set of the guide) with the code systems those value sets include; and the same
+over snapshots and imported value sets. A referenced term is read where the build's context holds
+it, else from the terminology server's answers the guide keeps (`input-cache/txcache`, value sets
+and code systems); a code system named with a version resolves only to that version (R4's
+`v2-0360|2.7` resolves to nothing, as in the publisher). An additional binding counts (R4 states it
+as the tools package's extension); the maximum and minimum value set extensions do not. The
+publisher's own slips are kept: the value set JSON's key is `codeSystems`, its `sources` repeat the
+OIDs, its CSV has ten headers and nine columns, and the code system lists ask whether versions
+differ of the last value set list. IPS (36, 40, 144, 0, 13, 80 entries): the two lists of the
+guide's own terms the official files byte for byte; the four reference lists every entry the
+same. What cannot be the same: a term's "uses" are a Java `HashSet` of resources, iterated in
+identity-hash order, so they come here in the order found (compared as sets they are the
+publisher's). One cell differs, named: the publisher shows R4's Common Languages value set as not
+experimental, which its package says it is.
 
 ## 5. Decisions for the owner
 

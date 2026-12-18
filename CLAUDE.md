@@ -6711,8 +6711,7 @@ the `R.json` a reader downloads (root and each language's folder).
   writes with its own writer is `java-json` (data.rkt); one it writes with Gson, `gson-json`
   (usage-stats.rkt, with Gson's HTML escapes).
 - What a bare IPS build still lacks is listed in the plan: other types' narratives, server-made
-  expansions, the code system and value set lists, the OpenAPI file, spreadsheets, CSV,
-  Schematron, the package downloads.
+  expansions, the OpenAPI file, spreadsheets, CSV, Schematron, the package downloads.
 - Method: the publisher's in-memory model of R5 types is part R6 (`capabilities` gone, an R6
   `baseDefinition` added): an official file is evidence of the publisher, not of the
   specification — say such a difference, do not copy it.
@@ -6741,3 +6740,18 @@ entries followed to their anchor on the Bundle's page, the first of the guide's 
 url): 98 of IPS's 99 the official ones; the language copies rewrite every narrative inside a
 resource and drop an inner `xmlns` that repeats its parent's (xhtml.rkt `inner-namespace`). Not
 yet: the types with renderers of their own that are not ported (a Consent is IPS's one case).
+
+## The value set and code system lists (2026-12-18; `docs/ig-publisher-plan.md`, the section of that name)
+The next of the remaining features. `fhir-site/site/terminology-lists.rkt` writes the publisher's
+six lists (`valueset-list`, `valueset-ref-list`, `valueset-ref-all-list` and the three of code
+systems), each as a fragment and as `../<name>.json` and `../<name>.csv`, among the guide includes
+(`project-guide-includes`, through `fragments.rkt`'s `guide-terminology-lists`, which reads terms
+from the site's definitions, then from the terminology server's kept answers). IPS: the guide's own
+two lists byte for byte; the four reference lists every entry the same, their "uses" in the order
+found (the publisher's is a `HashSet` of resources in identity-hash order); one cell named (R4's
+Common Languages shown as not experimental by the publisher). Method: compare a list keyed by its
+items first — two misreadings were found that way (a code system's uses are the VALUE SETS that
+include it, not the profiles that bind those; a code system named `url|version` resolves only to
+that version) — then the order; and check what a lookup returns for a versioned canonical (the
+site's definitions answer the url whatever the version).
+

@@ -66,6 +66,7 @@
                   code:type-derivation-rule code:publication-status code:extension-context-type
                   code:contact-point-system code:codesystem-content-mode)
          fhir/site/phrases fhir/site/xhtml fhir/site/definitions fhir/site/reads
+         (only-in fhir/site/terminology-lists terminology-lists term)
          (only-in fhir/site/commonmark commonmark->html)
          (only-in fhir/site/narrative nctx nctx-defs nctx-code-display nctx-resolve nctx-markdown nctx-naming-system
                   narrative+status narrated? current-iso-months?)
@@ -108,6 +109,7 @@
           [wrap-liquid (-> string? string?)]
           [guide-ip-statements-text (-> site? (listof hash?) string?)]
           [guide-usage-stats-text (-> site? (listof hash?) string?)]
+          [guide-terminology-lists (-> site? (listof hash?) (listof (cons/c string? string?)))]
           [escape-xml (-> (or/c string? #f) string?)]))
 
 (struct per-language (plain each))
@@ -1192,6 +1194,41 @@
                      r s)))
   (define ig (for/first ([r (in-list resources)] [d (in-list downloads)] #:when (guide? r s)) d))
   (usage-stats downloads (or ig (published-guide (site-ig s) #:pages? #f))))
+
+;; guide-terminology-lists : Site (listof Resource) -> (listof (cons string string))   the guide's lists
+;; of value sets and code systems (terminology-lists.rkt): fragments, and beside the site their JSON
+;; and CSV. A canonical is read as the build's context holds it (the guide's own as published), then
+;; from the terminology server's answers the guide keeps
+(define (guide-terminology-lists s resources)
+  (define ig (site-ig s))
+  (define (publish r) (published-resource r ig #:example? (and ((site-example? s) r) #t) #:run-date (site-run-date s)))
+  (define published (for/hash ([r (in-list resources)] #:when (hash-ref r 'url #f)) (values (hash-ref r 'url) (publish r))))
+  (define (own r) (hash-ref published (hash-ref r 'url #f) (lambda () (publish r))))
+  (define (page r) (format "~a-~a.html" (hash-ref r 'resourceType "") (hash-ref r 'id "")))
+  (define (held type)
+    (lambda (u)
+      ;; a canonical with a version: the definition of that url, if it is of that version (a code
+      ;; system), or whichever version the context holds (a value set, as findTxResource falls back)
+      (define parts (string-split u "|"))
+      (define d (let ([d (or ((site-definitions s) u) (and (pair? (cdr parts)) ((site-definitions s) (car parts))))])
+                  (and d (or (equal? type "ValueSet") (null? (cdr parts))
+                             (equal? (hash-ref (def-resource d) 'version #f) (cadr parts)))
+                       d)))
+      (define r (and d (def-resource d)))
+      (cond
+        [(and r (equal? (hash-ref r 'resourceType #f) type))
+         (define mine (hash-ref published (hash-ref r 'url #f) #f))
+         (if (and mine (not (regexp-match? #rx"^[a-zA-Z][a-zA-Z0-9+.-]*:" (or (def-path d) ""))))
+             (term mine (or (def-path d) (page mine)) (def-package-id d) #t)
+             (term r (or (def-path d) "") (def-package-id d) #f))]
+        [((site-fetched-value-set s) u)
+         => (lambda (p) (and (equal? (hash-ref (car p) 'resourceType #f) type) (term (car p) (cdr p) #f #f)))]
+        [else #f])))
+  (terminology-lists #:resources resources #:own own #:page page
+                     #:snapshot (lambda (sd) (let ([x (drawn-snapshot s sd)])
+                                               (if x (hash-ref (hash-ref x 'snapshot (hasheq)) 'element '()) '())))
+                     #:value-set (held "ValueSet") #:code-system (held "CodeSystem")
+                     #:version (hash-ref ig 'version #f) #:languages (site-languages s)))
 
 ;; grid-view : Maker   grid: the snapshot's must-support elements under its root, as a grid of their
 ;; constraints and usage (empty for a snapshot with no elements)
