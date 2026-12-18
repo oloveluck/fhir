@@ -16,21 +16,25 @@
 ;;;   and web address (#f where the IG Publisher has none: the guide being built has no web address,
 ;;;   the made Base no package), and that package's manifest (#f for the guide's own and Base).
 ;;;   A Package is (list manifest internals definitions): its package.json, its other/spec.internals
-;;;   and its definitions by url (hash url -> jsexpr).
+;;;   and its definitions by url (hash url -> jsexpr, or a promise of one: a package holds thousands
+;;;   of definitions and a build asks for some tens, so a definition is read when first asked for).
 ;;;   A Definitions is (string -> Def|#f), a canonical (a `|version` ignored) to its Def.
 
-(require racket/contract racket/list racket/string
+(require racket/contract racket/list racket/string racket/promise
          (only-in fhir/core/r4/codes code:type-derivation-rule code:codesystem-content-mode
                   code:publication-status code:structure-definition-kind)
          (only-in fhir/site/data with-guide-defaults package-paths))
 
-(provide (struct-out def)
+(provide def def? def-resource def-path def-package-id def-package-web def-package
          (contract-out
           [definition-index (->* ((listof hash?) hash?) (#:packages (listof list?)) (-> string? (or/c def? #f)))]
           [pinned (-> (-> string? (or/c def? #f)) (or/c string? #f) string? string?)]
           [pinned-value-set (-> (-> string? (or/c def? #f)) (or/c string? #f) hash? hash?)]))
 
-(struct def (resource path package-id package-web package) #:transparent)
+(struct def (held path package-id package-web package) #:transparent)
+
+;; def-resource : Def -> jsexpr   the definition, read at its first use
+(define (def-resource d) (let ([h (def-held d)]) (if (promise? h) (force h) h)))
 
 (define (str r k) (let ([v (hash-ref r k #f)]) (and (string? v) v)))
 
@@ -128,10 +132,13 @@
                              [paths (in-value (package-paths (first p) (second p)))]
                              [(u d) (in-hash (third p))])
       (define core? (equal? (hash-ref (first p) 'canonical #f) core-canonical))
+      ;; a core type's definition is at the canonical its type names, so only those are read here
       (define override
-        (and core? (equal? (str d 'resourceType) "StructureDefinition")
-             (equal? (str d 'derivation) (code:type-derivation-rule "specialization"))
-             (hash-ref core-overrides (or (str d 'type) "") #f)))
+        (and core? (hash-has-key? core-overrides (last (string-split u "/")))
+             (let ([d (if (promise? d) (force d) d)])
+               (and (equal? (str d 'resourceType) "StructureDefinition")
+                    (equal? (str d 'derivation) (code:type-derivation-rule "specialization"))
+                    (hash-ref core-overrides (or (str d 'type) "") #f)))))
       (define path (or (and override
                             (let ([web (package-paths (first p) (hasheq 'paths (hasheq (string->symbol u) override)))])
                               (hash-ref web u)))

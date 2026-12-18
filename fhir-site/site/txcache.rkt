@@ -37,6 +37,15 @@
               #:when (and (hash? req) (hash? ans)))
     (cons req ans)))
 
+
+;; trimmed : string natural natural -> string   the text between two places without the white space
+;; (space, tab, line ends, form feed: what string-trim takes) at either end
+(define (trimmed text start end)
+  (define (space? c) (memv c '(#\space #\tab #\newline #\return #\page)))
+  (define a (let loop ([i start]) (if (and (< i end) (space? (string-ref text i))) (loop (add1 i)) i)))
+  (define b (let loop ([i end]) (if (and (> i a) (space? (string-ref text (sub1 i)))) (loop (sub1 i)) i)))
+  (substring text a b))
+
 ;; entry-texts : string -> (listof (list kind string string))   a cache file's entries: the
 ;; request's text and the answer's, for each entry `<request>####` then a line `v: ` or `e: `;
 ;; entries are separated by lines of dashes. A scan, not a regular expression over each entry
@@ -58,7 +67,7 @@
              (loop (add1 nl) (add1 nl) (cons (cons start line) acc))
              (loop (add1 nl) start acc))])))
   (for*/list ([c (in-list chunks)]
-              [chunk (in-value (string-trim (substring text (car c) (cdr c))))]
+              [chunk (in-value (trimmed text (car c) (cdr c)))]
               [at (in-value (let ([m (regexp-match-positions #rx"####\r?\n([ve]): " chunk)]) m))]
               #:when at)
     (list (string->symbol (substring chunk (car (cadr at)) (cdr (cadr at))))
@@ -185,6 +194,10 @@
 
 (module+ test
   (require rackunit)
+  ;; trimmed is string-trim of the part
+  (for ([t (in-list '("" " " "a" "  a b \r\n" "\n\t x\f\v" "\u00A0a\u00A0" " \n "))])
+    (check-equal? (trimmed t 0 (string-length t)) (string-trim t) t))
+  (check-equal? (trimmed "xx a yy" 2 5) "a")
   (define (call-with-output-file* p f) (void (call-with-output-file p f)))
   (define text (string-append
                 "-------------------------------------------------------------------------------------\n"

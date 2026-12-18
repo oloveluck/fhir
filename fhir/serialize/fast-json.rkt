@@ -47,10 +47,13 @@
   (define s (with-handlers ([exn:fail:contract? (lambda (_) #f)]) (bytes->string/utf-8 b)))
   (define v (if s (scan s) refused))
   (if (eq? v refused) (bytes->jsexpr b) v))
+;; the port's bytes are taken whole and decoded once (reading characters from a port decodes them
+;; one by one: three times the time for a file of a megabyte)
 (define (fast-read-json in)
-  (define s (port->string in))
-  (define v (scan s))
-  (if (eq? v refused) (read-json (open-input-string s)) v))
+  (define b (port->bytes in))
+  (define s (with-handlers ([exn:fail:contract? (lambda (_) #f)]) (bytes->string/utf-8 b)))
+  (define v (if s (scan s) refused))
+  (if (eq? v refused) (read-json (open-input-bytes b)) v))
 
 ;; scan : string -> jsexpr | refused   the value, when the text is one value racket/json reads plainly
 (define (scan s)

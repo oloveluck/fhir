@@ -94,6 +94,43 @@
          (let-values ([(m rs ex) (read-package tgz #:select (lambda (f) (regexp-match? rx f)))]) (map cdr rs))
          '())]))
 
+;; package-definitions : string string -> (hash url -> (promise jsexpr))   a package's
+;; StructureDefinitions, ValueSets, CodeSystems and OperationDefinitions by canonical, each read when
+;; first forced. The publisher's cache says each file's type and url in its .index.json; an archive
+;; of this toolkit's is indexed by fhir/package-store (and its OperationDefinitions, which that
+;; index leaves out, are read at once: a guide has a few).
+(define defining-types '("StructureDefinition" "ValueSet" "CodeSystem" "OperationDefinition"))
+(define (package-definitions name version)
+  (define d (publisher-cache name version))
+  (define index (and d (let ([f (build-path d ".index.json")])
+                         (and (file-exists? f) (call-with-input-file f fast-read-json)))))
+  (cond
+    [(and index (list? (hash-ref index 'files #f)))
+     ;; in the order of the files' names, as a listing of the folder reads them: of two files that
+     ;; state one url the later is the package's
+     (for/hash ([e (in-list (sort (filter (lambda (e) (and (hash? e) (string? (hash-ref e 'filename #f)))) (hash-ref index 'files))
+                                  string<? #:key (lambda (e) (hash-ref e 'filename))))]
+                #:when (and (member (hash-ref e 'resourceType #f) defining-types)
+                            (string? (hash-ref e 'url #f))
+                            (regexp-match? #rx"^(StructureDefinition|ValueSet|CodeSystem|OperationDefinition)-.*[.]json$" (hash-ref e 'filename))))
+       (define f (build-path d (hash-ref e 'filename)))
+       (values (hash-ref e 'url) (delay (call-with-input-file f fast-read-json))))]
+    [d
+     (for/hash ([j (in-list (package-resources name version #rx"^(StructureDefinition|ValueSet|CodeSystem|OperationDefinition)-.*[.]json$"))]
+                #:when (string? (hash-ref j 'url #f)))
+       (values (hash-ref j 'url) j))]
+    [else
+     (define tgz (find-package name version))
+     (if tgz
+         (for/fold ([h (for/hash ([e (in-list (package-entries tgz))]
+                                  #:when (and (member (package-entry-kind e) defining-types) (package-entry-url e)))
+                         (values (package-entry-url e) (delay (fast-bytes->jsexpr (entry-bytes e)))))])
+                   ([j (in-list (let-values ([(m rs ex) (read-package tgz #:select (lambda (f) (regexp-match? #rx"^OperationDefinition-.*[.]json$" f)))])
+                                  (map cdr rs)))]
+                    #:when (string? (hash-ref j 'url #f)))
+           (hash-set h (hash-ref j 'url) j))
+         (hash))]))
+
 ;; dependencies-of : string string -> (listof Dependency)   what a package's manifest depends on
 (define (dependencies-of name version)
   (define m (package-json name version "package.json"))
@@ -130,7 +167,7 @@
         [else '()]))
 
 ;; read-core : -> Core   the R4 core specification's package: its manifest, its spec.internals and
-;; its StructureDefinitions, ValueSets and CodeSystems by canonical
+;; its StructureDefinitions, ValueSets and CodeSystems by canonical, each read when first forced
 (define (read-core)
   (define file (spec-package-path "hl7.fhir.r4.core.tgz"))
   (core file
@@ -138,11 +175,10 @@
         (fast-bytes->jsexpr
          (string->bytes/utf-8
           (regexp-replace #rx"^\uFEFF" (package-file file (list "other/spec.internals" "package/other/spec.internals")) "")))
-        (for*/hash ([e (in-list (package-entries file))]
-                    #:when (member (package-entry-kind e) '("StructureDefinition" "ValueSet" "CodeSystem"))
-                    [j (in-value (fast-bytes->jsexpr (entry-bytes e)))]
-                    #:when (hash? j))
-          (values (hash-ref j 'url) j))))
+        (for/hash ([e (in-list (package-entries file))]
+                   #:when (and (member (package-entry-kind e) '("StructureDefinition" "ValueSet" "CodeSystem"))
+                               (package-entry-url e)))
+          (values (package-entry-url e) (delay (fast-bytes->jsexpr (entry-bytes e)))))))
 
 ;; open-project : path #:snapshots #:formats -> Project
 ;; `snapshots`: 'own draws each profile from the snapshot generated here; 'published from the one the
@@ -192,9 +228,7 @@
     (define m (package-json (car d) (cdr d) "package.json"))
     (and m
          (list m (or (package-json (car d) (cdr d) "other/spec.internals") (hasheq))
-               (for/hash ([j (in-list (package-resources (car d) (cdr d) #rx"^(StructureDefinition|ValueSet|CodeSystem|OperationDefinition)-.*[.]json$"))]
-                          #:when (string? (hash-ref j 'url #f)))
-                 (values (hash-ref j 'url) j)))))
+               (package-definitions (car d) (cdr d)))))
   (define definitions
     (definition-index resources ig
       #:packages (cons (list core-manifest core-internals (core-definitions the-core)) (filter values (map content linked)))))
@@ -337,12 +371,12 @@
   (define the-core (force (project-core p)))
   (define core-manifest (core-manifest* the-core))
   (define core-internals (core-internals* the-core))
-  (define by-url (core-definitions the-core))
+  (define (by-url u) (let ([d (hash-ref (core-definitions the-core) u #f)]) (and d (force d))))
   (define core-sds
-    (for/list ([e (in-list (package-entries (core-file the-core)))]
-               #:when (equal? (package-entry-kind e) "StructureDefinition")
-               [j (in-value (hash-ref by-url (package-entry-url e) #f))]
-               #:when j)
+    (for*/list ([e (in-list (package-entries (core-file the-core)))]
+                #:when (and (equal? (package-entry-kind e) "StructureDefinition") (package-entry-url e))
+                [j (in-value (by-url (package-entry-url e)))]
+                #:when (hash? j))
       j))
   (list
    (cons "info.json" (info-json ig))
@@ -356,10 +390,10 @@
          (structure-definitions resources guide
                                 (known-definitions resources guide
                                                    #:packages (list (cons core-manifest core-internals))
-                                                   #:definition (lambda (u) (hash-ref by-url u #f)))
+                                                   #:definition by-url)
                                 #:languages languages #:generated generated))
    (cons "languages.json"
-         (languages-json ig (hash-ref by-url "http://hl7.org/fhir/ValueSet/languages" #f)))
+         (languages-json ig (by-url "http://hl7.org/fhir/ValueSet/languages")))
    (cons "stringsBase.json" (call-with-input-file (build-path template "translations" "stringsBase.json") read-json))
    (cons "resources.json"
          (let ([files (sort (for/list ([r (in-list resources)])
