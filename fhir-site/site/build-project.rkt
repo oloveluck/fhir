@@ -53,7 +53,7 @@
 ;;;   (#f: every kind). A Made is (list key kind files reads stamps) with files (name . written?)
 ;;;   and the stamps of the snapshots among the reads, as whoever generated them saw them.
 
-(require racket/contract racket/file racket/list racket/path racket/string racket/fasl json
+(require racket/set racket/contract racket/file racket/list racket/path racket/string racket/fasl json
          racket/promise
          (only-in fhir/parallel make-worker-pool pool-map close-worker-pool)
          fhir/site/project fhir/site/build (only-in fhir/site/markdown markdown->html)
@@ -483,7 +483,8 @@
            (define tmp (build-path out ".fhir-site" "state.tmp"))
            (call-with-output-file tmp #:exists 'truncate/replace (lambda (o) (s-exp->fasl state o)))
            (rename-file-or-directory tmp state-file #t)))
-  (define made-files (for*/sum ([m (in-list made)]) (length (third m))))
+  ;; distinct names: two units may write one file (a tree image two tables name)
+  (define made-files (set-count (for*/set ([m (in-list made)] [f (in-list (third m))]) (car f))))
   (built made-files (- (hash-count now-fragments) made-files)
          (if same-inputs? 0 (length stubs)) (if same-inputs? 0 (length data))
          (report-pages r) (report-copied r)

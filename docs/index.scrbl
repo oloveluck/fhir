@@ -322,6 +322,7 @@ page starts from an empty folder.
       (list "look up codes and expand value sets" "" @hyperlink["fhir-tx/index.html"]{fhir-tx})
       (list "build a server from a guide, its English implemented by a coding agent" "" @secref["build"])
       (list "run a FHIR server" "" @hyperlink["fhir-server/index.html"]{fhir-server})
+      (list "publish a guide's web site, as HL7's IG Publisher does" "" @secref["site"])
       (list "see mistakes in your editor as you type" "" @hyperlink["fhir-lsp/index.html"]{fhir-lsp})
       (list "let an AI agent do the work, with a record of what it did" "" @hyperlink["fhir-mcp/index.html"]{fhir-mcp})
       (list "use all of it from Python" "" @hyperlink["fhir-api/index.html"]{agentfhir}))]
@@ -450,6 +451,38 @@ guide's names (@hyperlink["https://oloveluck.github.io/cql/"]{cql}). Made from U
 QI-Core, it gives 97% of the elements the reference translator's own models for those guides
 have, with the same types and mappings.
 
+@section[#:tag "site"]{A guide's web site}
+
+HL7 publishes every implementation guide as a web site made by its IG Publisher, a Java program
+that runs Jekyll (Ruby) at the end. @tt{raco fhir-site build} makes the same site from the same
+project folder (the guide's FSH output, its pages and its template) with neither Java nor Ruby:
+
+@verbatim{
+$ raco fhir-site build ips -o out --jobs 4
+ips -> out/site
+  1320 pages rendered, 1444 files copied
+  made here: 7349 fragments, 1316 page stubs, 13 data files
+  ...
+  9.5 s (changes 0.0, data 0.5, stubs 0.5, lists 0.9, files 0.3, fragments 6.3, pages 0.8, state 0.1)
+$ raco fhir-site build ips -o out --jobs 4
+ips -> out/site
+  0 pages rendered, 0 files copied
+  made here: 0 fragments (7349 kept from the last build), 0 page stubs, 0 data files
+  0.4 s (changes 0.1, files 0.1, fragments 0.0, pages 0.1, state 0.1)
+}
+
+That is the International Patient Summary guide (IPS 2.0.1) on four cores. The official
+publisher takes about 210 seconds for it on the same machine. A second build makes only what a
+change reaches: nothing above, five or six seconds after an edit to one resource. Built again
+after any edit, the site is the site built from nothing, file for file; that is tested for
+fifteen kinds of edit on IPS.
+
+What it makes is held to an official run of IPS, file by file: the data files, the page stubs,
+the profile tables and snapshots, the JSON views and downloads, the tree images, the guide's
+lists, and the rendered pages. By default each page has a lighter frame of this toolkit's own,
+with no HL7 logo; @tt{--shell template} keeps the guide template's frame. Limits below say what
+it does not make yet.
+
 @section{Install}
 
 There are no downloads yet, so you build the tools once. You need
@@ -462,7 +495,8 @@ for r in fhir fhirpath vcl cql fml fsh sql-on-fhir; do
 done
 raco pkg install --link --auto --batch --no-docs \
   fhir/fhir fhir/fhir-spec fhirpath vcl fhir/fhir-tx fhir/fhir-validation \
-  cql fml fsh fhir/fhir-server fhir/fhir-lsp fhir/fhir-mcp sql-on-fhir
+  cql fml fsh fhir/fhir-server fhir/fhir-lsp fhir/fhir-mcp fhir/fhir-api \
+  fhir/fhir-site sql-on-fhir
 fhir/build-tools.sh dist
 export PATH="$PWD/dist/bin:$PATH"
 }
@@ -602,7 +636,9 @@ mistakes in the five text languages as you type. @tt{raco fhir-lsp}.}
 @item{@hyperlink["fhir-mcp/index.html"]{fhir-mcp}: the workspace an AI agent works in.
 @tt{raco fhir-mcp}.}
 @item{@hyperlink["fhir-api/index.html"]{fhir-api}: the toolkit from Python (the @tt{agentfhir}
-package) and from any other language: its functions over one small protocol. @tt{raco fhir-api}.}]
+package) and from any other language: its functions over one small protocol. @tt{raco fhir-api}.}
+@item{@tt{fhir-site}: a guide's web site, as the IG Publisher makes it (@secref["site"]).
+@tt{raco fhir-site}.}]
 
 @section{Words used here}
 
@@ -640,6 +676,10 @@ value set that lists its codes works.}
 @item{CQL computes FHIR Measures of every published kind but composite scoring, for subjects that
 are patients.}
 @item{The mapping language runs every transform but @tt{dateOp}.}
+@item{A guide's web site lacks, without an official run beside it, the narratives the
+IG Publisher writes for resources that have none, value set expansions only a terminology
+server makes, the code system and value set list files, the spreadsheets, CSV and Schematron
+files and the package downloads. The XML and Turtle views are not made.}
 @item{FHIR Shorthand reproduces most, not all, of what the reference compiler (SUSHI) writes for the
 published guides it is tested on; @tt{TESTING.md} in each repository has the numbers.}]
 
