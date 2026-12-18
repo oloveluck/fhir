@@ -814,6 +814,16 @@ and once from a bare copy of its project (`fsh-generated/`, `input/`, `sushi-con
   language's text named in that language's folder, the plain text's at the top. IPS: the bare
   build has the official run's 699 images exactly (48 drawn here, at zlib level 4 as the
   publisher's own are; the pack's are level 9), byte for byte.
+- **Three guide-level files beside the pages.** `canonicals.json` (data.rkt `canonicals-text`:
+  the rows of `_data/canonicals.json` as the publisher's own JSON writer prints them,
+  `java-json`), `url-literals.json` (`{}`: the urls a data set names, and a guide with no
+  `dataset` parameter names none; with one the file is not made), and `usage-stats.json`
+  (`usage-stats.rkt`, the publisher's ExtensionTracker: the guide's package, its extensions with
+  their value types, its profiles by type, where each extension is used — read off every resource
+  as its download writes it, the guide's own among them, and the definitions' snapshots — written
+  as Gson pretty-prints). IPS: the first two the official files byte for byte; `usage-stats.json`
+  the official file but for the ActorDefinition named below (made from the official downloads,
+  it is the official file exactly).
 
 *What still differs, named.* The five example Bundles (their entries carry narratives the
 publisher generates, which this build does not make: their JSON, JSON tab and downloads); one
@@ -821,8 +831,8 @@ ActorDefinition (the publisher's in-memory model of it is part R6: `capabilities
 `baseDefinition` added); the JSON tab of the three ActorDefinitions (drawn by the publisher in
 their R5 form, with "X" anchors into R5's pages). A bare build still lacks the narratives of
 resources other than value sets (49 includes), the expansions only a terminology server makes
-(24), the guide-level JSON reports (`canonicals.json`, the code system and value set lists,
-`usage-stats.json`, the OpenAPI file), the spreadsheets and CSV
+(24), the guide-level JSON reports (the code system and value set lists, the OpenAPI file),
+the spreadsheets and CSV
 files, the Schematron, the package downloads; the XML and Turtle forms are out of scope.
 
 ## 5. Decisions for the owner

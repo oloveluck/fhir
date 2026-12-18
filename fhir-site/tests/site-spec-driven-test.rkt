@@ -288,6 +288,21 @@
                          ("http://hl7.org/fhir" . "the core specification's canonical, which tells its package from a guide's")
                          ("0" . "a maturity level (structuredefinition-fmm's integer), which the IG Publisher colours as draft")))
      '()))
+  (test-case "site/usage-stats.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/usage-stats.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed '(("extension" . "an element's name, by which an extension is told from what holds it")))
+     '()))
+  (test-case "site/cross-version.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/cross-version.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed '(("value" . "the start of an extension's value[x] key, value<Type>")
+                                   ("Basic" . "the resource type the version converter writes an R5 type as")))
+     '()))
   (test-case "site/pseudo-json.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/pseudo-json.rkt" "fhir")

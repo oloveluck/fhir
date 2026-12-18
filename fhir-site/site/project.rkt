@@ -748,7 +748,8 @@
 
 ;; project-lists : Project -> (listof (cons name string))   the includes of the guide as a whole:
 ;; its lists of its resources (lists.rkt), for every resource type of its FHIR release, its table
-;; of contents (toc.rkt), and `../canonicals.json`, a file of the pages (data.rkt)
+;; of contents (toc.rkt), and two files of the pages: `../canonicals.json` (data.rkt) and
+;; `../url-literals.json`
 (define (project-lists p)
   (define the-core (force (project-core p)))
   (define file (core-file the-core))
@@ -769,7 +770,12 @@
           (toc-includes (hash-ref (hash-ref (finished-ig (grouped-ig ig (groupings-of (project-template p)))) 'definition) 'page)
                         (project-languages p))
           ;; the guide's canonical resources as a page of their own, beside the site's data
-          (list (cons "../canonicals.json" (canonicals-text (canonicals (project-resources p) (project-guide p)))))))
+          (list (cons "../canonicals.json" (canonicals-text (canonicals (project-resources p) (project-guide p)))))
+          ;; the urls the guide's data sets name, where they are: none without a data set (a data
+          ;; set is not read here: then the file is not made)
+          (if (null? (ig-parameter-values ig (code:ig-parameters "dataset")))
+              (list (cons "../url-literals.json" "{}"))
+              '())))
 
 ;; project-guide-includes : Project -> (listof (cons name string))   the "Cross" fragments of the
 ;; guide as a whole (guide-includes.rkt): the cross-version analysis of an R4 or R4B guide over its
@@ -815,7 +821,9 @@
    (let ([body (string-append "{% raw %}" (guide-ip-statements-text (project-site p) (map cdr (guide-files (project-resources p))))
                               "<!--$$1$$-->{% endraw %}")])
      (append (for/list ([l (in-list languages)]) (cons (format "ip-statements-~a.xhtml" l) body))
-             (list (cons "ip-statements.xhtml" body))))))
+             (list (cons "ip-statements.xhtml" body))))
+   ;; the summary of the guide the publisher writes beside the site
+   (list (cons "../usage-stats.json" (guide-usage-stats-text (project-site p) (map cdr (guide-files (project-resources p))))))))
 
 
 ;; resource-types : path -> (values (listof string) (listof string) (listof string))   the release's

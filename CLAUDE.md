@@ -6705,8 +6705,14 @@ the `R.json` a reader downloads (root and each language's folder).
   unit writes the `tbl_bck*.png` its tables named and the publication pack lacks, as page files
   (a unit's file content may be BYTES), per the text that named them (a language's text: its
   folder). Recorded where `background-name` runs, not by scanning the text (3.7 s of CPU).
+- **Guide-level files beside the pages** are lists or guide includes named `../<file>`
+  (`canonicals.json`, `url-literals.json`, `usage-stats.json`): written among the pages, copied
+  again when made anew, deleted from the site when no longer made. A JSON file the publisher
+  writes with its own writer is `java-json` (data.rkt); one it writes with Gson, `gson-json`
+  (usage-stats.rkt, with Gson's HTML escapes).
 - What a bare IPS build still lacks is listed in the plan: other types' narratives, server-made
-  expansions, the guide-level JSON reports, spreadsheets, CSV, Schematron, the package downloads.
+  expansions, the code system and value set lists, the OpenAPI file, spreadsheets, CSV,
+  Schematron, the package downloads.
 - Method: the publisher's in-memory model of R5 types is part R6 (`capabilities` gone, an R6
   `baseDefinition` added): an official file is evidence of the publisher, not of the
   specification — say such a difference, do not copy it.

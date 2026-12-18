@@ -53,6 +53,7 @@
 
 (require racket/contract racket/list racket/string racket/match
          fhir/kernel/extension-definition
+         (only-in fhir/site/usage-stats usage-stats)
          (only-in fhir/igtools/extensions ext:structuredefinition-fmm)
          (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status)
          (only-in fhir/core/r4/extensions ext:obligation-profile-flag ext:structuredefinition-wg ext:translation)
@@ -104,6 +105,7 @@
                                (listof (list/c string? (listof (cons/c string? (or/c string? bytes?))) (listof read/c))))]
           [wrap-liquid (-> string? string?)]
           [guide-ip-statements-text (-> site? (listof hash?) string?)]
+          [guide-usage-stats-text (-> site? (listof hash?) string?)]
           [escape-xml (-> (or/c string? #f) string?)]))
 
 (struct per-language (plain each))
@@ -1179,6 +1181,16 @@
                        (lambda (p) (let ([r (hash-ref by-key p)]) (and (structure-definition? r) (drawn-snapshot s r))))
                        (site-package-id s) (site-definitions s) (site-fetched-value-set s)))
 
+;; guide-usage-stats-text : Site (listof Resource) -> string   `usage-stats.json`, of every
+;; resource as its download writes it (usage-stats.rkt)
+(define (guide-usage-stats-text s resources)
+  (define downloads
+    (for/list ([r (in-list resources)])
+      (download-form (published-resource r (site-ig s) #:example? (and ((site-example? s) r) #t) #:run-date (site-run-date s))
+                     r s)))
+  (define ig (for/first ([r (in-list resources)] [d (in-list downloads)] #:when (guide? r s)) d))
+  (usage-stats downloads (or ig (published-guide (site-ig s) #:pages? #f))))
+
 ;; grid-view : Maker   grid: the snapshot's must-support elements under its root, as a grid of their
 ;; constraints and usage (empty for a snapshot with no elements)
 (define (grid-view p r s)
@@ -1471,11 +1483,8 @@
 (define (json-includes p r s)
   (and (member "json" (site-formats s))
        (let* ([base (format "~a-~a" (hash-ref r 'resourceType) (hash-ref r 'id))]
-              [written (cross-version (as-written p r s) s)]
-              ;; the guide's include keeps the page each listed resource is on; its download does not
-              [guide (lambda (pages?) (hash-set written 'definition (hash-ref (published-guide (site-ig s) #:pages? pages?) 'definition)))]
-              [w (if (guide? r s) (guide #t) written)]
-              [d (if (guide? r s) (guide #f) written)]
+              [w (download-form p r s #:pages? #t)]
+              [d (download-form p r s)]
               [text (wrap-liquid (json-compact w (site-structure s)))]
               [download (lambda (w) (json-download w (site-structure s)))])
          (named (append (list (cons (string-append base ".json") text)
@@ -1483,6 +1492,15 @@
                               (cons (string-append "../" base ".json") (download d)))
                         (for/list ([l (in-list (site-languages s))])
                           (cons (string-append "../" l "/" base ".json") (download (in-language d l #:parsed? (read-narrative? r s))))))))))
+
+;; download-form : Published Resource Site #:pages? boolean -> Published   a resource as written
+;; (as-written), in the form the publisher's own types take (cross-version). The guide's lists its
+;; resources: with `pages?` (its include) each with the page it is on, without (its download) not
+(define (download-form p r s #:pages? [pages? #f])
+  (define written (cross-version (as-written p r s) s))
+  (if (guide? r s)
+      (hash-set written 'definition (hash-ref (published-guide (site-ig s) #:pages? pages?) 'definition))
+      written))
 
 ;; translated : json-object string -> json-object   an object's primitives switched to a language:
 ;; a primitive whose `_` sibling carries a translation into it takes the translation's content,
