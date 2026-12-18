@@ -491,24 +491,35 @@
 
 (define (nm-tokenize a) (string-replace (string-replace a "[" "_") "]" "_"))
 
-;; current-tree-images : (parameter (hash (listof int) -> string))   the generator's images made
-;; inline, kept by a row's indents alone and for the whole run (its static `files`, keyed
-;; "indents:…"): the first row drawn with an indent list fixes the image for every later row with
-;; that list, whatever its children and colour
-(define current-tree-images (make-parameter (make-hash)))
+;; current-tree-images : (parameter (hash (listof int) -> string) | #f)   how an inline table's tree
+;; images are kept. #f (a build's): each row has the image its indents, children and colour make,
+;; so a table is the same whatever was drawn before it. A table (a comparison's): the IG
+;; Publisher's way — its generator keeps the images made inline by a row's indents ALONE and for
+;; the whole run (its static `files`, keyed "indents:…"), so the first row drawn with an indent
+;; list fixes the image of every later row with that list, whatever its children and colour, in
+;; that table and in every table after it. An official run's bytes are reproduced only with one
+;; table kept over the resources in the run's order.
+(define current-tree-images (make-parameter #f))
+
+;; the images made for rows, by everything an image depends on
+(define row-images (make-hash))
 
 ;; background-src : Model (listof int) boolean int -> string   checkExists: the tree lines' image of a
 ;; row, named, or made inline
 (define (background-src m indents has-children? line-color)
+  (define (inline) (let ([made (tree-background indents has-children? line-color)]) (and made (data-uri made))))
   (cond
-    [(model-inline? m)
-     (define kept (current-tree-images))
-     (or (hash-ref kept indents #f)
-         (let ([made (tree-background indents has-children? line-color)])
-           (if made
-               (let ([u (data-uri made)]) (hash-set! kept indents u) u)
-               (background-name indents has-children? line-color))))]
-    [else (background-name indents has-children? line-color)]))
+    [(not (model-inline? m)) (background-name indents has-children? line-color)]
+    [(current-tree-images)
+     => (lambda (kept)
+          (or (hash-ref kept indents #f)
+              (let ([u (inline)])
+                (if u
+                    (begin (hash-set! kept indents u) u)
+                    (background-name indents has-children? line-color)))))]
+    [else
+     (hash-ref! row-images (list indents has-children? line-color)
+                (lambda () (or (inline) (background-name indents has-children? line-color))))]))
 
 ;; background-name : (listof int) boolean int -> string   the tree lines' image of a row
 (define (background-name indents has-children? line-color)
@@ -518,6 +529,20 @@
 (module+ test
   (require rackunit)
   (define m (normal-table "X" "http://hl7.org/fhir/R4/"))
+  ;; an inline table's tree images: a build's are each row's own; a comparison's table keeps the
+  ;; first image drawn for an indent list, as the IG Publisher's run does
+  (let ([inline (normal-table "Y" "http://hl7.org/fhir/R4/")])
+    (set-model-inline! inline)
+    (define with (background-src inline '(0) #t 0))
+    (define without (background-src inline '(0) #f 0))
+    (check-false (equal? with without))
+    (check-equal? (background-src inline '(0) #t 0) with)
+    (parameterize ([current-tree-images (make-hash)])
+      (check-equal? (background-src inline '(0) #t 0) with)
+      (check-equal? (background-src inline '(0) #f 0) with))
+    (parameterize ([current-tree-images (make-hash)])
+      (check-equal? (background-src inline '(0) #f 0) without)
+      (check-equal? (background-src inline '(0) #t 0) without)))
   (define r (make-row))
   (set-row-icon! r "icon_resource.png") (set-row-hint! r "Resource") (set-row-anchor! r "Flag")
   (row-add-cell! r (make-cell (make-piece #:ref "x.html#Flag" #:text "Flag")))

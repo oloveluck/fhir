@@ -37,6 +37,23 @@
                          ("fcp-approved-specification"
                           . "a parameter the template's stylesheet reads that the tools package does not list")))
      '()))
+  (test-case "site/project.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/project.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("http://hl7.org/fhir/ValueSet/languages"
+                          . "the core package's value set languages.json is made from, looked up in the package: as a generated code set its codes (en, de …) would be codes wherever the family writes a language")))
+     '()))
+  (test-case "site/build-project.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/build-project.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("xml" . "a format a resource page is shown in (and also a guide-page-generation code)")))
+     '()))
   (test-case "site/snapshot.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/snapshot.rkt" "fhir")

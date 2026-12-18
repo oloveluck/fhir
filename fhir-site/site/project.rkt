@@ -1,0 +1,412 @@
+#lang racket/base
+;;; project.rkt — an implementation guide's project directory read as what a site is built from.
+;;;
+;;; A project is the directory the IG Publisher works in, after it (or SUSHI and the template's
+;;; scripts) has resolved the guide's inputs:
+;;;   fsh-generated/resources/*.json            the guide's resources, compiled from FSH
+;;;   template/                                 the template as fetched, with config.json and
+;;;   template/onGenerate-ig-working.json       the ImplementationGuide as the template is handed it
+;;;   input-cache/txcache/                      a terminology server's answers the guide keeps
+;;;   input/pagecontent/                        the author's pages
+;;; and, when the official tool has run there, output/ (the definitions as it published them) and
+;;; temp/pages (its site source). The dependency packages are read from the IG Publisher's package
+;;; cache (~/.fhir/packages/<name>#<version>) when it holds them, else from this toolkit's packages.
+;;;
+;;; What this toolkit does not make yet is taken from the official run where there is one, and
+;;; said: a resource's narrative (all but a value set's), and with `#:snapshots 'published` the
+;;; snapshots. Everything else is computed here.
+;;;
+;;; Data:
+;;;   A Project is (project dir template ig config resources guide example? languages core site):
+;;;   the directory, its template folder, the working ImplementationGuide, the template's
+;;;   config.json, the guide's resources in file order, its own ImplementationGuide resource,
+;;;   whether a resource is an example, the languages, and two things made when first asked for:
+;;;   the core specification's package as a Core — (core manifest internals definitions), the
+;;;   definitions by canonical — and the Site the fragments are drawn from (fragments.rkt).
+;;;   A Dependency is (cons name version): a package the guide is built on.
+
+(require racket/contract racket/file racket/list racket/string racket/promise json file/tar
+         (only-in fhir/serialize/fast-json fast-read-json fast-bytes->jsexpr)
+         (only-in fhir/serialize/read-json read-fhir-json)
+         (only-in fhir/package-store package-entries package-entry-kind package-entry-url entry-bytes)
+         (only-in fhir/package read-package)
+         (only-in fhir/package-set find-package package-manifest [package-file named-package])
+         (only-in fhir/sd/sd-index current-sd-packages)
+         fhir/spec-package (only-in fhir/core/r4/codes code:type-derivation-rule)
+         fhir/site/fragments fhir/site/txcache fhir/site/expansions fhir/site/template fhir/site/pages
+         fhir/site/definitions fhir/site/data
+         (only-in fhir/site/stubs property page-stubs)
+         (only-in fhir/site/snapshot published-snapshot snapshot-extensions)
+         (only-in fhir/site/profile-dictionary package-file))
+
+(provide project? project-dir project-template project-ig project-config project-resources
+         project-guide project-example? project-languages
+         (contract-out
+          [project-site (-> project? site?)]
+          [open-project (->* (path-string?) (#:snapshots (or/c 'own 'published) #:formats (listof string?)) project?)]
+          [project-data (->* (project?) (#:run-date string? #:generated string? #:run-facts? boolean?) (listof (cons/c string? any/c)))]
+          [generation-facts (-> string? (or/c hash? #f))]
+          [project-stubs (-> project? (listof (cons/c string? string?)))]
+          [project-fragments (-> project? hash? (listof (cons/c string? string?)))]
+          [dependency-order (-> (listof (cons/c string? string?)) (-> string? string? (listof (cons/c string? string?)))
+                                (listof (cons/c string? string?)))]))
+
+(struct project (dir template ig config resources guide example? languages r5-type? core site-promise))
+(struct core (file manifest internals definitions))
+(define core-manifest* core-manifest)
+(define core-internals* core-internals)
+
+;; project-site : Project -> Site   the Site, made at its first use
+(define (project-site p) (force (project-site-promise p)))
+
+;; ---- packages ---------------------------------------------------------------------------------
+
+;; publisher-cache : string string -> path|#f   a package in the IG Publisher's cache
+(define (publisher-cache name version)
+  (define d (build-path (find-system-path 'home-dir) ".fhir" "packages" (string-append name "#" version) "package"))
+  (and (directory-exists? d) d))
+
+;; package-json : string string string -> jsexpr|#f   a file of a package (relative to package/), from
+;; the publisher's cache or this toolkit's archive
+(define (package-json name version file)
+  (define d (publisher-cache name version))
+  (cond
+    [d (define f (build-path d file))
+       (and (file-exists? f) (call-with-input-file f fast-read-json))]
+    [else
+     (define tgz (find-package name version))
+     (define text (and tgz (package-file tgz (list (string-append "package/" file) file))))
+     (and text (fast-bytes->jsexpr (string->bytes/utf-8 (regexp-replace #rx"^\uFEFF" text ""))))]))
+
+;; package-resources : string string regexp -> (listof Resource)   a package's resources whose file
+;; name the pattern takes
+(define (package-resources name version rx)
+  (define d (publisher-cache name version))
+  (cond
+    [d (for*/list ([f (in-list (directory-list d))]
+                   #:when (regexp-match? rx (path->string f))
+                   [j (in-value (call-with-input-file (build-path d f) fast-read-json))]
+                   #:when (hash? j))
+         j)]
+    [else
+     (define tgz (find-package name version))
+     (if tgz
+         (let-values ([(m rs ex) (read-package tgz #:select (lambda (f) (regexp-match? rx f)))]) (map cdr rs))
+         '())]))
+
+;; dependencies-of : string string -> (listof Dependency)   what a package's manifest depends on
+(define (dependencies-of name version)
+  (define m (package-json name version "package.json"))
+  (define deps (and (hash? m) (hash-ref m 'dependencies #f)))
+  (if (hash? deps)
+      (for/list ([(k v) (in-hash deps)] #:when (string? v)) (cons (symbol->string k) v))
+      '()))
+
+(define (extensions? name) (regexp-match? #rx"^hl7[.]fhir[.]uv[.]extensions" name))
+(define (terminology? name) (regexp-match? #rx"^hl7[.]terminology" name))
+(define (core-name? name) (regexp-match? #rx"^hl7[.]fhir[.]r[0-9a-z]+[.]core$" name))
+
+;; dependency-order : (listof Dependency) (name version -> (listof Dependency)) -> (listof Dependency)
+;; the packages whose definitions a guide's pages link to, in the order they answer a canonical: the
+;; extensions and terminology packages the guide names, then each other package it names after the
+;; terminology package that one was built with (its codes link there)
+(define (dependency-order direct deps-of)
+  (define-values (first-ones others)
+    (partition (lambda (d) (or (extensions? (car d)) (terminology? (car d)))) direct))
+  (remove-duplicates
+   (append (filter (lambda (d) (extensions? (car d))) first-ones)
+           (filter (lambda (d) (terminology? (car d))) first-ones)
+           (append* (for/list ([d (in-list others)])
+                      (append (filter (lambda (x) (terminology? (car x))) (deps-of (car d) (cdr d)))
+                              (list d)))))))
+
+;; ---- opening ----------------------------------------------------------------------------------
+
+;; types-in : json -> (listof string)   every resourceType in a resource, its contained and entries
+(define (types-in j)
+  (cond [(hash? j) (append (let ([t (hash-ref j 'resourceType #f)]) (if (string? t) (list t) '()))
+                           (append* (map types-in (hash-values j))))]
+        [(list? j) (append* (map types-in j))]
+        [else '()]))
+
+;; read-core : -> Core   the R4 core specification's package: its manifest, its spec.internals and
+;; its StructureDefinitions, ValueSets and CodeSystems by canonical
+(define (read-core)
+  (define file (spec-package-path "hl7.fhir.r4.core.tgz"))
+  (core file
+        (fast-bytes->jsexpr (string->bytes/utf-8 (package-file file (list "package/package.json"))))
+        (fast-bytes->jsexpr
+         (string->bytes/utf-8
+          (regexp-replace #rx"^\uFEFF" (package-file file (list "other/spec.internals" "package/other/spec.internals")) "")))
+        (for*/hash ([e (in-list (package-entries file))]
+                    #:when (member (package-entry-kind e) '("StructureDefinition" "ValueSet" "CodeSystem"))
+                    [j (in-value (fast-bytes->jsexpr (entry-bytes e)))]
+                    #:when (hash? j))
+          (values (hash-ref j 'url) j))))
+
+;; open-project : path #:snapshots #:formats -> Project
+;; `snapshots`: 'own draws each profile from the snapshot generated here; 'published from the one the
+;; official run wrote into output/. `formats`: the views a page links ("json"; the official run's
+;; pages also name "xml" and "ttl"). Opening reads the guide's own files; the packages it is built
+;; on are read when the Site is first asked for.
+(define (open-project dir #:snapshots [snapshots 'own] #:formats [formats '("json")])
+  (define template (build-path dir "template"))
+  (define ig (call-with-input-file (build-path template "onGenerate-ig-working.json") fast-read-json))
+  (define config (call-with-input-file (build-path template "config.json") fast-read-json))
+  (define resources
+    (for/list ([f (in-list (sort (directory-list (build-path dir "fsh-generated" "resources") #:build? #t) path<?))]
+               #:when (regexp-match? #rx"[.]json$" (path->string f)))
+      (call-with-input-file f fast-read-json)))
+  (define guide (for/first ([r (in-list resources)] #:when (equal? (hash-ref r 'resourceType) "ImplementationGuide")) r))
+  (define examples
+    (for/hash ([e (in-list (hash-ref (hash-ref guide 'definition) 'resource '()))]
+               #:when (or (eq? (hash-ref e 'exampleBoolean #f) #t) (hash-ref e 'exampleCanonical #f)))
+      (values (hash-ref (hash-ref e 'reference) 'reference) #t)))
+  (define (example? r) (hash-ref examples (format "~a/~a" (hash-ref r 'resourceType) (hash-ref r 'id)) #f))
+  ;; R5's resource types (a resource of a type R5 lacks has no page of its own in an R5 reading)
+  (define r5-types
+    (delay
+      (for/hash ([e (in-list (package-entries (spec-package-path "hl7.fhir.r5.core.tgz")))]
+                 #:when (and (equal? (package-entry-kind e) "StructureDefinition") (package-entry-url e)
+                             (regexp-match? #rx#"\"kind\" *: *\"resource\"" (entry-bytes e))))
+        (values (last (string-split (package-entry-url e) "/")) #t))))
+  (define (r5-type? t) (hash-ref (force r5-types) t #f))
+  (define the-core (delay (read-core)))
+  (define the-site
+    (delay (make-site dir ig config resources example? r5-type? (force the-core) snapshots formats)))
+  (project dir template ig config resources guide example? (ig-languages ig) r5-type? the-core the-site))
+
+;; make-site : path IG Config (listof Resource) (Resource -> boolean) (string -> boolean) Core symbol
+;;             (listof string) -> Site
+(define (make-site dir ig config resources example? r5-type? the-core snapshots formats)
+  (define core-manifest (core-manifest* the-core))
+  (define core-internals (core-internals* the-core))
+  ;; the dependencies, direct and theirs
+  (define direct
+    (for/list ([d (in-list (hash-ref ig 'dependsOn '()))]
+               #:when (and (string? (hash-ref d 'packageId #f)) (string? (hash-ref d 'version #f))
+                           (not (core-name? (hash-ref d 'packageId)))))
+      (cons (hash-ref d 'packageId) (hash-ref d 'version))))
+  (define linked (dependency-order direct dependencies-of))
+  (define (content d)
+    (define m (package-json (car d) (cdr d) "package.json"))
+    (and m
+         (list m (or (package-json (car d) (cdr d) "other/spec.internals") (hasheq))
+               (for/hash ([j (in-list (package-resources (car d) (cdr d) #rx"^(StructureDefinition|ValueSet|CodeSystem|OperationDefinition)-.*[.]json$"))]
+                          #:when (string? (hash-ref j 'url #f)))
+                 (values (hash-ref j 'url) j)))))
+  (define definitions
+    (definition-index resources ig
+      #:packages (cons (list core-manifest core-internals (core-definitions the-core)) (filter values (map content linked)))))
+  ;; every search parameter in context: the guide's own, the core's (no page), and those of every
+  ;; extensions package the guide or a dependency was built with
+  (define extension-packages
+    (remove-duplicates
+     (append (filter (lambda (d) (extensions? (car d))) direct)
+             (append* (for/list ([d (in-list direct)])
+                        (filter (lambda (x) (extensions? (car x))) (dependencies-of (car d) (cdr d))))))))
+  (define search-parameters
+    (delay
+      (append
+       (for/list ([j (in-list resources)] #:when (equal? (hash-ref j 'resourceType) "SearchParameter"))
+         (list j (format "SearchParameter-~a.html" (hash-ref j 'id)) (hash-ref ig 'packageId)))
+       (let-values ([(m rs ex) (read-package (core-file the-core) #:select (lambda (f) (regexp-match? #rx"^SearchParameter-" f)))])
+         (for/list ([e (in-list rs)]) (list (cdr e) #f (hash-ref core-manifest 'name))))
+       (append*
+        (for/list ([d (in-list extension-packages)])
+          (define manifest (package-json (car d) (cdr d) "package.json"))
+          (define paths (package-paths manifest (or (package-json (car d) (cdr d) "other/spec.internals") (hasheq))))
+          (for/list ([j (in-list (package-resources (car d) (cdr d) #rx"^SearchParameter-.*[.]json$"))])
+            (list j (hash-ref paths (hash-ref j 'url) #f) (hash-ref manifest 'name))))))))
+  (define txcache (build-path dir "input-cache" "txcache"))
+  (define own (and (eq? snapshots 'own)
+                   (own-snapshots resources (hash-ref ig 'version) (core-file the-core) core-manifest core-internals
+                                  (for/first ([d (in-list direct)] #:when (extensions? (car d))) d))))
+  (define (published r)
+    (define f (build-path dir "output" (format "StructureDefinition-~a.json" (hash-ref r 'id))))
+    (and (file-exists? f) (call-with-input-file f fast-read-json)))
+  (site ig (hash-ref ig 'packageId) (hash-ref core-manifest 'url) "dev"
+        example?
+        (lambda (r) (for/and ([t (in-list (types-in r))]) (r5-type? t)))
+        (ig-languages ig) definitions (hash-ref ig 'date "") resources formats
+        (lambda (r name) (property (hash-ref config 'defaults) r (example? r) name))
+        ;; the definition a profile's tables are drawn from: this build's own snapshot on the
+        ;; definition as published (the official run's, where there is one), or that one whole
+        (lambda (r)
+          (define p (or (published r) (and own r)))
+          (and p (if own (own p r) p)))
+        (txcache-displays txcache) (txcache-value-sets txcache)
+        (lambda () (force search-parameters))
+        (make-expander (txcache-expansions txcache) definitions)
+        (make-page-expander (txcache-expanded-value-sets txcache) definitions
+                            #:parts (txcache-include-expansions txcache))
+        ;; a narrative this toolkit does not generate: the one the official run published
+        (lambda (r)
+          (define f (build-path dir "output" (format "~a-~a.json" (hash-ref r 'resourceType) (hash-ref r 'id))))
+          (and (file-exists? f)
+               (hash-ref (read-fhir-json (open-input-string (regexp-replace #rx"^\uFEFF" (file->string f) ""))) 'text #f)))))
+
+;; own-snapshots : (listof Resource) string path Manifest Internals Dependency|#f -> (SD SD -> SD)
+;; the snapshot this toolkit generates for a profile or logical model of the guide, put on the
+;; definition as published: from its differential, in the context of the guide's own definitions at
+;; the guide's version, the extensions package and the core
+(define (own-snapshots resources version core core-manifest core-internals extensions)
+  (define tmp (make-temporary-file "fhir-site-own~a" 'directory))
+  (make-directory* (build-path tmp "package"))
+  (call-with-output-file (build-path tmp "package" "package.json")
+    (lambda (o) (write-json (hasheq 'name "guide.own" 'version "0.0.0" 'fhirVersions '("4.0.1")) o)))
+  (for ([r (in-list resources)] #:when (equal? (hash-ref r 'resourceType) "StructureDefinition"))
+    (call-with-output-file (build-path tmp "package" (format "StructureDefinition-~a.json" (hash-ref r 'id)))
+      (lambda (o) (write-json (hash-set r 'version version) o))))
+  (define tgz (build-path tmp "own.tgz"))
+  (parameterize ([current-directory tmp]) (tar-gzip tgz "package"))
+  (define context (filter values (list tgz (and extensions (find-package (car extensions) (cdr extensions))) core)))
+  ;; the core specification's pages (its spec.internals' targets) and web root (its manifest's url)
+  (define root (hash-ref core-manifest 'url))
+  (define pages (for/hash ([t (in-list (hash-ref core-internals 'targets '()))])
+                  (values (car (string-split t "#" #:trim? #f)) #t)))
+  (define (base-link u)
+    (and (not (regexp-match? #rx"^[A-Za-z][A-Za-z0-9+.-]*:" u))
+         (hash-ref pages (car (string-split u "#" #:trim? #f)) #f)
+         (string-append root "/" u)))
+  (define made (make-hash))
+  (lambda (published r)
+    (if (member (hash-ref r 'derivation #f)
+                (list (code:type-derivation-rule "constraint") (code:type-derivation-rule "specialization")))
+        (hash-set published 'snapshot
+                  (hash-ref! made (hash-ref r 'id)
+                             (lambda ()
+                               (parameterize ([current-sd-packages context])
+                                 (define sd (hash-set r 'version version))
+                                 (define exts (snapshot-extensions sd))
+                                 (define els (published-snapshot sd #:base-link base-link))
+                                 (if (null? exts) (hasheq 'element els) (hasheq 'extension exts 'element els))))))
+        published)))
+
+;; generation-facts : string -> (hasheq 'genDate string 'genDay string)|#f   when a site was generated,
+;; as the IG Publisher writes it into fhir.json from the time of its run ("Thu, Dec 17, 2026
+;; 11:34+0000" and "17/12/2026"), in the zone the time is given in; #f for a time that is no FHIR
+;; dateTime with a time
+(define (generation-facts when)
+  (define m (regexp-match #px"^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})(?::\\d{2}(?:[.]\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?$" when))
+  (and m
+       (let* ([n (lambda (i) (string->number (list-ref m i)))]
+              [y (n 1)] [mo (n 2)] [d (n 3)]
+              ;; Zeller's congruence: 0 is Saturday
+              [weekday (let* ([q d] [mm (if (< mo 3) (+ mo 12) mo)] [yy (if (< mo 3) (- y 1) y)]
+                              [k (modulo yy 100)] [j (quotient yy 100)])
+                         (modulo (+ q (quotient (* 13 (+ mm 1)) 5) k (quotient k 4) (quotient j 4) (* 5 j)) 7))]
+              [zone (let ([z (list-ref m 6)]) (if (or (not z) (equal? z "Z")) "+0000" (string-replace z ":" "")))])
+         (hasheq 'genDate (format "~a, ~a ~a, ~a ~a:~a~a"
+                                  (vector-ref #("Sat" "Sun" "Mon" "Tue" "Wed" "Thu" "Fri") weekday)
+                                  (vector-ref #("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec") (- mo 1))
+                                  d y (list-ref m 4) (list-ref m 5) zone)
+                 'genDay (format "~a/~a/~a" (list-ref m 3) (list-ref m 2) y)))))
+
+;; ---- what a project gives ----------------------------------------------------------------------
+
+;; project-fragments : Project Resource -> (listof (cons name text))   a resource's fragments
+(define (project-fragments p r) (resource-fragments r (project-site p)))
+
+;; project-stubs : Project -> (listof Stub)   the page stubs (stubs.rkt)
+(define (project-stubs p)
+  (define dir (project-dir p))
+  (define config (project-config p))
+  (define cache (make-hash))
+  (page-stubs (finished-ig (grouped-ig (project-ig p) (template-groupings (project-template p)))) (project-resources p)
+              (hash-ref config 'defaults)
+              (for/list ([t (in-list (hash-ref config 'extraTemplates '()))]) (hash-ref t 'name))
+              (lambda (f) (hash-ref! cache f (lambda () (file->string (build-path dir f)))))
+              #:example? (project-example? p)
+              #:languages (project-languages p)))
+
+;; project-data : Project #:run-date #:generated -> (listof (cons file-name json))   the site's
+;; `_data` files. `run-date`: the time a definition that states no date is given (the build's);
+;; `generated`: the same as structuredefinitions.json writes it. With `run-facts?`, fhir.json says
+;; when the site was generated (the pages' footer reads it); a comparison with another run's files
+;; leaves that out.
+(define (project-data p #:run-date [run-date (hash-ref (project-ig p) 'date "")] #:generated [generated run-date]
+                      #:run-facts? [run-facts? #f])
+  (define dir (project-dir p))
+  (define template (project-template p))
+  (define ig (project-ig p))
+  (define resources (project-resources p))
+  (define guide (project-guide p))
+  (define languages (project-languages p))
+  (define grouped (grouped-ig ig (template-groupings template)))
+  (define the-core (force (project-core p)))
+  (define core-manifest (core-manifest* the-core))
+  (define core-internals (core-internals* the-core))
+  (define by-url (core-definitions the-core))
+  (define core-sds
+    (for/list ([e (in-list (package-entries (core-file the-core)))]
+               #:when (equal? (package-entry-kind e) "StructureDefinition")
+               [j (in-value (hash-ref by-url (package-entry-url e) #f))]
+               #:when j)
+      j))
+  (list
+   (cons "info.json" (info-json ig))
+   (cons "artifacts.json" (artifacts-json ig))
+   (cons "artifactsTable.json" (artifacts-table grouped))
+   (cons "stringsArtifacts.json"
+         (strings-artifacts ig (template-groupings template)
+                            (call-with-input-file (build-path template "translations" "stringsArtifacts.json") read-json)))
+   (cons "canonicals.json" (canonicals resources guide))
+   (cons "structuredefinitions.json"
+         (structure-definitions resources guide
+                                (known-definitions resources guide
+                                                   #:packages (list (cons core-manifest core-internals))
+                                                   #:definition (lambda (u) (hash-ref by-url u #f)))
+                                #:languages languages #:generated generated))
+   (cons "languages.json"
+         (languages-json ig (hash-ref by-url "http://hl7.org/fhir/ValueSet/languages" #f)))
+   (cons "stringsBase.json" (call-with-input-file (build-path template "translations" "stringsBase.json") read-json))
+   (cons "resources.json"
+         (let ([files (sort (for/list ([r (in-list resources)])
+                              (cons (format "fsh-generated/resources/~a-~a.json" (hash-ref r 'resourceType) (hash-ref r 'id)) r))
+                            (lambda (a b) (or (equal? (hash-ref (cdr a) 'resourceType) "ImplementationGuide")
+                                              (and (not (equal? (hash-ref (cdr b) 'resourceType) "ImplementationGuide"))
+                                                   (string<? (car a) (car b))))))])
+           (for/hasheq ([e (in-list (resources-json files ig
+                                                    #:modelled? (project-r5-type? p)
+                                                    #:example? (project-example? p)
+                                                    #:run-date run-date
+                                                    #:languages languages))])
+             (values (string->symbol (car e)) (cdr e)))))
+   (cons "fhir.json"
+         (let ([j (fhir-json ig core-manifest core-internals core-sds #:languages languages)]
+               [facts (and run-facts? (generation-facts run-date))])
+           (if facts
+               (for/fold ([j (hash-set j 'ig (hash-set (hash-ref j 'ig (hasheq)) 'date run-date))]) ([(k v) (in-hash facts)])
+                 (hash-set j k v))
+               j)))
+   (cons "questionnaires.json"
+         (questionnaires-json resources ig #:run-date run-date #:languages languages
+                              #:start (for/sum ([r (in-list resources)]) (if (equal? (hash-ref r 'resourceType) "StructureDefinition") 1 0))))
+   (cons "related.json"
+         (related-json ig (lambda (id) (let ([f (named-package id)]) (and f (package-manifest f))))))
+   (cons "pages.json"
+         (let ([intros (let ([d (build-path dir "input" "pagecontent")])
+                         (if (directory-exists? d)
+                             (for/list ([f (in-list (directory-list d))] #:when (regexp-match? #rx"-intro[.]" (path->string f)))
+                               (path->string f))
+                             '()))])
+           (for/hasheq ([pg (in-list (pages-json (finished-ig grouped) (hash-ref (project-config p) 'defaults) #:intros intros))])
+             (values (string->symbol (car pg)) (cdr pg)))))))
+
+(module+ test
+  (require rackunit)
+  ;; the extensions and terminology packages first, then each other package after the terminology
+  ;; it was built with
+  (check-equal? (dependency-order '(("hl7.terminology.r4" . "7.5.0") ("hl7.fhir.uv.ipa" . "1.1.0") ("hl7.fhir.uv.extensions.r4" . "5.3.0"))
+                                  (lambda (n v) (if (equal? n "hl7.fhir.uv.ipa")
+                                                    '(("hl7.fhir.r4.core" . "4.0.1") ("hl7.terminology.r4" . "6.2.0") ("hl7.fhir.uv.extensions.r4" . "5.2.0"))
+                                                    '())))
+                '(("hl7.fhir.uv.extensions.r4" . "5.3.0") ("hl7.terminology.r4" . "7.5.0") ("hl7.terminology.r4" . "6.2.0") ("hl7.fhir.uv.ipa" . "1.1.0")))
+  (check-equal? (dependency-order '() (lambda (n v) '())) '())
+  ;; the IG Publisher's own words for the time of its run
+  (check-equal? (generation-facts "2026-12-17T11:34:22+00:00")
+                (hasheq 'genDate "Thu, Dec 17, 2026 11:34+0000" 'genDay "17/12/2026"))
+  (check-equal? (hash-ref (generation-facts "2024-02-29T09:05:00-05:00") 'genDate) "Thu, Feb 29, 2024 09:05-0500")
+  (check-equal? (hash-ref (generation-facts "2000-01-01T00:00:00Z") 'genDate) "Sat, Jan 1, 2000 00:00+0000")
+  (check-false (generation-facts "2026-12-17")))

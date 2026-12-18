@@ -12,32 +12,48 @@
 ;;; Data:
 ;;;   A Site is (site src data includes) — the source folder, `site.data` as a hasheq, and a table
 ;;;   path -> Template|#f of the includes read so far.
-;;;   A Report is (report pages copied warnings seconds): pages rendered, files copied, what Liquid
+;;;   A Report is (report pages copied warnings seconds from-base): pages rendered, files copied, what Liquid
 ;;;   said (unknown filters, includes not found) with how often, the time taken.
 
 (require racket/file racket/path racket/string racket/list racket/match json
-         "liquid.rkt")
+         "liquid.rkt" (only-in fhir/serialize/fast-json fast-read-json))
 
 (provide build-site (struct-out report) read-site-data front-matter-split)
 
-(struct report (pages copied warnings seconds) #:transparent)
+(struct report (pages copied warnings seconds from-base) #:transparent)
 
 ;; build-site : path path #:markdown (string -> string) #:only (path -> boolean) -> Report
 ;; every page of `src` rendered into `dst`, every other file copied. `only` keeps the files to
 ;; write (a relative path), for a part of a site.
-(define (build-site src dst #:markdown [markdown (lambda (s) s)] #:only [only (lambda (_) #t)])
+;; `#:base`: a second source under this one — a file, an include or a `_data` file is `src`'s when
+;; `src` has it, else the base's (a site whose parts come from two places, nothing copied)
+(define (build-site src dst #:markdown [markdown (lambda (s) s)] #:only [only (lambda (_) #t)] #:base [base #f])
   (define start (current-inexact-milliseconds))
-  (define data (read-site-data src))
+  (define own-data (read-site-data src))
+  (define base-data (if base (read-site-data base #:but own-data) (hasheq)))
+  (define data (for/fold ([d base-data]) ([(k v) (in-hash own-data)]) (hash-set d k v)))
   (define includes (make-hash))
+  (define base-includes 0)
   (define (include-of name)
     (hash-ref! includes name
                (lambda ()
-                 (define f (build-path src "_includes" name))
-                 (and (file-exists? f) (parse-liquid/bytes (file->bytes f))))))
+                 (define f (let ([own (build-path src "_includes" name)])
+                             (if (or (not base) (file-exists? own)) own (build-path base "_includes" name))))
+                 (and (file-exists? f)
+                      (begin (unless (or (not base) (file-exists? (build-path src "_includes" name)))
+                               (set! base-includes (add1 base-includes)))
+                             (parse-liquid/bytes (file->bytes f)))))))
   (define warnings (make-hash))
+  (define own-files (site-files src))
+  (define files
+    (if base
+        (let ([own (for/hash ([r (in-list own-files)]) (values r #t))])
+          (sort (append own-files (filter (lambda (r) (not (hash-ref own r #f))) (site-files base))) string<? #:key path->string))
+        own-files))
+  (define own? (if base (let ([own (for/hash ([r (in-list own-files)]) (values r #t))]) (lambda (r) (hash-ref own r #f))) (lambda (r) #t)))
   (define-values (pages copied)
-    (for/fold ([pages 0] [copied 0]) ([rel (in-list (site-files src))] #:when (only rel))
-      (define from (build-path src rel))
+    (for/fold ([pages 0] [copied 0]) ([rel (in-list files)] #:when (only rel))
+      (define from (build-path (if (own? rel) src base) rel))
       (define fm (and (front-matter? (file-head from))
                       (front-matter-split (bytes->string/utf-8 (file->bytes from) #\?))))
       (cond
@@ -59,7 +75,12 @@
          (values pages (add1 copied))])))
   (report pages copied
           (sort (hash->list warnings) > #:key cdr)
-          (/ (- (current-inexact-milliseconds) start) 1000.0)))
+          (/ (- (current-inexact-milliseconds) start) 1000.0)
+          ;; what came from the base: its files written (rendered or copied), the include files
+          ;; read from it, its `_data` files
+          (list (for/sum ([rel (in-list files)] #:when (only rel)) (if (own? rel) 0 1))
+                base-includes
+                (hash-count base-data))))
 
 (define (note! table w) (hash-update! table w add1 0))
 
@@ -114,13 +135,15 @@
         [else v]))
 
 ;; read-site-data : path -> hasheq   `_data/<name>.json` as `<name>`
-(define (read-site-data src)
+;; (`#:but`: names already read from a source laid over this one: those files are not read)
+(define (read-site-data src #:but [but (hasheq)])
   (define dir (build-path src "_data"))
   (if (directory-exists? dir)
-      (for/hasheq ([f (in-list (directory-list dir #:build? #t))]
-                   #:when (regexp-match? #rx"[.]json$" (path->string f)))
-        (values (string->symbol (path->string (path-replace-extension (file-name-from-path f) #"")))
-                (call-with-input-file f read-json)))
+      (for*/hasheq ([f (in-list (directory-list dir #:build? #t))]
+                    #:when (regexp-match? #rx"[.]json$" (path->string f))
+                    [name (in-value (string->symbol (path->string (path-replace-extension (file-name-from-path f) #""))))]
+                    #:unless (hash-has-key? but name))
+        (values name (call-with-input-file f fast-read-json)))
       (hasheq)))
 
 ;; page-globals : hasheq path hasheq -> mutable-hasheq   what a page's Liquid sees
