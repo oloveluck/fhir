@@ -573,6 +573,32 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
 At the end of step 3 the whole site is this toolkit's own, from FSH and JSON to HTML, with
 nothing of Java, Node or Ruby.
 
+**Speed, measured** (2026-12-18; the owner: "I think it's still slow to build and render an IG
+site? This was the main issue with the current one"). IPS 2.0.1 on one machine (4 cores), each
+part timed by itself, the code before (e5872b9) and after:
+
+| part | before | after |
+|---|---|---|
+| reading the guide's context (packages, definitions, terminology cache) | 30 s | 6–8 s |
+| fragments (6,960 files) | 105 s | 14–16 s |
+| pages (1,788, Liquid and Markdown) | 2.9 s | 2.1 s |
+| the official IG Publisher, whole run | 206–213 s | |
+
+Every fragment and every rendered page is byte-identical before and after (compared file by
+file). What was slow, each found by a profile, none an algorithm of the publisher's: work
+repeated per use that depends on less (a value set's expansion asked for every row whether its
+code system's definitions are Markdown, walking the whole code system; each profile table read
+the snapshot again; the JSON view worked out an object's possible children for every object);
+strings built a character at a time (an attribute's escaping was quadratic); a regular
+expression where a scan would do (the terminology cache split by a backtracking match, 3.8 s;
+Liquid's scanner matched from an offset for every tag); racket/json where the family's fast
+reader is held equal to it (read-package, the cache); and the terminology cache read four times.
+Tried and not kept: Racket's parallel threads (4 threads 53 s against 15 s on one: the shared
+heap), as the CQL notes found. What remains is spread thin (the largest parts: writing XHTML,
+the JSON view, the dictionary). Next, by size: one command that builds the site whole (today
+the steps run through the comparison harnesses), then step 8 (a resource's fragments kept by
+what they read), then worker processes (each would build its own context: about 7 s).
+
 ## 5. Decisions for the owner
 
 1. **Terminology**: offline (no network; what this toolkit does now) is the default; expansions
