@@ -41,6 +41,7 @@
                           (#:prism? boolean? #:links? boolean? #:root-id? boolean?)
                           string?)]
           [escape-json (-> string? string?)]
+          [json-compact (-> hash? (-> string? (or/c (cons/c hash? string?) #f)) string?)]
           [xml-size (->* (hash? (-> string? (or/c (cons/c hash? string?) #f))) (#:up-to (or/c exact-nonnegative-integer? #f))
                          exact-nonnegative-integer?)]
           [map-primitives (-> hash? (-> string? (or/c (cons/c hash? string?) #f)) (-> string? string? any/c any/c) hash?)]))
@@ -181,59 +182,63 @@
 ;; the writer (JsonXhtmlRenderer)
 
 (struct level (array? [started? #:mutable]))
-(struct writer (out [levels #:mutable] [href #:mutable]))
+;; A Writer writes into `out`; compact? the element model's JsonParser with no pretty printing
+;; and no html (a resource's .json include): no line breaks, no indents, `"name":`, text unescaped
+(struct writer (out [levels #:mutable] [href #:mutable] [compact? #:auto #:mutable]) #:auto-value #f)
 
 (define indent "  ")
 (define (put w s) (write-string s (writer-out w)))
-(define (indents w) (for ([_ (in-list (writer-levels w))]) (put w indent)))
+(define (indents w) (unless (writer-compact? w) (for ([_ (in-list (writer-levels w))]) (put w indent))))
+(define (break w) (unless (writer-compact? w) (put w "\r\n")))
+(define (html w s) (if (writer-compact? w) s (escape-xml s)))
 
 (define (check-in-array w)
   (define ls (writer-levels w))
   (when (and (pair? ls) (level-array? (car ls)))
     (if (level-started? (car ls))
-        (begin (put w ",") (put w "\r\n") (indents w))
+        (begin (put w ",") (break w) (indents w))
         (set-level-started?! (car ls) #t))))
 
 (define (begin-object w)
   (check-in-array w)
   (set-writer-levels! w (cons (level #f #f) (writer-levels w)))
-  (put w "{\r\n")
+  (put w "{") (break w)
   (indents w))
 
 (define (end-object w)
   (set-writer-levels! w (cdr (writer-levels w)))
-  (put w "\r\n")
+  (break w)
   (indents w)
   (put w "}"))
 
 (define (begin-array w)
   (check-in-array w)
   (set-writer-levels! w (cons (level #t #f) (writer-levels w)))
-  (put w "[\r\n")
+  (put w "[") (break w)
   (indents w))
 
 (define (end-array w)
   (set-writer-levels! w (cdr (writer-levels w)))
-  (put w "\r\n")
+  (break w)
   (indents w)
   (put w "]"))
 
 (define (name! w n)
   (define l (car (writer-levels w)))
   (if (level-started? l)
-      (begin (put w ",") (put w "\r\n") (indents w))
+      (begin (put w ",") (break w) (indents w))
       (set-level-started?! l #t))
   (put w "\"")
   (define href (writer-href w))
   (when href (put w (string-append "<a href=\"" href "\">")))
-  (put w (escape-xml n))
+  (put w (html w n))
   (when href (put w "</a>"))
-  (put w "\" : ")
+  (put w (if (writer-compact? w) "\":" "\" : "))
   (set-writer-href! w #f))
 
 (define (value-string! w s)
   (check-in-array w)
-  (put w (string-append "\"" (escape-xml (escape-json s)) "\"")))
+  (put w (string-append "\"" (html w (escape-json s)) "\"")))
 (define (value-raw! w s) (check-in-array w) (put w s))
 (define (null-value! w) (check-in-array w) (put w "null"))
 (define (link! w href) (set-writer-href! w href))
@@ -442,6 +447,22 @@
   (when s (compose-children c w (car s) type r #t))
   (end-object w)
   (write-string "</code></pre>\r\n" o)
+  (get-output-string o))
+
+;; json-compact : Resource Structure -> string   the resource as the element model's JsonParser
+;; writes it with no pretty printing: its .json include (and, escaped, its .escaped.json)
+(define (json-compact r structure)
+  (define o (open-output-string))
+  (define w (writer o '() #f))
+  (set-writer-compact?! w #t)
+  (define c (context structure (lambda (_) #f) #f #t))
+  (define type (str r 'resourceType))
+  (define s (structure type))
+  (begin-object w)
+  (name! w "resourceType")
+  (value-string! w type)
+  (when s (compose-children c w (car s) type r #t))
+  (end-object w)
   (get-output-string o))
 
 ;; ---------------------------------------------------------------------------------------------

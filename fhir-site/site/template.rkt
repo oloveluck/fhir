@@ -30,7 +30,7 @@
          (contract-out
           [ig-parameter (-> hash? string? (or/c string? #f))]
           [ig-parameter-values (-> hash? string? (listof string?))]
-          [published-guide (-> hash? hash?)]
+          [published-guide (->* (hash?) (#:pages? boolean?) hash?)]
           [info-json (-> hash? hash?)]
           [artifacts-json (-> hash? hash?)]
           [template-groupings (-> string? (listof grouping?))]
@@ -52,8 +52,10 @@
 ;; published-guide : IG -> IG   the ImplementationGuide the IG Publisher publishes, from the working
 ;; copy it gives the template: each resource without the page marker the publisher adds for the
 ;; template, and the definition's parameters R4 does not know (its guide-parameter-code) written as
-;; ig-parameter extensions, after the definition's own (R4's form of an R5 parameter)
-(define (published-guide ig)
+;; ig-parameter extensions, after the definition's own (R4's form of an R5 parameter). With
+;; `#:pages?` the page markers stay: the guide as its .json include holds it, written while they
+;; were there
+(define (published-guide ig #:pages? [pages? #f])
   (define d (definition ig))
   (define known (code-set-codes codes:guide-parameter-code))
   (define params (hash-ref d 'parameter '()))
@@ -64,7 +66,7 @@
                                                     (cons "value" (of-type "string" (hash-ref p 'value)))))))
   (define rs
     (for/list ([r (in-list (resources ig))])
-      (define es (filter (lambda (e) (not (equal? (hash-ref e 'url #f) page-url))) (hash-ref r 'extension '())))
+      (define es (filter (lambda (e) (or pages? (not (equal? (hash-ref e 'url #f) page-url)))) (hash-ref r 'extension '())))
       (if (null? es) (hash-remove r 'extension) (hash-set r 'extension es))))
   (define d2 (let* ([d (hash-set d 'resource rs)]
                     [d (if (null? moved) d (hash-set d 'extension (append (hash-ref d 'extension '()) moved)))]

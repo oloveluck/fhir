@@ -98,6 +98,10 @@
     ("json-html" "the resource's JSON as the publisher shows it (json-html.rkt: the element model's JsonParser into JsonXhtmlRenderer): elements in their definition's order, each name a link to its definition, each reference followed by a link to what it names, Prism's colouring under 16,384 bytes of XML; the resource as the build writes it (what it carried from the guide, canonicals pinned in load order, its narrative, a profile's snapshot); a language's copy marks the resource as in that language")
     ("sd-xref" "what in the guide uses the definition (not for a profile with its original source stated or a Composition profile whose constraints describe its sections)")))
 
+;; kinds of fragments.rkt that make no fragment: the resource's .json and .escaped.json includes
+;; (saveNativeResourceOutputs writes them beside the fragments, under names of their own)
+(define not-fragments '("json"))
+
 ;; XML and Turtle, not made by decision
 (define out (quote ("xml-html" "ttl-html" "pseudo-xml" "pseudo-ttl" "template-xml" "template-ttl")))
 
@@ -128,7 +132,7 @@
   (check-equal? (map row-name (filter (lambda (r) (eq? (row-group r) 'resource)) fragment-rows)) (first publisher-fragments))
   (check-equal? (length fragment-rows) (apply + (map length publisher-fragments)))
   ;; the kinds made are the rows that say so
-  (check-equal? (sort (map car kinds) string<?)
+  (check-equal? (sort (remove* not-fragments (map car kinds)) string<?)
                 (sort (map row-name (filter (lambda (r) (eq? (row-state r) 'yes)) fragment-rows)) string<?))
   (for ([m (in-list made)]) (check-not-false (member (car m) (first publisher-fragments)) (car m)))
   (for ([o (in-list out)]) (check-not-false (member o (first publisher-fragments)) o)))

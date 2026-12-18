@@ -69,7 +69,7 @@
          (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
          (only-in fhir/site/profile-expansion profile-expansion)
          (only-in fhir/canonical canonical-url core-definition-url)
-         (only-in fhir/site/json-html json-html xml-size map-primitives)
+         (only-in fhir/site/json-html json-html json-compact xml-size map-primitives)
          (only-in fhir/site/pseudo-json pseudo-json)
          (only-in fhir/site/element-table element-table)
          (only-in fhir/site/valueset-render valueset-cld valueset-expansion valueset-narrative narrative-status)
@@ -1325,6 +1325,7 @@
         (cons "grid" (sd-only grid-view))
         (cons "pseudo-json" (sd-only pseudo-json-view))
         (cons "json-html" (lambda (p r s) (json-view p r s)))
+        (cons "json" (lambda (p r s) (json-includes p r s)))
         (cons "html" (lambda (p r s) (narrative-view p r s)))
         (cons "maps" (sd-only maps))
         (cons "changes" (lambda (p r s) (and (member (hash-ref r 'resourceType #f) '("ValueSet" "CodeSystem"))
@@ -1436,15 +1437,32 @@
 ;; json-view : Maker   the resource's JSON tab (PublisherGenerator's json-html: the element model's
 ;; JsonParser into JsonXhtmlRenderer, json-html.rkt), each name a link to its definition and each
 ;; reference to what it names, coloured by Prism when the resource's XML is under 16,384 bytes
-;; (PRISM_SIZE_LIMIT), for a resource the IG Publisher can read and a build that writes JSON
+;; (PRISM_SIZE_LIMIT), for a build that writes JSON — a resource of a type R5 lacks too (the
+;; publisher writes its JSON tab, if not its maturity and status)
 (define (json-view p r s)
-  (and ((site-readable? s) r) (member "json" (site-formats s))
+  (and (member "json" (site-formats s))
        (let* ([w (as-written p r s)]
               [structure (site-structure s)]
               [reference (site-reference s)]
               [view (lambda (w) (json-html w structure reference
                                        #:prism? (< (xml-size w structure #:up-to prism-size-limit) prism-size-limit)))])
          (per-language (view w) (lambda (l) (view (in-language w l)))))))
+
+;; Named is (named (listof (cons string string))): a kind's files under names of their own, not a
+;; fragment's (the resource's base, the kind and the language)
+(struct named (files))
+
+;; json-includes : Maker   the resource as its JSON file holds it, compact, as an include (R.json),
+;; and the same escaped for an attribute or the text of a page (R.escaped.json: XmlEscaper.convert
+;; of the wrapped text) — saveNativeResourceOutputs, for a resource whose JSON tab is written
+(define (json-includes p r s)
+  (and (member "json" (site-formats s))
+       (let* ([base (format "~a-~a" (hash-ref r 'resourceType) (hash-ref r 'id))]
+              [w (as-written p r s)]
+              [w (if (guide? r s) (hash-set w 'definition (hash-ref (published-guide (site-ig s) #:pages? #t) 'definition)) w)]
+              [text (wrap-liquid (json-compact w (site-structure s)))])
+         (named (list (cons (string-append base ".json") text)
+                      (cons (string-append base ".escaped.json") (escape-xml text)))))))
 
 ;; narrative-view : Maker   the `html` fragment: the resource's narrative as its page shows it
 ;; (PublisherGenerator renders it again for the page, without the header line a generated
@@ -1658,6 +1676,7 @@
   (define text ((cdr k) p r s))
   (cond
     [(not text) '()]
+    [(named? text) (named-files text)]
     [(per-language? text)
      (append
       (for/list ([l (in-list (site-languages s))])
@@ -1716,7 +1735,11 @@
                   "Patient-ex-validate-en.xhtml" "Patient-ex-validate.xhtml" "Patient-ex-history-en.xhtml" "Patient-ex-history.xhtml"
                   "Patient-ex-contained-index-en.xhtml" "Patient-ex-contained-index.xhtml"
                   "Patient-ex-ip-statements-en.xhtml" "Patient-ex-ip-statements.xhtml"
-                  "Patient-ex-json-html-en.xhtml" "Patient-ex-json-html.xhtml"))
+                  "Patient-ex-json-html-en.xhtml" "Patient-ex-json-html.xhtml"
+                  "Patient-ex.json" "Patient-ex.escaped.json"))
+  ;; (this Site knows no definitions: a resource's elements are written by its type's)
+  (check-equal? (cdr (assoc "Patient-ex.json" fr)) "{% raw %}{\"resourceType\":\"Patient\"}{% endraw %}")
+  (check-equal? (cdr (assoc "Patient-ex.escaped.json" fr)) "{% raw %}{&quot;resourceType&quot;:&quot;Patient&quot;}{% endraw %}")
   ;; the JSON tab: with no definitions here, the resource's type alone; a language's copy is the
   ;; resource switched to it (a resource inside it too, a contained one not)
   (check-true (string-contains? (cdr (assoc "Patient-ex-json-html.xhtml" fr)) "\"resourceType\" : \"Patient\""))
