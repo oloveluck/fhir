@@ -41,7 +41,8 @@
                           (#:prism? boolean? #:links? boolean? #:root-id? boolean?)
                           string?)]
           [escape-json (-> string? string?)]
-          [xml-size (-> hash? (-> string? (or/c (cons/c hash? string?) #f)) exact-nonnegative-integer?)]
+          [xml-size (->* (hash? (-> string? (or/c (cons/c hash? string?) #f))) (#:up-to (or/c exact-nonnegative-integer? #f))
+                         exact-nonnegative-integer?)]
           [map-primitives (-> hash? (-> string? (or/c (cons/c hash? string?) #f)) (-> string? string? any/c any/c) hash?)]))
 
 ;; ---------------------------------------------------------------------------------------------
@@ -244,27 +245,38 @@
 ;; composing (the element model's JsonParser)
 
 ;; A Context is what composing needs: the definitions, the link resolver's two questions, whether
-;; to link at all and whether the root's id is written.
-(struct cx (structure reference links? root-id?))
+;; to link at all, whether the root's id is written, and the property links worked out so far
+;; (a mutable hasheq, definition -> element -> link: a resource names the same few elements
+;; over and over — every entry of a Bundle, every element of a profile's snapshot).
+(struct cx (structure reference links? root-id? property-links))
+
+;; context : Structure (string -> string|#f) boolean boolean -> Context
+(define (context structure reference links? root-id?)
+  (cx structure reference links? root-id? (make-hasheq)))
 
 ;; property-link : Context StructureDefinition ElementDefinition -> string|#f   resolveProperty: the
 ;; page of the definition the element's base names (the type its path begins with), down the
 ;; chain of constraints to a specialization, then `#` and the path with `[x]` as `_x_`
 (define (property-link c sd ed)
   (and (cx-links? c)
-       (let* ([path (ed-path ed)]
-              [base (let ([b (hash-ref ed 'base #f)]) (and (hash? b) (str b 'path)))]
-              [found (and base (not (equal? base path)) ((cx-structure c) (head base)))]
-              [sd+web (if found found (cons sd #f))]
-              [path (if found base path)])
-         (let loop ([s (car sd+web)] [web (cdr sd+web)])
-           (define parent (and (equal? (str s 'derivation) (code:type-derivation-rule "constraint")) (str s 'baseDefinition)
-                               ((cx-structure c) (str s 'baseDefinition))))
-           (cond
-             [parent (loop (car parent) (cdr parent))]
-             [else
-              (define page (or web (let ([own ((cx-structure c) (or (str s 'url) (str s 'type) ""))]) (and own (cdr own)))))
-              (and page (string-append page "#" (string-replace path "[x]" "_x_")))])))))
+       (hash-ref! (hash-ref! (cx-property-links c) sd make-hasheq) ed
+                  (lambda () (property-link* c sd ed)))))
+
+;; property-link* : Context StructureDefinition ElementDefinition -> string|#f   the link, worked out
+(define (property-link* c sd ed)
+  (let* ([path (ed-path ed)]
+         [base (let ([b (hash-ref ed 'base #f)]) (and (hash? b) (str b 'path)))]
+         [found (and base (not (equal? base path)) ((cx-structure c) (head base)))]
+         [sd+web (if found found (cons sd #f))]
+         [path (if found base path)])
+    (let loop ([s (car sd+web)] [web (cdr sd+web)])
+      (define parent (and (equal? (str s 'derivation) (code:type-derivation-rule "constraint")) (str s 'baseDefinition)
+                          ((cx-structure c) (str s 'baseDefinition))))
+      (cond
+        [parent (loop (car parent) (cdr parent))]
+        [else
+         (define page (or web (let ([own ((cx-structure c) (or (str s 'url) (str s 'type) ""))]) (and own (cdr own)))))
+         (and page (string-append page "#" (string-replace path "[x]" "_x_")))]))))
 
 ;; type-link : Context string -> string|#f   resolveType: the page of a type's definition
 (define (type-link c type)
@@ -415,7 +427,7 @@
 (define (json-html r structure reference #:prism? [prism? #f] #:links? [links? #t] #:root-id? [root-id? #t])
   (define o (open-output-string))
   (define w (writer o '() #f))
-  (define c (cx structure reference links? root-id?))
+  (define c (context structure reference links? root-id?))
   (define type (str r 'resourceType))
   (define s (structure type))
   (write-string (string-append "<pre class=\"json\" data-fhir=\"generated\" style=\"white-space: pre; text-wrap: nowrap; width: auto;\"><code"
@@ -440,7 +452,7 @@
 ;; reads it) and its element's path in its definition (`StructureDefinition.baseDefinition`): the
 ;; publisher's DataTypeVisitor, which visits the values of one type wherever they stand
 (define (map-primitives r structure f)
-  (define c (cx structure (lambda (_) #f) #f #t))
+  (define c (context structure (lambda (_) #f) #f #t))
   (define (object sd path obj)
     (for/fold ([obj obj]) ([fl (in-list (if sd (fields sd path obj) '()))])
       (define t (field-type fl))
@@ -464,15 +476,25 @@
 ;; ---------------------------------------------------------------------------------------------
 ;; the XML's size (whether Prism colours the view)
 
-;; xml-size : Resource Structure -> integer   the bytes the element model's XmlParser writes for the
-;; resource in its NORMAL style (no indentation), which PublisherGenerator measures against
-;; PRISM_SIZE_LIMIT: the header, each element in the definition's order with `id` and an
-;; Extension's `url` as attributes, a primitive's value as its `value` attribute, a resource
-;; below the element that holds it, the narrative's div as it stands
-(define (xml-size r structure)
-  (define c (cx structure (lambda (_) #f) #f #t))
-  (define o (open-output-bytes))
-  (define (out s) (write-string s o))
+;; xml-size : Resource Structure [#:up-to integer|#f] -> integer   the bytes the element model's
+;; XmlParser writes for the resource in its NORMAL style (no indentation), which PublisherGenerator
+;; measures against PRISM_SIZE_LIMIT: the header, each element in the definition's order with `id`
+;; and an Extension's `url` as attributes, a primitive's value as its `value` attribute, a resource
+;; below the element that holds it, the narrative's div as it stands. Nothing is written: the
+;; bytes are counted. With `#:up-to n` the count stops once it has passed n (the answer is then
+;; some size above n): whoever asks only whether a resource is under a limit does not pay for
+;; the megabytes of a large one.
+(define (xml-size r structure #:up-to [limit #f])
+  (let/ec stop
+    (xml-size* r structure (and limit (lambda (n) (when (> n limit) (stop n)))))))
+
+;; xml-size* : Resource Structure (integer -> void)|#f -> integer   the count, told as it grows
+(define (xml-size* r structure tell)
+  (define c (context structure (lambda (_) #f) #f #t))
+  (define size 0)
+  (define (out s)
+    (set! size (+ size (string-utf-8-length s)))
+    (when tell (tell size)))
   (define (attr n v) (out (string-append " " n "=\"" (escape-attribute v) "\"")))
   (define (resource! type obj ns?)
     (define s (structure type))
@@ -527,7 +549,7 @@
           (body! csd cpath v n #f)])]))
   (out "<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
   (resource! (str r 'resourceType) r #t)
-  (bytes-length (get-output-bytes o)))
+  size)
 
 ;; attribute-field? : Field string -> boolean   an element XML writes as an attribute: an
 ;; element's id, an extension's url
@@ -598,6 +620,12 @@
   ;; the XML's size: header, root with its namespace, primitives as value attributes
   (check-equal? (xml-size (hasheq 'resourceType "Patient" 'id "p") structure)
                 (string-length "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Patient xmlns=\"http://hl7.org/fhir\"><id value=\"p\"/></Patient>"))
+  ;; asked only up to a limit, the count stops past it
+  (check-true (> (xml-size (hasheq 'resourceType "Patient" 'id "p") structure #:up-to 10) 10))
+  (check-equal? (xml-size (hasheq 'resourceType "Patient" 'id "p") structure #:up-to 1000)
+                (xml-size (hasheq 'resourceType "Patient" 'id "p") structure))
+  (check-equal? (xml-size (hasheq 'resourceType "Patient" 'id "\u00e9") structure)
+                (+ 1 (xml-size (hasheq 'resourceType "Patient" 'id "e") structure)))
   ;; a typed walk: every string of HumanName.given
   (check-equal? (hash-ref (car (hash-ref (map-primitives r structure (lambda (t p v) (if (equal? p "HumanName.given") (string-downcase v) v))) 'name)) 'given)
                 '("a" "b")))

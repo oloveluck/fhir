@@ -16,7 +16,7 @@
 
 (require racket/contract racket/list racket/string racket/match racket/port racket/runtime-path racket/set json
          (only-in xml read-xml document-element element? element-content pcdata? pcdata-string [element-name xml-element-name])
-         file/untar file/gunzip
+         (only-in fhir/site/kept kept-package-file)
          fhir/kernel/extension-definition
          (only-in fhir/release release-of release-core-package)
          (only-in fhir/core/r4/extensions ext:elementdefinition-type-must-support ext:obligation-profile-flag)
@@ -32,7 +32,6 @@
 (provide (contract-out
           [dictionary (->* (ctx? hash? (listof hash?) (integer-in 1 4) string?) (#:profiled-out? boolean?) string?)]
           [classic-mappings (-> string? hash? boolean? boolean? string?)]
-          [package-file (-> path-string? (listof string?) (or/c string? #f))]
           [spec-links (-> string? set? (-> string? string?))]
           [spec-targets (-> hash? set?)]
           [mapping-spaces (-> hash? hash?)]))
@@ -946,9 +945,9 @@
   (if (not pkg) (set)
       (hash-ref! targets-cache pkg
                  (lambda ()
-                   (define text (package-file pkg (list "other/spec.internals" "package/other/spec.internals")))
-                   (define j (and text (with-handlers ([exn:fail? (lambda (_) #f)])
-                                         (string->jsexpr (regexp-replace #rx"^\uFEFF" text "")))))
+                   ;; the archive holds the file near its end: its text is kept once a machine
+                   (define text (kept-package-file pkg "internals" (list "other/spec.internals" "package/other/spec.internals")))
+                   (define j (and text (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr text))))
                    (if (hash? j) (list->set (ref j 'targets '())) (set))))))
 
 ;; mapping-spaces : Profile -> (hash string -> Space)   the core package's mapping spaces, by url
@@ -959,23 +958,8 @@
   (if (not pkg) (hash)
       (hash-ref! spaces-cache pkg
                  (lambda ()
-                   (define text (package-file pkg (list "other/mappingSpaces.details" "package/other/mappingSpaces.details")))
+                   (define text (kept-package-file pkg "mapping-spaces" (list "other/mappingSpaces.details" "package/other/mappingSpaces.details")))
                    (if text (read-spaces text) (hash))))))
-
-;; package-file : path (listof string) -> string|#f   the first of these files a package's archive holds
-;; (an archive's end may be read short: what was found before it stands)
-(define (package-file pkg names)
-  (define found #f)
-  (with-handlers ([exn:fail? (lambda (_) (void))])
-    (call-with-input-file pkg
-      (lambda (in)
-        (define-values (pin pout) (make-pipe))
-        (thread (lambda () (gunzip-through-ports in pout) (close-output-port pout)))
-        (untar pin #:filter (lambda (path . _) (and (not found) (member (path->string path) names) #t))
-               #:handle-entry (lambda (kind path content size attribs)
-                                (when (eq? kind 'file) (set! found (bytes->string/utf-8 (read-bytes size content) #\?)))
-                                '())))))
-  found)
 
 ;; read-spaces : string -> (hash string -> Space)
 (define (read-spaces text)

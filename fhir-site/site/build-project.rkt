@@ -24,7 +24,9 @@
 ;;;
 ;;; WORKERS. The fragments are most of a build's work and each resource's are made apart from
 ;;; every other's, so with `#:jobs n` they are made by n worker processes (fhir/parallel), each of
-;;; which opens the project itself; the files are the same.
+;;; which opens the project itself; the files are the same. A page is rendered apart from every
+;;; other too (from its stub, the include files and the data), so when the workers are up they
+;;; render the pages as well, while this process copies the files that are no pages.
 ;;;
 ;;; BUILDING AGAIN. A fragment is made by one kind's maker for one resource: a Unit (fragments.rkt).
 ;;; While it is made, everything it asks of the rest of the guide is recorded (reads.rkt): another
@@ -51,6 +53,7 @@
 ;;;   (#f: every kind). A Made is (list key kind files reads) with files (name . written?).
 
 (require racket/contract racket/file racket/list racket/path racket/string racket/fasl json
+         racket/promise
          (only-in fhir/parallel make-worker-pool pool-map close-worker-pool)
          fhir/site/project fhir/site/build (only-in fhir/site/markdown markdown->html)
          (only-in fhir/site/fragments kinds) (only-in fhir/site/shell shell-files)
@@ -62,7 +65,7 @@
                               (#:jobs exact-positive-integer? #:snapshots (or/c 'own 'published) #:full? boolean?
                                #:shell (or/c 'own 'template))
                               built?)])
-         fragment-writer)
+         site-worker)
 
 (struct built (fragments kept stubs data pages copied official warnings phases) #:transparent)
 (struct official (pages includes data) #:transparent)
@@ -106,12 +109,35 @@
       '("xml" "json" "ttl")
       '("json")))
 
-;; fragment-writer : (list dir snapshots formats includes) -> ((listof Job) -> (listof Made))
-;; the project opened once in a worker process, then for each batch of jobs the units made and
-;; their files written
-(define (fragment-writer init)
-  (writer-of (open-project (first init) #:snapshots (second init) #:formats (third init))
-             (string->path (fourth init))))
+;; site-worker : (list dir snapshots formats pages site base) -> (Message -> Answer)
+;; what a worker process of a build does. A Message is (cons 'fragments (listof Job)), answered
+;; with the units made and their files written (listof Made); or (cons 'pages (listof File)),
+;; answered with those pages rendered into the site (a Report). The project is opened at the
+;; first batch of jobs and the site's source at the first batch of pages (by then every fragment
+;; and data file is written).
+(define (site-worker init)
+  (define-values (dir snapshots formats pages site base) (apply values init))
+  (define write-fragments
+    (delay (writer-of (open-project dir #:snapshots snapshots #:formats formats)
+                      (build-path pages "_includes"))))
+  (define source (delay (open-source pages #:base base)))
+  (lambda (message)
+    (case (car message)
+      [(fragments) ((force write-fragments) (cdr message))]
+      [(pages) (render-files (force source) site (cdr message) #:markdown markdown->html)])))
+
+;; later : Pool (listof Message) -> (-> (listof Answer))   the messages given to the pool now, on a
+;; thread; the answers, when asked for (what went wrong on the way is raised then)
+(define (later pool messages)
+  (define result #f)
+  (define failure #f)
+  (define t (thread (lambda ()
+                      (with-handlers ([(lambda (e) #t) (lambda (e) (set! failure e))])
+                        (set! result (pool-map pool messages))))))
+  (lambda ()
+    (thread-wait t)
+    (when failure (raise failure))
+    result))
 
 ;; writer-of : Project path -> ((listof Job) -> (listof Made))   the same, of a project already open.
 ;; A Made is (list key kind files reads stamps): the unit's files, each with whether its bytes
@@ -129,6 +155,15 @@
               (cons (car f) (write-if-changed! (build-path includes (car f)) (string->bytes/utf-8 (cdr f)))))
             (third u)
             (for/list ([r (in-list (third u))] #:when (snapshot-read? r)) (cons r (stamp r)))))))
+
+;; render-on : Pool Source path -> Report   a whole site rendered with a pool's workers: they
+;; render the pages, dealt in batches as each is free, while this process copies the other files
+(define (render-on pool source site)
+  (define start (current-inexact-milliseconds))
+  (define-values (page-files other-files) (partition (lambda (f) (page-file? source f)) (source-files source)))
+  (define rendered (later pool (for/list ([b (in-list (batches page-files 16))]) (cons 'pages b))))
+  (define copied (render-files source site other-files))
+  (merge-reports (cons copied (rendered)) (/ (- (current-inexact-milliseconds) start) 1000.0)))
 
 ;; folder-of : string -> string   the folder of a file of the source ("" for its root)
 (define (folder-of rel)
@@ -166,6 +201,17 @@
 
 ;; build-project : path path #:jobs #:snapshots #:full? #:shell -> Built
 (define (build-project dir out #:jobs [jobs 1] #:snapshots [snapshots 'own] #:full? [full? #f] #:shell [shell 'own])
+  ;; the worker processes a build starts are closed when it ends, however it ends
+  (define pools '())
+  (define (started pool) (set! pools (cons pool pools)) pool)
+  (dynamic-wind
+   void
+   (lambda () (build dir out jobs snapshots full? shell started))
+   (lambda () (for-each close-worker-pool pools))))
+
+;; build : path path natural symbol boolean symbol (Pool -> Pool) -> Built   the build itself;
+;; `started` is told each pool of workers it starts
+(define (build dir out jobs snapshots full? shell started)
   (define phases '())
   (define (timed name thunk)
     (define t0 (current-inexact-milliseconds))
@@ -216,21 +262,14 @@
       (list i stale)))
   (define same-inputs? (and old (equal? (hash-ref old 'all #f) (stamp 'all))))
   ;; ---- the fragments: here, or on worker processes (which start while this process goes on)
-  (define init (list (path->string (path->complete-path dir)) snapshots formats
-                     (path->string (path->complete-path includes))))
+  (define (absolute d) (path->string (path->complete-path d)))
   (define pool (and (> jobs 1) (>= (length jobs-to-do) (* 4 jobs))
-                    (make-worker-pool (list 'fhir/site/build-project 'fragment-writer) #:workers jobs #:init init)))
+                    (started
+                     (make-worker-pool (list 'fhir/site/build-project 'site-worker) #:workers jobs
+                                       #:init (list (absolute dir) snapshots formats (absolute pages) (absolute site)
+                                                    (and base (absolute base)))))))
   (define made-later
-    (and pool
-         (let ([result #f] [failure #f])
-           (define t (thread (lambda ()
-                               (with-handlers ([(lambda (e) #t) (lambda (e) (set! failure e))])
-                                 (set! result (append* (pool-map pool (batches jobs-to-do 4))))))))
-           (lambda ()
-             (thread-wait t)
-             (close-worker-pool pool)
-             (when failure (raise failure))
-             result))))
+    (and pool (later pool (for/list ([b (in-list (batches jobs-to-do 4))]) (cons 'fragments b)))))
   ;; ---- the data files and the page stubs, whenever anything changed
   (define old-files (if old (hash-ref old 'files '()) '()))
   (define-values (data stubs changed-stubs)
@@ -259,7 +298,7 @@
   (define made
     (timed "fragments"
            (lambda ()
-             (cond [made-later (made-later)]
+             (cond [made-later (append* (made-later))]
                    [(null? jobs-to-do) '()]
                    [else ((writer-of p includes) jobs-to-do)]))))
   ;; ---- the units as they stand now: the last build's for the resources still here, with those
@@ -293,6 +332,7 @@
     (timed "pages"
            (lambda ()
              (cond
+               [(and (not old) pool) (render-on pool (open-source pages #:base base) site)]
                [(not old) (build-site pages site #:markdown markdown->html #:base base)]
                [else
                 (define touched (for/hash ([f (in-list (append written-fragments gone-fragments))]) (values f #t)))
@@ -348,7 +388,7 @@
   (built made-files (- (hash-count now-fragments) made-files)
          (if same-inputs? 0 (length stubs)) (if same-inputs? 0 (length data))
          (report-pages r) (report-copied r)
-         (let ([b (report-from-base r)]) (official (first b) (second b) (third b)))
+         (let ([b (report-from-base r)]) (official (first b) (length (second b)) (third b)))
          (report-warnings r) (reverse phases)))
 
 (module+ test

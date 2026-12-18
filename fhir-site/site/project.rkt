@@ -38,7 +38,7 @@
          (only-in file/sha1 sha1-bytes bytes->hex-string) (only-in fhir/canonical canonical-url)
          (only-in fhir/site/stubs property page-stubs)
          (only-in fhir/site/snapshot published-snapshot snapshot-extensions)
-         (only-in fhir/site/profile-dictionary package-file))
+         (only-in fhir/site/kept kept-of package-file kept-package-file))
 
 (provide project? project-dir project-template project-ig project-config project-resources
          project-guide project-example? project-languages
@@ -182,6 +182,9 @@
         [(list? j) (append* (map types-in j))]
         [else '()]))
 
+;; where a package holds its spec.internals (a published archive; one as the registry serves it)
+(define spec-internals-names '("other/spec.internals" "package/other/spec.internals"))
+
 ;; read-core : -> Core   the R4 core specification's package: its manifest, its spec.internals and
 ;; its StructureDefinitions, ValueSets and CodeSystems by canonical, each read when first forced;
 ;; one Core a process (a program that builds a guide again and again reads the package once)
@@ -193,43 +196,21 @@
   (core file
         (package-manifest file)
         ;; the archive holds this file near its end: its text is kept once a machine
-        (fast-bytes->jsexpr
-         (string->bytes/utf-8
-          (kept-of file "internals"
-                   (lambda ()
-                     (regexp-replace #rx"^\uFEFF" (package-file file (list "other/spec.internals" "package/other/spec.internals")) "")))))
+        (fast-bytes->jsexpr (string->bytes/utf-8 (kept-package-file file "internals" spec-internals-names)))
         (for/hash ([e (in-list (package-entries file))]
                    #:when (and (member (package-entry-kind e) '("StructureDefinition" "ValueSet" "CodeSystem"))
                                (package-entry-url e)))
           (values (package-entry-url e) (delay (fast-bytes->jsexpr (entry-bytes e)))))))
 
-;; kept-of : path string (-> X) -> X   something worked out from a package's archive, once a
-;; machine: kept in the cache directory under the archive's path, size and time and what it is
-;; (X is written and read back as Racket data; a cache that cannot be read or written is not used)
-(define kept-format 1)
-(define (kept-of file what work-out)
-  (define key (format "~a|~a|~a|~a|~a" kept-format what (path->string (path->complete-path file))
-                      (file-size file) (file-or-directory-modify-seconds file)))
-  (hash-ref! kept-read key
-             (lambda ()
-               (define dir (build-path (fhir-cache-directory) "site"))
-               (define kept (build-path dir (string-append (sha1-hex (string->bytes/utf-8 key)) "." what)))
-               (define found
-                 (with-handlers ([exn:fail? (lambda (x) #f)])
-                   (and (file-exists? kept)
-                        (let ([v (call-with-input-file kept read)])
-                          (and (pair? v) (equal? (car v) key) v)))))
-               (cond
-                 [found (cdr found)]
-                 [else
-                  (define v (work-out))
-                  (with-handlers ([exn:fail? void])
-                    (make-directory* dir)
-                    (define tmp (make-temporary-file "kept~a" #f dir))
-                    (call-with-output-file tmp #:exists 'truncate/replace (lambda (o) (write (cons key v) o)))
-                    (rename-file-or-directory tmp kept #t))
-                  v]))))
-(define kept-read (make-hash))
+;; core-search-parameters : path -> (listof Resource)   a core package's SearchParameters, in the
+;; archive's order (reading them is the whole archive inflated and 1,400 resources parsed: once a
+;; machine)
+(define (core-search-parameters file)
+  (kept-of file "search-parameters"
+           (lambda ()
+             (define-values (manifest resources examples)
+               (read-package file #:select (lambda (f) (regexp-match? #rx"^SearchParameter-" f))))
+             (map cdr resources))))
 
 ;; structure-facts : path -> (listof (list url kind derivation type))
 ;; each StructureDefinition of a package with the three things a site says of every type of a FHIR
@@ -330,8 +311,8 @@
       (append
        (for/list ([j (in-list resources)] #:when (equal? (hash-ref j 'resourceType) "SearchParameter"))
          (list j (format "SearchParameter-~a.html" (hash-ref j 'id)) (hash-ref ig 'packageId)))
-       (let-values ([(m rs ex) (read-package (core-file the-core) #:select (lambda (f) (regexp-match? #rx"^SearchParameter-" f)))])
-         (for/list ([e (in-list rs)]) (list (cdr e) #f (hash-ref core-manifest 'name))))
+       (for/list ([j (in-list (core-search-parameters (core-file the-core)))])
+         (list j #f (hash-ref core-manifest 'name)))
        (append*
         (for/list ([d (in-list extension-packages)])
           (define manifest (package-json (car d) (cdr d) "package.json"))
@@ -373,13 +354,19 @@
         (tracked (make-expander (txcache-expansions txcache) definitions))
         (tracked (make-page-expander (txcache-expanded-value-sets txcache) definitions
                                      #:parts (txcache-include-expansions txcache)))
-        ;; a narrative this toolkit does not generate: the one the official run published
-        (lambda (r)
-          (define rel (format "output/~a-~a.json" (hash-ref r 'resourceType) (hash-ref r 'id)))
-          (define f (build-path dir rel))
-          (read! (cons 'file rel))
-          (and (file-exists? f)
-               (hash-ref (read-fhir-json (open-input-string (regexp-replace #rx"^\uFEFF" (file->string f) ""))) 'text #f))))
+        ;; a narrative this toolkit does not generate: the one the official run published. The
+        ;; file is the whole resource (megabytes, for a large profile) and is asked once a view,
+        ;; so its narrative is kept; asking is a read of the file each time.
+        (let ([published (make-hash)])                  ; file -> narrative|#f
+          (lambda (r)
+            (define rel (format "output/~a-~a.json" (hash-ref r 'resourceType) (hash-ref r 'id)))
+            (read! (cons 'file rel))
+            (hash-ref! published rel
+                       (lambda ()
+                         (define f (build-path dir rel))
+                         (and (file-exists? f)
+                              (hash-ref (read-fhir-json (open-input-string (regexp-replace #rx"^\uFEFF" (file->string f) "")))
+                                        'text #f)))))))
   snapshot-stamp))
 
 ;; stable-bytes : json -> bytes   a value written one way whatever order its objects are held in

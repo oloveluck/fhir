@@ -7,7 +7,8 @@
 ;;; build follows: an example's own value; a profile another profile is built on; a value set a
 ;;; profile binds to; a resource taken out of the guide. (fhir-examples' ig-site/incremental-law.rkt
 ;;; holds the same law on a published guide, where an official run is at hand.) And the page shell:
-;;; fhir-site's own by default, the guide template's when asked for.
+;;; fhir-site's own by default, the guide template's when asked for. And a build with worker
+;;; processes: the same files as a build without.
 
 (require rackunit racket/file racket/list racket/string racket/path
          fhir/site/build-project
@@ -147,5 +148,27 @@
   ;; and back
   (build-project (at "framed") (at "framed-out"))
   (check-equal? (differing (tree (at "framed-out")) own-tree) '()))
+
+(test-case "with workers: the same site, file for file"
+  ;; enough resources for a build to start its workers: they make the fragments and render the
+  ;; pages, this process copies the other files
+  (define more
+    (append fixture-resources
+            (for/list ([name (in-list '("carl" "dana" "eve" "finn"))])
+              (cons (format "Patient-~a" name) (hash-set (resource "Patient-bob") 'id name)))))
+  (write-fixture! (at "many") #:resources more #:framed? #t)
+  (define alone (build-project (at "many") (at "many-1")))
+  (define together (build-project (at "many") (at "many-2") #:jobs 2))
+  (check-equal? (differing (tree (at "many-1")) (tree (at "many-2"))) '())
+  (check-true ((page-holds "site/en/Patient-finn.html" "finn") (tree (at "many-2"))))
+  (for ([count (in-list (list built-fragments built-stubs built-data built-pages built-copied built-official built-warnings))])
+    (check-equal? (count together) (count alone)))
+  ;; what the workers' build left is built again like any other: nothing to make, then one edit
+  (let ([again (build-project (at "many") (at "many-2") #:jobs 2)])
+    (check-equal? (list (built-fragments again) (built-pages again)) '(0 0)))
+  (write-resource! (at "many") "Patient-finn" (hash-set (cdr (assoc "Patient-finn" more)) 'gender "other"))
+  (build-project (at "many") (at "many-1"))
+  (build-project (at "many") (at "many-2") #:jobs 2)
+  (check-equal? (differing (tree (at "many-1")) (tree (at "many-2"))) '()))
 
 (delete-directory/files root #:must-exist? #f)

@@ -78,7 +78,8 @@
          (only-in fhir/site/profile-views key-elements must-support-elements must-support-element? view-elements view-opaque)
          (only-in fhir/site/profile-invariants invariants-table)
          (only-in fhir/site/profile-terminology terminology-table tx)
-         (only-in fhir/site/profile-dictionary dictionary classic-mappings package-file)
+         (only-in fhir/site/profile-dictionary dictionary classic-mappings)
+         (only-in fhir/site/kept kept-package-file)
          (only-in fhir/package-set [package-file named-package])
          json
          (only-in (submod fhir/site/profile-table shared) table-context)
@@ -1090,7 +1091,7 @@
       (when (eq? kept 'unread)
         (set! kept
               (let* ([pkg (named-package "hl7.fhir.pubpack")]
-                     [text (and pkg (package-file pkg (list "package/other/resource-groupings.json")))]
+                     [text (and pkg (kept-package-file pkg "resource-groupings" (list "package/other/resource-groupings.json")))]
                      [j (and text (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr text)))])
                 (and (hash? j) j))))
       kept)))
@@ -1428,7 +1429,8 @@
        (let* ([w (as-written p r s)]
               [structure (site-structure s)]
               [reference (site-reference s)]
-              [view (lambda (w) (json-html w structure reference #:prism? (< (xml-size w structure) prism-size-limit)))])
+              [view (lambda (w) (json-html w structure reference
+                                       #:prism? (< (xml-size w structure #:up-to prism-size-limit) prism-size-limit)))])
          (per-language (view w) (lambda (l) (view (in-language w l)))))))
 
 ;; narrative-view : Maker   the `html` fragment: the resource's narrative as its page shows it

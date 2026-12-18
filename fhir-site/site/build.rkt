@@ -10,79 +10,99 @@
 ;;; front matter. An include is a file of `_includes`, parsed once by its path.
 ;;;
 ;;; Data:
-;;;   A Site is (site src data includes) — the source folder, `site.data` as a hasheq, and a table
-;;;   path -> Template|#f of the includes read so far.
+;;;   A Source is a site's source opened (`open-source`): its folder and the base's under it,
+;;;   `site.data` (and the same told of each look-up, with what the page being rendered has looked
+;;;   up so far), and the includes parsed so far, by path.
+;;;   A File is (cons rel own?): a file of the site by its relative path, a string, and whether it
+;;;   is the source's own or the base's.
 ;;;   A Report is (report pages copied warnings seconds from-base includes reads): pages rendered,
 ;;;   files copied, what Liquid said (unknown filters, includes not found) with how often, the time
-;;;   taken, what came from the base, and for each page rendered the include files it asked for,
-;;;   found or not, and what it looked up in `site.data` (`watched`, below): a page is the same
-;;;   while its source, those files and those values are.
+;;;   taken, what came from the base (how many files written, the include files read, by name,
+;;;   and how many data files), and for each
+;;;   page rendered the include files it asked for, found or not, and what it looked up in
+;;;   `site.data` (`watched`, below): a page is the same while its source, those files and those
+;;;   values are. A Report is plain data (a prefab): a worker process hands one back.
+;;;
+;;; A site is rendered whole by `build-site`, or in parts: `open-source`, then `render-files` for
+;;; any of its `source-files` — in this process or, the pages being independent of one another,
+;;; in several (build-project.rkt) — and the parts' Reports as one by `merge-reports`.
 
 (require racket/file racket/path racket/string racket/list racket/match json
          "liquid.rkt" (only-in fhir/serialize/fast-json fast-read-json))
 
-(provide build-site (struct-out report) read-site-data front-matter-split)
+(provide build-site open-source source? source-files page-file? render-files merge-reports
+         (struct-out report) read-site-data front-matter-split)
 
-(struct report (pages copied warnings seconds from-base includes reads) #:transparent)
+(struct report (pages copied warnings seconds from-base includes reads) #:prefab)
+(struct source (src base data seen looked-up includes base-read base-data))
 
-;; build-site : path path #:markdown (string -> string) #:only (path -> boolean) -> Report
+;; build-site : path path #:markdown (string -> string) #:only (path -> boolean) #:base path|#f -> Report
 ;; every page of `src` rendered into `dst`, every other file copied. `only` keeps the files to
 ;; write (a relative path), for a part of a site.
 ;; `#:base`: a second source under this one — a file, an include or a `_data` file is `src`'s when
 ;; `src` has it, else the base's (a site whose parts come from two places, nothing copied)
 (define (build-site src dst #:markdown [markdown (lambda (s) s)] #:only [only (lambda (_) #t)] #:base [base #f])
-  (define start (current-inexact-milliseconds))
+  (define s (open-source src #:base base))
+  (render-files s dst
+                (filter (lambda (f) (only (string->path (car f)))) (source-files s))
+                #:markdown markdown))
+
+;; open-source : path #:base path|#f -> Source   the site's data read; nothing else yet
+(define (open-source src #:base [base #f])
   (define own-data (read-site-data src))
   (define base-data (if base (read-site-data base #:but own-data) (hasheq)))
   (define data (for/fold ([d base-data]) ([(k v) (in-hash own-data)]) (hash-set d k v)))
-  ;; what the page being rendered looks up in `site.data`
   (define looked-up (box (make-hash)))
-  (define seen-data (watched data (lambda (file key) (hash-set! (unbox looked-up) (cons file key) #t))))
-  (define page-reads (make-hash))
-  (define includes (make-hash))
-  (define base-includes 0)
-  (define (include-of name)
-    (hash-ref! includes name
-               (lambda ()
-                 (define f (let ([own (build-path src "_includes" name)])
-                             (if (or (not base) (file-exists? own)) own (build-path base "_includes" name))))
-                 (and (file-exists? f)
-                      (begin (unless (or (not base) (file-exists? (build-path src "_includes" name)))
-                               (set! base-includes (add1 base-includes)))
-                             (parse-liquid/bytes (file->bytes f)))))))
+  (source src base data
+          (watched data (lambda (file key) (hash-set! (unbox looked-up) (cons file key) #t)))
+          looked-up (make-hash) (make-hash) (hash-count base-data)))
+
+;; source-files : Source -> (listof File)   the files Jekyll writes, sorted by path: the source's
+;; own, and the base's that the source does not have
+(define (source-files s)
+  (define own (map path->string (site-files (source-src s))))
+  (define own? (for/hash ([rel (in-list own)]) (values rel #t)))
+  (define under
+    (if (source-base s)
+        (for/list ([rel (in-list (map path->string (site-files (source-base s))))] #:unless (hash-ref own? rel #f)) rel)
+        '()))
+  (sort (append (for/list ([rel (in-list own)]) (cons rel #t)) (for/list ([rel (in-list under)]) (cons rel #f)))
+        string<? #:key car))
+
+;; file-path : Source File -> path   where a file is read from
+(define (file-path s f) (build-path (if (cdr f) (source-src s) (source-base s)) (car f)))
+
+;; page-file? : Source File -> boolean   whether a file is a page: it begins with front matter
+(define (page-file? s f) (front-matter? (file-head (file-path s f))))
+
+;; include-of : Source string -> Template|#f   an include file, parsed once: the source's own, else
+;; the base's
+(define (include-of s name)
+  (hash-ref! (source-includes s) name
+             (lambda ()
+               (define own (build-path (source-src s) "_includes" name))
+               (define own? (or (not (source-base s)) (file-exists? own)))
+               (define f (if own? own (build-path (source-base s) "_includes" name)))
+               (and (file-exists? f)
+                    (begin (unless own? (hash-set! (source-base-read s) name #t))
+                           (parse-liquid/bytes (file->bytes f)))))))
+
+;; render-files : Source path (listof File) #:markdown (string -> string) -> Report
+;; these files written into `dst`: a page rendered, any other file copied
+(define (render-files s dst files #:markdown [markdown (lambda (s) s)])
+  (define start (current-inexact-milliseconds))
   (define warnings (make-hash))
   (define page-includes (make-hash))
-  (define own-files (site-files src))
-  (define files
-    (if base
-        (let ([own (for/hash ([r (in-list own-files)]) (values r #t))])
-          (sort (append own-files (filter (lambda (r) (not (hash-ref own r #f))) (site-files base))) string<? #:key path->string))
-        own-files))
-  (define own? (if base (let ([own (for/hash ([r (in-list own-files)]) (values r #t))]) (lambda (r) (hash-ref own r #f))) (lambda (r) #t)))
+  (define page-reads (make-hash))
   (define-values (pages copied)
-    (for/fold ([pages 0] [copied 0]) ([rel (in-list files)] #:when (only rel))
-      (define from (build-path (if (own? rel) src base) rel))
-      (define fm (and (front-matter? (file-head from))
-                      (front-matter-split (bytes->string/utf-8 (file->bytes from) #\?))))
+    (for/fold ([pages 0] [copied 0]) ([f (in-list files)])
+      (define rel (car f))
+      (define from (file-path s f))
       (cond
-        [fm
-         (define out-rel (if (regexp-match? #rx"[.]md$" (path->string rel))
-                             (path-replace-extension rel #".html")
-                             rel))
-         (define asked (make-hash))
-         (set-box! looked-up (make-hash))
-         (define ctx (liquid-context (page-globals seen-data rel (car fm))
-                                     (lambda (name) (hash-set! asked name #t) (include-of name))
-                                     markdown (box '())))
-         (define md? (regexp-match? #rx"[.]md$" (path->string rel)))
-         (define html
-           (with-handlers ([exn:fail:liquid? (lambda (e) (note! warnings (format "~a: ~a" rel (exn-message e))) #"")])
-             (render-template/bytes (parse-liquid (cdr fm)) ctx)))
-         (for ([w (in-list (unbox (liquid-context-warnings ctx)))]) (note! warnings w))
-         (hash-set! page-includes (path->string rel) (hash-keys asked))
-         (hash-set! page-reads (path->string rel) (hash-keys (unbox looked-up)))
-         (write-out (build-path dst out-rel)
-                    (if md? (string->bytes/utf-8 (markdown (bytes->string/utf-8 html #\?))) html))
+        [(front-matter? (file-head from))
+         (define-values (asked looked-up) (render-page! s from rel (build-path dst (written-as rel)) markdown warnings))
+         (hash-set! page-includes rel asked)
+         (hash-set! page-reads rel looked-up)
          (values (add1 pages) copied)]
         [else
          (copy-out from (build-path dst rel))
@@ -90,13 +110,52 @@
   (report pages copied
           (sort (hash->list warnings) > #:key cdr)
           (/ (- (current-inexact-milliseconds) start) 1000.0)
-          ;; what came from the base: its files written (rendered or copied), the include files
-          ;; read from it, its `_data` files
-          (list (for/sum ([rel (in-list files)] #:when (only rel)) (if (own? rel) 0 1))
-                base-includes
-                (hash-count base-data))
+          (list (for/sum ([f (in-list files)]) (if (cdr f) 0 1))
+                (sort (hash-keys (source-base-read s)) string<?)
+                (source-base-data s))
           (for/hash ([(k v) (in-hash page-includes)]) (values k v))
           (for/hash ([(k v) (in-hash page-reads)]) (values k v))))
+
+;; written-as : string -> string   the path a page is written at (`.md` as `.html`)
+(define (written-as rel) (if (markdown-page? rel) (regexp-replace #rx"[.]md$" rel ".html") rel))
+(define (markdown-page? rel) (regexp-match? #rx"[.]md$" rel))
+
+;; render-page! : Source path string path (string -> string) mutable-hash -> (values (listof string) (listof Read))
+;; one page rendered and written; a page Liquid refuses is written empty and the refusal noted.
+;; Answers the include files the page asked for and what it looked up in `site.data`.
+(define (render-page! s from rel to markdown warnings)
+  (define fm (front-matter-split (bytes->string/utf-8 (file->bytes from) #\?)))
+  (define asked (make-hash))
+  (set-box! (source-looked-up s) (make-hash))
+  (define ctx (liquid-context (page-globals (source-seen s) (string->path rel) (car fm))
+                              (lambda (name) (hash-set! asked name #t) (include-of s name))
+                              markdown (box '())))
+  (define html
+    (with-handlers ([exn:fail:liquid? (lambda (e) (note! warnings (format "~a: ~a" rel (exn-message e))) #"")])
+      (render-template/bytes (parse-liquid (cdr fm)) ctx)))
+  (for ([w (in-list (unbox (liquid-context-warnings ctx)))]) (note! warnings w))
+  (write-out to (if (markdown-page? rel) (string->bytes/utf-8 (markdown (bytes->string/utf-8 html #\?))) html))
+  (values (hash-keys asked) (hash-keys (unbox (source-looked-up s)))))
+
+;; merge-reports : (listof Report) number -> Report   the Reports of a site's parts as the site's:
+;; the counts added, the warnings added by their text, the base's include files read by any part,
+;; each page's record kept (a page is in one part), and the seconds given (the parts may have
+;; been rendered side by side)
+(define (merge-reports reports seconds)
+  (define warnings (make-hash))
+  (for* ([r (in-list reports)] [w (in-list (report-warnings r))])
+    (hash-update! warnings (car w) (lambda (n) (+ n (cdr w))) 0))
+  (define (joined field) (for*/hash ([r (in-list reports)] [(k v) (in-hash (field r))]) (values k v)))
+  (define (from-base i) (map (lambda (r) (list-ref (report-from-base r) i)) reports))
+  (report (apply + (map report-pages reports))
+          (apply + (map report-copied reports))
+          (sort (hash->list warnings) > #:key cdr)
+          seconds
+          (list (apply + (from-base 0))
+                (sort (remove-duplicates (append* (from-base 1))) string<?)
+                (apply max 0 (from-base 2)))
+          (joined report-includes)
+          (joined report-reads)))
 
 ;; watched : hasheq (symbol symbol|#t -> void) -> hasheq   `site.data` with each look-up told: a key
 ;; of a file that is an object as (file key) — found or not —, a file read any other way (one that
@@ -250,5 +309,23 @@
     (check-not-false (member '(a . #t) (asked (lambda () (for ([(k v) (in-hash (hash-ref d 'a))]) k)))))
     (check-not-false (member '(* . #t) (asked (lambda () (hash-keys d)))))
     (check-equal? (hash-ref (hash-ref d 'a) 'y) 2))
+  ;; a site rendered in parts is the site: the same files, and the parts' Reports as one
+  (let* ([dst2 (make-temporary-file "out~a" 'directory)]
+         [s (open-source src)]
+         [files (source-files s)]
+         [pages (filter (lambda (f) (page-file? s f)) files)]
+         [others (filter (lambda (f) (not (page-file? s f))) files)]
+         [parts (list (render-files s dst2 pages) (render-files (open-source src) dst2 others))])
+    (check-equal? files '(("en/index.html" . #t) ("logo.png" . #t)))
+    (check-equal? pages '(("en/index.html" . #t)))
+    (check-equal? (file->string (build-path dst2 "en" "index.html")) (file->string (build-path dst "en" "index.html")))
+    (check-equal? (file->string (build-path dst2 "logo.png")) "PNG")
+    (check-equal? (struct-copy report (merge-reports parts 0) [seconds 0]) (struct-copy report r [seconds 0]))
+    (delete-directory/files dst2))
+  ;; two parts that each read the base's `x.html` read one file of the base
+  (check-equal? (merge-reports (list (report 1 0 '(("w" . 2)) 1.0 '(1 ("x.html") 3) (hash "a" '()) (hash "a" '((info . title))))
+                                     (report 2 1 '(("w" . 1) ("v" . 4)) 2.0 '(0 ("x.html" "y.html") 3) (hash "b" '("i")) (hash)))
+                               5)
+                (report 3 1 '(("v" . 4) ("w" . 3)) 5 '(1 ("x.html" "y.html") 3) (hash "a" '() "b" '("i")) (hash "a" '((info . title)))))
   (delete-directory/files src)
   (delete-directory/files dst))
