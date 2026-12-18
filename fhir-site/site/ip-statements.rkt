@@ -19,7 +19,10 @@
 (provide (contract-out
           [ip-statements (-> hash? (or/c hash? #f) string? boolean?
                              (-> string? (or/c def? #f)) (-> string? (or/c pair? #f))
-                             string?)]))
+                             string?)]
+          [guide-ip-statements (-> (listof hash?) (-> hash? (or/c hash? #f)) string?
+                                   (-> string? (or/c def? #f)) (-> string? (or/c pair? #f))
+                                   string?)]))
 
 (define-runtime-path copyrights-file "publisher-copyrights.rktd")
 (define copyrights (call-with-input-file copyrights-file read))
@@ -36,7 +39,22 @@
     (remove-duplicates
      (append (coding-systems whole) (definition-systems whole defs fetched))))
   (define title (if example? "example" (describe r)))
-  (render systems title package-id defs fetched (page-of r) (resource-title r)))
+  (render (for/list ([sys (in-list systems)]) (cons sys (list (cons (resource-title r) (page-of r)))))
+          title package-id defs fetched))
+
+;; guide-ip-statements : (listof Resource) (Resource -> SD|#f) package-id defs fetched -> string
+;; the intellectual property the whole guide uses (genIpStatements over the file list): every
+;; resource's code systems, each with the resources that use it
+(define (guide-ip-statements resources sd-of package-id defs fetched)
+  (define users (make-hash))     ; system -> (listof (cons title page)), in the order seen
+  (define order '())
+  (for ([r (in-list resources)])
+    (define whole (or (sd-of r) r))
+    (for ([sys (in-list (remove-duplicates (append (coding-systems whole) (definition-systems whole defs fetched))))])
+      (unless (hash-has-key? users sys) (set! order (cons sys order)))
+      (hash-update! users sys (lambda (l) (append l (list (cons (resource-title r) (page-of r))))) '())))
+  (render (for/list ([sys (in-list (reverse order))]) (cons sys (hash-ref users sys)))
+          "publication" package-id defs fetched))
 
 ;; coding-systems : json -> (listof string)   the system of every Coding and Quantity in the
 ;; resource, its contained resources and entries (listAllCodeSystems over the element). A Coding
@@ -170,14 +188,18 @@
        (loop end* end* (cons (el "a" (list (cons "href" url)) (list (txt url))) (append (reverse (text-upto i)) acc)))]
       [else (loop (add1 i) start acc)])))
 
-;; render : (listof string) string package-id defs fetched page title -> string
-(define (render systems title package-id defs fetched page res-title)
+;; render : (listof (cons system (listof (cons title page)))) string package-id defs fetched -> string
+;; each code system with the resources that use it; the statements, sorted, each with the systems
+;; it covers (by url) and, for each, the resources by title (one link a title; past three of more
+;; than five, the rest behind a button)
+(define (render users title package-id defs fetched)
   (define uses
-    (for*/list ([sys (in-list systems)]
-                [v (in-value (call-with-values (lambda () (statement sys defs fetched)) list))]
+    (for*/list ([u (in-list users)]
+                [v (in-value (call-with-values (lambda () (statement (car u) defs fetched)) list))]
                 #:when (car v))
-      (list (car v) sys (cadr v) (caddr v))))
+      (list (car v) (car u) (cadr v) (caddr v) (cdr u))))
   (define statements (sort (remove-duplicates (map car uses)) string<?))
+  (define key2 0)
   (if (null? statements)
       (phrase (if (string-prefix? package-id "hl7.") "IP_NONE" "IP_NONE_EXT"))
       (string-append
@@ -193,14 +215,33 @@
                         (for/list ([u (in-list (sort (filter (lambda (u) (equal? (car u) stmt)) uses) string<? #:key cadr))])
                           (define desc (or (caddr u) ""))
                           (define d (cadddr u))
+                          (set! key2 (add1 key2))
                           (string-append
                            "<li>"
                            (if (and d (def-path d))
                                (string-append "<a href=\"" (escape (def-path d)) "\">" (escape desc) "</a>")
                                (escape desc))
-                           ": <a href=\"" (escape page) "\">" (escape res-title) "</a></li>\r\n")))
+                           ": " (user-links (list-ref u 4) key2) "</li>\r\n")))
                  "</ul>\r\n</div></li>\r\n")))
        "</ul>\r\n")))
+
+;; user-links : (listof (cons title page)) natural -> string   the resources using a system, by
+;; title (the last page given for a title), joined by ", " and " and "
+(define (user-links users key2)
+  (define links (for/fold ([h (hash)]) ([u (in-list users)]) (hash-set h (car u) (cdr u))))
+  (define titles (sort (hash-keys links) string<?))
+  (define size (length titles))
+  (define o (open-output-string))
+  (for ([t (in-list titles)] [c (in-naturals 1)])
+    (when (and (= c 3) (> size 5))
+      (write-string (format "<span id=\"ips_~a\">... <button type=\"button\" style=\"cursor: pointer; border: 1px grey solid; background-color: #fcdcb3; padding: 0 3px; margin: 0; color: black; font: inherit\" data-fhir-action=\"show-more\" data-fhir-target=\"ips_~a\" data-fhir-source=\"ips2_~a\">Show ~a more</button></span><span id=\"ips2_~a\" style=\"display: none\">"
+                            key2 key2 key2 (+ (- size 3) 1) key2) o))
+    (cond [(and (= c size) (not (= c 1))) (write-string " and " o)]
+          [(> c 1) (write-string ", " o)])
+    (define page (hash-ref links t))
+    (write-string (if page (string-append "<a href=\"" (escape page) "\">" (escape t) "</a>") (escape t)) o))
+  (when (> size 5) (write-string "</span>" o))
+  (get-output-string o))
 
 ;; escape : string -> string   Utilities.escapeXml (not the apostrophe)
 (define (escape s)

@@ -115,20 +115,27 @@
 
 ;; site-worker : (list dir snapshots formats pages site base now) -> (Message -> Answer)
 ;; what a worker process of a build does. A Message is (cons 'fragments (listof Job)), answered
-;; with the units made and their files written (listof Made); or (cons 'pages (listof File)),
+;; with the units made and their files written (listof Made); (list 'guide), answered with the
+;; guide's own includes written (listof (cons name changed?)); or (cons 'pages (listof File)),
 ;; answered with those pages rendered into the site (a Report). The project is opened at the
 ;; first batch of jobs and the site's source at the first batch of pages (by then every fragment
 ;; and data file is written).
 (define (site-worker init)
   (define-values (dir snapshots formats pages site base now) (apply values init))
-  (define write-fragments
-    (delay (writer-of (open-project dir #:snapshots snapshots #:formats formats #:now now)
-                      (build-path pages "_includes"))))
+  (define project (delay (open-project dir #:snapshots snapshots #:formats formats #:now now)))
+  (define write-fragments (delay (writer-of (force project) (build-path pages "_includes"))))
   (define source (delay (open-source pages #:base base)))
   (lambda (message)
     (case (car message)
       [(fragments) ((force write-fragments) (cdr message))]
+      [(guide) (write-includes (project-guide-includes (force project)) (build-path pages "_includes"))]
       [(pages) (render-files (force source) site (cdr message) #:markdown markdown->html)])))
+
+;; write-includes : (listof (cons name string)) path -> (listof (cons name boolean))   includes
+;; written where they changed, each with whether it did
+(define (write-includes files includes)
+  (for/list ([f (in-list files)])
+    (cons (car f) (write-if-changed! (build-path includes (car f)) (string->bytes/utf-8 (cdr f))))))
 
 ;; later : Pool (listof Message) -> (-> (listof Answer))   the messages given to the pool now, on a
 ;; thread; the answers, when asked for (what went wrong on the way is raised then)
@@ -305,8 +312,11 @@
                      (make-worker-pool (list 'fhir/site/build-project 'site-worker) #:workers jobs
                                        #:init (list (absolute dir) snapshots formats (absolute pages) (absolute site)
                                                     (and base (absolute base)) now)))))
-  (define made-later
-    (and pool (later pool (for/list ([b (in-list (batches jobs-to-do 4))]) (cons 'fragments b)))))
+  ;; the guide's own includes read the whole site: a worker makes them when there are workers
+  (define guide-later? (and pool (not same-inputs?)))
+  (define answers-later
+    (and pool (later pool (append (if guide-later? (list (list 'guide)) '())
+                                  (for/list ([b (in-list (batches jobs-to-do 4))]) (cons 'fragments b))))))
   ;; ---- the data files and the page stubs, whenever anything changed
   (define old-files (if old (hash-ref old 'files '()) '()))
   (define-values (data stubs changed-stubs lists)
@@ -331,18 +341,10 @@
        (define lists
          (timed "lists"
                 (lambda ()
-                  (for/list ([f (in-list (project-lists p))])
-                    (cons (car f) (write-if-changed! (build-path includes (car f)) (string->bytes/utf-8 (cdr f))))))))
+                  (write-includes (append (project-lists p) (if pool '() (project-guide-includes p))) includes))))
        (values data (map car stubs)
                (for/list ([s (in-list stubs)] #:when (cdr s)) (car s))
                lists)]))
-  (define list-names (map car lists))
-  (define gone-lists
-    (let ([now (for/hash ([l (in-list list-names)]) (values l #t))])
-      (for/list ([l (in-list (if old (hash-ref old 'lists '()) '()))] #:unless (hash-ref now l #f)) l)))
-  (for ([l (in-list gone-lists)])
-    (define f (build-path includes l))
-    (when (file-exists? f) (delete-file f)))
   ;; ---- the shell: its includes, and its stylesheet and script beside each folder of pages
   (define shell-written
     (if (eq? shell 'own) (shell-files (remove-duplicates (map folder-of stubs))) '()))
@@ -372,12 +374,25 @@
                      findings))))
   (define changed-layer (for/list ([f (in-list layer-files)] #:when (cdr f)) (car f)))
   (define (included-name f) (and (string-prefix? f "_includes/") (substring f 10)))
-  (define made
+  (define-values (made guide-lists)
     (timed "fragments"
            (lambda ()
-             (cond [made-later (append* (made-later))]
-                   [(null? jobs-to-do) '()]
-                   [else ((writer-of p includes) jobs-to-do)]))))
+             (cond [answers-later
+                    (define answers (answers-later))
+                    (if guide-later?
+                        (values (append* (cdr answers)) (car answers))
+                        (values (append* answers) '()))]
+                   [(null? jobs-to-do) (values '() '())]
+                   [else (values ((writer-of p includes) jobs-to-do) '())]))))
+  ;; the guide's lists and own includes, and those an earlier build wrote and this one does not
+  (define all-lists (append lists guide-lists))
+  (define list-names (map car all-lists))
+  (define gone-lists
+    (let ([now (for/hash ([l (in-list list-names)]) (values l #t))])
+      (for/list ([l (in-list (if old (hash-ref old 'lists '()) '()))] #:unless (hash-ref now l #f)) l)))
+  (for ([l (in-list gone-lists)])
+    (define f (build-path includes l))
+    (when (file-exists? f) (delete-file f)))
   ;; ---- the units as they stand now: the last build's for the resources still here, with those
   ;; made now in their places
   (define units
@@ -418,7 +433,7 @@
                 (build-site pages site #:markdown markdown->html #:base base
                             #:only (stale-page? old-pages
                                                 #:fragments (append written-fragments gone-fragments gone-lists
-                                                                    (for/list ([l (in-list lists)] #:when (cdr l)) (car l))
+                                                                    (for/list ([l (in-list all-lists)] #:when (cdr l)) (car l))
                                                                     (filter-map included-name changed-layer))
                                                 #:stubs (append changed-stubs
                                                                 (filter (lambda (f) (not (included-name f))) changed-layer))

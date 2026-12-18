@@ -38,9 +38,11 @@
          (only-in fhir/core/r4/extensions ext:structuredefinition-wg)
          (only-in fhir/site/lists resource-lists list-constants)
          (only-in fhir/site/toc toc-includes)
+         (only-in fhir/site/guide-includes cross-version-includes globals-includes global)
+         (only-in fhir/igtools/codes code:ig-parameters)
          fhir/site/fragments fhir/site/txcache fhir/site/expansions fhir/site/template fhir/site/pages
          fhir/site/definitions fhir/site/data fhir/site/reads
-         (only-in file/sha1 sha1-bytes bytes->hex-string) (only-in fhir/canonical canonical-url)
+         (only-in file/sha1 sha1-bytes bytes->hex-string) (only-in fhir/canonical canonical-url core-definition-url)
          (only-in fhir/site/stubs property page-stubs)
          (only-in fhir/site/snapshot published-snapshot snapshot-extensions)
          (only-in fhir/site/kept kept-of package-file kept-package-file)
@@ -63,6 +65,7 @@
                               (listof (list/c string? (listof (cons/c string? string?)) (listof read/c))))]
           [project-stubs (-> project? (listof (cons/c string? string?)))]
           [project-lists (-> project? (listof (cons/c string? string?)))]
+          [project-guide-includes (-> project? (listof (cons/c string? string?)))]
           [project-fragments (-> project? hash? (listof (cons/c string? string?)))]
           [dependency-order (-> (listof (cons/c string? string?)) (-> string? string? (listof (cons/c string? string?)))
                                 (listof (cons/c string? string?)))]))
@@ -746,6 +749,50 @@
           ;; the table of contents (createToc), of the finished page tree
           (toc-includes (hash-ref (hash-ref (finished-ig (grouped-ig ig (groupings-of (project-template p)))) 'definition) 'page)
                         (project-languages p))))
+
+;; project-guide-includes : Project -> (listof (cons name string))   the "Cross" fragments of the
+;; guide as a whole (guide-includes.rkt): the cross-version analysis of an R4 or R4B guide over its
+;; resources in the order the publisher reads them, the global profiles of the guide and of every
+;; package it depends on, and the intellectual property the whole guide uses. Unlike the lists,
+;; these read the site (definitions, drawn snapshots): a build makes them on a worker
+(define (project-guide-includes p)
+  (define ig (project-ig p))
+  (define languages (project-languages p))
+  (define definitions (site-definitions (project-site p)))
+  (define (fetch url) (let ([d (definitions url)]) (and d (def-resource d))))
+  (define (link url)
+    (define d (definitions url))
+    (and d (let ([r (def-resource d)])
+             (cons (def-path d) (let ([t (hash-ref r 'title #f)]) (if (and (string? t) (not (equal? t ""))) t (hash-ref r 'name "")))))))
+  (define release (let ([v (hash-ref ig 'fhirVersion '())]) (if (pair? v) (car v) "")))
+  (define packages
+    (dependency-order
+     (for/list ([d (in-list (hash-ref ig 'dependsOn '()))]
+                #:when (and (string? (hash-ref d 'packageId #f)) (string? (hash-ref d 'version #f))))
+       (cons (hash-ref d 'packageId) (hash-ref d 'version)))
+     dependencies-of))
+  (define globals
+    (append
+     (for/list ([g (in-list (hash-ref ig 'global '()))])
+       (global #f #f #f (hash-ref g 'type "") (hash-ref g 'profile "")))
+     (for*/list ([d (in-list packages)]
+                 [m (in-value (package-json (car d) (cdr d) "package.json"))]
+                 #:when m
+                 [pig (in-list (package-resources (car d) (cdr d) #rx"^ImplementationGuide-.*[.]json$"))]
+                 [g (in-list (hash-ref pig 'global '()))])
+       (global (car d) (cdr d) (hash-ref m 'url #f) (hash-ref g 'type "") (hash-ref g 'profile "")))))
+  (append
+   (cross-version-includes release (hash-ref ig 'packageId "") (map cdr (guide-files (project-resources p))) fetch
+                           #:r4-exclusions (ig-parameter-values ig (code:ig-parameters "r4-exclusion"))
+                           #:r4b-exclusions (ig-parameter-values ig (code:ig-parameters "r4b-exclusion"))
+                           #:new-format? (pair? languages) #:languages languages)
+   (globals-includes globals (lambda (t) (link (core-definition-url t))) link
+                     #:languages languages)
+   ;; the intellectual property the whole guide uses (a tracked fragment, 1)
+   (let ([body (string-append "{% raw %}" (guide-ip-statements-text (project-site p) (map cdr (guide-files (project-resources p))))
+                              "<!--$$1$$-->{% endraw %}")])
+     (append (for/list ([l (in-list languages)]) (cons (format "ip-statements-~a.xhtml" l) body))
+             (list (cons "ip-statements.xhtml" body))))))
 
 ;; publisher-types : the resource types the IG Publisher knows in a release that lacks them
 ;; (SpecialTypeHandler.SPECIAL_TYPES_OTHER: R5's, carried for guides of earlier releases); each is

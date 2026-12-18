@@ -42,6 +42,17 @@
                        '(("http://hl7.org/fhir/ValueSet/languages"
                           . "the core package's value set languages.json is made from, looked up in the package: as a generated code set its codes (en, de …) would be codes wherever the family writes a language")))
      '()))
+  (test-case "site/guide-includes.rkt and site/toc.rkt"
+    (for ([m (in-list '("site/guide-includes.rkt" "site/toc.rkt"))])
+      (check-equal?
+       (literal-problems (collection-file-path m "fhir")
+                         #:code-sets (append core:code-sets tools:code-sets)
+                         #:issue-types core:codes:issue-type #:issue-makers '()
+                         #:allowed
+                         (if (equal? m "site/guide-includes.rkt")
+                             '(("4" . "the number of the publisher's tracked fragment the global profiles table is (HTMLInspector's <!--$$4$$-->), not an audit event's outcome"))
+                             '(("0" . "the label of the table of contents' root row (createTocPage's \"0\"), not an audit event's outcome"))))
+       '())))
   (test-case "site/inputs.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/inputs.rkt" "fhir")

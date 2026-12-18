@@ -29,6 +29,7 @@
          page-url information-url plain-extension resource-page resource-reference
          (contract-out
           [ig-parameter (-> hash? string? (or/c string? #f))]
+          [ig-parameter-values (-> hash? string? (listof string?))]
           [published-guide (-> hash? hash?)]
           [info-json (-> hash? hash?)]
           [artifacts-json (-> hash? hash?)]
@@ -87,6 +88,16 @@
       (for/first ([e (in-list (extensions-of (definition ig) ext:ig-parameter))]
                   #:when (equal? (part-value e ext:ig-parameter "code") code))
         (part-value e ext:ig-parameter "value"))))
+
+;; ig-parameter-values : IG string -> (listof string)   every value of the definition parameters of
+;; that code, then of the ig-parameter extensions' (a parameter that may be given several times)
+(define (ig-parameter-values ig code)
+  (append (for/list ([p (in-list (hash-ref (definition ig) 'parameter '()))]
+                     #:when (equal? (parameter-code p) code))
+            (hash-ref p 'value ""))
+          (for/list ([e (in-list (extensions-of (definition ig) ext:ig-parameter))]
+                     #:when (equal? (part-value e ext:ig-parameter "code") code))
+            (part-value e ext:ig-parameter "value"))))
 
 ;; parameter-code : json -> string|#f   R4's code is a string, R5's a Coding
 (define (parameter-code p)

@@ -84,7 +84,7 @@
          json
          (only-in (submod fhir/site/profile-table shared) table-context)
          (only-in fhir/site/template ig-parameter published-guide)
-         (only-in fhir/site/ip-statements ip-statements)
+         (only-in fhir/site/ip-statements ip-statements guide-ip-statements)
          (only-in fhir/site/table model title make-row text-cell make-piece row-add-cell! row-add-sub!
                   set-row-icon! set-row-hint! set-row-anchor! set-model-rows! generate)
          (only-in fhir/site/stubs replaced)
@@ -99,6 +99,7 @@
           [resource-units (->* (hash? site?) (#:kinds (or/c #f (listof string?)))
                                (listof (list/c string? (listof (cons/c string? string?)) (listof read/c))))]
           [wrap-liquid (-> string? string?)]
+          [guide-ip-statements-text (-> site? (listof hash?) string?)]
           [escape-xml (-> (or/c string? #f) string?)]))
 
 (struct per-language (plain each))
@@ -1161,6 +1162,18 @@
        (ip-statements p (and (structure-definition? r) (drawn-snapshot s r))
                       (site-package-id s) ((site-example? s) r)
                       (site-definitions s) (site-fetched-value-set s))))
+
+;; guide-ip-statements-text : Site (listof Resource) -> string   the intellectual property the
+;; whole guide uses: every resource as published (a StructureDefinition with the snapshot drawn),
+;; in the order the publisher reads them
+(define (guide-ip-statements-text s resources)
+  (define published
+    (for/list ([r (in-list resources)])
+      (published-resource r (site-ig s) #:example? (and ((site-example? s) r) #t) #:run-date (site-run-date s))))
+  (define by-key (for/hash ([r (in-list resources)] [p (in-list published)]) (values p r)))
+  (guide-ip-statements published
+                       (lambda (p) (let ([r (hash-ref by-key p)]) (and (structure-definition? r) (drawn-snapshot s r))))
+                       (site-package-id s) (site-definitions s) (site-fetched-value-set s)))
 
 ;; grid-view : Maker   grid: the snapshot's must-support elements under its root, as a grid of their
 ;; constraints and usage (empty for a snapshot with no elements)
