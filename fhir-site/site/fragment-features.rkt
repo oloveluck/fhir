@@ -99,8 +99,10 @@
     ("sd-xref" "what in the guide uses the definition (not for a profile with its original source stated or a Composition profile whose constraints describe its sections)")))
 
 ;; kinds of fragments.rkt that make no fragment: the resource's .json and .escaped.json includes
-;; (saveNativeResourceOutputs writes them beside the fragments, under names of their own)
-(define not-fragments '("json"))
+;; (saveNativeResourceOutputs writes them beside the fragments, under names of their own), and a
+;; CapabilityStatement's OpenAPI document (beside the site: openapi.rkt), a StructureDefinition's
+;; spreadsheets as text (beside the site: profile-csv.rkt)
+(define not-fragments '("json" "openapi" "csv"))
 
 ;; XML and Turtle, not made by decision
 (define out (quote ("xml-html" "ttl-html" "pseudo-xml" "pseudo-ttl" "template-xml" "template-ttl")))

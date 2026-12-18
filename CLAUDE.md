@@ -6711,7 +6711,7 @@ the `R.json` a reader downloads (root and each language's folder).
   writes with its own writer is `java-json` (data.rkt); one it writes with Gson, `gson-json`
   (usage-stats.rkt, with Gson's HTML escapes).
 - What a bare IPS build still lacks is listed in the plan: other types' narratives, server-made
-  expansions, the OpenAPI file, spreadsheets, CSV, Schematron, the package downloads.
+  expansions, the spreadsheets (`.xlsx`), Schematron, the package downloads.
 - Method: the publisher's in-memory model of R5 types is part R6 (`capabilities` gone, an R6
   `baseDefinition` added): an official file is evidence of the publisher, not of the
   specification — say such a difference, do not copy it.
@@ -6755,3 +6755,20 @@ include it, not the profiles that bind those; a code system named `url|version` 
 that version) — then the order; and check what a lookup returns for a versioned canonical (the
 site's definitions answer the url whatever the version).
 
+## The OpenAPI file and the CSV files (2026-12-18; `docs/ig-publisher-plan.md`, the sections of those names)
+The next two of the remaining features, each byte for byte on IPS the first time it was built.
+`fhir-site/site/openapi.rkt` writes a CapabilityStatement as `<id>.openapi.json` (HAPI's
+OpenApiGenerator as Gson prints it); `profile-csv.rkt` writes each StructureDefinition's CSV, its
+mappings CSV and `all-profiles.csv` (CSVWriter, generateMappingsCsv), whose fixed and pattern
+values are XML from `json-html.rkt`'s `datatype-xml`. Both are kinds of fragments.rkt that make
+files beside the site (`fragment-features.rkt` `not-fragments`); `all-profiles.csv` is a guide
+include. Spec-driven: the licence's name is the core package's `spdx-license` code set's display,
+the server statement's codes (rest mode, versioning, a search parameter's type) are core-r4 code
+sets, and a mapping the guide suppresses is read by `ext:elementdefinition-suppress` (the tools
+target). Adding code sets to the core target made datatype names in other packages' modules match
+codes (`string`, `date`, `uri`, `number` of search-param-type; `server` of the rest mode; `xhtml`
+of property-representation, since the narratives commit): each spec-driven test of the family was
+run and its exceptions named — after adding a code set to a core target, run every package's
+spec-driven test, not only the site's. Method: a fhir-site module edited and recompiled while the
+incremental law ran made the law fail with a contract error from the wrong export (a stale
+compiled dependent): the rule against editing during a law run is not about timings only.

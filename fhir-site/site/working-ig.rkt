@@ -28,7 +28,7 @@
 (require racket/contract racket/list racket/string racket/file (prefix-in x: xml) (only-in json read-json)
          (only-in fhir/kernel/extension-definition extension-json extension-definition-url)
          (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status)
-         (only-in fhir/core/r4/codes code:standards-status code:structure-definition-kind code:type-derivation-rule
+         (only-in fhir/core/r4/codes code:spdx-license code:standards-status code:structure-definition-kind code:type-derivation-rule
                   codes:guide-parameter-code)
          (only-in fhir/kernel/code-set code-set-codes)
          (only-in fhir/igtools/extensions ext:implementationguide-dependency-comment ext:ig-internal-dependency)
@@ -237,7 +237,7 @@
       d))
   (let* ([ig (hash-set ig 'definition definition)]
          [ig (hash-set ig 'dependsOn (with-auto-dependencies ig latest))]
-         [ig (if (hash-has-key? ig 'license) ig (hash-set ig 'license "CC0-1.0"))]
+         [ig (if (hash-has-key? ig 'license) ig (hash-set ig 'license (code:spdx-license "CC0-1.0")))]
          [ig (if (hash-has-key? ig 'language) ig (hash-set ig 'language "en"))]
          [ig (if (hash-has-key? ig 'date) ig (hash-set ig 'date now))])
     ig))

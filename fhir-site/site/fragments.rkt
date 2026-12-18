@@ -60,13 +60,14 @@
          (only-in fhir/igtools/extensions ext:obligation-profile ext:inherit-obligations
                   ext:structuredefinition-imposeProfile ext:structuredefinition-compliesWithProfile
                   ext:web-source)
-         (only-in fhir/core/r4/codes codes:resource-slicing-rules code:resource-slicing-rules)
-         (only-in fhir/kernel/code-set coding-of)
+         (only-in fhir/core/r4/codes codes:resource-slicing-rules code:resource-slicing-rules codes:spdx-license)
+         (only-in fhir/kernel/code-set coding-of code-of?)
          (only-in fhir/core/r4/codes code:standards-status code:structure-definition-kind
                   code:type-derivation-rule code:publication-status code:extension-context-type
                   code:contact-point-system code:codesystem-content-mode)
          fhir/site/phrases fhir/site/xhtml fhir/site/definitions fhir/site/reads
          (only-in fhir/site/terminology-lists terminology-lists term)
+         (only-in fhir/site/openapi openapi-text)
          (only-in fhir/site/commonmark commonmark->html)
          (only-in fhir/site/narrative nctx nctx-defs nctx-code-display nctx-resolve nctx-markdown nctx-naming-system
                   narrative+status narrated? current-iso-months?)
@@ -74,7 +75,8 @@
          (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
          (only-in fhir/site/profile-expansion profile-expansion)
          (only-in fhir/canonical canonical-url core-definition-url)
-         (only-in fhir/site/json-html json-html json-compact json-download xml-size map-primitives)
+         (only-in fhir/site/json-html json-html json-compact json-download xml-size datatype-xml map-primitives)
+         (only-in fhir/site/profile-csv profile-csv mappings-csv all-profiles-csv)
          (only-in fhir/site/cross-version r5-definition as-basic publisher-types)
          (only-in fhir/site/table-images static-image named-background)
          (only-in fhir/site/pseudo-json pseudo-json)
@@ -110,6 +112,7 @@
           [guide-ip-statements-text (-> site? (listof hash?) string?)]
           [guide-usage-stats-text (-> site? (listof hash?) string?)]
           [guide-terminology-lists (-> site? (listof hash?) (listof (cons/c string? string?)))]
+          [guide-profiles-csv (-> site? (listof hash?) (listof (cons/c string? string?)))]
           [escape-xml (-> (or/c string? #f) string?)]))
 
 (struct per-language (plain each))
@@ -1381,6 +1384,8 @@
         (cons "pseudo-json" (sd-only pseudo-json-view))
         (cons "json-html" (lambda (p r s) (json-view p r s)))
         (cons "json" (lambda (p r s) (json-includes p r s)))
+        (cons "openapi" (lambda (p r s) (openapi-file p r s)))
+        (cons "csv" (lambda (p r s) (csv-files p r s)))
         (cons "html" (lambda (p r s) (narrative-view p r s)))
         (cons "maps" (sd-only maps))
         (cons "changes" (lambda (p r s) (and (member (hash-ref r 'resourceType #f) '("ValueSet" "CodeSystem"))
@@ -1629,6 +1634,50 @@
                               (cons (string-append "../" base ".json") (download d)))
                         (for/list ([l (in-list (site-languages s))])
                           (cons (string-append "../" l "/" base ".json") (download (in-language d l #:parsed? (read-narrative? r s))))))))))
+
+;; openapi-file : Maker   a CapabilityStatement as the OpenAPI document beside the site
+;; (`<id>.openapi.json`, openapi.rkt), licensed as the guide is (its SPDX code, named as the code
+;; system names it); operations and search parameters read where the build's definitions hold them
+(define (openapi-file p r s)
+  (and (equal? (hash-ref r 'resourceType #f) "CapabilityStatement")
+       (let* ([ig (site-ig s)]
+              [license (hash-ref ig 'license #f)]
+              [defs (site-definitions s)]
+              [license-name (and (code-of? codes:spdx-license license)
+                                 (hash-ref (coding-of codes:spdx-license license) 'display #f))]
+              [resource-of (lambda (type) (lambda (u) (let ([d (defs u)])
+                                                        (and d (equal? (hash-ref (def-resource d) 'resourceType #f) type)
+                                                             (def-resource d)))))]
+              [version (let ([v (hash-ref ig 'fhirVersion '())]) (if (pair? v) (car v) #f))])
+         (named (list (cons (format "../~a.openapi.json" (hash-ref r 'id))
+                            (openapi-text p #:fhir-version version
+                                          #:license-name license-name
+                                          #:license-url (and (string? license) (string-append "http://spdx.org/licenses/" license ".html"))
+                                          #:operation (resource-of "OperationDefinition")
+                                          #:search-parameter (resource-of "SearchParameter"))))))))
+
+;; csv-files : Maker   a StructureDefinition's spreadsheets as text beside the site
+;; (`StructureDefinition-<id>.csv`, and `-mappings.csv` for a profile or a logical model:
+;; profile-csv.rkt), over the snapshot its pages draw
+(define (csv-files p r s)
+  (define sd (and (structure-definition? r) (drawn-snapshot s r)))
+  (and sd (hash-ref sd 'snapshot #f)
+       (let ([base (format "../StructureDefinition-~a" (hash-ref r 'id))]
+             [mappings (mappings-csv sd)])
+         (named (append (list (cons (string-append base ".csv") (profile-csv sd (site-xml s))))
+                        (if mappings (list (cons (string-append base "-mappings.csv") mappings)) '()))))))
+
+;; site-xml : Site -> (type value -> string)   a datatype's value as the publisher's XML (json-html)
+(define (site-xml s) (lambda (t v) (datatype-xml t v (site-structure s))))
+
+;; guide-profiles-csv : Site (listof Resource) -> (listof (cons string string))   all-profiles.csv:
+;; every StructureDefinition's rows, by id as the publisher orders its resources
+(define (guide-profiles-csv s resources)
+  (define sds (for*/list ([r (in-list resources)] #:when (structure-definition? r)
+                          [sd (in-value (drawn-snapshot s r))] #:when (and sd (hash-ref sd 'snapshot #f)))
+                sd))
+  (list (cons "../all-profiles.csv"
+              (all-profiles-csv (sort sds string<? #:key (lambda (sd) (hash-ref sd 'id ""))) (site-xml s)))))
 
 ;; download-form : Published Resource Site #:pages? boolean -> Published   a resource as written
 ;; (as-written), in the form the publisher's own types take (cross-version). The guide's lists its

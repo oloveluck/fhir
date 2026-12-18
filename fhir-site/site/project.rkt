@@ -860,7 +860,9 @@
    ;; the summary of the guide the publisher writes beside the site
    (list (cons "../usage-stats.json" (guide-usage-stats-text (project-site p) (map cdr (guide-files (project-resources p))))))
    ;; the guide's lists of value sets and code systems, as fragments and as files beside the site
-   (guide-terminology-lists (project-site p) (map cdr (guide-files (project-resources p))))))
+   (guide-terminology-lists (project-site p) (map cdr (guide-files (project-resources p))))
+   ;; every profile's rows in one spreadsheet beside the site
+   (guide-profiles-csv (project-site p) (map cdr (guide-files (project-resources p))))))
 
 
 ;; resource-types : path -> (values (listof string) (listof string) (listof string))   the release's

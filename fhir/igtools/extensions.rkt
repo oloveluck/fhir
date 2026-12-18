@@ -8,6 +8,7 @@
 (provide extension-definitions
          ext:additional-binding
          ext:binding-definition
+         ext:elementdefinition-suppress
          ext:ig-internal-dependency
          ext:ig-parameter
          ext:implementationguide-dependency-comment
@@ -50,6 +51,13 @@
                         (list)
                         '("ElementDefinition.binding")
                         "hl7.fhir.uv.tools.r4"))
+(define ext:elementdefinition-suppress
+  (extension-definition "elementdefinition-suppress"
+                        "http://hl7.org/fhir/StructureDefinition/elementdefinition-suppress"
+                        '("boolean")
+                        (list)
+                        '("ElementDefinition.comment" "ElementDefinition.requirements" "ElementDefinition.alias" "ElementDefinition.example" "ElementDefinition.mapping" "ElementDefinition.label" "ElementDefinition.code")
+                        "hl7.fhir.uv.extensions.r4"))
 (define ext:ig-internal-dependency
   (extension-definition "ig-internal-dependency"
                         "http://hl7.org/fhir/tools/StructureDefinition/ig-internal-dependency"
@@ -215,6 +223,7 @@
   (list
    ext:additional-binding
    ext:binding-definition
+   ext:elementdefinition-suppress
    ext:ig-internal-dependency
    ext:ig-parameter
    ext:implementationguide-dependency-comment

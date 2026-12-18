@@ -9,6 +9,21 @@
 (module+ test
   (require rackunit fhir/kernel/spec-driven (prefix-in core: fhir/core/r4/codes)
            (prefix-in tools: fhir/igtools/codes))
+  (test-case "site/openapi.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/openapi.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       (append
+                        (for/list ([u '("https://hl7.org/fhir/STU3" "https://hl7.org/fhir/R4"
+                                        "https://hl7.org/fhir/DSTU2" "https://hl7.org/fhir/2016May")])
+                          (cons u "the IG Publisher's own table of where each FHIR version's schemas are (OpenApiGenerator, written there by hand)"))
+                        (for/list ([w '("search" "read" "create" "update" "patch" "delete" "vread" "transaction")])
+                          (cons w "the start of an OpenAPI operationId the IG Publisher writes (searchPatient, readPatient …), or its id for a batch"))
+                        '(("string" . "an OpenAPI schema's type and format (OpenAPI's word, not FHIR's)")
+                          ("xml" . "what a CapabilityStatement's format holds for XML (a media type or its short name), looked for as text as the IG Publisher does"))))
+     '()))
   (test-case "site/terminology-lists.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/terminology-lists.rkt" "fhir")
@@ -26,7 +41,9 @@
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed
-                       '(("http://hl7.org/fhir/sid/icd-9"
+                       '(("date" . "a primitive type's name (the renderer each datatype has)")
+                         ("uri" . "a primitive type's name (the renderer each datatype has)")
+                         ("http://hl7.org/fhir/sid/icd-9"
                           . "a system the IG Publisher's renderer names by a phrase of its own (DataRenderer.displaySystem's table, written there by hand)")
                          ("c" . "a timing event code (v3 TimingEvent, in no generated set) as the key of the renderer's phrase table")
                          ("url" . "an element's name (Extension.url, ContactPoint's system 'url' is written as its code) and a datatype's name")
@@ -57,7 +74,8 @@
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed
-                       '(("example" . "a kind of resource in the template's page defaults (config.json)")
+                       '(("JSON" . "a format's label on a page (the publisher's own words)")
+                         ("example" . "a kind of resource in the template's page defaults (config.json)")
                          ("0" . "the table of contents' number")
                          ("xml" . "a format a resource page is shown in (and also a guide-page-generation code)")))
      '()))
@@ -67,7 +85,8 @@
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed
-                       '(("http://hl7.org/fhir/StructureDefinition/implementationguide-page"
+                       '(("string" . "a primitive type's name")
+                         ("http://hl7.org/fhir/StructureDefinition/implementationguide-page"
                           . "the page a resource of an IG is rendered at: the IG Publisher's own, which no package defines")
                          ("http://hl7.org/fhir/tools/StructureDefinition/resource-information"
                           . "the kind of artifact the IG Publisher says a resource is: its own, which no package defines")
@@ -133,7 +152,8 @@
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed
-                       '(("child" . "a word of the publisher's inflector (child, children)")
+                       '(("date" . "a primitive type's name")
+                         ("child" . "a word of the publisher's inflector (child, children)")
                          ("information" . "a word the publisher's inflector does not count")
                          ("xml" . "a view a list links (Type-id.xml.html)")
                          ("extensions" . "the name of the list of a guide's extensions")
@@ -201,7 +221,8 @@
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed
-                       '(("id" . "an element's name: the XML writer puts an element's id in an attribute (Element.id)")
+                       '(("uri" . "a primitive type's name")
+                         ("id" . "an element's name: the XML writer puts an element's id in an attribute (Element.id)")
                          ("url" . "an element's name (Extension.url, an attribute in XML) and a type's (Property.isReference: Reference, url, uri, canonical)")
                          ("value" . "an XML attribute's name: a primitive's value (XmlParser)")
                          ("xhtml" . "a type's name: the narrative's div, written as it stands")))

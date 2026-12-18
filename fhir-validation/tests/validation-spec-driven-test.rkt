@@ -36,6 +36,7 @@
                        '(("http://hl7.org/fhir/StructureDefinition/"
                           . "the base of FHIR's own canonicals: a definition of FHIR itself is one under it")
                          ("resource" . "the name of FHIRPath's %resource, given to an invariant")
+                         ("date" . "a primitive type's name: the types whose text is held to the calendar")
                          ("extension" . "an element's name, where a location is written")
                          ("url" . "an extension's url element, read by its name")
                          ("pattern" . "the prefix of an element's pattern[x] key")))

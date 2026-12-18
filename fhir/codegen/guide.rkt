@@ -279,7 +279,14 @@
                          ;; how an element is written in XML (the data dictionary's XML Format row)
                          "http://hl7.org/fhir/ValueSet/property-representation"
                          ;; a narrative's status (the site generator writes the narratives it makes)
-                         "http://hl7.org/fhir/ValueSet/narrative-status"))
+                         "http://hl7.org/fhir/ValueSet/narrative-status"
+                         ;; a server statement as an OpenAPI document (the site generator: its rest
+                         ;; mode, a resource's versioning, a search parameter's type)
+                         "http://hl7.org/fhir/ValueSet/restful-capability-mode"
+                         "http://hl7.org/fhir/ValueSet/versioning-policy"
+                         "http://hl7.org/fhir/ValueSet/search-param-type"
+                         ;; a guide's licence, named as SPDX names it (the OpenAPI document's)
+                         "http://hl7.org/fhir/ValueSet/spdx-license"))
                '("http://hl7.org/fhir/StructureDefinition/elementdefinition-bestpractice"
                  "http://hl7.org/fhir/StructureDefinition/minValue"
                  "http://hl7.org/fhir/StructureDefinition/maxValue"
@@ -383,6 +390,8 @@
                   "http://hl7.org/fhir/tools/StructureDefinition/resource-sort"
                   ;; where a mapping's target is described (the mappings view's column links)
                   "http://hl7.org/fhir/tools/StructureDefinition/mapping-reference"
+                  ;; a mapping the profile's mappings file leaves out
+                  "http://hl7.org/fhir/StructureDefinition/elementdefinition-suppress"
                   ;; what a type says of how the element view draws it (the eview's leaves)
                   "http://hl7.org/fhir/tools/StructureDefinition/view-hint"
                   ;; what the site's data says of a definition: its maturity, its obligations

@@ -45,6 +45,7 @@
           [json-download (-> hash? (-> string? (or/c (cons/c hash? string?) #f)) string?)]
           [xml-size (->* (hash? (-> string? (or/c (cons/c hash? string?) #f))) (#:up-to (or/c exact-nonnegative-integer? #f))
                          exact-nonnegative-integer?)]
+          [datatype-xml (-> string? any/c (-> string? (or/c (cons/c hash? string?) #f)) string?)]
           [map-primitives (-> hash? (-> string? (or/c (cons/c hash? string?) #f)) (-> string? string? any/c any/c) hash?)]))
 
 ;; ---------------------------------------------------------------------------------------------
@@ -590,6 +591,63 @@
   (out "<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
   (resource! (str r 'resourceType) r #t)
   size)
+
+;; datatype-xml : string json Structure -> string   a datatype's value as HL7's XmlParser writes it
+;; in its PRETTY style for a cell of a profile's CSV (CSVWriter.renderType: the value composed as
+;; `value<Type>` in FHIR's namespace, the declaration line taken off): the same walk as xml-size —
+;; the definition's order, `id` and an Extension's `url` as attributes, a primitive's value as its
+;; `value` attribute — each element on a line of its own, two spaces deeper than its parent, the
+;; lines joined by a line feed.
+(define (datatype-xml type v structure)
+  (define c (context structure (lambda (_) #f) #f #t))
+  (define lines '())
+  (define (line! depth s) (set! lines (cons (string-append (make-string (* 2 depth) #\space) s) lines)))
+  (define (attrs-text pairs)
+    (apply string-append (for/list ([p (in-list pairs)]) (string-append " " (car p) "=\"" (escape-attribute (cdr p)) "\""))))
+  ;; tag! : integer string (listof (cons string string)) (-> integer void)|#f -> void   an element,
+  ;; closed on its line when it holds no element
+  (define (tag! depth name attrs children!)
+    (if children!
+        (begin (line! depth (string-append "<" name (attrs-text attrs) ">"))
+               (children! (add1 depth))
+               (line! depth (string-append "</" name ">")))
+        (line! depth (string-append "<" name (attrs-text attrs) "/>"))))
+  ;; object! : integer string SD|#f string hash (listof (cons string string)) -> void
+  (define (object! depth name sd path obj extra)
+    (define fs (if sd (fields sd path obj) '()))
+    (define attrs (for/list ([f (in-list fs)] #:when (attribute-field? f path))
+                    (cons (field-name f) (primitive-text (car (field-values f))))))
+    (define elems (for/list ([f (in-list fs)] #:unless (attribute-field? f path)) f))
+    (tag! depth name (append extra attrs)
+          (and (pair? elems)
+               (lambda (d) (for* ([f (in-list elems)]
+                                  [(v m) (in-parallel (in-list (field-values f)) (in-list (field-metas f)))])
+                             (element! d sd f v m))))))
+  ;; element! : integer SD Field any any -> void   one value of a field as an element
+  (define (element! depth sd f v m)
+    (define n (field-name f))
+    (define t (field-type f))
+    (cond
+      [(equal? t "xhtml") (when (string? v) (line! depth v))]
+      [(primitive-type? t)
+       (define s (and (hash? m) (structure t)))
+       (define value (if (json-null? v) '() (list (cons "value" (primitive-text v)))))
+       (if s
+           (object! depth n (car s) (or (str (car s) 'type) t) m value)
+           (tag! depth n value #f))]
+      [(hash? v)
+       (define-values (csd cpath) (child-frame c sd f v #f))
+       (object! depth n csd cpath v '())]))
+  (define root (string-append "value" (string-upcase (substring type 0 1)) (substring type 1)))
+  (define s (structure type))
+  (define ns (list (cons "xmlns" "http://hl7.org/fhir")))
+  (cond
+    [(primitive-type? type)
+     (if (and s (hash? v))
+         (object! 0 root (car s) type v ns)
+         (tag! 0 root (append ns (list (cons "value" (primitive-text v)))) #f))]
+    [(hash? v) (object! 0 root (and s (car s)) type v ns)])
+  (string-join (reverse lines) "\n"))
 
 ;; attribute-field? : Field string -> boolean   an element XML writes as an attribute: an
 ;; element's id, an extension's url

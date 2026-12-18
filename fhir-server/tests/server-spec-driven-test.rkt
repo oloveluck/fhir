@@ -41,7 +41,7 @@
         #:sets r5:code-sets)
   (held "store/bundle.rkt"
         (let ([link "a datatype's name: the types whose values a transaction rewrites (http.html#trules)"])
-          `(("url" . ,link) ("uuid" . ,link)
+          `(("url" . ,link) ("uuid" . ,link) ("uri" . ,link)
             ("xhtml" . "a datatype's name: the narrative, whose links a transaction rewrites (http.html#trules)")))
         #:sets r4:code-sets)
   ;; what a guide says that the generated server does not enforce

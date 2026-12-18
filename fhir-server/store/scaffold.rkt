@@ -32,7 +32,7 @@
 (require racket/contract racket/list racket/string racket/match
          fhir/kernel/extension-definition
          (only-in fhir/core/r4/extensions ext:obligation)
-         (only-in fhir/core/r4/codes codes:conformance-expectation code:conformance-expectation
+         (only-in fhir/core/r4/codes code:restful-capability-mode codes:conformance-expectation code:conformance-expectation
                   code:type-derivation-rule code:structure-definition-kind)
          (only-in fhir/kernel/code-set code-set-codes)
          (only-in fhirpath/parser/parse parse-fhirpath)
@@ -123,7 +123,7 @@
 
 ;; capability-found : Gap -> Found
 (define (capability-found g)
-  (list 'capability (gap-expectation g) "server"
+  (list 'capability (gap-expectation g) (code:restful-capability-mode "server")
         (with-type (hasheq 'artifact "CapabilityStatement" 'path (format "~a ~a" (gap-type g) (gap-what g)))
                    (and (not (equal? (gap-type g) "*")) (gap-type g)))
         (format "~a ~a ~a: ~a" (gap-type g) (gap-what g) (gap-name g) (gap-reason g))
@@ -255,7 +255,7 @@
 ;; guide-gaps : (listof Resource) server-statement (listof Gap) (url -> Boolean) -> (listof Gap)
 ;; every gap of the guide: `cs` is the statement the server serves (#f: none), `capability` what
 ;; ig-capability found it does not run, `implemented?` whether an operation of that canonical runs
-(define (guide-gaps resources cs capability implemented? #:server-mode [mode "server"])
+(define (guide-gaps resources cs capability implemented? #:server-mode [mode (code:restful-capability-mode "server")])
   (define profiles (own-profiles resources))
   (define actors
     (for/hash ([r (in-list (map cdr resources))]

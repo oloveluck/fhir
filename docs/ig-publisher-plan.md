@@ -862,8 +862,8 @@ ActorDefinition (the publisher's in-memory model of it is part R6: `capabilities
 their R5 form, with "X" anchors into R5's pages). A bare build still lacks the narratives of
 the four types this build redraws (actors, Bundles, the server statement, the operation;
 10 includes), the expansions only a terminology server makes
-(24), the OpenAPI file, the spreadsheets and CSV
-files, the Schematron, the package downloads; the XML and Turtle forms are out of scope.
+(24), the spreadsheets (`.xlsx`), the Schematron, the package downloads; the XML and Turtle
+forms are out of scope.
 
 *The value set and code system lists* (`terminology-lists.rkt`; PublisherGenerator's
 `generateSummaryOutputsBefore`, `saveVSList`, `saveCSList`, and CrossViewRenderer's
@@ -884,6 +884,28 @@ same. What cannot be the same: a term's "uses" are a Java `HashSet` of resources
 identity-hash order, so they come here in the order found (compared as sets they are the
 publisher's). One cell differs, named: the publisher shows R4's Common Languages value set as not
 experimental, which its package says it is.
+
+*The OpenAPI file* (`openapi.rkt`; HAPI's `OpenApiGenerator` and its writers, called by
+PublisherGenerator's `generateOutputsCapabilityStatement`): each CapabilityStatement as
+`<id>.openapi.json` beside the site. The document is built as Gson builds it (an ordered tree, a
+member set again keeping its place, nulls left out, Gson's escapes, a byte-order mark first): the
+statement's metadata as `info` (its licence named as SPDX names it, from the core package's
+`spdx-license` code set), its servers, the paths of each interaction it declares and of each
+operation (`get` when the operation's definition affects no state), and the shared parameters. The
+schema links are the publisher's own table by FHIR version. IPS's `ips-server.openapi.json`: the
+official file byte for byte.
+
+*The CSV files* (`profile-csv.rkt`; `services.utilities.CSVWriter` through ProfileUtilities'
+`generateCsv` and `addToCSV`, and PublisherGenerator's `generateMappingsCsv`): for each
+StructureDefinition `StructureDefinition-<id>.csv` (a row an element of the snapshot its pages
+draw, a column for each mapping it declares), for a profile or a logical model
+`StructureDefinition-<id>-mappings.csv`, and `all-profiles.csv` (every definition's rows, in id
+order). CSVWriter's own ways are kept: a mapping column takes one cell for each of the element's
+mappings to it (so a row is short by the mappings it lacks), a discriminator is written
+`type:path}`, and a fixed, pattern, example, default, minimum or maximum value is its XML — the
+publisher builds the CSVs with XML on — which `json-html.rkt`'s `datatype-xml` writes from the
+same walk as the size count (definition order, `id` and an Extension's `url` as attributes). IPS:
+all 65 files byte for byte.
 
 ## 5. Decisions for the owner
 
