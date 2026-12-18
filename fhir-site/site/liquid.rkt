@@ -33,6 +33,7 @@
          (struct-out exn:fail:liquid))
 
 (struct exn:fail:liquid exn:fail () #:transparent)
+;; liquid-error : string any … -> none   a template Liquid refuses, said as `format` would
 (define (liquid-error fmt . args)
   (raise (exn:fail:liquid (apply format fmt args) (current-continuation-marks))))
 
@@ -94,6 +95,8 @@
                 end-trim?)]
          [else (loop after (cons (tok kind inner) acc1) right-trim?)])])))
 
+;; maybe-lstrip : string boolean -> string   the text without its leading white space, when asked
+;; (what a tag's `-%}` does to the text after it)
 (define (maybe-lstrip t strip?) (if strip? (string-trim t #:right? #f) t))
 
 ;; find-open : string natural -> natural|#f   the next `{{` or `{%`
@@ -257,6 +260,7 @@
 
 (define comparison-ops '("==" "!=" "<>" "<" ">" "<=" ">=" "contains"))
 
+;; parse-cmp : Cursor -> Cond   an expression, or two with a comparison between them
 (define (parse-cmp c)
   (define a (parse-expr c))
   (define op (peek c))
@@ -264,7 +268,9 @@
       (begin (next! c) (cnd-cmp (string->symbol (if (equal? op "<>") "!=" op)) a (parse-expr c)))
       (cnd-val a)))
 
+;; cursor : string -> Cursor   over an expression's tokens
 (define (cursor s) (box (lex-expr s)))
+;; done! : Cursor string -> void   nothing is left to read, or the template is refused
 (define (done! c what) (unless (null? (unbox c)) (liquid-error "unexpected ~s after ~a" (peek c) what)))
 
 ;; ---------------------------------------------------------------------------------------------
@@ -483,6 +489,7 @@
 (define (render-nodes tpl out)
   (for ([n (in-list tpl)]) (render-node n out)))
 
+;; render-node : Node output-port -> void   one node written: text as it stands, a tag by its rule
 (define (render-node n out)
   (match n
     [(? string? s) (write-string s out)]
@@ -630,6 +637,8 @@
              [else #f]))
      (cmp a b)]))
 
+;; liquid-equal? : Value Value -> boolean   Liquid's `==`: `empty` and `blank` are met by whatever
+;; is empty or blank, numbers by their value, anything else by equality
 (define (liquid-equal? a b)
   (cond [(eq? b 'empty) (empty-value? a)]
         [(eq? a 'empty) (empty-value? b)]
@@ -662,12 +671,14 @@
       (string-append (number->string (inexact->exact x)) ".0")
       (number->string x)))
 
+;; as-integer : Value -> integer   a number or a string as a whole number (truncated; 0 when it is none)
 (define (as-integer v)
   (cond [(exact-integer? v) v]
         [(real? v) (exact-truncate v)]
         [(string? v) (let ([n (string->number (string-trim v))]) (if (real? n) (exact-truncate n) 0))]
         [else 0]))
 
+;; as-number : Value -> real   a number or a string as a number (0 when it is none)
 (define (as-number v)
   (cond [(real? v) v]
         [(string? v) (let ([n (string->number (string-trim v))]) (if (real? n) n 0))]
@@ -697,6 +708,7 @@
   (let loop ([l (reverse parts)])
     (if (and (pair? l) (equal? (car l) "")) (loop (cdr l)) (reverse l))))
 
+;; str : Value -> string   a value as Liquid writes it
 (define (str v) (value->string v))
 
 ;; apply-filter : symbol Value (listof Value) -> Value
@@ -761,12 +773,15 @@
      (set-box! w (cons (format "unknown filter: ~a" name) (unbox w)))
      v]))
 
+;; sort-before? : Value Value -> boolean   the `sort` filter's order: numbers by value, nil last,
+;; anything else by its text
 (define (sort-before? a b)
   (cond [(and (real? a) (real? b)) (< a b)]
         [(eq? a 'null) #f]
         [(eq? b 'null) #t]
         [else (string<? (str a) (str b))]))
 
+;; uri-encode-form : string -> string   `url_encode`: as a form encodes it (a space is `+`)
 (define (uri-encode-form s)
   (apply string-append
          (for/list ([c (in-string s)])
@@ -797,6 +812,8 @@
      (and m (list (string->number y) m (string->number d)
                   (if hh (string->number hh) 0) (if mi (string->number mi) 0) (if ss (string->number ss) 0) (zone-text z)))]
     [_ #f]))
+;; zone-text : string|#f -> string   a date's zone as `%z` writes it (`+0100`; none or Z: `+0000`);
+;; zone-string : integer -> string   the same of an offset in seconds; p2 : natural -> string   two digits
 (define (zone-text z) (cond [(not z) "+0000"] [(equal? z "Z") "+0000"] [else (string-replace z ":" "")]))
 (define (zone-string secs)
   (define a (abs secs))

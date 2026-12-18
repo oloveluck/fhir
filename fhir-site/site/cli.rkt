@@ -19,7 +19,7 @@
    "                            [--shell own|template] [--full]\n"
    "  <project>    a guide's directory: fsh-generated/resources, template/, input/\n"
    "  -o <out>     where the site goes (<out>/site; default <project>/fhir-site)\n"
-   "  --jobs n     worker processes for the fragments (default: one per core)\n"
+   "  --jobs n     worker processes for the fragments and the pages (default: one per core)\n"
    "  --snapshots  own: each profile drawn from the snapshot generated here (the default);\n"
    "               published: from the one an official run wrote into <project>/output\n"
    "  --shell      own: fhir-site's page frame and look, with no logo (the default);\n"
@@ -27,43 +27,52 @@
    "  --full       make everything, whatever the last build into <out> left\n"
    "Building into the same <out> again makes only what a change since reaches.\n"))
 
-;; A Command is (list 'build project out jobs snapshots full? shell) | (list 'help) | (list 'error message)
+;; A Command is (list 'build project Settings) | (list 'help) | (list 'error message).
+;; A Settings is a hasheq of what a build is asked: 'out, 'jobs, 'snapshots, 'shell, 'full?.
+;; An Option is (option flags key read problem): the words that name it, the key of Settings it
+;; sets, how the word after it is read (to a value, or #f when it does not read; #f itself for an
+;; option that takes no word and is #t when given), and what to say when that word is not there
+;; or does not read.
+(struct option (flags key read problem))
+
+;; one-of : (listof string) -> (string -> symbol|#f)   one of these words, as a symbol
+(define (one-of words) (lambda (s) (and (member s words) (string->symbol s))))
+
+(define options
+  (list (option '("-o" "--out") 'out values "-o needs a directory")
+        (option '("--jobs") 'jobs (lambda (s) (let ([n (string->number s)]) (and (exact-positive-integer? n) n)))
+                "--jobs needs a whole number of 1 or more")
+        (option '("--snapshots") 'snapshots (one-of '("own" "published")) "--snapshots is own or published")
+        (option '("--shell") 'shell (one-of '("own" "template")) "--shell is own or template")
+        (option '("--full") 'full? #f #f)))
+
+;; settings : string hasheq -> Settings   what was given, and the default of each thing that was not
+(define (settings project given)
+  (hasheq 'out (hash-ref given 'out (lambda () (path->string (build-path project "fhir-site"))))
+          'jobs (hash-ref given 'jobs default-workers)
+          'snapshots (hash-ref given 'snapshots 'own)
+          'shell (hash-ref given 'shell 'own)
+          'full? (hash-ref given 'full? #f)))
 
 ;; parse-args : (listof string) -> Command
 (define (parse-args args)
-  (define (option-value rest name) (if (pair? (cdr rest)) (cadr rest) #f))
   (cond
     [(or (null? args) (member (car args) '("-h" "--help"))) (list 'help)]
     [(not (equal? (car args) "build")) (list 'error (format "unknown command `~a`" (car args)))]
     [else
-     (let loop ([rest (cdr args)] [project #f] [out #f] [jobs #f] [snapshots 'own] [full? #f] [shell 'own])
+     (let loop ([rest (cdr args)] [project #f] [given (hasheq)])
+       (define o (and (pair? rest) (findf (lambda (o) (member (car rest) (option-flags o))) options)))
        (cond
-         [(null? rest)
-          (if project
-              (list 'build project (or out (path->string (build-path project "fhir-site"))) (or jobs (default-workers)) snapshots full? shell)
-              (list 'error "no project directory given"))]
+         [(null? rest) (if project (list 'build project (settings project given)) (list 'error "no project directory given"))]
          [(member (car rest) '("-h" "--help")) (list 'help)]
-         [(member (car rest) '("-o" "--out"))
-          (if (option-value rest "-o") (loop (cddr rest) project (cadr rest) jobs snapshots full? shell) (list 'error "-o needs a directory"))]
-         [(equal? (car rest) "--full") (loop (cdr rest) project out jobs snapshots #t shell)]
-         [(equal? (car rest) "--jobs")
-          (let ([n (and (option-value rest "--jobs") (string->number (cadr rest)))])
-            (if (exact-positive-integer? n)
-                (loop (cddr rest) project out n snapshots full? shell)
-                (list 'error "--jobs needs a whole number of 1 or more")))]
-         [(equal? (car rest) "--snapshots")
-          (let ([v (option-value rest "--snapshots")])
-            (if (member v '("own" "published"))
-                (loop (cddr rest) project out jobs (string->symbol v) full? shell)
-                (list 'error "--snapshots is own or published")))]
-         [(equal? (car rest) "--shell")
-          (let ([v (option-value rest "--shell")])
-            (if (member v '("own" "template"))
-                (loop (cddr rest) project out jobs snapshots full? (string->symbol v))
-                (list 'error "--shell is own or template")))]
+         [(and o (not (option-read o))) (loop (cdr rest) project (hash-set given (option-key o) #t))]
+         [o (define value (and (pair? (cdr rest)) ((option-read o) (cadr rest))))
+            (if value
+                (loop (cddr rest) project (hash-set given (option-key o) value))
+                (list 'error (option-problem o)))]
          [(string-prefix? (car rest) "-") (list 'error (format "unknown option `~a`" (car rest)))]
          [project (list 'error (format "one project directory is built at a time (got `~a` and `~a`)" project (car rest)))]
-         [else (loop (cdr rest) (car rest) out jobs snapshots full? shell)]))]))
+         [else (loop (cdr rest) (car rest) given)]))]))
 
 ;; seconds : real -> string
 (define (seconds s) (~r s #:precision '(= 1)))
@@ -105,8 +114,11 @@
        (unless (or (directory-exists? (build-path project needed)) (file-exists? (build-path project needed)))
          (eprintf "fhir-site: ~a has no ~a (a project is a guide's directory after SUSHI and the template's scripts have run)\n" project needed)
          (exit 2)))
-     (define b (build-project project (third c) #:jobs (fourth c) #:snapshots (fifth c) #:full? (sixth c) #:shell (seventh c)))
-     (display (summary project (third c) b))]))
+     (define asked (third c))
+     (define b (build-project project (hash-ref asked 'out)
+                              #:jobs (hash-ref asked 'jobs) #:snapshots (hash-ref asked 'snapshots)
+                              #:full? (hash-ref asked 'full?) #:shell (hash-ref asked 'shell)))
+     (display (summary project (hash-ref asked 'out) b))]))
 
 (module+ main
   (apply main (vector->list (current-command-line-arguments))))
@@ -114,11 +126,19 @@
 (module+ test
   (require rackunit)
   (check-equal? (parse-args '()) '(help))
-  (check-equal? (parse-args '("build" "g" "-o" "out" "--jobs" "2")) '(build "g" "out" 2 own #f own))
-  (check-equal? (parse-args '("build" "g" "--full" "-o" "out" "--jobs" "2")) '(build "g" "out" 2 own #t own))
-  (check-equal? (parse-args '("build" "g" "--snapshots" "published" "--jobs" "1")) (list 'build "g" (path->string (build-path "g" "fhir-site")) 1 'published #f 'own))
-  (check-equal? (seventh (parse-args '("build" "g" "--shell" "template"))) 'template)
-  (check-equal? (car (parse-args '("build" "g" "--shell" "mine"))) 'error)
+  (check-equal? (parse-args '("build" "g" "-o" "out" "--jobs" "2"))
+                (list 'build "g" (hasheq 'out "out" 'jobs 2 'snapshots 'own 'shell 'own 'full? #f)))
+  (check-equal? (parse-args '("build" "g" "--full" "--out" "out" "--jobs" "2"))
+                (list 'build "g" (hasheq 'out "out" 'jobs 2 'snapshots 'own 'shell 'own 'full? #t)))
+  (check-equal? (parse-args '("build" "--snapshots" "published" "--shell" "template" "g" "--jobs" "1"))
+                (list 'build "g" (hasheq 'out (path->string (build-path "g" "fhir-site")) 'jobs 1 'snapshots 'published
+                                         'shell 'template 'full? #f)))
+  (check-equal? (hash-ref (third (parse-args '("build" "g"))) 'jobs) (default-workers))
+  (check-equal? (parse-args '("build" "g" "--help")) '(help))
+  ;; an option's word missing, or one that does not read
+  (check-equal? (parse-args '("build" "g" "-o")) '(error "-o needs a directory"))
+  (check-equal? (parse-args '("build" "g" "--shell" "mine")) '(error "--shell is own or template"))
+  (check-equal? (parse-args '("build" "g" "--snapshots")) '(error "--snapshots is own or published"))
   (check-equal? (car (parse-args '("build"))) 'error)
   (check-equal? (car (parse-args '("build" "g" "--jobs" "0"))) 'error)
   (check-equal? (car (parse-args '("build" "g" "h"))) 'error)

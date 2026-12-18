@@ -6617,9 +6617,10 @@ steps, each held to an official run of IPS 2.0.1 (fhir-examples `ig-site/`: `dat
   `fragments.rkt` (a resource's fragments by kind; `fragment-features.rkt` is the coverage table)
   -> `build.rkt` (`build-site`: Liquid and Markdown in Racket, what Jekyll does) ->
   `build-project.rkt` + `cli.rkt` (`raco fhir-site build <project> [-o out] [--jobs n]
-  [--snapshots own|published] [--full]`).
+  [--snapshots own|published] [--shell own|template] [--full]`).
 - **Measured on IPS** (4 cores): the official tool 206–213 s; from nothing 11.8 s on four worker
-  processes (23.4 s on one); nothing changed 0.3 s; after one edit 2 to 5 s.
+  processes (23.4 s on one); nothing changed 0.3 s; after one edit 2 to 5 s. (Since the pass
+  below: 7.3–7.9 s and 19.4 s.)
 - **Incremental builds** rest on `reads.rkt`: whatever answers a fragment maker's question
   records a Read (`read!`); a memo must bring its reads to later askers (`tracked`,
   `kept/reads`); a resource looked up is handed out `observed` (a chaperone telling which
@@ -6639,3 +6640,42 @@ steps, each held to an official run of IPS 2.0.1 (fhir-examples `ig-site/`: `dat
 - **Not done** (the plan's step list): the fragment kinds still read from the official run, other
   resource types' narratives, the QA report, the products (package, zips), more guides; and the
   ImplementationGuide as the template is handed it still comes from an official run.
+
+## The site's own shell; a pass on its speed and code (2026-12-18; `docs/ig-publisher-plan.md`, the section of that name)
+The owner: can it "look better"; "Should I be including the official logos and names like hl7
+international? I'm not affiliated with them"; then "another pass on improving the code quality,
+efficiency, and aesthetics of how it is rendered".
+- **Trademarks.** HL7's terms (build.fhir.org/license.html): the names may be used with the ®
+  and HL7's notice, the logos not without permission, and a product name that holds "FHIR" needs
+  HL7's written consent (the owner's decision: `agentfhir` is not published). The README's first
+  line and last paragraph and the docs front page's "Trademarks" section carry the notice;
+  nothing this toolkit writes shows a logo unless asked.
+- **The shell** (`fhir-site/site/shell/`, `shell.rkt` `shell-files`): a page's frame is two
+  includes (`fragment-pagebegin.html`, `fragment-pageend.html`); a build writes this toolkit's
+  own into its page source, with `assets/fhir-site/site.css|site.js` beside each folder of pages.
+  The guide's menu, stylesheet, language switcher and footer links are kept; Prism (468 KB) is
+  loaded only by a page that has highlighted code. `raco fhir-site build --shell template` keeps
+  the template's frame. Files under `site/shell/` are the engine's: an edit rebuilds everything.
+- **Speed** (IPS, `--jobs 4`: 11.3–13.3 s -> 7.3–7.9 s; one process 23.4 -> 19.4 s; output
+  byte-identical): the build's workers render the pages too (`build.rkt` `open-source`,
+  `render-files`, `merge-reports`; `build-project.rkt` `site-worker`, `render-on`); what is read
+  from a package's archive is kept once a machine (`kept.rkt`: `kept-of`, `kept-package-file` —
+  the core's link targets, mapping spaces and search parameters were inflated out of the archive
+  in every process and every worker, 1.8 s); a JSON view works out an element's definition link
+  once (`json-html.rkt` Context `property-links`) and counts the XML size up to the limit.
+- **Lessons.** (1) The sampling profiler's self times were wrong three times here (contract
+  wrappers, an attribute sort, an escaper: each "fixed", none measurably faster, all reverted).
+  What worked: time a KIND over the whole guide (`project-units … #:kinds`), then put a timer
+  around each part of the slow kind; keep a digest of every fragment to prove a change changes
+  nothing. (2) A first-use cost hides inside whichever kind asks first: the dictionary and the
+  search-parameter tables looked slow and were the archive being inflated. (3) A count summed
+  over workers is wrong when workers share what is counted (include files read from the official
+  run): a Report carries the NAMES and merging unions them. (4) No test built with `#:jobs`
+  until this pass: `tests/build-project-test.rkt` now holds a build with workers to one without.
+  (5) A Python `s.replace(a, b)` with `a` empty rewrote a stylesheet into 5 MB: assert the
+  anchor is there, once, before replacing.
+- **Not done**: the page content is still the IG Publisher's HTML (a profile page is 798 KB of
+  inline styles and tree images); search; dark mode; fragments written as bytes rather than
+  strings. Tried and taken out: the parsed terminology cache kept once a machine (0.35 s a
+  process to parse; its kept form, 5 MB of fasl, reads back in 0.2 to 0.3 s: nothing gained —
+  a first trial on part of it had said 13 ms).

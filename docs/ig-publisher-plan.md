@@ -18,7 +18,8 @@ a template package, the dependency packages, and tx.fhir.org over the network (t
 toolkit's: one standalone program (`build-tools.sh`), the packages, nothing on the network.
 
 Built so far (2026-12-18): steps 0 to 2, most of step 3, the value sets' narratives of step 4,
-and step 8 — `raco fhir-site build` (section 4's end has the command and its measurements).
+and step 8 — `raco fhir-site build` (section 4's end has the command and its measurements, and
+the page shell of this toolkit's own).
 
 ## 1. The input: what a published package holds
 
@@ -603,8 +604,8 @@ the JSON view, the dictionary).
 first. The owner: "I still think there is room for improvements to the efficiency of this tool
 while making the functionality just as good as the official one").
 
-`raco fhir-site build <project> [-o <out>] [--jobs n] [--snapshots own|published] [--full]`
-builds a guide's site whole. IPS 2.0.1, one machine (4 cores), this toolkit's own snapshots:
+`raco fhir-site build <project> [-o <out>] [--jobs n] [--snapshots own|published]
+[--shell own|template] [--full]` builds a guide's site whole. IPS 2.0.1, one machine (4 cores), this toolkit's own snapshots:
 
 | build | time | made |
 |---|---|---|
@@ -681,6 +682,91 @@ every obligation table (2,344 fragments). What a build costs when one example ch
 mostly fixed: opening the context (0.7 s), the stubs (0.5 s, all written again though few
 differ). Not seen by the record: how many keys an object has when nothing is looked up in it.
 A change to `input/pagecontent` is not followed where the page comes from the official run.
+
+**A page shell of its own; a pass on speed and on the code** (2026-12-18. The owner: "Can it be
+made to look better?", "Should I be including the official logos and names like hl7
+international? I'm not affiliated with them", and "another pass on improving the code quality,
+efficiency, and aesthetics of how it is rendered").
+
+*The shell.* Every page of a guide reaches what stands around its content through two Liquid
+includes, `fragment-pagebegin.html` and `fragment-pageend.html`; the HL7 template's hold HL7's
+and FHIR's logos, a search box that is a DuckDuckGo link, and a 468 KB syntax highlighter loaded
+by every page. `fhir-site/site/shell/` holds this toolkit's own pair, with a stylesheet (8.5 KB)
+and a script (1.1 KB) written beside each folder's assets (`shell.rkt` `shell-files`); a build
+writes them into its page source, where they are read before the template's files of the same
+names. The guide's own menu, stylesheet, language switcher and footer links are kept (they are
+the guide's), the template's stylesheets and scripts too (a page's content is written for them).
+What changes: the guide's title where the logos stood, **no logo at all** (HL7's trademark terms
+allow the names with attribution and forbid the logos without permission; the README and the docs
+front page carry HL7's notice); a menu that stays in view; plain tabs, tables and a phone layout;
+and the highlighter loaded only by a page that holds highlighted code.
+
+| a page's CSS and scripts | the template's frame | fhir-site's shell |
+|---|---|---|
+| a profile, a value set, the home page | 843–847 KB in 28–30 files | 376 KB in 26 files |
+| the artifacts list (a sortable table) | | 607 KB |
+| a resource's JSON view (highlighted) | | 848 KB |
+
+`raco fhir-site build --shell template` keeps the template's frame, logos and all (a guide whose
+publisher may use them). The shell is part of a build's stamp: changing it builds from nothing.
+Checked in a browser (Chromium, headless): menus open, tabs switch, the phone menu opens, no
+console error; `fhir-site/tests/build-project-test.rkt` holds both shells on a guide with a
+template frame of its own.
+
+*Limits of the shell, named.* The page content is the IG Publisher's HTML, so a profile page is
+still 798 KB (4,220 inline style attributes, 1,079 images of tree lines); no dark mode; no search
+(the template's is not shown, none replaces it); the guide's footer still links a QA report this
+build does not make.
+
+*Speed.* IPS 2.0.1, the same machine, each change measured by timing the thing itself — the
+sampling profiler's attributions (contract wrappers, an attribute sort, an escaper) did not hold
+up when the code was changed, three times, and those changes were taken out again — and every
+fragment and page held byte-identical (a digest of all 6,960 fragments; `diff -r` of the site).
+
+| build | before | now |
+|---|---|---|
+| from nothing, `--jobs 4` | 11.3–13.3 s | 7.3–7.9 s |
+| from nothing, one process | 23.4 s | 19.4 s |
+| again, nothing changed | 0.3 s | 0.2–0.3 s |
+| again, an example's value changed | 2.1 s | 1.8 s |
+| again, a value set's title changed | 2.0 s | 2.1 s |
+| again, a profile's cardinality changed | 5.0 s | 4.4 s |
+| again, the Patient profile's short text changed | 5.1 s | 4.2 s |
+
+- **Pages are rendered by the workers** (2.5 s -> 0.8 s). `build.rkt` is now an opened source
+  (`open-source`) and a renderer of any of its files (`render-files`), whose Reports merge
+  (`merge-reports`); a page depends on its stub, its include files and the data, so the build's
+  workers, once the fragments are written, render the pages in batches while the build itself
+  copies the 2,095 other files (`build-project.rkt` `site-worker`, `render-on`). A build's
+  worker processes are closed however it ends.
+- **The core package is read once a machine** (`kept.rkt`, moved out of project.rkt). Three more
+  things were read by inflating the whole 13 MB archive in EVERY process and every worker: the
+  specification's link targets and its mapping spaces (the dictionary tables), and its 1,400
+  search parameters. 1.8 s a process; the dictionary kind 1.9 s -> 0.7 s over the guide.
+- **A JSON view works out an element's link once** (`json-html.rkt` `property-link`, kept in the
+  view's Context): a quarter of the view's time went to the same link for every entry of a
+  Bundle. And the XML size that decides whether a view is highlighted is counted up to the
+  limit (16 KB), where it was written out whole (9 MB for the Bundle profile) to be measured.
+- A published narrative is read once a resource (it was read, a whole resource's JSON, at every
+  view).
+
+Where a build's time is now (one process, about 14 s of making 296 MB of fragments): the
+value-set expansion tables about 3 s (106 MB of HTML), the JSON views 2 to 2.5 s (37 MB), the
+dictionaries about 1.5 s. What a worker pays before its first fragment: 0.5 s to start, 0.75 s to
+open the guide's context (0.35 s of it parsing the 9 MB terminology cache), and about 0.7 s of
+first uses. Tried and taken out: the parsed terminology cache kept once a machine — the kept
+form is 5 MB and reads back in 0.2 to 0.3 s, which is what parsing takes. Not done: HTML written
+as bytes, not strings.
+
+*The code.* `build.rkt`'s one 80-line function is `open-source`, `source-files`, `render-files`,
+`render-page!` and `merge-reports`, each tested (a site rendered in parts is the site). Which
+pages a change reaches is a function of its own (`build-project.rkt` `stale-page?`), tested case
+by case. The command line's options are a table (`cli.rkt` `options`). `pages.rkt` had copies of
+five definitions of `template.rkt` (the publisher's two extension urls and their readers): it
+imports them. Every function of the rendering modules has its signature and purpose (28 lacked
+one). A new test builds a guide with worker processes and without and holds the two sites equal,
+and it found a slip at once: include files read from the official run were counted once a
+worker.
 
 ## 5. Decisions for the owner
 

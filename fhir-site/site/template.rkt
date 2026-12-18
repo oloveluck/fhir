@@ -26,6 +26,7 @@
          (only-in fhir/kernel/code-set code-set-codes))
 
 (provide (struct-out grouping)
+         page-url information-url plain-extension resource-page resource-reference
          (contract-out
           [ig-parameter (-> hash? string? (or/c string? #f))]
           [published-guide (-> hash? hash?)]
@@ -73,6 +74,7 @@
 ;; ---------------------------------------------------------------------------------------------
 ;; reading an IG
 
+;; definition : IG -> hash   the guide's `definition`; resources : IG -> (listof hash)   its entries
 (define (definition ig) (hash-ref ig 'definition (hasheq)))
 (define (resources ig) (hash-ref (definition ig) 'resource '()))
 
@@ -98,6 +100,9 @@
   (for/first ([e (in-list (hash-ref j 'extension '()))] #:when (equal? (hash-ref e 'url #f) url))
     (for/first ([(k v) (in-hash e)] #:when (regexp-match? #rx"^value" (symbol->string k))) v)))
 
+;; what an entry of the guide's resources says of its resource (each: Entry -> string|#f):
+;; the page it is rendered at, the kind of artifact the publisher calls it, and its reference
+;; ("Type/id", "" when it has none) with the reference's two halves
 (define (resource-page r) (plain-extension r page-url))
 (define (resource-information r) (plain-extension r information-url))
 (define (resource-reference r) (hash-ref (hash-ref r 'reference (hasheq)) 'reference ""))
@@ -207,6 +212,7 @@
     ("SpecimenDefinition" . "-clin-specimendefinition") ("ChargeItemDefinition" . "-clin-chargeitemdefinition")
     ("ExampleScenario" . "-ex-examplescenario")))
 
+;; example? : Entry -> boolean   whether the guide lists the resource as an example
 (define (example? r) (or (eq? (hash-ref r 'exampleBoolean #f) #t) (hash-has-key? r 'exampleCanonical)))
 
 ;; grouping-for : Resource symbol -> string
@@ -227,6 +233,7 @@
   (list (or (extension-value r ext:resource-sort) 999999999)
         (hash-ref r 'name "")
         (resource-reference r)))
+;; key<? : (list number string string) (same) -> boolean   by the number, then each text
 (define (key<? a b)
   (cond [(< (car a) (car b)) #t] [(> (car a) (car b)) #f]
         [(string<? (cadr a) (cadr b)) #t] [(string<? (cadr b) (cadr a)) #f]

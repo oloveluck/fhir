@@ -21,7 +21,9 @@
 (require racket/contract racket/list racket/string racket/match
          (only-in fhir/core/r4/extensions ext:structuredefinition-standards-status)
          (only-in fhir/core/r4/codes code:standards-status code:guide-page-generation)
-         fhir/kernel/extension-definition)
+         fhir/kernel/extension-definition
+         ;; the IG Publisher's own extensions on a guide's resources, and what an entry says through them
+         (only-in fhir/site/template page-url information-url plain-extension resource-page resource-reference))
 
 (provide (contract-out
           [finished-ig (-> hash? hash?)]
@@ -29,14 +31,6 @@
                                           #:languages (listof string?))
                            (listof (cons/c string? hash?)))]))
 
-(define page-url "http://hl7.org/fhir/StructureDefinition/implementationguide-page")
-(define information-url "http://hl7.org/fhir/tools/StructureDefinition/resource-information")
-
-(define (plain-extension j url)
-  (for/first ([e (in-list (hash-ref j 'extension '()))] #:when (equal? (hash-ref e 'url #f) url))
-    (for/first ([(k v) (in-hash e)] #:when (regexp-match? #rx"^value" (symbol->string k))) v)))
-(define (resource-page r) (plain-extension r page-url))
-(define (resource-reference r) (hash-ref (hash-ref r 'reference (hasheq)) 'reference ""))
 
 ;; ---------------------------------------------------------------------------------------------
 ;; the template's last step (onGenerate.final.xslt): the artifacts page and its children
@@ -101,6 +95,8 @@
     (define d (hash-ref defaults (string->symbol k) #f))
     (and d (hash-has-key? d (string->symbol key)) (let ([v (hash-ref d (string->symbol key))]) (and (not (equal? v "")) v)))))
 
+;; fill-name : string string string [string] -> string   a page-name pattern of the template's
+;; defaults filled in: `{{[type]}}`, `{{[id]}}` and `{{[fmt]}}`
 (define (fill-name pattern type id [fmt ""])
   (string-replace (string-replace (string-replace pattern "{{[type]}}" type) "{{[id]}}" id) "{{[fmt]}}" fmt))
 

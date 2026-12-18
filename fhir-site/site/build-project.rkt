@@ -50,7 +50,8 @@
 ;;;   -> (kind -> (cons files reads))); 'pages (page -> the include files it asked for); 'files
 ;;;   (the data files and stubs written, relative to pages/).
 ;;;   A Job is (list index kinds): a resource by its place in the project and the kinds to make
-;;;   (#f: every kind). A Made is (list key kind files reads) with files (name . written?).
+;;;   (#f: every kind). A Made is (list key kind files reads stamps) with files (name . written?)
+;;;   and the stamps of the snapshots among the reads, as whoever generated them saw them.
 
 (require racket/contract racket/file racket/list racket/path racket/string racket/fasl json
          racket/promise
@@ -164,6 +165,36 @@
   (define rendered (later pool (for/list ([b (in-list (batches page-files 16))]) (cons 'pages b))))
   (define copied (render-files source site other-files))
   (merge-reports (cons copied (rendered)) (/ (- (current-inexact-milliseconds) start) 1000.0)))
+
+;; stale-page? : (hash page -> (cons includes look-ups)) #:fragments (listof string)
+;;               #:stubs (listof string) #:data (listof (cons string DataChange)) #:gone (listof string)
+;;               -> (path -> boolean)
+;; which files of the site to write again, after a build made some things anew. A page is: when
+;; its source changed (its stub was written anew, or is no longer made here — the base may still
+;; hold a page of that name, which is then the page's source); when an include file it asked for
+;; last time was made or removed (`fragments`); when something it looked up in `site.data` last
+;; time changed — a DataChange is #f (the file is as it was), #t (all of it changed) or the keys
+;; of its object that did, and a data file no longer written (`gone`) changed wholly. A file that
+;; was no page last time and has no new stub was copied, and is not written again.
+(define (stale-page? old-pages #:fragments fragments #:stubs stubs #:data data #:gone gone)
+  (define touched (for/hash ([f (in-list fragments)]) (values f #t)))
+  (define restubbed (for/hash ([s (in-list (append stubs gone))]) (values s #t)))
+  (define data-changes
+    (for/fold ([h (for/hasheq ([d (in-list data)] #:when (cdr d)) (values (data-name (car d)) (cdr d)))])
+              ([g (in-list gone)] #:when (string-prefix? g "_data/"))
+      (hash-set h (data-name g) #t)))
+  ;; a look-up is (file . key), (file . #t) for a file read some other way, ('* . #t) for the
+  ;; files gone through
+  (define (looked-up-changed? read)
+    (define change (if (eq? (car read) '*) (positive? (hash-count data-changes)) (hash-ref data-changes (car read) #f)))
+    (and change (or (eq? change #t) (eq? (cdr read) #t) (hash-ref change (cdr read) #f))))
+  (lambda (rel)
+    (define name (path->string rel))
+    (define last (hash-ref old-pages name #f))
+    (or (hash-ref restubbed name #f)
+        (and last
+             (or (for/or ([i (in-list (car last))]) (hash-ref touched i #f))
+                 (ormap looked-up-changed? (cdr last)))))))
 
 ;; folder-of : string -> string   the folder of a file of the source ("" for its root)
 (define (folder-of rel)
@@ -335,26 +366,10 @@
                [(and (not old) pool) (render-on pool (open-source pages #:base base) site)]
                [(not old) (build-site pages site #:markdown markdown->html #:base base)]
                [else
-                (define touched (for/hash ([f (in-list (append written-fragments gone-fragments))]) (values f #t)))
-                ;; a page whose source changed: its stub was written anew, or is no longer made here
-                ;; (the base may still hold a page of that name, which is then the page's source)
-                (define restubbed (for/hash ([s (in-list (append changed-stubs gone-files))]) (values s #t)))
-                ;; the data files that changed: wholly (#t), or in these keys
-                (define data-changes
-                  (for/fold ([h (for/hasheq ([d (in-list data)] #:when (cdr d)) (values (data-name (car d)) (cdr d)))])
-                            ([g (in-list gone-files)] #:when (string-prefix? g "_data/"))
-                    (hash-set h (data-name g) #t)))
-                (define (looked-up-changed? read)
-                  (define c (if (eq? (car read) '*) (positive? (hash-count data-changes)) (hash-ref data-changes (car read) #f)))
-                  (and c (or (eq? c #t) (eq? (cdr read) #t) (hash-ref c (cdr read) #f))))
-                (define (again? rel)
-                  (define name (path->string rel))
-                  (define last (hash-ref old-pages name #f))      ; (cons includes look-ups)
-                  (and (or last (hash-ref restubbed name #f))      ; a page, not a file copied
-                       (or (hash-ref restubbed name #f)
-                           (and last (or (for/or ([i (in-list (car last))]) (hash-ref touched i #f))
-                                         (ormap looked-up-changed? (cdr last)))))))
-                (build-site pages site #:markdown markdown->html #:base base #:only again?)]))))
+                (build-site pages site #:markdown markdown->html #:base base
+                            #:only (stale-page? old-pages
+                                                #:fragments (append written-fragments gone-fragments)
+                                                #:stubs changed-stubs #:data data #:gone gone-files))]))))
   ;; ---- what the next build needs
   (define all-reads
     (for*/hash ([(key ks) (in-hash units)] [(k u) (in-hash ks)] [read (in-list (cdr u))]) (values read #t)))
@@ -397,6 +412,24 @@
   (check-equal? (batches '() 2) '())
   (check-equal? (official-formats #f) '("json"))
   (check-equal? (map folder-of '("index.html" "en/index.html" "a/b/c.html")) '("" "en" "a/b"))
+  ;; which pages a change reaches: `a` asked for one fragment and one key of the guide's data,
+  ;; `b` for another fragment and went through a whole data file; `logo.png` was copied
+  (let* ([old-pages (hash "en/a.html" (cons '("x-snapshot.xhtml") '((info . title)))
+                          "en/b.html" (cons '("y-snapshot.xhtml") '((resources . #t))))]
+         [again (lambda (#:fragments [fragments '()] #:stubs [stubs '()] #:data [data '()] #:gone [gone '()])
+                  (define stale? (stale-page? old-pages #:fragments fragments #:stubs stubs #:data data #:gone gone))
+                  (filter (lambda (f) (stale? (string->path f))) '("en/a.html" "en/b.html" "en/new.html" "logo.png")))])
+    (check-equal? (again) '())
+    (check-equal? (again #:fragments '("x-snapshot.xhtml")) '("en/a.html"))
+    (check-equal? (again #:stubs '("en/b.html" "en/new.html")) '("en/b.html" "en/new.html"))
+    ;; a data file changed in one key, in another, wholly; one not written any more
+    (check-equal? (again #:data (list (cons "_data/info.json" (hasheq 'title #t)))) '("en/a.html"))
+    (check-equal? (again #:data (list (cons "_data/info.json" (hasheq 'version #t)))) '())
+    (check-equal? (again #:data (list (cons "_data/info.json" #f) (cons "_data/resources.json" (hasheq 'k #t)))) '("en/b.html"))
+    (check-equal? (again #:data (list (cons "_data/info.json" #t))) '("en/a.html"))
+    (check-equal? (again #:gone '("_data/resources.json")) '("en/b.html"))
+    ;; a stub no longer made here: the page is rendered again from whatever source is left
+    (check-equal? (again #:gone '("en/a.html")) '("en/a.html")))
   ;; which kinds of a resource to make again
   (let ([units (hash "a" (cons '("f") (list (cons 'url "u"))) "b" (cons '() (list 'all)))])
     (check-equal? (stale-kinds #f '("a" "b") (lambda (r) #f)) #f)

@@ -180,6 +180,7 @@
                   (lambda (h k) k)
                   (lambda (h k) (tell '* #t) k)))
 
+;; note! : mutable-hash string -> void   one more of a warning
 (define (note! table w) (hash-update! table w add1 0))
 
 ;; site-files : path -> (listof path)   relative paths of the files Jekyll writes, sorted
@@ -191,6 +192,7 @@
      (find-relative-path (simple-form-path src) (simple-form-path f)))
    string<? #:key path->string))
 
+;; hidden? : path -> boolean   a file or folder Jekyll does not write: its name begins with `_` or `.`
 (define (hidden? p)
   (define-values (_b name _d) (split-path p))
   (regexp-match? #rx"^[_.]" (path->string name)))
@@ -225,6 +227,8 @@
                                                     [else (find (add1 k))])))
                  (and nl (loop (add1 nl)))]))))
 
+;; unquote-yaml : string -> string|boolean   a front-matter value: without its quotes, or the
+;; boolean it spells
 (define (unquote-yaml v)
   (cond [(regexp-match #px"^\"(.*)\"$" v) => cadr]
         [(regexp-match #px"^'(.*)'$" v) => cadr]
