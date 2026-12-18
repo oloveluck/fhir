@@ -6716,3 +6716,24 @@ the `R.json` a reader downloads (root and each language's folder).
 - Method: the publisher's in-memory model of R5 types is part R6 (`capabilities` gone, an R6
   `baseDefinition` added): an official file is evidence of the publisher, not of the
   specification — say such a difference, do not copy it.
+
+## Narratives generated here (2026-12-18; `docs/ig-publisher-plan.md`, step 4)
+The owner, of what the site generation still lacked: "I think I can do the remaining features even
+if they are ambitious." The first: the narratives the IG Publisher writes into a resource that has
+none. `fhir-site/site/narrative.rkt` ports, from the publisher's renderers (HAPI 7.0.10's
+`ProfileDrivenRenderer`, `DataRenderer`, `ResourceRenderer`, and the participant and report
+renderers), what technical mode does: the type's definition order, children grouped by name, a
+choice by `x[x]`, extensions by url labelled by their definitions, a simple value as a line, a list
+of complex values as a table (`canDoTable`), the rest as a blockquote; each datatype as
+`DataRenderer` writes it; references by their target's summary and page; codes with displays and
+links; identifiers by the naming system that holds their system. `narrated?` says which types it
+draws (the profile-driven ones and the five ported); `fragments.rkt`'s `made-narrative` writes it
+into a resource with no `text` whose type's definition is at hand, so the JSON, the download and
+the `html` fragment carry it, read through the Site (each a read: the incremental law holds, with
+an edit added that renames a referenced patient). Held, before it was wired, to the official run
+over IPS: 38 of 39 narratives byte for byte, every status the same; the one left is a naming
+system two loaded packages define, chosen by the publisher through a `HashSet` iterated in
+identity-hash order (not reproducible; this build takes the package loaded last). Spec-driven: the
+three extensions it reads joined the core-r4 target; the code systems of gender and name use are
+found through the element's binding, not typed. Not yet: the narratives of the types with
+renderers of their own that are not ported, and those of a Bundle's entries.

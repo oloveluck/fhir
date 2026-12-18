@@ -25,7 +25,7 @@
 ;;;   definitions by canonical — and the Site the fragments are drawn from (fragments.rkt).
 ;;;   A Dependency is (cons name version): a package the guide is built on.
 
-(require (only-in fhir/site/cross-version publisher-types)
+(require (only-in fhir/site/cross-version publisher-types extension-root)
          racket/contract racket/file racket/list racket/string racket/promise json file/tar
          (only-in fhir/serialize/fast-json fast-read-json fast-bytes->jsexpr)
          (only-in fhir/serialize/read-json read-fhir-json)
@@ -406,8 +406,43 @@
                          (define f (build-path dir rel))
                          (and (file-exists? f)
                               (hash-ref (read-fhir-json (open-input-string (regexp-replace #rx"^\uFEFF" (file->string f) "")))
-                                        'text #f)))))))
+                                        'text #f))))))
+        ;; the naming system an identifier's system is the unique id of (NamingSystemUtilities):
+        ;; the guide's own, then its dependencies'
+        (let ([index (delay (naming-system-index resources linked))])
+          (lambda (system)
+            (read! (cons 'type "NamingSystem"))
+            (hash-ref (force index) system #f))))
   snapshot-stamp))
+
+;; naming-system-index : (listof Resource) (listof (cons name version)) -> (hash string -> (list title description path|#f))
+;; each naming system by each of its unique ids: the guide's own, else the one the package loaded
+;; last holds (a later package's replaces an earlier's, as the publisher's context keeps them); its title (an R4
+;; one's from R5's title in a cross-version extension), else its name; its description; its page
+(define (naming-system-index resources packages)
+  (define title-ext (string-append (extension-root) "NamingSystem.title"))
+  (define url-ext (string-append (extension-root) "NamingSystem.url"))
+  (define (ext-value ns url)
+    (for/or ([e (in-list (hash-ref ns 'extension '()))])
+      (and (hash? e) (equal? (hash-ref e 'url #f) url)
+           (for/or ([(k v) (in-hash e)]) (and (not (eq? k 'url)) (string? v) v)))))
+  (define (entry ns path)
+    (list (or (hash-ref ns 'title #f) (ext-value ns title-ext) (hash-ref ns 'name #f) (hash-ref ns 'id ""))
+          (hash-ref ns 'description #f) path))
+  (define found
+    (append
+     (append*
+      (for/list ([d (in-list packages)])
+        (define manifest (package-json (car d) (cdr d) "package.json"))
+        (define paths (package-paths (or manifest (hasheq)) (or (package-json (car d) (cdr d) "other/spec.internals") (hasheq))))
+        (for/list ([ns (in-list (package-resources (car d) (cdr d) #rx"^NamingSystem-.*[.]json$"))])
+          (define url (or (hash-ref ns 'url #f) (ext-value ns url-ext)))
+          (cons ns (entry ns (and url (hash-ref paths url #f)))))))
+     (for/list ([r (in-list resources)] #:when (equal? (hash-ref r 'resourceType #f) "NamingSystem"))
+       (cons r (entry r (format "NamingSystem-~a.html" (hash-ref r 'id)))))))
+  (for*/fold ([h (hash)]) ([f (in-list found)] [u (in-list (hash-ref (car f) 'uniqueId '()))]
+                          #:when (and (hash? u) (string? (hash-ref u 'value #f))))
+    (hash-set h (hash-ref u 'value) (cdr f))))
 
 ;; stable-bytes : json -> bytes   a value written one way whatever order its objects are held in
 (define (stable-bytes j)

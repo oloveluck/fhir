@@ -9,6 +9,37 @@
 (module+ test
   (require rackunit fhir/kernel/spec-driven (prefix-in core: fhir/core/r4/codes)
            (prefix-in tools: fhir/igtools/codes))
+  (test-case "site/narrative.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/narrative.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("http://hl7.org/fhir/sid/icd-9"
+                          . "a system the IG Publisher's renderer names by a phrase of its own (DataRenderer.displaySystem's table, written there by hand)")
+                         ("c" . "a timing event code (v3 TimingEvent, in no generated set) as the key of the renderer's phrase table")
+                         ("url" . "an element's name (Extension.url, ContactPoint's system 'url' is written as its code) and a datatype's name")
+                         ("other" . "an element's name: Patient.link.other")
+                         ("reference" . "an element's name (Reference.reference)")
+                         ("value" . "an element's name (value[x], Quantity.value, Identifier.value)")
+                         ("type" . "an element's name (Identifier.type, link.type)")
+                         ("id" . "an element's name (Resource.id)")
+                         ("markdown" . "a primitive type's name")
+                         ("extension" . "an element's name")
+                         ("author" . "an element's name (Annotation.author)")
+                         ("performer" . "an element's name (DiagnosticReport.performer)")
+                         ("Patient" . "a resource type's name (the renderer each type has)")
+                         ("Practitioner" . "a resource type's name (the renderer each type has)")
+                         ("RelatedPerson" . "a resource type's name (a reference's target)")
+                         ("active" . "an element's name (Patient.active)")
+                         ("source" . "an element's name (Meta.source)")
+                         ("profile" . "an element's name (Meta.profile)")
+                         ("security" . "an element's name (Meta.security)")
+                         ("link" . "an element's name (Patient.link)")
+                         ("preferred" . "an element's name (Patient.communication.preferred)")
+                         ("information" . "an uncountable noun the renderer's pluralizeMe leaves as it is")
+                         ("=" . "the separator the renderer writes between an extension's url and its value")))
+     '()))
   (test-case "site/pages.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/pages.rkt" "fhir")

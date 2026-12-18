@@ -8,6 +8,7 @@
 (provide extension-definitions
          ext:codesystem-use-markdown
          ext:cqf-expansionParameters
+         ext:data-absent-reason
          ext:elementdefinition-allowedUnits
          ext:elementdefinition-bestpractice
          ext:elementdefinition-bindingName
@@ -16,11 +17,13 @@
          ext:elementdefinition-maxValueSet
          ext:elementdefinition-minValueSet
          ext:elementdefinition-type-must-support
+         ext:iso21090-nullFlavor
          ext:maxValue
          ext:minValue
          ext:obligation
          ext:obligation-profile-flag
          ext:structuredefinition-category
+         ext:structuredefinition-display-hint
          ext:structuredefinition-explicit-type-name
          ext:structuredefinition-fhir-type
          ext:structuredefinition-normative-version
@@ -53,6 +56,13 @@
                         (list)
                         '("Library" "ImplementationGuide")
                         "hl7.fhir.uv.extensions.r4"))
+(define ext:data-absent-reason
+  (extension-definition "data-absent-reason"
+                        "http://hl7.org/fhir/StructureDefinition/data-absent-reason"
+                        '("code")
+                        (list)
+                        '("Element")
+                        "hl7.fhir.r4.core"))
 (define ext:elementdefinition-allowedUnits
   (extension-definition "elementdefinition-allowedUnits"
                         "http://hl7.org/fhir/StructureDefinition/elementdefinition-allowedUnits"
@@ -109,6 +119,13 @@
                         (list)
                         '("ElementDefinition.type" "ElementDefinition.type.profile" "ElementDefinition.type.targetProfile")
                         "hl7.fhir.uv.extensions.r4"))
+(define ext:iso21090-nullFlavor
+  (extension-definition "iso21090-nullFlavor"
+                        "http://hl7.org/fhir/StructureDefinition/iso21090-nullFlavor"
+                        '("code")
+                        (list)
+                        '("Element")
+                        "hl7.fhir.r4.core"))
 (define ext:maxValue
   (extension-definition "maxValue"
                         "http://hl7.org/fhir/StructureDefinition/maxValue"
@@ -153,6 +170,13 @@
                         '("string")
                         (list)
                         '("StructureDefinition")
+                        "hl7.fhir.r4.core"))
+(define ext:structuredefinition-display-hint
+  (extension-definition "structuredefinition-display-hint"
+                        "http://hl7.org/fhir/StructureDefinition/structuredefinition-display-hint"
+                        '("string")
+                        (list)
+                        '("ElementDefinition")
                         "hl7.fhir.r4.core"))
 (define ext:structuredefinition-explicit-type-name
   (extension-definition "structuredefinition-explicit-type-name"
@@ -291,6 +315,7 @@
   (list
    ext:codesystem-use-markdown
    ext:cqf-expansionParameters
+   ext:data-absent-reason
    ext:elementdefinition-allowedUnits
    ext:elementdefinition-bestpractice
    ext:elementdefinition-bindingName
@@ -299,11 +324,13 @@
    ext:elementdefinition-maxValueSet
    ext:elementdefinition-minValueSet
    ext:elementdefinition-type-must-support
+   ext:iso21090-nullFlavor
    ext:maxValue
    ext:minValue
    ext:obligation
    ext:obligation-profile-flag
    ext:structuredefinition-category
+   ext:structuredefinition-display-hint
    ext:structuredefinition-explicit-type-name
    ext:structuredefinition-fhir-type
    ext:structuredefinition-normative-version

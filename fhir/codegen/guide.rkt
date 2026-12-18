@@ -327,6 +327,11 @@
                  ;; the others it lists name no published extension — `elementdefinition-maxSize`
                  ;; and the rest are `maxSize`…, bestPractice is spelled `bestpractice`)
                  "http://hl7.org/fhir/StructureDefinition/elementdefinition-allowedUnits"
+                 ;; what a generated narrative reads (fhir-site's narrative): a value that is not
+                 ;; there and why, and how an element asks to be shown
+                 "http://hl7.org/fhir/StructureDefinition/data-absent-reason"
+                 "http://hl7.org/fhir/StructureDefinition/iso21090-nullFlavor"
+                 "http://hl7.org/fhir/StructureDefinition/structuredefinition-display-hint"
                  ;; the data dictionary's must-support types (a type, or a profile on it, marked so)
                  "http://hl7.org/fhir/StructureDefinition/elementdefinition-type-must-support"
                  "http://hl7.org/fhir/StructureDefinition/elementdefinition-graphConstraint")

@@ -564,9 +564,27 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    status is `extensions` when a listed code has a definition, a comment or a standards status,
    or an include is expanded by rules (ValueSetRenderer.genInclude), else `generated`. json-html
    208 of 236, as when the narratives were copied from the official run, now with all 72 value
-   set copies made here. The other types' narratives are still the official run's: generating
-   them (a generic renderer driven by each type's definition, and the renderers the canonical
-   types have of their own) is what remains of this step.
+   set copies made here.
+   *Every other narrative the publisher generates is this build's own* (2026-12-18;
+   `narrative.rkt`): a resource with no narrative of its own, of a type the publisher draws by
+   its profile-driven renderer, or a patient, practitioner, practitioner role, organization or
+   diagnostic report (the renderers of their own, ported), gets the narrative written into its
+   JSON, its download and its `html` fragment: the definition order of its type, each element by
+   the rules the IG Publisher's `ProfileDrivenRenderer` and `DataRenderer` follow in technical
+   mode (simple values as a line, a list of complex values as a table, the rest as a block),
+   codes with their displays and links, references by the target's summary and page, naming
+   systems by the package that holds them. Held, before it was wired in, to the official run
+   resource by resource (a scratch harness over IPS's 39 such resources): 38 the same byte for
+   byte, the narrative's status the same for all. The one left is a link to a naming system
+   that two loaded terminology packages both define: the publisher's choice between them is the
+   iteration order of a Java `HashSet` of objects with identity hash codes (CanonicalResourceManager's
+   `allResources`), which nothing reproduces from one run to the next; this build takes the
+   package loaded last. In the site: the `html` fragment the same as the official run's for 144
+   of 236 (the differences are the language copies' attribute order and one report's heading
+   level, both older than this, and that link). A bare build lacks none of these narratives (it
+   lacked 39). Not yet made here: the narratives of the types with renderers of their own that
+   are not ported (a code system's, a questionnaire's, a list's …: none in IPS lacks its own),
+   and those of a Bundle's entries.
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).
 7. **More guides**: mCODE 4.0.0 and US Core 8, each with its own baseline.
@@ -830,7 +848,8 @@ publisher generates, which this build does not make: their JSON, JSON tab and do
 ActorDefinition (the publisher's in-memory model of it is part R6: `capabilities` dropped, an R6
 `baseDefinition` added); the JSON tab of the three ActorDefinitions (drawn by the publisher in
 their R5 form, with "X" anchors into R5's pages). A bare build still lacks the narratives of
-resources other than value sets (49 includes), the expansions only a terminology server makes
+the four types this build redraws (actors, Bundles, the server statement, the operation;
+10 includes), the expansions only a terminology server makes
 (24), the guide-level JSON reports (the code system and value set lists, the OpenAPI file),
 the spreadsheets and CSV
 files, the Schematron, the package downloads; the XML and Turtle forms are out of scope.

@@ -18,7 +18,7 @@
          (only-in fhir/release release-named release-core-package release-version)
          (only-in fhir/sd/sd-index resolve-sd-raw resolve-canonical-raw current-sd-packages))
 
-(provide publisher-types
+(provide publisher-types extension-root
          (contract-out
           ;; r5-definition : string -> StructureDefinition|#f   R5's definition of a resource type
           [r5-definition (-> string? (or/c hash? #f))]

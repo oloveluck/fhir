@@ -67,6 +67,7 @@
                   code:contact-point-system code:codesystem-content-mode)
          fhir/site/phrases fhir/site/xhtml fhir/site/definitions fhir/site/reads
          (only-in fhir/site/commonmark commonmark->html)
+         (only-in fhir/site/narrative nctx narrative+status narrated?)
          (only-in fhir/site/profile-dictionary spec-links spec-targets)
          (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
          (only-in fhir/site/profile-expansion profile-expansion)
@@ -111,7 +112,7 @@
 (struct per-language (plain each))
 
 (struct site (ig package-id spec-path version example? readable? languages definitions run-date guide-resources formats property
-              snapshot code-display fetched-value-set search-parameters expand expanded narrative) #:transparent)
+              snapshot code-display fetched-value-set search-parameters expand expanded narrative naming-system) #:transparent)
 
 ;; wrap-liquid : string -> string   a fragment's text kept from Liquid (wrapLiquid)
 (define (wrap-liquid s) (string-append "{% raw %}" s "{% endraw %}"))
@@ -1380,7 +1381,8 @@
 ;; resource of a type it draws (step 4 of the plan): a value set's, by valueset-render with the
 ;; header line a generated narrative begins with. #f for any other: the Site's `narrative` then.
 (define (generated-narrative r s)
-  (and (equal? (hash-ref r 'resourceType #f) "ValueSet")
+  (or (made-narrative r s)
+   (and (equal? (hash-ref r 'resourceType #f) "ValueSet")
        (let* ([pin (ig-parameter (site-ig s) (code:ig-parameters "pin-canonicals"))]
               [vs (pinned-value-set (site-definitions s) pin r)])
          (hasheq 'status (narrative-status vs (site-definitions s)
@@ -1389,7 +1391,33 @@
                                                          #:fetched (site-fetched-value-set s) #:code-display (site-code-display s)
                                                          #:pin (lambda (u) (pinned (site-definitions s) pin u))
                                                          #:written? #t)
-                                     #:xml? #t #:pretty? #f)))))
+                                     #:xml? #t #:pretty? #f))))))
+
+;; made-narrative : Resource Site -> Narrative|#f   the narrative the IG Publisher generates for a
+;; resource that has none of its own, of a type fhir/site/narrative draws (the profile-driven
+;; renderer and the participants' and report's renderers), as its JSON holds it: the status, and
+;; the div with its header line. #f for any other, and when the type's definition is not at hand
+;; (what a narrative is drawn by).
+(define (made-narrative r s)
+  (and (not (hash-ref r 'text #f))
+       (narrated? (hash-ref r 'resourceType #f))
+       ((site-definitions s) (core-definition-url (hash-ref r 'resourceType)))
+       (let-values ([(div status) (narrative+status (narrative-context s) r)])
+         (hasheq 'status status 'div (compose-xhtml div #:xml? #t #:pretty? #f)))))
+
+;; narrative-context : Site -> nctx   what a generated narrative reads, through the Site (each a read
+;; of the build): the definitions, code displays, the guide's resources by "Type/id" with their
+;; pages, Markdown, and the naming systems
+(define narrative-contexts (make-weak-hasheq))
+(define (narrative-context s)
+  (hash-ref! narrative-contexts s
+             (lambda ()
+               (nctx (site-definitions s) (site-code-display s)
+                     (lambda (ref)
+                       (define g (guide-by-ref s ref))
+                       (and g (cons g (format "~a-~a.html" (hash-ref g 'resourceType) (hash-ref g 'id)))))
+                     commonmark->html
+                     (site-naming-system s)))))
 
 ;; guide? : Resource Site -> boolean   whether a resource is the guide being built (published as the
 ;; ImplementationGuide the IG Publisher holds, `site-ig`)
@@ -1559,7 +1587,7 @@
      (per-language (view r) (lambda (l) (view (in-language r l))))]
     [(member type narrative-redrawn) #f]
     [else
-     (define text ((site-narrative s) r))
+     (define text (or (made-narrative r s) ((site-narrative s) r)))
      (define div (and (hash? text) (hash-ref text 'div #f)))
      (and (string? div) (regexp-replace header-line div ""))]))
 
@@ -1815,7 +1843,7 @@
   (define ig (hasheq 'resourceType "ImplementationGuide" 'id "g" 'url "http://x/ImplementationGuide/g"
                      'version "1.0" 'packageId "x.y"))
   (define s (site ig "x.y" "http://hl7.org/fhir/R4" "dev" (lambda (r) (equal? (hash-ref r 'id) "ex")) (lambda (r) #t) '("en") (lambda (u) #f) "2026-01-02T03:04:05+00:00" '() '("json") (lambda (r n) #f)
-                  (lambda (r) #f) (lambda (sys v c) #f) (lambda (u) #f) (lambda () '()) (lambda (u) (cons 'error "none")) (lambda (u l) #f) (lambda (r) #f)))
+                  (lambda (r) #f) (lambda (sys v c) #f) (lambda (u) #f) (lambda () '()) (lambda (u) (cons 'error "none")) (lambda (u l) #f) (lambda (r) #f) (lambda (u) #f)))
   (define ex (hasheq 'resourceType "Patient" 'id "ex"))
   ;; search-params: one a code — the guide's own, else the one of fewer bases — sorted by code
   (let* ([sp (lambda (code bases [d "d"]) (hasheq 'resourceType "SearchParameter" 'url (string-append "http://x/" code (number->string (length bases)))
