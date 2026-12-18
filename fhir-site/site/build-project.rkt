@@ -74,7 +74,7 @@
 (struct built (fragments kept stubs data pages copied official warnings phases) #:transparent)
 (struct official (pages includes data) #:transparent)
 
-(define state-version 4)
+(define state-version 5)
 
 ;; write-if-changed! : path bytes -> boolean   the file holds these bytes; #t when it was written
 (define (write-if-changed! f bs)
@@ -309,11 +309,12 @@
     (and pool (later pool (for/list ([b (in-list (batches jobs-to-do 4))]) (cons 'fragments b)))))
   ;; ---- the data files and the page stubs, whenever anything changed
   (define old-files (if old (hash-ref old 'files '()) '()))
-  (define-values (data stubs changed-stubs)
+  (define-values (data stubs changed-stubs lists)
     (cond
       [same-inputs? (values (for/list ([f (in-list old-files)] #:when (string-prefix? f "_data/")) (cons f #f))
                             (filter (lambda (f) (not (string-prefix? f "_data/"))) old-files)
-                            '())]
+                            '()
+                            (for/list ([f (in-list (if old (hash-ref old 'lists '()) '()))]) (cons f #f)))]
       [else
        (define data
          (timed "data"
@@ -326,8 +327,22 @@
                 (lambda ()
                   (for/list ([s (in-list (project-stubs p))])
                     (cons (car s) (write-if-changed! (build-path pages (car s)) (string->bytes/utf-8 (cdr s))))))))
+       ;; the guide's lists of its resources: includes of the guide as a whole
+       (define lists
+         (timed "lists"
+                (lambda ()
+                  (for/list ([f (in-list (project-lists p))])
+                    (cons (car f) (write-if-changed! (build-path includes (car f)) (string->bytes/utf-8 (cdr f))))))))
        (values data (map car stubs)
-               (for/list ([s (in-list stubs)] #:when (cdr s)) (car s)))]))
+               (for/list ([s (in-list stubs)] #:when (cdr s)) (car s))
+               lists)]))
+  (define list-names (map car lists))
+  (define gone-lists
+    (let ([now (for/hash ([l (in-list list-names)]) (values l #t))])
+      (for/list ([l (in-list (if old (hash-ref old 'lists '()) '()))] #:unless (hash-ref now l #f)) l)))
+  (for ([l (in-list gone-lists)])
+    (define f (build-path includes l))
+    (when (file-exists? f) (delete-file f)))
   ;; ---- the shell: its includes, and its stylesheet and script beside each folder of pages
   (define shell-written
     (if (eq? shell 'own) (shell-files (remove-duplicates (map folder-of stubs))) '()))
@@ -402,7 +417,8 @@
                [else
                 (build-site pages site #:markdown markdown->html #:base base
                             #:only (stale-page? old-pages
-                                                #:fragments (append written-fragments gone-fragments
+                                                #:fragments (append written-fragments gone-fragments gone-lists
+                                                                    (for/list ([l (in-list lists)] #:when (cdr l)) (car l))
                                                                     (filter-map included-name changed-layer))
                                                 #:stubs (append changed-stubs
                                                                 (filter (lambda (f) (not (included-name f))) changed-layer))
@@ -431,7 +447,8 @@
                            ([(page asked) (in-hash (report-includes r))])
                    (hash-set h page (cons asked (hash-ref (report-reads r) page '()))))
           'files wrote
-          'layer layer-names))
+          'layer layer-names
+          'lists list-names))
   (timed "state"
          (lambda ()
            (define tmp (build-path out ".fhir-site" "state.tmp"))

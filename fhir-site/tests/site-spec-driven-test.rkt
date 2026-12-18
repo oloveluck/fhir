@@ -67,6 +67,21 @@
                        '(("value" . "the name of a parameter of onLoad.xslt's setParameter template")
                          ("supplement" . "the name of a parameter of onLoad.xslt's setParameter template")))
      '()))
+  (test-case "site/lists.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/lists.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("child" . "a word of the publisher's inflector (child, children)")
+                         ("information" . "a word the publisher's inflector does not count")
+                         ("xml" . "a view a list links (Type-id.xml.html)")
+                         ("extensions" . "the name of the list of a guide's extensions")
+                         ("id" . "an HTML attribute's name")
+                         ("type" . "an HTML attribute's name")
+                         ("external" . "the publisher's word for an owner it does not know")
+                         ("other" . "the publisher's word for a copyright it does not know")))
+     '()))
   (test-case "site/build-project.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/build-project.rkt" "fhir")

@@ -32,7 +32,11 @@
          (only-in fhir/package read-package)
          (only-in fhir/package-set find-package package-manifest [package-file named-package])
          (only-in fhir/sd/sd-index current-sd-packages)
-         fhir/spec-package (only-in fhir/core/r4/codes code:type-derivation-rule code:structure-definition-kind)
+         fhir/spec-package (only-in fhir/core/r4/codes code:type-derivation-rule code:structure-definition-kind
+                                             )
+         (only-in fhir/kernel/extension-definition extension-definition-url)
+         (only-in fhir/core/r4/extensions ext:structuredefinition-wg)
+         (only-in fhir/site/lists resource-lists list-constants)
          fhir/site/fragments fhir/site/txcache fhir/site/expansions fhir/site/template fhir/site/pages
          fhir/site/definitions fhir/site/data fhir/site/reads
          (only-in file/sha1 sha1-bytes bytes->hex-string) (only-in fhir/canonical canonical-url)
@@ -57,6 +61,7 @@
           [project-units (->* (project? hash?) (#:kinds (or/c #f (listof string?)))
                               (listof (list/c string? (listof (cons/c string? string?)) (listof read/c))))]
           [project-stubs (-> project? (listof (cons/c string? string?)))]
+          [project-lists (-> project? (listof (cons/c string? string?)))]
           [project-fragments (-> project? hash? (listof (cons/c string? string?)))]
           [dependency-order (-> (listof (cons/c string? string?)) (-> string? string? (listof (cons/c string? string?)))
                                 (listof (cons/c string? string?)))]))
@@ -680,11 +685,7 @@
          (languages-json ig (by-url "http://hl7.org/fhir/ValueSet/languages")))
    (cons "stringsBase.json" (template-json template "translations/stringsBase.json"))
    (cons "resources.json"
-         (let ([files (sort (for/list ([r (in-list resources)])
-                              (cons (format "fsh-generated/resources/~a-~a.json" (hash-ref r 'resourceType) (hash-ref r 'id)) r))
-                            (lambda (a b) (or (equal? (hash-ref (cdr a) 'resourceType) "ImplementationGuide")
-                                              (and (not (equal? (hash-ref (cdr b) 'resourceType) "ImplementationGuide"))
-                                                   (string<? (car a) (car b))))))])
+         (let ([files (guide-files resources)])
            (for/hasheq ([e (in-list (resources-json files ig
                                                     #:modelled? (project-r5-type? p)
                                                     #:example? (project-example? p)
@@ -711,6 +712,93 @@
                              '()))])
            (for/hasheq ([pg (in-list (pages-json (finished-ig grouped) (hash-ref (project-config p) 'defaults) #:intros intros))])
              (values (string->symbol (car pg)) (cdr pg)))))))
+
+;; guide-files : (listof Resource) -> (listof (cons string Resource))   the guide's resources with
+;; the files they were read from, in the order the publisher read them: the ImplementationGuide,
+;; then by path
+(define (guide-files resources)
+  (sort (for/list ([r (in-list resources)])
+          (cons (format "fsh-generated/resources/~a-~a.json" (hash-ref r 'resourceType) (hash-ref r 'id)) r))
+        (lambda (a b) (or (equal? (hash-ref (cdr a) 'resourceType) "ImplementationGuide")
+                          (and (not (equal? (hash-ref (cdr b) 'resourceType) "ImplementationGuide"))
+                               (string<? (car a) (car b)))))))
+
+;; project-lists : Project -> (listof (cons name string))   the guide's lists of its resources
+;; (lists.rkt), for every resource type of its FHIR release
+(define (project-lists p)
+  (define the-core (force (project-core p)))
+  (define file (core-file the-core))
+  (define-values (types canonical-types converted-types) (resource-types file))
+  (define work-groups (work-group-pages file))
+  (define ig (project-ig p))
+  (define files (for/list ([f (in-list (guide-files (project-resources p)))])
+                  (cons (car f) (published-resource (cdr f) ig #:example? ((project-example? p) (cdr f))
+                                                    #:run-date (hash-ref ig 'date "")))))
+  (append (resource-lists files types
+                          #:languages (project-languages p)
+                          #:canonical-types canonical-types
+                          #:work-group-url (lambda (wg) (hash-ref work-groups wg #f))
+                          ;; the publisher's own types are Basic resources in a release that lacks them
+                          #:converted-types converted-types)
+          (list-constants)))
+
+;; publisher-types : the resource types the IG Publisher knows in a release that lacks them
+;; (SpecialTypeHandler.SPECIAL_TYPES_OTHER: R5's, carried for guides of earlier releases); each is
+;; a canonical resource
+(define publisher-types '("ActorDefinition" "Requirements" "SubscriptionTopic" "TestPlan"))
+
+;; resource-types : path -> (values (listof string) (listof string) (listof string))   the release's
+;; resource types, the canonical ones among them, and the publisher's own types the release lacks
+;; (whose resources the publisher reads as Basic)
+;; (each a specialization of kind resource), and those of them that are canonical: a definition
+;; published for others to use, with its publisher, contacts and contexts of use (on R4's
+;; definitions this is the IG Publisher's own list of R4's canonical resources), once a machine
+(define (resource-types file)
+  (define kept
+    (kept-of file "resource-types-2"
+             (lambda ()
+               (define defs
+                 (for*/list ([e (in-list (package-entries file))]
+                             #:when (equal? (package-entry-kind e) "StructureDefinition")
+                             [j (in-value (with-handlers ([exn:fail? (lambda (x) #f)]) (fast-bytes->jsexpr (entry-bytes e))))]
+                             #:when (and (hash? j)
+                                         (equal? (hash-ref j 'kind #f) (code:structure-definition-kind "resource"))
+                                         (equal? (hash-ref j 'derivation #f) (code:type-derivation-rule "specialization"))))
+                   j))
+               (define (canonical? sd)
+                 (define t (hash-ref sd 'type))
+                 (define paths (for/list ([e (in-list (hash-ref (hash-ref sd 'snapshot (hasheq)) 'element '()))])
+                                 (hash-ref e 'path #f)))
+                 (for/and ([e (in-list '("publisher" "contact" "useContext"))])
+                   (and (member (string-append t "." e) paths) #t)))
+               (list (map (lambda (sd) (hash-ref sd 'type)) defs)
+                     (for/list ([sd (in-list defs)] #:when (canonical? sd)) (hash-ref sd 'type))))))
+  (define extra (for/list ([t (in-list publisher-types)] #:unless (member t (first kept))) t))
+  (values (append (first kept) extra) (append (second kept) extra) extra))
+
+;; work-group-pages : path -> (hash code url)   each HL7 work group's page, as the release's code
+;; system of them says it in each concept's definition (without its /index.cfm). The code system is
+;; the one the work-group extension's value is bound to, read from the release's package.
+(define (work-group-pages file)
+  (define (resource kind url)
+    (for*/first ([e (in-list (package-entries file))]
+                 #:when (and (equal? (package-entry-kind e) kind) (equal? (package-entry-url e) url))
+                 [j (in-value (with-handlers ([exn:fail? (lambda (x) #f)]) (fast-bytes->jsexpr (entry-bytes e))))]
+                 #:when (hash? j))
+      j))
+  (define ext (resource "StructureDefinition" (extension-definition-url ext:structuredefinition-wg)))
+  (define vs-url
+    (and ext (for*/first ([e (in-list (hash-ref (hash-ref ext 'snapshot (hasheq)) 'element '()))]
+                          #:when (regexp-match? #rx"^Extension[.]value" (hash-ref e 'path "")))
+               (let ([b (hash-ref e 'binding #f)]) (and b (canonical-url (hash-ref b 'valueSet "")))))))
+  (define vs (and vs-url (resource "ValueSet" vs-url)))
+  (define system (and vs (for/first ([inc (in-list (hash-ref (hash-ref vs 'compose (hasheq)) 'include '()))]) (hash-ref inc 'system #f))))
+  (define cs (and system (resource "CodeSystem" system)))
+  (let walk ([concepts (if cs (hash-ref cs 'concept '()) '())] [h (hash)])
+    (for/fold ([h h]) ([c (in-list concepts)])
+      (define m (regexp-match #rx"[(](https?://[^)]*)[)]" (hash-ref c 'definition "")))
+      (walk (hash-ref c 'concept '())
+            (if m (hash-set h (hash-ref c 'code) (regexp-replace #rx"/index[.]cfm$" (cadr m) "")) h)))))
 
 (module+ test
   (require rackunit)
