@@ -67,8 +67,22 @@
   (and doc
        (let* ([root (from-xml (x:document-element doc))]
               [ns (assoc "xmlns" (el-attrs root))]
-              [root (if ns (el (el-name root) (append (remove ns (el-attrs root)) (list ns)) (el-children root)) root)])
+              [root (if ns (el (el-name root) (append (remove ns (el-attrs root)) (list ns)) (el-children root)) root)]
+              [root (el (el-name root) (el-attrs root) (map (inner-namespace (and ns (cdr ns))) (el-children root)))])
          (compose-xhtml root #:xml? #t))))
+
+;; inner-namespace : string|#f -> (Node -> Node)   a node below the root without an `xmlns` that
+;; says the namespace it is already in (the publisher's parser keeps a node's namespace apart, and
+;; its writer says it only where it changes)
+(define ((inner-namespace ns) n)
+  (cond
+    [(el? n)
+     (define own (assoc "xmlns" (el-attrs n)))
+     (define here (if own (cdr own) ns))
+     (el (el-name n)
+         (if (and own (equal? (cdr own) ns)) (remove own (el-attrs n)) (el-attrs n))
+         (map (inner-namespace here) (el-children n)))]
+    [else n]))
 
 ;; merge-text : (listof Node) -> (listof Node)   adjacent text as one node, as the parser keeps it
 (define (merge-text ns)
@@ -251,4 +265,7 @@
   (check-equal? (compose-xhtml (el "p" '() (list (txt "\U1F600")))) "<p>&#x1F600;</p>")
   (check-equal? (rewritten-xhtml "<div xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\" xml:lang=\"en\"><td></td><p>a</p></div>")
                 "<div xml:lang=\"en\" xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\"><td/><p>a</p></div>")
-  (check-false (rewritten-xhtml "<div><p></div>")))
+  (check-false (rewritten-xhtml "<div><p></div>"))
+  ;; an inner element's namespace, the same as its parent's, is not said again
+  (check-equal? (rewritten-xhtml "<div xmlns=\"http://www.w3.org/1999/xhtml\"><table xmlns=\"http://www.w3.org/1999/xhtml\"><tr/></table></div>")
+                "<div xmlns=\"http://www.w3.org/1999/xhtml\"><table><tr/></table></div>"))

@@ -582,9 +582,21 @@ baseline run (fhir-examples `ig-site/baseline/`, the run's `temp/` and `output/`
    package loaded last. In the site: the `html` fragment the same as the official run's for 144
    of 236 (the differences are the language copies' attribute order and one report's heading
    level, both older than this, and that link). A bare build lacks none of these narratives (it
-   lacked 39). Not yet made here: the narratives of the types with renderers of their own that
-   are not ported (a code system's, a questionnaire's, a list's …: none in IPS lacks its own),
-   and those of a Bundle's entries.
+   lacked 39). *A Bundle's entries* get theirs too (`with-entry-narratives`): each begins with
+   the entry's anchor `Type_id`; a generated one writes a month as the technical mode does
+   (`uuuu-MM`, where the page's own resource has `MMM uuuu`); an entry's own narrative is read
+   and written again with the anchor put first; a reference to an entry links to its anchor on
+   its Bundle's page — a full url to the first of the guide's Bundles that holds it (the
+   publisher's resolver: two IPS Bundles share entries), a relative one to the referring
+   Bundle's entry whose full url ends with it, the anchor the url with `-` for `:` for a urn,
+   else `Type_id`. IPS: 98 of the 99 entry narratives the official ones byte for byte; the one
+   left is a Consent, whose renderer of its own (a hierarchy table of its provisions) is not
+   ported. The language copies now write again every narrative inside a resource (a document's
+   section texts too) and leave out an inner element's `xmlns` that repeats its parent's, as the
+   publisher's parser and writer do. JSON tab: 226 of 236 (218 before), the rest the three
+   actors (both copies), the Bundle with the Consent and the naming-system link. Not yet made
+   here: the narratives of the types with renderers of their own that are not ported (a code
+   system's, a questionnaire's, a list's, a consent's …).
 5. **QA report and link check**, from the validator.
 6. **Products**: the package, zips, spreadsheets, Schematron (no XML or Turtle).
 7. **More guides**: mCODE 4.0.0 and US Core 8, each with its own baseline.

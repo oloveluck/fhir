@@ -34,7 +34,8 @@
          (only-in fhir/site/phrases phrase)
          (only-in fhir/site/xhtml el el-children txt txt? txt-content hash-map-order parse-xhtml-fragment))
 
-(provide (struct-out nctx) narrative narrative-status narrative+status narrated? resource-summary)
+(provide (struct-out nctx) narrative narrative-status narrative+status narrated? resource-summary
+         current-iso-months?)
 
 (struct nctx (defs code-display resolve markdown naming-system))
 
@@ -274,13 +275,17 @@
   (cond
     [(not s) ""]
     [(regexp-match #px"^(-?\\d{4})$" s) => cadr]
-    [(regexp-match #px"^(\\d{4})-(\\d{2})$" s)
+    [(and (not (current-iso-months?)) (regexp-match #px"^(\\d{4})-(\\d{2})$" s))
      => (λ (m) (format "~a ~a" (vector-ref months (sub1 (string->number (caddr m)))) (cadr m)))]
     [(regexp-match #px"^\\d{4}-\\d{2}-\\d{2}$" s) s]
     [(regexp-match #px"^(\\d{4}-\\d{2}-\\d{2})T(\\d{2}:\\d{2}:\\d{2})(?:\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$" s)
      => (λ (m) (string-append (cadr m) " " (caddr m)
                               (if (equal? (cadddr m) "Z") "+0000" (string-replace (cadddr m) ":" ""))))]
     [else s]))
+;; current-iso-months? : (parameter boolean)   a month written as the technical mode writes it with
+;; no date formats in the context (uuuu-MM): how the publisher draws a Bundle's entries, where the
+;; page's own resource has `MMM uuuu`
+(define current-iso-months? (make-parameter #f))
 (define months #("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"))
 
 ;; ---------------------------------------------------------------------------------------------
@@ -380,9 +385,16 @@
                                              (string-append (prim-of c a k) " ")))))
    (if (has? c a "use") (format "(~a)" (prim-of c a "use")) "")))
 
+;; display-contact-point : Ctx W -> string   DataRenderer.displayContactPoint: the system's word
+;; for a phone or fax, the value (or -unknown-), the use's display in brackets
 (define (display-contact-point c v)
-  (string-append (or (prim-of c v "value") "")
-                 (if (has? c v "system") (format " (~a)" (prim-of c v "system")) "")))
+  (define value (prim-of c v "value"))
+  (string-append (match (prim-of c v "system")
+                   [(code:contact-point-system "phone") "ph: "]
+                   [(code:contact-point-system "fax") "fax: "]
+                   [_ ""])
+                 (if (and value (not (string=? value ""))) value "-unknown-")
+                 (if (has? c v "use") (format "(~a)" (translated-code c (child c v "use"))) "")))
 
 (define (display-identifier c ii)
   (define s0 (or (let ([s (prim-of c ii "value")]) (and s (not (string=? s "")) s)) (phrase "DATA_REND_NO_VALUE")))

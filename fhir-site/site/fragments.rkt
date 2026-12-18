@@ -67,7 +67,8 @@
                   code:contact-point-system code:codesystem-content-mode)
          fhir/site/phrases fhir/site/xhtml fhir/site/definitions fhir/site/reads
          (only-in fhir/site/commonmark commonmark->html)
-         (only-in fhir/site/narrative nctx narrative+status narrated?)
+         (only-in fhir/site/narrative nctx nctx-defs nctx-code-display nctx-resolve nctx-markdown nctx-naming-system
+                  narrative+status narrated? current-iso-months?)
          (only-in fhir/site/profile-dictionary spec-links spec-targets)
          (only-in fhir/site/profile-table profile-table grid-table supplemented-differential)
          (only-in fhir/site/profile-expansion profile-expansion)
@@ -1362,6 +1363,7 @@
          [p (pinned-canonicals p s)]
          [text (or (generated-narrative r s) ((site-narrative s) r))]
          [p (if text (hash-set p 'text text) p)]
+         [p (if (equal? (hash-ref p 'resourceType #f) "Bundle") (with-entry-narratives p s) p)]
          [sd (and (structure-definition? r) (drawn-snapshot s r))]
          [p (if (and sd (hash-ref sd 'snapshot #f))
                 (for/fold ([p p]) ([k (in-list '(mapping differential snapshot))] #:when (hash-has-key? sd k))
@@ -1404,6 +1406,76 @@
        ((site-definitions s) (core-definition-url (hash-ref r 'resourceType)))
        (let-values ([(div status) (narrative+status (narrative-context s) r)])
          (hasheq 'status status 'div (compose-xhtml div #:xml? #t #:pretty? #f)))))
+
+;; with-entry-narratives : Published Site -> Published   a Bundle whose entries carry the
+;; narratives the IG Publisher writes into them: one it generates for an entry without one (drawn
+;; as a resource's is, with a month as the technical mode writes it), and the entry's own read and
+;; written again; either begins with the entry's anchor `Type_id` (renderResource and
+;; checkNarrative with addName). A reference to an entry is followed to the entry's anchor on its
+;; Bundle's page (entry-target).
+(define (with-entry-narratives b s)
+  (define entries (hash-ref b 'entry '()))
+  (define base (narrative-context s))
+  (define (narrated e)
+    (define r (hash-ref e 'resource))
+    (define type (hash-ref r 'resourceType #f))
+    (define anchor (el "a" (list (cons "name" (format "~a_~a" type (hash-ref r 'id "")))) (list (txt " "))))
+    (define own (let ([t (hash-ref r 'text #f)]) (and (hash? t) (string? (hash-ref t 'div #f)) t)))
+    (cond
+      [own
+       (define nodes (parse-xhtml-fragment (hash-ref own 'div)))
+       (define div (and nodes (= 1 (length nodes)) (el? (car nodes)) (car nodes)))
+       (define written (and div (rewritten-xhtml (compose-xhtml (with-anchor div anchor) #:xml? #t #:pretty? #f))))
+       (if written (hash-set r 'text (hash-set own 'div written)) r)]
+      [(and (narrated? type) ((site-definitions s) (core-definition-url type)))
+       (define c (nctx (nctx-defs base) (nctx-code-display base)
+                       (lambda (ref) (or (entry-target s b ref) ((nctx-resolve base) ref)))
+                       (nctx-markdown base) (nctx-naming-system base)))
+       (define-values (div status) (parameterize ([current-iso-months? #t]) (narrative+status c r)))
+       (hash-set r 'text (hasheq 'status status
+                                 'div (compose-xhtml (with-anchor div anchor) #:xml? #t #:pretty? #f)))]
+      [else r]))
+  (if (null? entries) b
+      (hash-set b 'entry (for/list ([e (in-list entries)])
+                           (if (and (hash? e) (hash? (hash-ref e 'resource #f)))
+                               (hash-set e 'resource (narrated e))
+                               e)))))
+
+;; with-anchor : el el -> el   an anchor put first in a div, or in the first of the divs it opens
+;; with (injectAnchorName)
+(define (with-anchor div anchor)
+  (match (el-children div)
+    [(cons (? el? (app el-name "div") inner) more) (el (el-name div) (el-attrs div) (cons (with-anchor inner anchor) more))]
+    [kids (el (el-name div) (el-attrs div) (cons anchor kids))]))
+
+;; entry-target : Site Published string -> (cons Resource string)|#f   what a reference in a Bundle's
+;; entry names among the guide's Bundles, and its page: a full url, an entry of that url in the
+;; guide's first Bundle that has one; a relative reference, the entry of the referring Bundle
+;; whose full url ends with it. The page is the Bundle's, at the entry's anchor: its url with `-`
+;; for `:` when it is a urn, else `Type_id`.
+(define (entry-target s b ref)
+  (define (target bundle entry)
+    (define r (hash-ref entry 'resource))
+    (define fu (hash-ref entry 'fullUrl ""))
+    (cons r (format "Bundle-~a.html#~a" (hash-ref bundle 'id "")
+                    (if (string-prefix? fu "urn:") (string-replace fu ":" "-")
+                        (format "~a_~a" (hash-ref r 'resourceType "") (hash-ref r 'id ""))))))
+  (define (resourced bundle) (filter (lambda (x) (and (hash? x) (hash? (hash-ref x 'resource #f)))) (hash-ref bundle 'entry '())))
+  (cond
+    [(regexp-match? #rx"^[a-z]+:" ref)
+     (for*/first ([g (in-list (site-guide-resources s))]
+                  #:when (equal? (hash-ref g 'resourceType #f) "Bundle")
+                  [b (in-value (guide-by-ref s (format "Bundle/~a" (hash-ref g 'id ""))))]
+                  #:when b
+                  [x (in-list (resourced b))]
+                  #:when (equal? (hash-ref x 'fullUrl #f) ref))
+       (target b x))]
+    [else
+     (for/first ([x (in-list (resourced b))]
+                 #:when (let ([r (hash-ref x 'resource)] [fu (hash-ref x 'fullUrl "")])
+                          (or (string-suffix? fu (string-append "/" ref))
+                              (equal? ref (format "~a/~a" (hash-ref r 'resourceType "") (hash-ref r 'id ""))))))
+       (target b x))]))
 
 ;; narrative-context : Site -> nctx   what a generated narrative reads, through the Site (each a read
 ;; of the build): the definitions, code displays, the guide's resources by "Type/id" with their
@@ -1620,9 +1692,11 @@
       [(hash? v)
        (define resource? (string? (hash-ref v 'resourceType #f)))
        (define inner (for/hasheq ([(k x) (in-hash (translated v lang))])
-                       (values k (if (and resource? (eq? k 'text) (hash? x))
-                                     (narrative x (not contained?))
-                                     (walk x (eq? k 'contained))))))
+                       (values k (cond
+                                   [(and resource? (eq? k 'text) (hash? x)) (narrative x (not contained?))]
+                                   ;; a narrative inside an element (a document's section)
+                                   [(and (eq? k 'text) (hash? x) (string? (hash-ref x 'div #f))) (narrative x #f)]
+                                   [else (walk x (eq? k 'contained))]))))
        (if (and resource? (not contained?)) (hash-set inner 'language lang) inner)]
       [(list? v) (for/list ([x (in-list v)]) (walk x contained?))]
       [else v])))

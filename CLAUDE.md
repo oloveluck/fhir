@@ -6735,5 +6735,9 @@ over IPS: 38 of 39 narratives byte for byte, every status the same; the one left
 system two loaded packages define, chosen by the publisher through a `HashSet` iterated in
 identity-hash order (not reproducible; this build takes the package loaded last). Spec-driven: the
 three extensions it reads joined the core-r4 target; the code systems of gender and name use are
-found through the element's binding, not typed. Not yet: the narratives of the types with
-renderers of their own that are not ported, and those of a Bundle's entries.
+found through the element's binding, not typed. A Bundle's entries get theirs too
+(`with-entry-narratives`: the entry's `Type_id` anchor first, months as `uuuu-MM`, references to
+entries followed to their anchor on the Bundle's page, the first of the guide's Bundles for a full
+url): 98 of IPS's 99 the official ones; the language copies rewrite every narrative inside a
+resource and drop an inner `xmlns` that repeats its parent's (xhtml.rkt `inner-namespace`). Not
+yet: the types with renderers of their own that are not ported (a Consent is IPS's one case).
