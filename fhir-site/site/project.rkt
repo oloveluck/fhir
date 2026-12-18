@@ -39,6 +39,8 @@
          (only-in fhir/site/lists resource-lists list-constants)
          (only-in fhir/site/toc toc-includes)
          (only-in fhir/site/guide-includes cross-version-includes globals-includes global)
+         (only-in fhir/site/dependency-table dependency-includes read-manifest)
+         (only-in racket/port port->string)
          (only-in fhir/igtools/codes code:ig-parameters)
          fhir/site/fragments fhir/site/txcache fhir/site/expansions fhir/site/template fhir/site/pages
          fhir/site/definitions fhir/site/data fhir/site/reads
@@ -104,6 +106,22 @@
      (define tgz (find-package name version))
      (define text (and tgz (package-file tgz (list (string-append "package/" file) file))))
      (and text (fast-bytes->jsexpr (string->bytes/utf-8 (regexp-replace #rx"^\uFEFF" text ""))))]))
+
+;; package-text : string string string -> string|#f   a file of a package as text (relative to package/)
+(define (package-text name version file)
+  (define d (publisher-cache name version))
+  (cond
+    [d (define f (build-path d file))
+       (and (file-exists? f) (call-with-input-file f (lambda (in) (port->string in))))]
+    [else
+     (define tgz (find-package name version))
+     (and tgz (package-file tgz (list (string-append "package/" file) file)))]))
+
+;; dependency-manifest : string string -> Manifest|#f   a package's package.json as the dependency
+;; tables read it (its dependencies in the order written)
+(define (dependency-manifest name version)
+  (define t (package-text name version "package.json"))
+  (and t (read-manifest t)))
 
 ;; package-resources : string string regexp -> (listof Resource)   a package's resources whose file
 ;; name the pattern takes
@@ -788,6 +806,8 @@
                            #:new-format? (pair? languages) #:languages languages)
    (globals-includes globals (lambda (t) (link (core-definition-url t))) link
                      #:languages languages)
+   ;; the packages the guide depends on (tracked fragments, 3)
+   (dependency-includes ig dependency-manifest "" #:languages languages)
    ;; the intellectual property the whole guide uses (a tracked fragment, 1)
    (let ([body (string-append "{% raw %}" (guide-ip-statements-text (project-site p) (map cdr (guide-files (project-resources p))))
                               "<!--$$1$$-->{% endraw %}")])

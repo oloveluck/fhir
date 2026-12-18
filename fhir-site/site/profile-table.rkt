@@ -35,7 +35,8 @@
          (only-in fhir/site/commonmark commonmark-safe-document commonmark->html)
          (only-in fhir/site/commonmark/node node-kind node-literal prop children))
 
-(provide (contract-out
+(provide markdown-pieces
+         (contract-out
           [profile-table (->* (hash? (-> string? (or/c def? #f)) string?)
                               (#:diff? boolean? #:prefix (or/c string? #f) #:id-suffix string? #:attribute? boolean?
                                #:mode (or/c 'summary 'bindings 'obligations 'mappings)

@@ -53,6 +53,13 @@
                              '(("4" . "the number of the publisher's tracked fragment the global profiles table is (HTMLInspector's <!--$$4$$-->), not an audit event's outcome"))
                              '(("0" . "the label of the table of contents' root row (createTocPage's \"0\"), not an audit event's outcome"))))
        '())))
+  (test-case "site/dependency-table.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/dependency-table.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed '())
+     '()))
   (test-case "site/inputs.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/inputs.rkt" "fhir")

@@ -34,7 +34,7 @@
          piece-style-as! cell-add! cell-add-text! row-add-cell! row-add-sub!
          style-names
          normal-table custom-table generate prefix-anchor set-model-active?! set-column-toggles!
-         set-model-layout! set-model-inline! current-tree-images generate-attribute
+         set-model-layout! set-model-inline! set-model-no-css! current-tree-images generate-attribute
          (contract-out
           [java-hash-order (-> (listof string?) (listof string?))]))
 
@@ -117,6 +117,13 @@
                  (if (pair? (cdr c)) (apply t c) (t (car c) (cdr c)))))
          '() doco-ref (string-append core-path "help16.png") #t prefix #f " / "))
 
+;; A table written with no CSS classes (setNoUseCssClasses: the dependency tables): each look a
+;; class gives is written as the style it stands for; kept beside the model
+(define no-css (make-weak-hasheq))
+;; set-model-no-css! : Model -> void ; model-no-css? : Model -> boolean
+(define (set-model-no-css! m) (hash-set! no-css m #t))
+(define (model-no-css? m) (hash-ref no-css m #f))
+
 ;; A table's column toggles (TableModel.columnToggles): a label and the (key . label) of each column
 ;; that can be shown and hidden; kept beside the model
 (define toggles (make-weak-hasheq))
@@ -186,7 +193,11 @@
   (when active?
     (set-attr! table "fhir" "generated-heirarchy") (set-attr! table "data-fhir" "generated-heirarchy")
     (set-attr! table "id" (model-id m)))
-  (add-classes! table (cond [(model-border2? m) "xhtTableBorder2"] [border? "xhtTableBorder1"] [else "xhtTableBorder0"]))
+  (if (model-no-css? m)
+      (add-style! table (if (model-border2? m)
+                            "border: 2px black solid; font-size: 11px; font-family: verdana; vertical-align: top;"
+                            (format "border: ~apx #F0F0F0 solid; font-size: 11px; font-family: verdana; vertical-align: top;" (if border? 1 0))))
+      (add-classes! table (cond [(model-border2? m) "xhtTableBorder2"] [border? "xhtTableBorder1"] [else "xhtTableBorder0"])))
   (define checkboxes (for/or ([t (in-list (model-titles m))]) (and (pair? (title-checkboxes t)) (title-checkboxes t))))
   ;; the headings, or a row of them for screen readers alone
   (unless (model-headings? m)
@@ -198,7 +209,10 @@
       (set-attr! s "class" "sr-only") (add-style! s sr-only-style) (add-text! s (plain-text t))))
   (define htr (and (model-headings? m) (add-tag! table "tr")))
   (when (and htr active?) (set-attr! htr "fhir" "generated-heirarchy") (set-attr! htr "data-fhir" "generated-heirarchy"))
-  (when htr (add-classes! htr (if border? "xhtRowBorder2" "xhtRowBorder1")))
+  (when htr
+    (if (model-no-css? m)
+        (add-style! htr (format "border: ~apx #F0F0F0 solid; font-size: 11px; font-family: verdana; vertical-align: top" (if border? 2 1)))
+        (add-classes! htr (if border? "xhtRowBorder2" "xhtRowBorder1"))))
   (define last-th
     (for/last ([t (in-list (if htr (model-titles m) '()))])
       (define th (render-cell! htr t "th" #f #f #f #f (title-anchor t) "white" 0 image-path m #t (and active? (title-filter? t)) (title-checkboxes t) #f border?))
@@ -306,9 +320,14 @@
     (cond [(row-color r) (values (row-color r) "xhtRowEven" #t)]
           [(and (model-alternating? m) (odd? (unbox counter))) (values background-alt-color "xhtRowOdd" #f)]
           [else (values "white" "xhtRowEven" #f)]))
-  (add-classes! tr (if border? "xhtRowBorder1" "xhtRowBorder0") color-class (and (row-top-line-silver? r) "xhtRowTopSilver ")
-                (and (row-transparent? r) "xhtRowGreyedOut"))
-  (when use-color? (add-style! tr (string-append "background-color: " color)))
+  (cond
+    [(model-no-css? m)
+     (add-style! tr (format "border: ~apx #F0F0F0 solid; padding:0px; vertical-align: top; background-color: ~a~a"
+                            (if border? 1 0) color (if (row-top-line-silver? r) "; border-top: 1px solid silver" "")))]
+    [else
+     (add-classes! tr (if border? "xhtRowBorder1" "xhtRowBorder0") color-class (and (row-top-line-silver? r) "xhtRowTopSilver ")
+                   (and (row-transparent? r) "xhtRowGreyedOut"))
+     (when use-color? (add-style! tr (string-append "background-color: " color)))])
   (when active? (set-attr! tr "id" (row-id r)))
   (define sr-prefix (and (pair? path) (model-separator m) (let ([sep (model-separator m)]) (string-append (string-join path sep) sep))))
   (for ([c (in-list (row-cells r))] [i (in-naturals)])
@@ -358,13 +377,22 @@
   (define itr (and (cell-inner-table? c)
                    (let ([t (add-tag! tc "table")]) (set-attr! t "class" "none presentation") (add-tag! t "tr"))))
   (define itc (if itr (add-tag! itr "td") tc))
+  ;; with no CSS classes, the cell's look (its classes' styles) is written with its other styles
+  (define no-css? (model-no-css? m))
+  (define (looks nowrap?)
+    (if no-css?
+        (list (string-append "background-color: " color) (format "border: ~apx #F0F0F0 solid" (if border? 1 0))
+              "padding: 0px 4px 0px 4px" "text-align : var(--ig-left,left)" "vertical-align: top"
+              (and nowrap? "white-space: nowrap"))
+        '()))
   (define (styles . ss) (string-join (sort (filter values ss) string<?) "; "))
   (cond
     [indents
      (img! itc "tbl_spacer.png")
-     (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") "xhtCellNoWrap" line-class (and (cell-left-line? c) "xhtCellLeftLine"))
-     (add-style! tc (styles (and treelines? (string-append "background-image: url(" image-path (background-src m indents has-children? line-color) ")"))
-                            (and (cell-min-width c) (string-append "min-width: " (cell-min-width c)))))
+     (unless no-css? (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") "xhtCellNoWrap" line-class (and (cell-left-line? c) "xhtCellLeftLine")))
+     (add-style! tc (apply styles (and treelines? (string-append "background-image: url(" image-path (background-src m indents has-children? line-color) ")"))
+                           (and (cell-min-width c) (string-append "min-width: " (cell-min-width c)))
+                           (looks #t)))
      (for ([i (in-list (if (null? indents) '() (drop-right indents 1)))])
        (img! itc (cond [(memv i (list new-regular new-slicer new-slice)) "tbl_blank.png"]
                        [(= i continue-regular) "tbl_vline.png"]
@@ -383,8 +411,8 @@
                             sfx ".png")))
        (when (and has-children? (model-active? m)) (set-attr! im "data-fhir-action" "ht-row")))]
     [else
-     (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") line-class (and (cell-left-line? c) "xhtCellLeftLine"))
-     (add-style! tc (styles (and (cell-min-width c) (string-append "min-width: " (cell-min-width c)))))])
+     (unless no-css? (add-classes! tc (if border? "xhtCellBorder1" "xhtCellBorder0") line-class (and (cell-left-line? c) "xhtCellLeftLine")))
+     (add-style! tc (apply styles (and (cell-min-width c) (string-append "min-width: " (cell-min-width c))) (looks #f)))])
   (let ([outer tc] [tc (if itr (add-tag! itr "td") tc)])
   (when (non-blank? icon)
     (define i (add-tag! tc "img"))
