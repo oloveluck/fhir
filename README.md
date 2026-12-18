@@ -1,6 +1,6 @@
 # fhir
 
-A toolkit for [FHIR](https://hl7.org/fhir/), the standard for exchanging health data.
+A toolkit for the [HL7® FHIR®](https://hl7.org/fhir/) standard for exchanging health data.
 
 It validates FHIR data, runs FHIR's own languages (FHIR Shorthand, CQL, FHIRPath, the mapping
 language, VCL, SQL on FHIR) and turns an implementation guide into a working server. It reads
@@ -43,3 +43,7 @@ From Python, see [agentfhir](clients/python/README.md).
 - [How it is tested](TESTING.md).
 
 License: MIT. The HL7 packages in `fhir-spec/` are CC0-1.0.
+
+HL7, FHIR and the FHIR [FLAME DESIGN] are the registered trademarks of Health Level Seven
+International and their use does not constitute endorsement by HL7. This project is not affiliated
+with HL7.

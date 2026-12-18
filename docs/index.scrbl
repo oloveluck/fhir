@@ -7,7 +7,7 @@
 
 @title{fhir: implementation guides compiled to servers, the prose by a coding agent}
 
-@hyperlink["https://hl7.org/fhir/"]{FHIR} is the standard most health systems use to exchange data:
+@hyperlink["https://hl7.org/fhir/"]{HL7® FHIR®} is the standard most health systems use to exchange data:
 a patient, a lab result, a prescription are each a small document called a @italic{resource}. An
 @italic{implementation guide} says what the software of one use case must do with them. Part of a
 guide is formal: profiles, operations, value sets, a CapabilityStatement, CQL. The rest is
@@ -628,7 +628,6 @@ Each page ends with a list of what its package does not do. The largest across t
 
 @itemlist[
 @item{FHIR is read and written as JSON only, never XML.}
-@item{The server does not do SMART authorization.}
 @item{@tt{build} trusts the agent's tests and declines as far as the check goes: a test that holds
 the wrong thing, or a decline the review accepts wrongly, is not caught. The code it writes is
 Racket or CQL, run by @tt{raco}: a built server needs Racket.}
@@ -643,3 +642,9 @@ are patients.}
 @item{The mapping language runs every transform but @tt{dateOp}.}
 @item{FHIR Shorthand reproduces most, not all, of what the reference compiler (SUSHI) writes for the
 published guides it is tested on; @tt{TESTING.md} in each repository has the numbers.}]
+
+@section{Trademarks}
+
+HL7, FHIR and the FHIR [FLAME DESIGN] are the registered trademarks of Health Level Seven
+International and their use does not constitute endorsement by HL7. This project is not affiliated
+with HL7.
