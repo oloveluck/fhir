@@ -35,6 +35,7 @@
          (only-in fhir/site/xhtml el el-children txt txt? txt-content hash-map-order parse-xhtml-fragment))
 
 (provide (struct-out nctx) narrative narrative-status narrative+status narrated? resource-summary
+         display-value display-system
          current-iso-months?)
 
 (struct nctx (defs code-display resolve markdown naming-system))
@@ -307,6 +308,7 @@
        ["CodeableReference" (if (has? c v "reference") (display-reference c (child c v "reference"))
                                 (display-codeable-concept c (child c v "concept")))]
        ["Identifier" (display-identifier c v)]
+       ["ContactDetail" (display-contact-detail c v)]
        ["HumanName" (display-human-name c v)]
        ["Address" (display-address c v)]
        ["ContactPoint" (display-contact-point c v)]
@@ -325,6 +327,16 @@
             [(member t '("Meta" "Dosage" "Signature" "UsageContext" "RelatedArtifact" "ElementDefinition" "Attachment")) ""]
             [(equal? t "Extension") (display-data-type c (child c v "value"))]
             [else (string-append (phrase "DATA_REND_NO_DISP" t) " ")])])]))
+
+;; display-value : Ctx string jsexpr -> string   displayDataType of a value of a datatype given as
+;; FHIR JSON (what a spreadsheet's metadata shows of an identifier, a contact, a jurisdiction)
+(define (display-value c type value)
+  (display-data-type c (w type type value #f #f (type-definition c type) type value)))
+
+;; DataRenderer.displayContactDetail: the name, the contact points in brackets
+(define (display-contact-detail c v)
+  (define points (for/list ([p (in-list (children-named c v "telecom"))]) (display-contact-point c p)))
+  (string-append (or (prim-of c v "name") "null") (if (null? points) "" (string-append " (" (string-join points ", ") ")"))))
 
 ;; DataRenderer.displayReference (a value's display, not a ResourceRenderer's)
 (define (display-reference c v)

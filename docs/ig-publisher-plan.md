@@ -862,7 +862,7 @@ ActorDefinition (the publisher's in-memory model of it is part R6: `capabilities
 their R5 form, with "X" anchors into R5's pages). A bare build still lacks the narratives of
 the four types this build redraws (actors, Bundles, the server statement, the operation;
 10 includes), the expansions only a terminology server makes
-(24), the spreadsheets (`.xlsx`), some archives and the other packages (below); the XML and Turtle
+(24), some archives and the other packages (below; the spreadsheets are made since 2026-12-19); the XML and Turtle
 forms, and with them the Schematron, are out of scope.
 
 *The value set and code system lists* (`terminology-lists.rkt`; PublisherGenerator's
@@ -942,8 +942,7 @@ resources at the END of its run, after it has pinned canonicals and reworked val
 archive of every file under `site/`, in name order, then the publisher's redirect page as
 `index.html`; a build not asked for it removes one an earlier build made, and the official run's
 own archive is no longer carried over from its pages folder — build.rkt `run-products`);
-`expansions.json(.zip)` (expansions a terminology server makes); `excels.zip` (with the
-spreadsheets); the version packages (`package.r4.tgz`, `package.r4b.tgz`,
+`expansions.json(.zip)` (expansions a terminology server makes); the version packages (`package.r4.tgz`, `package.r4b.tgz`,
 `package-combined.tgz`) and the language package. **The Schematron is out of scope**, with the XML
 and Turtle forms: it validates FHIR XML instances (`xml/*.sch`, `schematrons.zip`), and the owner
 set this work to JSON and FSH.
@@ -993,6 +992,34 @@ definitions, parsed from the package store when first asked for), the Site's own
 and the package step. Not built: making those includes from per-resource pieces kept like the
 fragments (the IP statement is a map over resources then one render, so it could be), and a build
 process kept warm between edits.
+
+*The spreadsheets* (2026-12-19; `xlsx.rkt`, `spreadsheets.rkt`; HAPI's
+`StructureDefinitionSpreadsheetGenerator`, `ValueSetSpreadsheetGenerator`,
+`CodeSystemSpreadsheetGenerator`, `ConceptMapSpreadsheetGenerator`, PublisherGenerator's
+`all-profiles.xlsx` and CrossViewRenderer's observations summary). A workbook is written here as
+Apache POI writes one — the same parts in the same zip order, shared strings counted and escaped
+as POI escapes them (`xml:space` by Java's whitespace, `&#13;`, `>` only after `]]`), the two cell
+styles and the two conditional-format styles, a frozen pane, `bestFit`, hidden rows and columns,
+the autofilter and its defined name — with no Java and no spreadsheet library. Each
+StructureDefinition with a snapshot, ValueSet and CodeSystem gets `<Type>-<id>.xlsx` and each
+ConceptMap `<id>.xlsx` (a kind of `fragments.rkt` that makes a file beside the site); the guide
+gets `all-profiles.xlsx` and `observations-summary.xlsx` among its includes, and `excels.zip`
+among the archives. Values are written as the publisher writes them: a datatype through the
+narrative renderer (`display-value`), an R4 ConceptMap's equivalence through R5's relationship
+codes (both code sets generated), a system in the observations summary named only where that
+summary's own fragment would name it.
+
+IPS: **the same 70 of 70 workbooks, cell for cell** — sheet names, every cell's value, hidden rows
+and columns, the sheet XML but for its column widths and data, the styles, the defined names
+(fhir-examples `ig-site/xlsx-compare.rkt`, over the official run's output and the site). Column widths are the one thing
+measured otherwise. POI sizes a column by Java AWT's font metrics, which on the publisher's
+machine came from a fallback font; here they are Calibri's, from Carlito (metric-compatible,
+`calibri-widths.rktd`, 2,117 code points). Of 1,676 widths 728 are the same (the fixed ones);
+the autosized ones are on median 6% wider (at most 14%). The owner's word: "No need to match the
+publisher exactly". A full build of IPS is no slower for them (12.1–12.8 s on the machine of that
+day without them, 12.1 s with: the workbooks are made on the workers, 0.5 s of their time). The
+two guide-wide workbooks are made again after any change, 0.39 s of a rebuild (every element of
+every profile is drawn into `all-profiles.xlsx`). The incremental law holds for all sixteen edits.
 
 ## 5. Decisions for the owner
 

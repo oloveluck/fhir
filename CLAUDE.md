@@ -6806,3 +6806,15 @@ are deflated by the system's zlib (`fhir/site/zlib`, file/gzip where there is no
   `call-with-output-file #:exists 'truncate`) edits the original too. A timing script edited the
   official IPS run's resources this way and the package comparison fell from 118 to 109 identical
   entries until they were restored. Copy the file you edit (`cp --remove-destination`).
+
+## The spreadsheets (2026-12-19; `docs/ig-publisher-plan.md`, "The spreadsheets")
+`fhir-site/site/xlsx.rkt` writes a workbook as Apache POI writes one (parts, shared strings,
+styles, frozen pane, autofilter, hidden rows and columns), with no Java; `spreadsheets.rkt` is
+what the publisher's generators put in each (StructureDefinition, ValueSet, CodeSystem,
+ConceptMap, `all-profiles.xlsx`, `observations-summary.xlsx`), and `excels.zip` holds them.
+IPS: 70 of 70 workbooks the same cell for cell (fhir-examples `ig-site/xlsx-compare.rkt`). Column
+widths are measured by Calibri's advance widths (`calibri-widths.rktd`, read from Carlito, which
+is metric-compatible): the publisher's came from Java AWT's fallback font on its machine, so 728
+of 1,676 widths are the same and the rest a median 6% wider. The owner: "No need to match the
+publisher exactly". A datatype's cell text is the narrative renderer's (`narrative.rkt`
+`display-value`, which now draws a ContactDetail too).

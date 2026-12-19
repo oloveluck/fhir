@@ -77,6 +77,10 @@
          (only-in fhir/canonical canonical-url core-definition-url)
          (only-in fhir/site/json-html json-html json-compact json-download xml-size datatype-xml map-primitives)
          (only-in fhir/site/profile-csv profile-csv mappings-csv all-profiles-csv)
+         (only-in fhir/site/spreadsheets structure-definition-sheets value-set-sheets code-system-sheets
+                  concept-map-sheets all-profiles-sheets observation-profiles observations-sheets)
+         (only-in fhir/site/xlsx workbook-bytes)
+         (only-in fhir/site/narrative display-value display-system)
                   (only-in fhir/site/package entry package-tgz package-json-text package-manifest-text spec-internals-text
                   top-level-primitives zip-bytes)
          (only-in fhir/site/cross-version r5-definition as-basic publisher-types)
@@ -115,6 +119,7 @@
           [guide-usage-stats-text (-> site? (listof hash?) string?)]
           [guide-terminology-lists (-> site? (listof hash?) (listof (cons/c string? string?)))]
           [guide-profiles-csv (-> site? (listof hash?) (listof (cons/c string? string?)))]
+          [guide-spreadsheets (-> site? (listof hash?) (listof (cons/c string? bytes?)))]
           [guide-package (->* (hash? (listof hash?) #:example? (-> hash? any/c) #:run-date string?
                                      #:include (-> string? (or/c bytes? #f)) #:page (-> string? (or/c bytes? #f)))
                               (#:json (-> hash? bytes?) #:other (listof (cons/c string? bytes?)) #:targets (listof string?))
@@ -1397,6 +1402,7 @@
         (cons "json" (lambda (p r s) (json-includes p r s)))
         (cons "openapi" (lambda (p r s) (openapi-file p r s)))
         (cons "csv" (lambda (p r s) (csv-files p r s)))
+        (cons "xlsx" (lambda (p r s) (xlsx-file p r s)))
         (cons "html" (lambda (p r s) (narrative-view p r s)))
         (cons "maps" (sd-only maps))
         (cons "changes" (lambda (p r s) (and (member (hash-ref r 'resourceType #f) '("ValueSet" "CodeSystem"))
@@ -1678,6 +1684,56 @@
          (named (append (list (cons (string-append base ".csv") (profile-csv sd (site-xml s))))
                         (if mappings (list (cons (string-append base "-mappings.csv") mappings)) '()))))))
 
+;; xlsx-file : Maker   a definition's spreadsheet beside the site (spreadsheets.rkt, xlsx.rkt):
+;; `StructureDefinition-<id>.xlsx` of a profile with its snapshot, `ValueSet-`, `CodeSystem-`, and a
+;; ConceptMap's by its id alone, as the publisher names them; its metadata the resource as the
+;; build writes it, made at the run date
+(define (xlsx-file p r s)
+  (define type (hash-ref r 'resourceType #f))
+  (define id (hash-ref r 'id ""))
+  (define (made name sheets) (named (list (cons name (workbook-bytes sheets #:created (run-seconds (site-run-date s)))))))
+  (case type
+    [("StructureDefinition")
+     (define w (as-written p r s))
+     (and (hash-ref w 'snapshot #f)
+          (made (format "../StructureDefinition-~a.xlsx" id) (structure-definition-sheets w (site-display s) (site-xml s))))]
+    [("ValueSet") (made (format "../ValueSet-~a.xlsx" id) (value-set-sheets (as-written p r s) (site-display s)))]
+    [("CodeSystem") (made (format "../CodeSystem-~a.xlsx" id) (code-system-sheets (as-written p r s) (site-display s)))]
+    [("ConceptMap") (made (format "../~a.xlsx" id) (concept-map-sheets (as-written p r s) (site-display s)))]
+    [else #f]))
+
+;; site-display : Site -> (type value -> string)   a datatype's value as the publisher's DataRenderer
+;; displays it (narrative.rkt)
+(define (site-display s) (let ([c (narrative-context s)]) (lambda (t v) (display-value c t v))))
+
+;; guide-spreadsheets : Site (listof Resource) -> (listof (cons string bytes))   the guide's two
+;; spreadsheets beside the site: `all-profiles.xlsx` (every profile, by id as the CSV orders them)
+;; and `observations-summary.xlsx` (its Observation profiles, written whatever their number, as the
+;; publisher writes it), a coding's system by the name the summary gives it
+(define (guide-spreadsheets s resources)
+  (define created (run-seconds (site-run-date s)))
+  (define sds (sort (for*/list ([r (in-list resources)] #:when (structure-definition? r)
+                                [w (in-value (written-resource r s))] #:when (hash-ref w 'snapshot #f))
+                      w)
+                    string<? #:key (lambda (sd) (hash-ref sd 'id ""))))
+  (define c (narrative-context s))
+  (define (system-name system)
+    (and system
+         (let ([d (display-system c system)])
+           (if (equal? d system)
+               (let ([cs (let ([x ((site-definitions s) system)]) (and x (def-resource x)))])
+                 (and cs (equal? (hash-ref cs 'resourceType #f) "CodeSystem") (let ([t (hash-ref cs 'title #f)]) (and (string? t) t))))
+               d))))
+  (append
+   (if (null? sds) '()
+       (list (cons "../all-profiles.xlsx" (workbook-bytes (all-profiles-sheets sds (site-display s) (site-xml s)) #:created created))))
+   (list (cons "../observations-summary.xlsx"
+               (workbook-bytes (observations-sheets (observation-profiles sds) system-name) #:created created)))))
+
+;; written-resource : Resource Site -> Published   a guide resource as the build writes it
+(define (written-resource r s)
+  (as-written (published-resource r (site-ig s) #:example? (and ((site-example? s) r) #t) #:run-date (site-run-date s)) r s))
+
 ;; site-xml : Site -> (type value -> string)   a datatype's value as the publisher's XML (json-html)
 (define (site-xml s) (lambda (t v) (datatype-xml t v (site-structure s))))
 
@@ -1753,7 +1809,8 @@
 ;; guide-zips : (listof Resource) #:example? #:run-date #:site-file #:site-names
 ;;              -> (listof (cons string bytes))
 ;; the archives beside the package (generateExampleZip, generateCsvZip): `examples.json.zip`, each
-;; example's JSON download as the site holds it, and `csvs.zip`, every CSV file of the site; in name
+;; example's JSON download as the site holds it, `csvs.zip`, every CSV file of the site, and
+;; `excels.zip`, every spreadsheet (generateZipByExtension); in name
 ;; order (the publisher's are in a hash set's), stamped with the run date. An archive with nothing
 ;; to hold is not made, as the publisher makes none.
 ;; run-zip-time : string -> (list y mo d h mi s)   the run date as an archive stamps its files
@@ -1771,6 +1828,10 @@
               (cons n b)))
    (archive "csvs.zip"
             (for*/list ([n (in-list names)] #:when (regexp-match? #rx"[.]csv$" n)
+                        [b (in-value (site-file n))] #:when b)
+              (cons n b)))
+   (archive "excels.zip"
+            (for*/list ([n (in-list names)] #:when (regexp-match? #rx"[.]xlsx$" n)
                         [b (in-value (site-file n))] #:when b)
               (cons n b)))))
 

@@ -124,6 +124,11 @@
   (let ([z (file->bytes (at "packaged-out" "site" "examples.json.zip"))])
     (check-equal? (subbytes z 0 4) #"PK\3\4")
     (check-true (regexp-match? #rx#"Patient-bob[.]json" z)))
+  ;; the guide's spreadsheets beside the pages, and their archive
+  (let ([x (file->bytes (at "packaged-out" "site" "observations-summary.xlsx"))]
+        [z (file->bytes (at "packaged-out" "site" "excels.zip"))])
+    (check-equal? (subbytes x 0 4) #"PK\3\4")
+    (check-true (regexp-match? #rx#"observations-summary[.]xlsx" z)))
   ;; the whole site as one archive only when asked for, and gone when no longer asked for
   (check-false (file-exists? (at "packaged-out" "site" "full-ig.zip")))
   (build-project (at "packaged") (at "packaged-out") #:zip-site? #t)

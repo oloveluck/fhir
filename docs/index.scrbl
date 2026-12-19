@@ -676,10 +676,11 @@ value set that lists its codes works.}
 @item{CQL computes FHIR Measures of every published kind but composite scoring, for subjects that
 are patients.}
 @item{The mapping language runs every transform but @tt{dateOp}.}
-@item{A guide's web site lacks, without an official run beside it, the narratives the
-IG Publisher writes for resources that have none, value set expansions only a terminology
-server makes, the code system and value set list files, the spreadsheets, CSV and Schematron
-files and the package downloads. The XML and Turtle views are not made.}
+@item{A guide's web site lacks, without an official run beside it, the value set expansions
+only a terminology server makes, the narratives of the resource types the IG Publisher draws with
+renderers of their own that are not ported yet, and the QA report. Its spreadsheets size their
+columns by Calibri's metrics, so widths differ a little from the IG Publisher's. The XML and
+Turtle views, and the Schematron, are not made.}
 @item{FHIR Shorthand reproduces most, not all, of what the reference compiler (SUSHI) writes for the
 published guides it is tested on; @tt{TESTING.md} in each repository has the numbers.}]
 

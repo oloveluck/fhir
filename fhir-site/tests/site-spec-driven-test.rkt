@@ -24,6 +24,25 @@
                         '(("string" . "an OpenAPI schema's type and format (OpenAPI's word, not FHIR's)")
                           ("xml" . "what a CapabilityStatement's format holds for XML (a media type or its short name), looked for as text as the IG Publisher does"))))
      '()))
+  (test-case "site/spreadsheets.rkt and site/xlsx.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/xlsx.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed '())
+     '())
+    (check-equal?
+     (literal-problems (collection-file-path "site/spreadsheets.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed
+                       '(("0" . "an element's minimum when its definition states none, as the IG Publisher's spreadsheet writes it (a cardinality, not an outcome code)")
+                         ("pattern" . "the stem of an element's pattern[x], read as a choice by its stem")
+                         ("value" . "the stem of an example's value[x] and a property's value[x], read as a choice by its stem")
+                         ("source" . "the stem of a ConceptMap's source[x] scope (R4's name)")
+                         ("target" . "the stem of a ConceptMap's target[x] scope (R4's name)")
+                         ("required" . "a cell of the observations summary: what the publisher writes for a data-absent-reason that is required (CrossViewRenderer)")))
+     '()))
   (test-case "site/package.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/package.rkt" "fhir")

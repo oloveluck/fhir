@@ -73,7 +73,7 @@
                               (listof (list/c string? (listof (cons/c string? (or/c string? bytes?))) (listof read/c))))]
           [project-stubs (-> project? (listof (cons/c string? string?)))]
           [project-lists (-> project? (listof (cons/c string? string?)))]
-          [project-guide-includes (-> project? (listof (cons/c string? string?)))]
+          [project-guide-includes (-> project? (listof (cons/c string? (or/c string? bytes?))))]
           [project-package (-> project? path-string? path-string? (listof (cons/c string? (or/c string? bytes?))))]
           [write-site-zip! (-> project? path-string? void?)]
           [project-fragments (-> project? hash? (listof (cons/c string? string?)))]
@@ -1008,7 +1008,9 @@
    ;; the guide's lists of value sets and code systems, as fragments and as files beside the site
    (guide-terminology-lists (project-site p) (map cdr (guide-files (project-resources p))))
    ;; every profile's rows in one spreadsheet beside the site
-   (guide-profiles-csv (project-site p) (map cdr (guide-files (project-resources p))))))
+   (guide-profiles-csv (project-site p) (map cdr (guide-files (project-resources p))))
+   ;; the workbooks of every profile and of the Observation profiles, beside the site
+   (guide-spreadsheets (project-site p) (map cdr (guide-files (project-resources p))))))
 
 
 ;; resource-types : path -> (values (listof string) (listof string) (listof string))   the release's
