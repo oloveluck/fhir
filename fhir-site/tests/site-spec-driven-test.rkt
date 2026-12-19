@@ -127,7 +127,9 @@
                        #:issue-types core:codes:issue-type #:issue-makers '()
                        #:allowed
                        '(("http://hl7.org/fhir/ValueSet/languages"
-                          . "the core package's value set languages.json is made from, looked up in the package: as a generated code set its codes (en, de …) would be codes wherever the family writes a language")))
+                          . "the core package's value set languages.json is made from, looked up in the package: as a generated code set its codes (en, de …) would be codes wherever the family writes a language")
+                         ("capabilities" . "a folder under input/ the IG Publisher reads resources from")
+                         ("extensions" . "a folder under input/ the IG Publisher reads resources from")))
      '()))
   (test-case "site/guide-includes.rkt and site/toc.rkt"
     (for ([m (in-list '("site/guide-includes.rkt" "site/toc.rkt"))])

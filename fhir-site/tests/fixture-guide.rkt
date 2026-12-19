@@ -11,7 +11,7 @@
 
 (require racket/file json)
 
-(provide write-fixture! write-resource! fixture-resources)
+(provide write-fixture! write-resource! fixture-resources put!)
 
 (define canonical "http://example.org/guide")
 
@@ -34,6 +34,7 @@
                  (hasheq 'resource
                          (list (hasheq 'reference (hasheq 'reference "StructureDefinition/person") 'name "Person" 'exampleBoolean #f)
                                (hasheq 'reference (hasheq 'reference "StructureDefinition/member") 'name "Member" 'exampleBoolean #f)
+                               (hasheq 'reference (hasheq 'reference "StructureDefinition/mood") 'name "Mood" 'exampleBoolean #f)
                                (hasheq 'reference (hasheq 'reference "CodeSystem/moods") 'name "Moods" 'exampleBoolean #f)
                                (hasheq 'reference (hasheq 'reference "ValueSet/moods") 'name "Moods" 'exampleBoolean #f)
                                (hasheq 'reference (hasheq 'reference "Patient/ann") 'name "Ann"
@@ -41,12 +42,31 @@
                                (hasheq 'reference (hasheq 'reference "Patient/bob") 'name "Bob" 'exampleBoolean #t)))))
    (cons "StructureDefinition-person"
          (profile "person" "Person" "A person" "http://hl7.org/fhir/StructureDefinition/Patient"
-                  (list (hasheq 'id "Patient.name" 'path "Patient.name" 'min 1 'short "What the person is called")
+                  (list (hasheq 'id "Patient.extension" 'path "Patient.extension"
+                                'slicing (hasheq 'discriminator (list (hasheq 'type "value" 'path "url")) 'rules "open"))
+                        (hasheq 'id "Patient.extension:mood" 'path "Patient.extension" 'sliceName "mood"
+                                'type (list (hasheq 'code "Extension" 'profile (list (string-append canonical "/StructureDefinition/mood")))))
+                        (hasheq 'id "Patient.name" 'path "Patient.name" 'min 1 'short "What the person is called")
                         (hasheq 'id "Patient.maritalStatus" 'path "Patient.maritalStatus"
                                 'binding (hasheq 'strength "required" 'valueSet (string-append canonical "/ValueSet/moods"))))))
    (cons "StructureDefinition-member"
          (profile "member" "Member" "A member" (string-append canonical "/StructureDefinition/person")
                   (list (hasheq 'id "Patient.birthDate" 'path "Patient.birthDate" 'min 1 'mustSupport #t))))
+   ;; an extension of the guide's own, which `person` uses: another profile's table reads its root
+   ;; and value from its snapshot (generated here, as the guide's own profiles' are)
+   (cons "StructureDefinition-mood"
+         (hasheq 'resourceType "StructureDefinition" 'id "mood" 'url (string-append canonical "/StructureDefinition/mood")
+                 'name "Mood" 'title "Mood" 'status "draft" 'description "A mood, for the test."
+                 'fhirVersion "4.0.1" 'kind "complex-type" 'abstract #f 'type "Extension"
+                 'context (list (hasheq 'type "element" 'expression "Patient"))
+                 'baseDefinition "http://hl7.org/fhir/StructureDefinition/Extension" 'derivation "constraint"
+                 'differential (hasheq 'element
+                                       (list (hasheq 'id "Extension" 'path "Extension" 'short "How the person feels")
+                                             (hasheq 'id "Extension.extension" 'path "Extension.extension" 'max "0")
+                                             (hasheq 'id "Extension.url" 'path "Extension.url"
+                                                     'fixedUri (string-append canonical "/StructureDefinition/mood"))
+                                             (hasheq 'id "Extension.value[x]" 'path "Extension.value[x]"
+                                                     'type (list (hasheq 'code "code")))))))
    (cons "CodeSystem-moods"
          (hasheq 'resourceType "CodeSystem" 'id "moods" 'url (string-append canonical "/CodeSystem/moods")
                  'name "Moods" 'title "Moods" 'status "draft" 'content "complete" 'caseSensitive #t
@@ -67,7 +87,8 @@
 (define (working-guide resources)
   (define ig (cdr (car resources)))
   (define info
-    (hash "StructureDefinition/person" "StructureDefinition:resource" "StructureDefinition/member" "StructureDefinition:resource"))
+    (hash "StructureDefinition/person" "StructureDefinition:resource" "StructureDefinition/member" "StructureDefinition:resource"
+          "StructureDefinition/mood" "StructureDefinition:extension"))
   (hash-set*
    ig
    'date "2026-01-02T03:04:05+00:00"

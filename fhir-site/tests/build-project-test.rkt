@@ -12,7 +12,8 @@
 
 (require rackunit racket/file racket/list racket/string racket/path file/gunzip
          fhir/site/build-project
-         (only-in fhir/site/project open-project project-kept-snapshots)
+         (only-in fhir/site/project open-project project-kept-snapshots project-resources)
+         (only-in json jsexpr->string)
          "fixture-guide.rkt")
 
 ;; tree : path -> (hash relative-path bytes)   the pages and the site a build left
@@ -50,7 +51,17 @@
    ;; `person` binds an element to the value set: its terminology table names it by its title
    (list "a value set a profile binds to" "ValueSet-moods"
          (lambda (r) (hash-set r 'title "States of mind"))
-         (page-holds "site/en/StructureDefinition-person.html" "States of mind"))))
+         (page-holds "site/en/StructureDefinition-person.html" "States of mind"))
+   ;; `person` uses the guide's own extension `mood`: its table reads the extension's root from the
+   ;; snapshot generated for it (Da Vinci CRD's profiles failed to draw until the guide's own
+   ;; definitions carried theirs)
+   (list "an extension a profile uses" "StructureDefinition-mood"
+         (lambda (r)
+           (hash-set r 'differential
+                     (hasheq 'element
+                             (for/list ([e (in-list (hash-ref (hash-ref r 'differential) 'element))])
+                               (if (equal? (hash-ref e 'id) "Extension") (hash-set e 'short "How the person feels today") e)))))
+         (page-holds "site/en/StructureDefinition-person.html" "How the person feels today"))))
 
 (define root (make-temporary-file "fhir-site-law~a" 'directory))
 (define (at . parts) (apply build-path root parts))
@@ -59,7 +70,7 @@
   (write-fixture! (at "guide"))
   (define first-built (build-project (at "guide") (at "out")))
   (check-equal? (built-kept first-built) 0)
-  (check-equal? (built-pages first-built) 14)
+  (check-equal? (built-pages first-built) 16)
   (check-equal? (built-warnings first-built) '())
   (define first-tree (tree (at "out")))
   (define all (built-fragments first-built))
@@ -149,14 +160,15 @@
   (define (kept) (sort (map path->string (directory-list folder)) string<?))
   ;; one for each of the guide's profiles, named as the project names them
   (define first-kept (kept))
-  (check-equal? (length first-kept) 2)
+  (check-equal? (length first-kept) 3)
   (check-equal? first-kept (sort (project-kept-snapshots (open-project (at "kept") #:kept-snapshots folder)) string<?))
-  ;; an edit to the profile another is built on: both are named anew, and the old files are gone
+  ;; an edit to the profile another is built on: both are named anew, and their old files are
+  ;; gone; the extension's, which is built on neither, is kept
   (write-resource! (at "kept") "StructureDefinition-person"
                    (hash-set (resource "StructureDefinition-person") 'description "Edited"))
   (build-project (at "kept") (at "kept-out"))
-  (check-equal? (length (kept)) 2)
-  (check-equal? (filter (lambda (f) (member f first-kept)) (kept)) '())
+  (check-equal? (length (kept)) 3)
+  (check-equal? (length (filter (lambda (f) (member f first-kept)) (kept))) 1)
   ;; an edit to an example names none anew
   (write-resource! (at "kept") "StructureDefinition-person" (resource "StructureDefinition-person"))
   (build-project (at "kept") (at "kept-out"))
@@ -166,6 +178,19 @@
   (check-equal? (kept) first-kept)
   ;; the summary of the guide is made at the end, from the downloads
   (check-true (file-exists? (at "kept-out" "site" "usage-stats.json"))))
+
+(test-case "the guide's predefined resources: input/resources and its kin, JSON resources only"
+  (write-fixture! (at "predefined"))
+  (put! (at "predefined") "input/resources/Patient-carl.json"
+        (jsexpr->string (hasheq 'resourceType "Patient" 'id "carl" 'gender "male")))
+  (put! (at "predefined") "input/resources/notes.json" (jsexpr->string (hasheq 'note "no resource")))
+  ;; one the FSH also made (the same type and id) is the FSH's
+  (put! (at "predefined") "input/examples/Patient-bob.json"
+        (jsexpr->string (hasheq 'resourceType "Patient" 'id "bob" 'gender "unknown")))
+  (define rs (project-resources (open-project (at "predefined"))))
+  (check-equal? (for/list ([r (in-list rs)] #:when (equal? (hash-ref r 'resourceType) "Patient")) (hash-ref r 'id))
+                '("ann" "bob" "carl"))
+  (check-equal? (for/first ([r (in-list rs)] #:when (equal? (hash-ref r 'id) "bob")) (hash-ref r 'gender)) "male"))
 
 (test-case "a resource taken out of the guide leaves nothing behind"
   ;; the guide lists its resources, so this is another guide: everything is built again, and what

@@ -6818,3 +6818,20 @@ is metric-compatible): the publisher's came from Java AWT's fallback font on its
 of 1,676 widths are the same and the rest a median 6% wider. The owner: "No need to match the
 publisher exactly". A datatype's cell text is the narrative renderer's (`narrative.rkt`
 `display-value`, which now draws a ContactDetail too).
+
+## A guide nobody built here before: Da Vinci CRD (2026-12-19; `docs/ig-publisher-plan.md`)
+The owner: "Try rendering the da Vinci crd spec and show me some screenshots from it using my IG
+publisher". CRD 2.2.1's FSH compiled by `raco fsh` (fsh's CLAUDE.md, the section of that name:
+predefined resources, `url only uri`, primitive `_` extensions, the ImplementationGuide with pages
+and groups) and built by `raco fhir-site build`: 1,384 pages, 130 s from nothing on four jobs.
+What it found in fhir-site, each in `tests/build-project-test.rkt`:
+- **The guide's own extensions have snapshots in the definitions** (project.rkt `drawn-definition`):
+  a profile's tables read an extension the guide defines, which had only its differential, and 10
+  of CRD's profiles crashed (`car` of an empty `snapshot.element`).
+- **The guide's predefined JSON resources** (`predefined-files`) are part of the project, the FSH's
+  own resource winning a type and id both state.
+- **A page keyword this build does not make** (`{% fragment … %}`) is shown in place as
+  `<pre class="not-made">` (inputs.rkt `page-keywords`): left as Liquid it failed the page, and
+  CRD's cards and deviations pages were empty.
+Not made yet, seen on CRD: the publisher's requirement markup (`§id^actor§`), `{% fragment %}`,
+the publish box, the XML/TTL tabs.

@@ -105,7 +105,7 @@
 (define keywords '("sql" "fragment" "json" "class-diagram" "uml" "multi-map" "lang-fragment" "dataset"))
 
 ;; page-keywords : string lang|#f -> (values string Findings)   processCustomLiquid: `lang-fragment`
-;; and `{%!` done; any other keyword said and left as it stands
+;; and `{%!` done; any other keyword said, and shown in its place as written
 (define (page-keywords src lang)
   (define said '())
   (define text
@@ -117,8 +117,12 @@
                              [(equal? k "lang-fragment")
                               (string-append "{% include " (string-replace (string-trim args) ".xhtml" "")
                                              "-" (or lang "en") ".xhtml %}")]
+                             ;; shown in its place, as written, so the rest of the page is
+                             ;; rendered (left as it stood, Liquid refused the whole page: CRD's
+                             ;; cards page came out empty)
                              [else (set! said (cons (format "the page keyword {% ~a %} is not done here" k) said))
-                                   all]))))
+                                   (string-append "<pre class=\"not-made\" title=\"not made by this build\">{% raw %}"
+                                                  all "{% endraw %}</pre>")]))))
       (regexp-replace* (pregexp (string-append "\\{%! (" k "[^%]*)%\\}")) s1
                        (lambda (all body) (string-append "{% raw %}{% " body "%}{% endraw %}")))))
   (when (regexp-match? #rx"\\[\\[\\[" text)
@@ -345,7 +349,7 @@
   (check-equal? t "a {% include dependency-table-en.xhtml %} b {% raw %}{% sql x %}{% endraw %}")
   (check-equal? said '())
   (define-values (t2 said2) (page-keywords "{% sql select 1 %}" "en"))
-  (check-equal? t2 "{% sql select 1 %}")
+  (check-equal? t2 "<pre class=\"not-made\" title=\"not made by this build\">{% raw %}{% sql select 1 %}{% endraw %}</pre>")
   (check-equal? (length said2) 1)
   (define-values (p ps) (process-page "<div xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n<a name=\"x\"></a><h3>One</h3><h3>Two &amp; <b>2</b></h3><img src=\"a\"\n  alt=\"b\"></img><!-- DRAFT --></div>\n"))
   (check-equal? p (string-append "<div xmlns=\"http://www.w3.org/1999/xhtml\">"

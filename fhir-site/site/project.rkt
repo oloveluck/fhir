@@ -263,6 +263,20 @@
                          #:when (hash? j))
                (list (package-entry-url e) (hash-ref j 'kind #f) (hash-ref j 'derivation #f) (hash-ref j 'type #f))))))
 
+;; predefined-files : dir -> (listof bytes)   the JSON resources of the folders under input/ the IG
+;; Publisher reads resources from (as SUSHI lists them), each folder's files in name order; a file
+;; that is no FHIR resource (a guide's other JSON) is passed over. Only JSON: XML is not read.
+(define predefined-folders '("capabilities" "extensions" "models" "operations" "profiles" "resources" "vocabulary" "examples"))
+(define (predefined-files dir)
+  (for*/list ([d (in-list predefined-folders)]
+              [folder (in-value (build-path dir "input" d))] #:when (directory-exists? folder)
+              [f (in-list (sort (directory-list folder #:build? #t) path<?))]
+              #:when (and (file-exists? f) (regexp-match? #rx"[.]json$" (path->string f)))
+              [b (in-value (file->bytes f))]
+              #:when (let ([j (with-handlers ([exn:fail? (lambda (_) #f)]) (fast-bytes->jsexpr b))])
+                       (and (hash? j) (string? (hash-ref j 'resourceType #f)) (string? (hash-ref j 'id #f)))))
+    b))
+
 ;; open-project : path #:snapshots #:formats -> Project
 ;; `snapshots`: 'own draws each profile from the snapshot generated here; 'published from the one the
 ;; official run wrote into output/. `formats`: the views a page links ("json"; the official run's
@@ -272,10 +286,16 @@
                       #:kept-snapshots [kept-dir #f])
   (define template (guide-template dir))
   (define config (template-config template))
-  (define files
+  (define compiled
     (for/list ([f (in-list (sort (directory-list (build-path dir "fsh-generated" "resources") #:build? #t) path<?))]
                #:when (regexp-match? #rx"[.]json$" (path->string f)))
       (file->bytes f)))
+  ;; the guide's predefined resources (input/resources and its kin), after what the FSH made; one
+  ;; the FSH made too (the same type and id) is the FSH's
+  (define made (for/hash ([b (in-list compiled)]) (values (resource-key (fast-bytes->jsexpr b)) #t)))
+  (define files (append compiled (for/list ([b (in-list (predefined-files dir))]
+                                            #:unless (hash-ref made (resource-key (fast-bytes->jsexpr b)) #f))
+                                   b)))
   (define resources (map fast-bytes->jsexpr files))
   (define hashes (map sha1-hex files))
   (define guide (for/first ([r (in-list resources)] #:when (equal? (hash-ref r 'resourceType) "ImplementationGuide")) r))
@@ -377,8 +397,13 @@
            (hash-ref! observed-defs d
                       (lambda ()
                         (define r (def-resource d))
-                        (def (observed r (resource-key r)) (def-path d) (def-package-id d) (def-package-web d) (def-package d))))
+                        (def (observed (drawn-definition r) (resource-key r)) (def-path d) (def-package-id d) (def-package-web d) (def-package d))))
            d)]))
+  ;; drawn-definition : Resource -> Resource   a StructureDefinition of the guide as its tables are
+  ;; drawn from (with its snapshot: another profile's table reads an extension's root and value
+  ;; from it), any other resource as it is
+  (define (drawn-definition r)
+    (if (equal? (hash-ref r 'resourceType #f) "StructureDefinition") (or (drawn r) r) r))
   ;; every search parameter in context: the guide's own, the core's (no page), and those of every
   ;; extensions package the guide or a dependency was built with
   (define extension-packages
@@ -409,6 +434,16 @@
     (define f (build-path dir rel))
     (read! (cons 'file rel))
     (and (file-exists? f) (call-with-input-file f fast-read-json)))
+  ;; drawn : Resource -> Resource|#f   the definition a profile's tables are drawn from: this
+  ;; build's own snapshot on the definition as published (the official run's, where there is one),
+  ;; or that one whole
+  (define (drawn r)
+    (define p (or (published r) (and own r)))
+    ;; a snapshot generated here is a read of its own (whatever generating it opened)
+    (cond [(and p own)
+           (read! (cons 'snapshot (without-reads (lambda () (resource-key r)))))
+           (without-reads (lambda () (own p r)))]
+          [else p]))
   (define by-key (for/hash ([r (in-list resources)]) (values (resource-key r) r)))
   (define (snapshot-stamp key)
     (define r (hash-ref by-key key #f))
@@ -420,15 +455,8 @@
         (lambda (r) (for/and ([t (in-list (types-in r))]) (r5-type? t)))
         (ig-languages ig) definitions (hash-ref ig 'date "") resources formats
         (lambda (r name) (property (hash-ref config 'defaults) r (example? r) name))
-        ;; the definition a profile's tables are drawn from: this build's own snapshot on the
-        ;; definition as published (the official run's, where there is one), or that one whole
-        (lambda (r)
-          (define p (or (published r) (and own r)))
-          ;; a snapshot generated here is a read of its own (whatever generating it opened)
-          (cond [(and p own)
-                 (read! (cons 'snapshot (without-reads (lambda () (resource-key r)))))
-                 (without-reads (lambda () (own p r)))]
-                [else p]))
+        ;; the definition a profile's tables are drawn from
+        drawn
         (txcache-displays txcache) (txcache-value-sets txcache)
         (lambda () (read! (cons 'type "SearchParameter")) (force search-parameters))
         ;; the expanders keep their answers: each is kept here with what making it read
