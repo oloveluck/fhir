@@ -938,7 +938,7 @@ others files already named (two examples' narratives; the four reference lists' 
 set's order there). Not made, each named: `definitions.json.zip` holds the publisher's in-memory
 resources at the END of its run, after it has pinned canonicals and reworked value sets (38 of its
 74 entries are this package's even allowing for the pins); `full-ig.zip` is made only when asked for
-(`--full-ig-zip`, the owner's choice: deflating the whole site again costs IPS 10 s, a 31 MB
+(`--full-ig-zip`, the owner's choice: deflating the whole site again costs IPS about 3 s, a 31 MB
 archive of every file under `site/`, in name order, then the publisher's redirect page as
 `index.html`; a build not asked for it removes one an earlier build made, and the official run's
 own archive is no longer carried over from its pages folder — build.rkt `run-products`);
@@ -947,6 +947,52 @@ spreadsheets); the version packages (`package.r4.tgz`, `package.r4b.tgz`,
 `package-combined.tgz`) and the language package. **The Schematron is out of scope**, with the XML
 and Turtle forms: it validates FHIR XML instances (`xml/*.sch`, `schematrons.zip`), and the owner
 set this work to JSON and FSH.
+
+*Rebuilding after an edit, again* (2026-12-19; the owner, of what to make faster next: "Do
+this"). Measured first: after the package and the guide-wide files were added, an edit to one
+IPS example took 5.8 s on four workers (4.5 s in one process) to make 132 fragments the build
+itself makes in 0.1 s. The time was first-use loading, not work: the workers each opening the
+project, the guide's summary (`usage-stats.json`) making every resource's download again (1.4 s),
+every profile's snapshot generated again (0.6 s), and the package deflated by Racket's own
+deflater. What changed, each held by the incremental law on IPS (all sixteen edits) and the suite:
+- **Workers by the work, not the resources** (build-project.rkt `units-for-workers`): a build
+  starts worker processes when it has 400 units (a resource's kinds) or more to make. An example
+  edit reaches a few kinds of many resources; a profile edit (about 500 fragments) still gets
+  them, and needs them (5.8 s with four, 8.2 s in one process).
+- **The guide's summary is made at the end, from the downloads the build wrote**
+  (project.rkt `project-usage-stats`, beside the package), not by making them all again: the same
+  text, checked against the old way on IPS.
+- **Generated snapshots are kept between builds** (`<out>/.fhir-site/snapshots/`, project.rkt
+  `snapshot-name`, `own-snapshots #:kept`): a file a snapshot, named by the SHA-1 of what
+  generating it reads — the global stamp (the guide as handed the template, its packages, the
+  toolkit's code) and the stamp of every Read `structure-needs` names — so any process, a worker
+  too, finds a valid one with no bookkeeping, and an edit that reaches no profile renames none. A
+  generated snapshot was already one Read of its own (`without-reads`), so reading it from a file
+  loses no Read. A build from nothing empties the folder; a build removes the files of snapshots
+  the guide no longer holds as they were.
+- **The archives are deflated by the system's zlib** (`zlib.rkt`, through the foreign-function
+  interface; file/gzip where there is none): IPS's 6.5 MB of tar in 84 ms against 280, and
+  `full-ig.zip` in 2.7 s against 10.2. The tar is built in one buffer and a resource's JSON is cut
+  out of its include as bytes (three copies of 6.5 MB through strings were most of what was left).
+  The package's entries are the bytes they were (118 of 124 the official file's, as before).
+
+| IPS, `--jobs 4` | before | now |
+|---|---|---|
+| from nothing | 9.4–10.0 s | 8.9–9.5 s |
+| from nothing, one process | 23.5 s | 23.6 s |
+| again, nothing changed | 0.4 s | 0.4–0.5 s |
+| again, an example's family name changed (132 fragments) | 5.8 s | 3.2 s |
+| again, the Patient profile's title changed (about 500 fragments) | — | 5.8 s |
+| the package step, after any change | 1.0–1.2 s | 0.6–0.8 s (with the summary) |
+| `--full-ig-zip` | +10.2 s | +2.7 s |
+
+What is left of an example edit's 3.2 s is the guide-wide includes (1.3 s: the cross-version
+analysis, the IP statement, the terminology lists and the profiles' CSV, which read every resource
+and are made again after any change; most of their time is the first look-ups of core
+definitions, parsed from the package store when first asked for), the Site's own loading (0.5 s)
+and the package step. Not built: making those includes from per-resource pieces kept like the
+fragments (the IP statement is a map over resources then one render, so it could be), and a build
+process kept warm between edits.
 
 ## 5. Decisions for the owner
 

@@ -14,7 +14,7 @@
 ;;   A Date is a string "yyyyMMddHHmmss": when the package was made, as package.json writes it.
 
 (require racket/list racket/string racket/port racket/file racket/lazy-require
-         json file/gzip racket/contract
+         json file/gzip racket/contract (only-in fhir/site/zlib deflate-bytes)
          (only-in fhir/site/data java-json)
          (only-in fhir/serialize/fast-json fast-bytes->jsexpr)
          (only-in fhir/core/r4/codes code:contact-point-system))
@@ -322,20 +322,19 @@
                 (list (cons "package/.index.json" (string->bytes/utf-8 (index-json-text rows)))
                       (cons "package/.index.db" (index-db-bytes rows)))
                 '())))
-  (define out (open-output-bytes))
-  (gzip-through-ports (open-input-bytes (tar-bytes files mtime)) out #f mtime)
-  (get-output-bytes out))
+  (gzip-bytes (tar-bytes files mtime) mtime))
 
 ;; tar-bytes : (listof (cons name bytes)) natural -> bytes   a POSIX tar (ustar) of the files, each
 ;; owned by 0/0 with mode 0644, as Apache Commons Compress writes them
 (define (tar-bytes files mtime)
-  (define out (open-output-bytes))
-  (for ([f (in-list files)])
-    (write-bytes (tar-header (car f) (bytes-length (cdr f)) mtime) out)
-    (write-bytes (cdr f) out)
-    (write-bytes (make-bytes (modulo (- (bytes-length (cdr f))) 512) 0) out))
-  (write-bytes (make-bytes 1024 0) out)
-  (get-output-bytes out))
+  ;; each file is a header, its bytes and zeros to a multiple of 512; the archive ends in 1024 zeros
+  (define (padded n) (+ n (modulo (- n) 512)))
+  (define out (make-bytes (+ 1024 (for/sum ([f (in-list files)]) (+ 512 (padded (bytes-length (cdr f)))))) 0))
+  (for/fold ([at 0]) ([f (in-list files)])
+    (bytes-copy! out at (tar-header (car f) (bytes-length (cdr f)) mtime))
+    (bytes-copy! out (+ at 512) (cdr f))
+    (+ at 512 (padded (bytes-length (cdr f)))))
+  out)
 
 ;; tar-header : string natural natural -> bytes   one entry's 512-byte header; a name longer
 ;; than 100 bytes is split at a slash into ustar's prefix and name
@@ -393,9 +392,7 @@
     (for/list ([f (in-list files)])
       (define name (string->bytes/utf-8 (car f)))
       (define body ((cdr f)))
-      (define packed (open-output-bytes))
-      (define-values (read-count packed-count crc) (deflate (open-input-bytes body) packed))
-      (define data (get-output-bytes packed))
+      (define-values (data crc) (deflate-bytes body))
       (define offset written)
       (define common (bytes-append (u16 20) (u16 #x0800) (u16 8) (u16 dos-time) (u16 dos-date)
                                    (u32 crc) (u32 (bytes-length data)) (u32 (bytes-length body))
@@ -407,6 +404,17 @@
   (for ([c (in-list central)]) (emit! c))
   (emit! (bytes-append (u32 #x06054b50) (u16 0) (u16 0) (u16 (length files)) (u16 (length files))
                        (u32 (- written start)) (u32 start) (u16 0))))
+
+;; ---- deflating (zlib.rkt) -----------------------------------------------------------------
+
+;; gzip-bytes : bytes natural -> bytes   the bytes gzipped (RFC 1952), stamped with the time given,
+;; with the header file/gzip writes: no name, no flags, made on Unix
+(define (gzip-bytes body mtime)
+  (define-values (data crc) (deflate-bytes body))
+  (bytes-append (bytes #x1f #x8b 8 0) (integer->integer-bytes (bitwise-and mtime #xffffffff) 4 #f #f) (bytes 0 3)
+                data
+                (integer->integer-bytes crc 4 #f #f)
+                (integer->integer-bytes (bitwise-and (bytes-length body) #xffffffff) 4 #f #f)))
 
 ;; ~r-pad : string natural -> string   left-padded with zeros to a width
 (define (~r-pad s w) (string-append (make-string (max 0 (- w (string-length s))) #\0) s))

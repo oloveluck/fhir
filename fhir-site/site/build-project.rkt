@@ -76,6 +76,10 @@
 
 (define state-version 5)
 
+;; units-for-workers : natural   the fewest units a build hands to worker processes (measured on
+;; IPS: an edit that reaches 132 fragments took 5.8 s with four workers and 4.5 s in one process)
+(define units-for-workers 400)
+
 ;; write-if-changed! : path bytes -> boolean   the file holds these bytes; #t when it was written
 (define (write-if-changed! f bs)
   (cond
@@ -121,8 +125,8 @@
 ;; first batch of jobs and the site's source at the first batch of pages (by then every fragment
 ;; and data file is written).
 (define (site-worker init)
-  (define-values (dir snapshots formats pages site base now) (apply values init))
-  (define project (delay (open-project dir #:snapshots snapshots #:formats formats #:now now)))
+  (define-values (dir snapshots formats pages site base now kept) (apply values init))
+  (define project (delay (open-project dir #:snapshots snapshots #:formats formats #:now now #:kept-snapshots kept)))
   (define write-fragments (delay (writer-of (force project) (build-path pages "_includes"))))
   (define source (delay (open-source pages #:base base)))
   (lambda (message)
@@ -273,7 +277,9 @@
   (define includes (build-path pages "_includes"))
   (define site (build-path out "site"))
   (define state-file (build-path out ".fhir-site" "state"))
-  (define p (open-project dir #:snapshots snapshots #:formats formats #:now now))
+  ;; the snapshots generated here, kept between builds (project.rkt: each named by what it is made of)
+  (define kept-snapshots (build-path out ".fhir-site" "snapshots"))
+  (define p (open-project dir #:snapshots snapshots #:formats formats #:now now #:kept-snapshots kept-snapshots))
   (define keys (project-keys p))
   (define kind-names (map car kinds))
   ;; ---- what the last build left, and what of it still stands
@@ -291,7 +297,7 @@
   ;; a build from nothing starts from nothing: what an earlier build of this toolkit's left under
   ;; <out> (its mark is the state folder) is removed, so no file of it outlives what made it
   (when (and (not old) (directory-exists? (build-path out ".fhir-site")))
-    (for ([d (in-list (list pages site))]) (delete-directory/files d #:must-exist? #f)))
+    (for ([d (in-list (list pages site kept-snapshots))]) (delete-directory/files d #:must-exist? #f)))
   (make-directory* includes)
   (make-directory* (build-path out ".fhir-site"))
   (define old-stamps (if old (hash-ref old 'stamps) (hash)))
@@ -313,11 +319,17 @@
   (define same-inputs? (and old (equal? (hash-ref old 'all #f) (stamp 'all))))
   ;; ---- the fragments: here, or on worker processes (which start while this process goes on)
   (define (absolute d) (path->string (path->complete-path d)))
-  (define pool (and (> jobs 1) (>= (length jobs-to-do) (* 4 jobs))
+  ;; workers pay for themselves only over enough work: each opens the project and loads the guide's
+  ;; definitions itself (a second or two), where this process makes a few hundred fragments in
+  ;; less. Counted in units (a resource's kinds), not resources: an edit to an example reaches a
+  ;; few kinds of many resources
+  (define units-to-make
+    (for/sum ([j (in-list jobs-to-do)]) (if (second j) (length (second j)) (length kind-names))))
+  (define pool (and (> jobs 1) (>= units-to-make units-for-workers)
                     (started
                      (make-worker-pool (list 'fhir/site/build-project 'site-worker) #:workers jobs
                                        #:init (list (absolute dir) snapshots formats (absolute pages) (absolute site)
-                                                    (and base (absolute base)) now)))))
+                                                    (and base (absolute base)) now (absolute kept-snapshots))))))
   ;; the guide's own includes read the whole site: a worker makes them when there are workers
   (define guide-later? (and pool (not same-inputs?)))
   (define answers-later
@@ -494,6 +506,11 @@
           'files wrote
           'layer layer-names
           'lists list-names))
+  ;; the kept snapshots of definitions the guide no longer holds as they were
+  (when (directory-exists? kept-snapshots)
+    (define now-kept (for/hash ([n (in-list (project-kept-snapshots p))]) (values n #t)))
+    (for ([f (in-list (directory-list kept-snapshots))] #:unless (hash-ref now-kept (path->string f) #f))
+      (delete-file (build-path kept-snapshots f))))
   (timed "state"
          (lambda ()
            (define tmp (build-path out ".fhir-site" "state.tmp"))

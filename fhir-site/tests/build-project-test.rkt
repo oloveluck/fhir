@@ -12,6 +12,7 @@
 
 (require rackunit racket/file racket/list racket/string racket/path file/gunzip
          fhir/site/build-project
+         (only-in fhir/site/project open-project project-kept-snapshots)
          "fixture-guide.rkt")
 
 ;; tree : path -> (hash relative-path bytes)   the pages and the site a build left
@@ -135,6 +136,31 @@
   ;; made again from nothing, the same bytes
   (build-project (at "packaged") (at "packaged-again"))
   (check-equal? (file->bytes (at "packaged-again" "site" "package.tgz")) (file->bytes (at "packaged-out" "site" "package.tgz"))))
+
+(test-case "the snapshots generated here are kept between builds, by what they are made of"
+  (write-fixture! (at "kept"))
+  (build-project (at "kept") (at "kept-out"))
+  (define folder (at "kept-out" ".fhir-site" "snapshots"))
+  (define (kept) (sort (map path->string (directory-list folder)) string<?))
+  ;; one for each of the guide's profiles, named as the project names them
+  (define first-kept (kept))
+  (check-equal? (length first-kept) 2)
+  (check-equal? first-kept (sort (project-kept-snapshots (open-project (at "kept") #:kept-snapshots folder)) string<?))
+  ;; an edit to the profile another is built on: both are named anew, and the old files are gone
+  (write-resource! (at "kept") "StructureDefinition-person"
+                   (hash-set (resource "StructureDefinition-person") 'description "Edited"))
+  (build-project (at "kept") (at "kept-out"))
+  (check-equal? (length (kept)) 2)
+  (check-equal? (filter (lambda (f) (member f first-kept)) (kept)) '())
+  ;; an edit to an example names none anew
+  (write-resource! (at "kept") "StructureDefinition-person" (resource "StructureDefinition-person"))
+  (build-project (at "kept") (at "kept-out"))
+  (check-equal? (kept) first-kept)
+  (write-resource! (at "kept") "Patient-bob" (hash-set (resource "Patient-bob") 'gender "other"))
+  (build-project (at "kept") (at "kept-out"))
+  (check-equal? (kept) first-kept)
+  ;; the summary of the guide is made at the end, from the downloads
+  (check-true (file-exists? (at "kept-out" "site" "usage-stats.json"))))
 
 (test-case "a resource taken out of the guide leaves nothing behind"
   ;; the guide lists its resources, so this is another guide: everything is built again, and what

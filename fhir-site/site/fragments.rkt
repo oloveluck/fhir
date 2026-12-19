@@ -1716,9 +1716,9 @@
   (define (json-of r)
     (define base (format "~a-~a" (hash-ref r 'resourceType) (hash-ref r 'id)))
     (define held (include (string-append base ".json")))
+    ;; the wrapper is ASCII, so it is cut off the bytes as they are
     (if held
-        (let ([t (bytes->string/utf-8 held)])
-          (string->bytes/utf-8 (substring t (string-length "{% raw %}") (- (string-length t) (string-length "{% endraw %}")))))
+        (subbytes held (bytes-length #"{% raw %}") (- (bytes-length held) (bytes-length #"{% endraw %}")))
         (json-fallback r)))
   (define jsons (for/list ([r (in-list ordered)]) (json-of r)))
   (define resource-entries

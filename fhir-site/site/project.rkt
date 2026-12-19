@@ -25,7 +25,8 @@
 ;;;   definitions by canonical — and the Site the fragments are drawn from (fragments.rkt).
 ;;;   A Dependency is (cons name version): a package the guide is built on.
 
-(require (only-in fhir/site/cross-version publisher-types extension-root)
+(require (only-in racket/fasl s-exp->fasl fasl->s-exp)
+         (only-in fhir/site/cross-version publisher-types extension-root)
          racket/contract racket/file racket/path racket/list racket/string racket/promise json file/tar
          (only-in fhir/serialize/fast-json fast-read-json fast-bytes->jsexpr)
          (only-in fhir/serialize/read-json read-fhir-json)
@@ -41,6 +42,7 @@
          (only-in fhir/site/toc toc-includes)
          (only-in fhir/site/guide-includes cross-version-includes globals-includes global)
          (only-in fhir/site/dependency-table dependency-includes read-manifest)
+         (only-in fhir/site/usage-stats usage-stats)
          (only-in racket/port port->string)
          (only-in fhir/igtools/codes code:ig-parameters)
          fhir/site/fragments (only-in fhir/site/package write-zip) fhir/site/txcache fhir/site/expansions fhir/site/template fhir/site/pages
@@ -56,7 +58,10 @@
          project-guide project-example? project-languages
          (contract-out
           [project-site (-> project? site?)]
-          [open-project (->* (path-string?) (#:snapshots (or/c 'own 'published) #:formats (listof string?) #:now (or/c string? #f)) project?)]
+          [open-project (->* (path-string?) (#:snapshots (or/c 'own 'published) #:formats (listof string?) #:now (or/c string? #f)
+                                             #:kept-snapshots (or/c path-string? #f))
+                             project?)]
+          [project-kept-snapshots (-> project? (listof string?))]
           [project-data (->* (project?) (#:run-date string? #:generated string? #:run-facts? boolean?) (listof (cons/c string? any/c)))]
           [generation-facts (-> string? (or/c hash? #f))]
           [project-keys (-> project? (listof string?))]
@@ -75,7 +80,8 @@
           [dependency-order (-> (listof (cons/c string? string?)) (-> string? string? (listof (cons/c string? string?)))
                                 (listof (cons/c string? string?)))]))
 
-(struct project (dir template ig config resources hashes guide example? languages r5-type? core site-promise snapshots formats needs))
+(struct project (dir template ig config resources hashes guide example? languages r5-type? core site-promise snapshots formats needs
+                 global))
 (struct core (file manifest internals definitions))
 (define core-manifest* core-manifest)
 (define core-internals* core-internals)
@@ -262,7 +268,8 @@
 ;; official run wrote into output/. `formats`: the views a page links ("json"; the official run's
 ;; pages also name "xml" and "ttl"). Opening reads the guide's own files; the packages it is built
 ;; on are read when the Site is first asked for.
-(define (open-project dir #:snapshots [snapshots 'own] #:formats [formats '("json")] #:now [now #f])
+(define (open-project dir #:snapshots [snapshots 'own] #:formats [formats '("json")] #:now [now #f]
+                      #:kept-snapshots [kept-dir #f])
   (define template (guide-template dir))
   (define config (template-config template))
   (define files
@@ -296,17 +303,48 @@
         (values (last (string-split (first f) "/")) #t))))
   (define (r5-type? t) (hash-ref (force r5-types) t #f))
   (define the-core (delay (read-core)))
-  (define the-site
-    (delay (make-site dir ig config resources example? r5-type? (force the-core) snapshots formats)))
   (define needed (structure-needs resources))
   (define by-key (for/hash ([r (in-list resources)]) (values (resource-key r) r)))
   (define (needs key) (let ([r (hash-ref by-key key #f)]) (if r (needed r) (list (cons 'ref key)))))
-  (project dir template ig config resources hashes guide example? (ig-languages ig) r5-type? the-core the-site snapshots formats needs))
+  ;; the file a generated snapshot is kept in between builds: named by everything it is made
+  ;; of (snapshot-name), so a file found is the snapshot this build would generate
+  (define self (box #f))
+  (define (kept-file r)
+    (and kept-dir (build-path kept-dir (string-append (snapshot-name (unbox self) r) ".fasl"))))
+  (define the-site
+    (delay (make-site dir ig config resources example? r5-type? (force the-core) snapshots formats kept-file)))
+  (define p (project dir template ig config resources hashes guide example? (ig-languages ig) r5-type? the-core the-site
+                     snapshots formats needs (delay (global-stamp (unbox self)))))
+  (set-box! self p)
+  p)
+
+;; snapshot-name : Project Resource -> string   the name of the snapshot generated for a
+;; StructureDefinition of the guide: the SHA-1 of what generating it reads — the global stamp (the
+;; guide as the template is handed it, its packages, the toolkit's own code) and the stamp of
+;; every Read `structure-needs` names (the definitions it names, and those they name)
+(define stampers (make-weak-hasheq))
+(define (snapshot-name p r)
+  (define stamp (hash-ref! stampers p (lambda () (project-stamper p))))
+  (sha1-hex
+   (string->bytes/utf-8
+    (string-append (force (project-global p)) "\n" (resource-key r) "\n"
+                   (apply string-append
+                          (for/list ([read (in-list (sort (map (lambda (x) (format "~s" x)) ((project-needs p) (resource-key r))) string<?))])
+                            (string-append read " " (stamp (read-from-string* read)) "\n")))))))
+
+;; read-from-string* : string -> Read   a Read written with `~s`
+(define (read-from-string* s) (read (open-input-string s)))
+
+;; project-kept-snapshots : Project -> (listof string)   the names of the snapshots of the guide's
+;; StructureDefinitions as it stands (what a build keeps; any other file of the folder is stale)
+(define (project-kept-snapshots p)
+  (for/list ([r (in-list (project-resources p))] #:when (equal? (hash-ref r 'resourceType #f) "StructureDefinition"))
+    (string-append (snapshot-name p r) ".fasl")))
 
 ;; make-site : path IG Config (listof Resource) (Resource -> boolean) (string -> boolean) Core symbol
 ;;             (listof string) -> (cons Site (string -> Stamp))
 ;; the Site, and the stamp of the snapshot generated for the guide's StructureDefinition "Type/id"
-(define (make-site dir ig config resources example? r5-type? the-core snapshots formats)
+(define (make-site dir ig config resources example? r5-type? the-core snapshots formats kept-file)
   (define core-manifest (core-manifest* the-core))
   (define core-internals (core-internals* the-core))
   ;; the dependencies, direct and theirs
@@ -364,7 +402,8 @@
   (define txcache (build-path dir "input-cache" "txcache"))
   (define own (and (eq? snapshots 'own)
                    (own-snapshots resources (hash-ref ig 'version) (core-file the-core) core-manifest core-internals
-                                  (for/first ([d (in-list direct)] #:when (extensions? (car d))) d))))
+                                  (for/first ([d (in-list direct)] #:when (extensions? (car d))) d)
+                                  #:kept kept-file)))
   (define (published r)
     (define rel (format "output/StructureDefinition-~a.json" (hash-ref r 'id)))
     (define f (build-path dir rel))
@@ -504,25 +543,30 @@
                  (cons (cons 'names "StructureDefinition")
                        (for/list ([x (in-hash-keys seen)]) (cons 'ref (resource-key x))))))))
 
-;; own-snapshots : (listof Resource) string path Manifest Internals Dependency|#f -> (SD SD -> SD)
+;; own-snapshots : (listof Resource) string path Manifest Internals Dependency|#f #:kept (SD -> path|#f)
+;;                 -> (SD SD -> SD)
 ;; the snapshot this toolkit generates for a profile or logical model of the guide, put on the
 ;; definition as published: from its differential, in the context of the guide's own definitions at
-;; the guide's version, the extensions package and the core
-(define (own-snapshots resources version core core-manifest core-internals extensions)
-  (define tmp (make-temporary-file "fhir-site-own~a" 'directory))
-  (make-directory* (build-path tmp "package"))
-  (call-with-output-file (build-path tmp "package" "package.json")
-    (lambda (o) (write-json (hasheq 'name "guide.own" 'version "0.0.0" 'fhirVersions '("4.0.1")) o)))
-  (for ([r (in-list resources)] #:when (equal? (hash-ref r 'resourceType) "StructureDefinition"))
-    (call-with-output-file (build-path tmp "package" (format "StructureDefinition-~a.json" (hash-ref r 'id)))
-      (lambda (o) (write-json (hash-set r 'version version) o))))
-  (define tgz (build-path tmp "own.tgz"))
-  (parameterize ([current-directory tmp]) (tar-gzip tgz "package"))
-  ;; the archive is read into memory here (the package store keeps nothing of an archive in the
-  ;; temporary directory, and answers this path from what it read), so its files can go at once
-  (void (package-entries tgz))
-  (delete-directory/files tmp #:must-exist? #f)
-  (define context (filter values (list tgz (and extensions (find-package (car extensions) (cdr extensions))) core)))
+;; the guide's version, the extensions package and the core. `kept` names the file a snapshot is
+;; kept in between builds (#f: none): read when it is there, written when one is generated. The
+;; context is made only when a snapshot is generated.
+(define (own-snapshots resources version core core-manifest core-internals extensions #:kept [kept (lambda (r) #f)])
+  (define context
+    (delay
+      (let ([tmp (make-temporary-file "fhir-site-own~a" 'directory)])
+        (make-directory* (build-path tmp "package"))
+        (call-with-output-file (build-path tmp "package" "package.json")
+          (lambda (o) (write-json (hasheq 'name "guide.own" 'version "0.0.0" 'fhirVersions '("4.0.1")) o)))
+        (for ([r (in-list resources)] #:when (equal? (hash-ref r 'resourceType) "StructureDefinition"))
+          (call-with-output-file (build-path tmp "package" (format "StructureDefinition-~a.json" (hash-ref r 'id)))
+            (lambda (o) (write-json (hash-set r 'version version) o))))
+        (define tgz (build-path tmp "own.tgz"))
+        (parameterize ([current-directory tmp]) (tar-gzip tgz "package"))
+        ;; the archive is read into memory here (the package store keeps nothing of an archive in the
+        ;; temporary directory, and answers this path from what it read), so its files can go at once
+        (void (package-entries tgz))
+        (delete-directory/files tmp #:must-exist? #f)
+        (filter values (list tgz (and extensions (find-package (car extensions) (cdr extensions))) core)))))
   ;; the core specification's pages (its spec.internals' targets) and web root (its manifest's url)
   (define root (hash-ref core-manifest 'url))
   (define pages (for/hash ([t (in-list (hash-ref core-internals 'targets '()))])
@@ -531,6 +575,12 @@
     (and (not (regexp-match? #rx"^[A-Za-z][A-Za-z0-9+.-]*:" u))
          (hash-ref pages (car (string-split u "#" #:trim? #f)) #f)
          (string-append root "/" u)))
+  (define (generated r)
+    (parameterize ([current-sd-packages (force context)])
+      (define sd (hash-set r 'version version))
+      (define exts (snapshot-extensions sd))
+      (define els (published-snapshot sd #:base-link base-link))
+      (if (null? exts) (hasheq 'element els) (hasheq 'extension exts 'element els))))
   (define made (make-hash))
   (lambda (published r)
     (if (member (hash-ref r 'derivation #f)
@@ -538,12 +588,27 @@
         (hash-set published 'snapshot
                   (hash-ref! made (hash-ref r 'id)
                              (lambda ()
-                               (parameterize ([current-sd-packages context])
-                                 (define sd (hash-set r 'version version))
-                                 (define exts (snapshot-extensions sd))
-                                 (define els (published-snapshot sd #:base-link base-link))
-                                 (if (null? exts) (hasheq 'element els) (hasheq 'extension exts 'element els))))))
+                               (define f (kept r))
+                               (or (and f (read-kept f))
+                                   (let ([snapshot (generated r)])
+                                     (when f (write-kept f snapshot))
+                                     snapshot)))))
         published)))
+
+;; read-kept : path -> jsexpr|#f   a snapshot kept between builds, if its file is there and reads
+(define (read-kept f)
+  (and (file-exists? f)
+       (with-handlers ([exn:fail? (lambda (e) #f)])
+         (call-with-input-file f fasl->s-exp))))
+
+;; write-kept : path jsexpr -> void   a snapshot kept between builds: written under another name and
+;; renamed, so a process that reads it (a worker of the same build) sees it whole or not at all
+(define (write-kept f snapshot)
+  (with-handlers ([exn:fail:filesystem? void])
+    (let-values ([(dir name must-be-dir?) (split-path f)]) (make-directory* dir))
+    (define tmp (make-temporary-file "~a.part" #f (let-values ([(dir name m) (split-path f)]) dir)))
+    (call-with-output-file tmp #:exists 'truncate (lambda (o) (s-exp->fasl snapshot o)))
+    (rename-file-or-directory tmp f #t)))
 
 ;; generation-facts : string -> (hasheq 'genDate string 'genDay string)|#f   when a site was generated,
 ;; as the IG Publisher writes it into fhir.json from the time of its run ("Thu, Dec 17, 2026
@@ -656,7 +721,10 @@
 ;; template was handed, the template and its configuration, the terminology cache, the packages
 ;; the guide is built on (by name and version: a package of a version does not change), and the
 ;; toolkit's own code. While it is the same, a fragment is the same when what it read is.
-(define (project-global-stamp p)
+(define (project-global-stamp p) (force (project-global p)))
+
+;; global-stamp : Project -> Stamp   the same, worked out (once a project: project-global)
+(define (global-stamp p)
   (define dir (project-dir p))
   (define ig (project-ig p))
   (sha1-hex
@@ -814,9 +882,9 @@
               (list (cons "../url-literals.json" "{}"))
               '())))
 
-;; project-package : Project path path -> (listof (cons name (or string bytes)))   the guide's NPM
-;; package and its manifest (fragments.rkt `guide-package`), and the archives beside it
-;; (`guide-zips`), made at the end of a build from what it wrote: the resources' JSON includes and
+;; project-package : Project path path -> (listof (cons name (or string bytes)))   the guide's
+;; summary (`usage-stats.json`), its NPM package and manifest (fragments.rkt `guide-package`), and
+;; the archives beside it (`guide-zips`), made at the end of a build from what it wrote: the resources' JSON includes and
 ;; OpenAPI files under `pages`, the files of `site` (its pages for spec.internals, its downloads and
 ;; CSV files for the archives), and the publication request the project holds
 (define (project-package p pages site)
@@ -828,6 +896,8 @@
     (let ([f (build-path (project-dir p) "publication-request.json")])
       (if (file-exists? f) (list (cons "publication-request.json" (file->bytes f))) '())))
   (append
+   ;; the summary of the guide the publisher writes beside the site
+   (list (project-usage-stats p pages))
    (guide-package ig resources
                   #:example? (project-example? p) #:run-date (hash-ref ig 'date "")
                   #:json (lambda (r) (resource-package-json (project-site p) r))
@@ -838,6 +908,25 @@
    (guide-zips resources #:example? (project-example? p) #:run-date (hash-ref ig 'date "")
                #:site-file (lambda (name) (file-or-false (build-path site name)))
                #:site-names names)))
+
+;; project-usage-stats : Project path -> (cons "usage-stats.json" string)   the guide's summary
+;; (usage-stats.rkt), of every resource as its download was written under `pages` by this build
+;; (a unit's `../<Type>-<id>.json`): read back, not made again — making every download anew is
+;; most of a rebuild after a small edit. A download that is not there (a build that writes no
+;; JSON) is made here, from the Site.
+(define (project-usage-stats p pages)
+  (define resources (map cdr (guide-files (project-resources p))))
+  (define (written r)
+    (define f (build-path pages (format "~a-~a.json" (hash-ref r 'resourceType) (hash-ref r 'id))))
+    (and (file-exists? f) (call-with-input-file f fast-read-json)))
+  (define downloads (map written resources))
+  (cons "usage-stats.json"
+        (if (andmap values downloads)
+            (let ([ig (for/first ([r (in-list resources)] [d (in-list downloads)] #:when (eq? r (project-guide p))) d)])
+              (if ig
+                  (usage-stats downloads ig)
+                  (guide-usage-stats-text (project-site p) resources)))
+            (guide-usage-stats-text (project-site p) resources))))
 
 ;; The page `full-ig.zip` opens with: the site, one folder down (Publisher.REDIRECT_SOURCE)
 (define site-zip-redirect
@@ -916,8 +1005,6 @@
                               "<!--$$1$$-->{% endraw %}")])
      (append (for/list ([l (in-list languages)]) (cons (format "ip-statements-~a.xhtml" l) body))
              (list (cons "ip-statements.xhtml" body))))
-   ;; the summary of the guide the publisher writes beside the site
-   (list (cons "../usage-stats.json" (guide-usage-stats-text (project-site p) (map cdr (guide-files (project-resources p))))))
    ;; the guide's lists of value sets and code systems, as fragments and as files beside the site
    (guide-terminology-lists (project-site p) (map cdr (guide-files (project-resources p))))
    ;; every profile's rows in one spreadsheet beside the site

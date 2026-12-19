@@ -6791,3 +6791,18 @@ language packages are not made, and the Schematron is out of scope (XML). fhir-s
 a resource it writes as another type (an R5 ActorDefinition is a Basic: no url) — read such a
 resource's url and version from its published form; and a JSON file the publisher writes with its
 own writer ends in a newline, the SQLite schema text in CR LF.
+
+## Rebuilding after an edit, faster (2026-12-19; `docs/ig-publisher-plan.md`, "Rebuilding after an edit, again")
+An IPS example edit 5.8 -> 3.2 s, `--full-ig-zip` +10.2 -> +2.7 s; the law holds for all sixteen
+edits. Workers start only for 400 units or more (`units-for-workers`); the guide's
+`usage-stats.json` is made at the end from the downloads written (`project-usage-stats`);
+generated snapshots are kept in `<out>/.fhir-site/snapshots/`, each named by the SHA-1 of what
+generating it reads (`snapshot-name`), so no process needs to be told which are valid; archives
+are deflated by the system's zlib (`fhir/site/zlib`, file/gzip where there is none).
+- **When adding something kept between builds, name it by its inputs.** A file named by the hash
+  of everything it is made of needs no validity bookkeeping and is safe across worker processes.
+- **Never edit a file of a hard-linked copy in place.** `cp -al` shares inodes: `sed -i` replaces
+  the file (safe), but a write that opens it (Python's `open(p,'w')`, a Racket
+  `call-with-output-file #:exists 'truncate`) edits the original too. A timing script edited the
+  official IPS run's resources this way and the package comparison fell from 118 to 109 identical
+  entries until they were restored. Copy the file you edit (`cp --remove-destination`).
