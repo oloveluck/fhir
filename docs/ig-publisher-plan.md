@@ -1033,3 +1033,15 @@ At the owner's word, a site shows a resource as narrative and JSON only: `_data/
 `excludexml` and `excludettl` "y" whatever the guide's parameters, and the pages link the JSON
 view alone. On Da Vinci CRD every tab to an XML or Turtle page is gone (only text inside the
 template's HTML comments still names one).
+
+## Spacing (2026-12-19)
+At the owner's word, after reading screenshots of CRD and IPS, the shell's stylesheet
+(`fhir-site/site/shell/site.css`) was tightened:
+- the template's "Publish Box goes here" placeholder is hidden, since a build here never fills it;
+- one vertical rhythm: 12 px between blocks, a label 4 px from its list, h2 36/12 px;
+- a resource's narrative is a line a fact, and its profile badge sits on the text's edge;
+- the facts under a title (`table.cols*`) form a three-column grid, so labels line up across rows;
+  a row of two lets its second fact span the two right-hand columns;
+- "Show n more" is a small link button; an element table fills its card;
+- the footer is left-aligned and padded, and its colour continues below a short page;
+- headings clear the sticky menu when linked to.

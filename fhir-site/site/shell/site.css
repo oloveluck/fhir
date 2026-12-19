@@ -27,13 +27,17 @@
 
 /* ---- type ---- */
 body, p, li, td, th, div, dd, dt { font-family: var(--fs-sans) !important; }
+/* below a short page, the footer's colour, not a white strip */
+html { background: var(--fs-wash); }
 body { color: var(--fs-ink); font-size: 15px; line-height: 1.6; background: #fff; }
 code, pre, tt, kbd, .copy-text { font-family: var(--fs-mono) !important; }
 h1, h2, h3, h4, h5, h6 { font-family: var(--fs-sans) !important; color: var(--fs-ink); font-weight: 650; letter-spacing: -.015em; line-height: 1.25; }
-h2 { font-size: 28px; margin-top: 1.1em; }
-h3 { font-size: 21px; margin-top: 1.6em; }
+h2 { font-size: 28px; margin: 36px 0 12px; }
+h3 { font-size: 21px; margin: 28px 0 10px; }
 h4 { font-size: 17px; }
-h2:before, h3:before, h4:before, h5:before, h6:before { color: #b8c1cc; font-weight: 400; font-size: .7em; margin-right: .35em; }
+h2:before, h3:before, h4:before, h5:before, h6:before { color: #9aa5b1; font-weight: 400; font-size: .7em; margin-right: .2em; }
+/* a heading reached by a link stands clear of the sticky menu */
+h1, h2, h3, h4, h5, h6, [id^="tabs-"] { scroll-margin-top: 56px; }
 pre { border: 1px solid var(--fs-line); border-radius: 8px; background: var(--fs-wash); font-size: 12.5px; }
 code { background: var(--fs-wash); border: 1px solid var(--fs-line); border-radius: 4px; color: var(--fs-ink); padding: 1px 5px; font-size: .88em; }
 pre code { border: 0; padding: 0; }
@@ -67,13 +71,28 @@ pre code { border: 0; padding: 0; }
 .breadcrumb li:last-child b { color: var(--fs-ink); }
 .fs-pager { float: var(--ig-right); font-size: 13px; }
 
-#segment-footer { border-top: 1px solid var(--fs-line); margin-top: 48px; }
-#segment-footer > .container .inner-wrapper { padding: 16px 0 24px; }
+#segment-footer { border-top: 1px solid var(--fs-line); margin-top: 28px; }
+#segment-footer > .container { padding-top: 16px; }
+#segment-footer > .container .inner-wrapper { padding: 0 0 24px; }
 #segment-footer p, #segment-footer a { font-size: 12.5px; }
-#segment-footer .fs-pager { float: none; text-align: center; margin: 12px 0 0; }
+#segment-footer .fs-pager { float: none; text-align: left; margin: 0 0 4px; }
 
 /* ---- a page's own parts ---- */
-#publish-box { border-radius: 8px; padding: 8px 14px; font-size: 13.5px; margin-top: 14px; }
+/* the publication box is filled only when a guide is published officially; a build here never
+   does, so the template's placeholder ("Publish Box goes here") is not shown */
+#publish-box { display: none; }
+/* one vertical rhythm: 12px between blocks, a label close to its list */
+#segment-content p { margin: 0 0 12px; }
+#segment-content p:has(+ ul), #segment-content p:has(+ ol) { margin-bottom: 4px; }
+#segment-content ul, #segment-content ol { margin: 0 0 12px; }
+/* a resource's narrative: its facts a line each, not a paragraph each */
+#segment-content div[xmlns="http://www.w3.org/1999/xhtml"] > p { margin: 2px 0; }
+div[xmlns="http://www.w3.org/1999/xhtml"] > div[style*="#fbffeb"] { margin: 0 0 10px !important; line-height: 1.3 !important; }
+/* "Show n more" as a small link button, on the line of the text */
+button[data-fhir-action="show-more"] { background: transparent !important; color: var(--link-color) !important;
+  border: 1px solid var(--fs-line) !important; border-radius: 4px !important; padding: 0 6px !important;
+  font-size: 12.5px !important; line-height: 1.5 !important; vertical-align: baseline !important; cursor: pointer; }
+button[data-fhir-action="show-more"]:hover { background: var(--fs-wash) !important; }
 div.markdown-toc, ul.markdown-toc { border-radius: 8px; padding: 10px 12px; font-size: 13.5px; }
 
 /* tabs across a page, and the views of a profile: underlined, not boxed */
@@ -87,14 +106,25 @@ div.markdown-toc, ul.markdown-toc { border-radius: 8px; padding: 10px 12px; font
 .ui-tabs .ui-tabs-nav li, .ui-tabs .ui-tabs-nav li.ui-tabs-active { border: 0; background: transparent; margin: 0; top: 0; }
 .ui-tabs .ui-tabs-nav li a { font-family: var(--fs-sans); font-size: 13.5px; font-weight: 500; color: var(--fs-soft); padding: 10px 12px; border-bottom: 2px solid transparent; }
 .ui-tabs .ui-tabs-nav li.ui-tabs-active a { color: var(--fs-accent); border-bottom-color: var(--fs-accent); }
-.ui-tabs .ui-tabs-panel { padding: 14px 16px; overflow-x: auto; }
+.ui-tabs .ui-tabs-panel { padding: 12px 14px; overflow-x: auto; }
+/* an element table fills its card; its legend link closes it without an empty line */
+.ui-tabs .ui-tabs-panel table[data-fhir-ht-table] { width: 100%; margin-bottom: 0; }
+table[data-fhir-ht-table] td.hierarchy pre { margin: 4px 0; }
+table[data-fhir-ht-table] td[colspan].hierarchy > br:first-child { display: none; }
+table[data-fhir-ht-table] td[colspan].hierarchy { padding-top: 6px !important; }
 
 /* the facts under a title: one table class to a standards status */
 table[class^="cols"] { border: 1px solid var(--fs-line) !important; border-radius: 10px; border-collapse: separate; border-spacing: 0; background: var(--fs-wash) !important; width: 100%; overflow: hidden; font-size: 13.5px; }
-table[class^="cols"] td { border: 0 !important; border-bottom: 1px solid var(--fs-line) !important; background: transparent !important; padding: 9px 14px !important; }
-table[class^="cols"] tr:last-child td { border-bottom: 0 !important; }
+table[class^="cols"] { display: block; margin-bottom: 16px; }
+table[class^="cols"] > tbody { display: block; }
+table[class^="cols"] tr { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1.1fr) minmax(0, 1.1fr); border-bottom: 1px solid var(--fs-line); }
+table[class^="cols"] tr:last-child { border-bottom: 0; }
+/* a row of two: its second fact takes the two right-hand columns */
+table[class^="cols"] td:nth-child(2):last-child { grid-column: 2 / span 2; }
+table[class^="cols"] td { display: block; text-align: left !important; min-width: 0; overflow-wrap: anywhere;
+  border: 0 !important; background: transparent !important; padding: 9px 12px !important; }
 table[class^="cols"] i { font-style: normal; color: var(--fs-soft); }
-.copy-text { font-size: 13px; font-weight: 600; }
+.copy-text { font-size: 12.5px; font-weight: 500; }
 
 /* the element tables the publisher draws */
 table.hierarchy td, table.hierarchy th { font-size: 13px !important; padding-top: 3px !important; padding-bottom: 3px !important; line-height: 1.45 !important; }
