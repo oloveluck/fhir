@@ -862,8 +862,8 @@ ActorDefinition (the publisher's in-memory model of it is part R6: `capabilities
 their R5 form, with "X" anchors into R5's pages). A bare build still lacks the narratives of
 the four types this build redraws (actors, Bundles, the server statement, the operation;
 10 includes), the expansions only a terminology server makes
-(24), the spreadsheets (`.xlsx`), the Schematron, the zips and the other packages (below); the XML and Turtle
-forms are out of scope.
+(24), the spreadsheets (`.xlsx`), some archives and the other packages (below); the XML and Turtle
+forms, and with them the Schematron, are out of scope.
 
 *The value set and code system lists* (`terminology-lists.rkt`; PublisherGenerator's
 `generateSummaryOutputsBefore`, `saveVSList`, `saveCSList`, and CrossViewRenderer's
@@ -926,12 +926,24 @@ guide's canonical, so no local path ships), `spec.internals`' `tool-version` and
 (this toolkit names itself) and its `targets` in name order (the publisher's are in the order
 its file system lists them), `.index.db`'s header bytes (SQLite's version), and three resources
 already named (the Server actor's R6 extension, the Consent narrative not ported, a naming
-system chosen in hash order). Not in it: the Schematron (`xml/`, next) and the publisher's QA
-files (`other/validation-summary.json`, `validation-oo.json`). Not made: the zips
-(`definitions.json.zip`, `examples.json.zip`, `csvs.zip`, `full-ig.zip`…), the version packages
-(`package.r4.tgz`, `package.r4b.tgz`, `package-combined.tgz`) and the language package. The
-archive itself differs by its gzip and its time stamps, so it is compared by entry. A full build
-of IPS takes 0.8 s more for it (gzip 0.3, the SQLite index 0.15).
+system chosen in hash order). Not in it: the Schematron (`xml/`: out of scope, below) and the publisher's QA
+files (`other/validation-summary.json`, `validation-oo.json`). The archive itself differs by
+its gzip and its time stamps, so it is compared by entry. A full build of IPS takes about 1 s
+more for it and the archives below (gzip 0.3, the SQLite index 0.15).
+
+*The archives beside it* (`guide-zips`, `zip-bytes`; generateExampleZip, generateCsvZip):
+`examples.json.zip` (each example's JSON download) and `csvs.zip` (every CSV of the site), in name
+order and stamped with the run date. IPS: the same 44 and 71 names; 42 and 67 the same bytes, the
+others files already named (two examples' narratives; the four reference lists' "uses", in a hash
+set's order there). Not made, each named: `definitions.json.zip` holds the publisher's in-memory
+resources at the END of its run, after it has pinned canonicals and reworked value sets (38 of its
+74 entries are this package's even allowing for the pins); `full-ig.zip` (the whole site again:
+50 MB for IPS, whose deflating in Racket would cost the build several seconds; an owner's call);
+`expansions.json(.zip)` (expansions a terminology server makes); `excels.zip` (with the
+spreadsheets); the version packages (`package.r4.tgz`, `package.r4b.tgz`,
+`package-combined.tgz`) and the language package. **The Schematron is out of scope**, with the XML
+and Turtle forms: it validates FHIR XML instances (`xml/*.sch`, `schematrons.zip`), and the owner
+set this work to JSON and FSH.
 
 ## 5. Decisions for the owner
 

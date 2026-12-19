@@ -6783,8 +6783,10 @@ html pages (spec.internals' targets) — so nothing is derived twice, and a buil
 changed skips it. Held to the official IPS package entry by entry: 118 of 124 the same bytes, the
 indexes the same, spec.internals the same paths in the same order; the six others named
 (`url` is the canonical, not the publisher's local folder; tool-version/tool-build name this
-toolkit; three resources already named). fhir-site now depends on db-lib (the index), lazily
-required. Method: a value read from the written JSON lacks what the publisher held in memory for
+toolkit; three resources already named). Beside it `examples.json.zip` and `csvs.zip` (built
+from the site's files: 42/44 and 67/71 entries the same, the others already named);
+`definitions.json.zip`, `full-ig.zip` and the version and language packages are not made, and the
+Schematron is out of scope (XML). fhir-site now depends on db-lib (the index), lazily required. Method: a value read from the written JSON lacks what the publisher held in memory for
 a resource it writes as another type (an R5 ActorDefinition is a Basic: no url) — read such a
 resource's url and version from its published form; and a JSON file the publisher writes with its
 own writer ends in a newline, the SQLite schema text in CR LF.

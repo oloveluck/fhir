@@ -78,7 +78,7 @@
          (only-in fhir/site/json-html json-html json-compact json-download xml-size datatype-xml map-primitives)
          (only-in fhir/site/profile-csv profile-csv mappings-csv all-profiles-csv)
                   (only-in fhir/site/package entry package-tgz package-json-text package-manifest-text spec-internals-text
-                  top-level-primitives)
+                  top-level-primitives zip-bytes)
          (only-in fhir/site/cross-version r5-definition as-basic publisher-types)
          (only-in fhir/site/table-images static-image named-background)
          (only-in fhir/site/pseudo-json pseudo-json)
@@ -120,7 +120,10 @@
                               (#:json (-> hash? bytes?) #:other (listof (cons/c string? bytes?)) #:targets (listof string?))
                               (listof (cons/c string? (or/c string? bytes?))))]
           [escape-xml (-> (or/c string? #f) string?)]
-          [resource-package-json (-> site? hash? bytes?)]))
+          [resource-package-json (-> site? hash? bytes?)]
+          [guide-zips (-> (listof hash?) #:example? (-> hash? any/c) #:run-date string?
+                          #:site-file (-> string? (or/c bytes? #f)) #:site-names (listof string?)
+                          (listof (cons/c string? bytes?)))]))
 
 (struct per-language (plain each))
 
@@ -1745,6 +1748,27 @@
                            #:package-json (package-json-text ig #:date date #:fhir-versions versions #:url canonical)
                            #:mtime (run-seconds run-date)))
         (cons "package.manifest.json" (package-manifest-text ig #:date date #:fhir-versions versions))))
+
+;; guide-zips : (listof Resource) #:example? #:run-date #:site-file #:site-names
+;;              -> (listof (cons string bytes))
+;; the archives beside the package (generateExampleZip, generateCsvZip): `examples.json.zip`, each
+;; example's JSON download as the site holds it, and `csvs.zip`, every CSV file of the site; in name
+;; order (the publisher's are in a hash set's), stamped with the run date. An archive with nothing
+;; to hold is not made, as the publisher makes none.
+(define (guide-zips resources #:example? example? #:run-date run-date #:site-file site-file #:site-names names)
+  (define when (let ([ps (run-parts run-date)]) (if ps (take ps 6) '(1980 1 1 0 0 0))))
+  (define (archive name files)
+    (if (null? files) '() (list (cons name (zip-bytes (sort files string<? #:key car) when)))))
+  (append
+   (archive "examples.json.zip"
+            (for*/list ([r (in-list resources)] #:when (example? r)
+                        [n (in-value (format "~a-~a.json" (hash-ref r 'resourceType "") (hash-ref r 'id "")))]
+                        [b (in-value (site-file n))] #:when b)
+              (cons n b)))
+   (archive "csvs.zip"
+            (for*/list ([n (in-list names)] #:when (regexp-match? #rx"[.]csv$" n)
+                        [b (in-value (site-file n))] #:when b)
+              (cons n b)))))
 
 ;; resource-package-json : Site Resource -> bytes   a resource's JSON as its include holds it,
 ;; made anew (for a build that wrote no include for it)

@@ -34,6 +34,9 @@
           [package-tgz (->* ((listof entry?) #:package-json string? #:mtime exact-nonnegative-integer?)
                             (#:index? boolean?) bytes?)]
           [tar-bytes (-> (listof (cons/c string? bytes?)) exact-nonnegative-integer? bytes?)]
+          [zip-bytes (-> (listof (cons/c string? bytes?)) (list/c exact-nonnegative-integer? exact-nonnegative-integer? exact-nonnegative-integer?
+                                                                 exact-nonnegative-integer? exact-nonnegative-integer? exact-nonnegative-integer?)
+                         bytes?)]
           [core-package-for (-> string? (or/c string? #f))]
           [top-level-primitives (-> bytes? (hash/c symbol? string?))]
           [spec-internals-text (->* (#:name string? #:fhir-version string? #:web string? #:date string?
@@ -361,11 +364,45 @@
   (put! 148 (string->bytes/utf-8 (string-append (~r-pad (number->string sum 8) 6) "\0 ")))
   h)
 
+;; ---- zip archives ---------------------------------------------------------------------------
+
+;; zip-bytes : (listof (cons name bytes)) (list y mo d h mi s) -> bytes   a zip of the files, each
+;; deflated and stamped with the time given (local, as a zip's DOS time holds it): the archives the
+;; IG Publisher offers beside its package (ZipGenerator)
+(define (zip-bytes files when)
+  (define-values (y mo d h mi sec) (apply values when))
+  (define dos-time (+ (arithmetic-shift h 11) (arithmetic-shift mi 5) (quotient sec 2)))
+  (define dos-date (+ (arithmetic-shift (max 0 (- y 1980)) 9) (arithmetic-shift mo 5) d))
+  (define (u16 n) (integer->integer-bytes n 2 #f #f))
+  (define (u32 n) (integer->integer-bytes n 4 #f #f))
+  (define out (open-output-bytes))
+  (define central
+    (for/list ([f (in-list files)])
+      (define name (string->bytes/utf-8 (car f)))
+      (define body (cdr f))
+      (define packed (open-output-bytes))
+      (define-values (read written crc) (deflate (open-input-bytes body) packed))
+      (define data (get-output-bytes packed))
+      (define offset (file-position out))
+      (define common (bytes-append (u16 20) (u16 #x0800) (u16 8) (u16 dos-time) (u16 dos-date)
+                                   (u32 crc) (u32 (bytes-length data)) (u32 (bytes-length body))
+                                   (u16 (bytes-length name)) (u16 0)))
+      (write-bytes (bytes-append (u32 #x04034b50) common name) out)
+      (write-bytes data out)
+      (bytes-append (u32 #x02014b50) (u16 20) common (u16 0) (u16 0) (u16 0) (u32 0) (u32 offset) name)))
+  (define start (file-position out))
+  (for ([c (in-list central)]) (write-bytes c out))
+  (define size (- (file-position out) start))
+  (write-bytes (bytes-append (u32 #x06054b50) (u16 0) (u16 0) (u16 (length files)) (u16 (length files))
+                             (u32 size) (u32 start) (u16 0))
+               out)
+  (get-output-bytes out))
+
 ;; ~r-pad : string natural -> string   left-padded with zeros to a width
 (define (~r-pad s w) (string-append (make-string (max 0 (- w (string-length s))) #\0) s))
 
 (module+ test
-  (require rackunit file/gunzip)
+  (require rackunit file/gunzip racket/system racket/port)
   (define ig (hasheq 'resourceType "ImplementationGuide" 'id "x" 'url "http://e.org/ig/ImplementationGuide/x"
                      'packageId "e.ig" 'version "1.0.0" 'license "CC0-1.0" 'title "T" 'publisher "P"
                      'contact (list (hasheq 'name "P" 'telecom (list (hasheq 'system "url" 'value "http://p"))))
@@ -427,5 +464,14 @@
   (check-equal? (top-level-primitives #"{ \"a\" : {\"url\":\"x\"}, \"url\":\"h\\/t\",\"n\":1.50,\"b\":false,\"z\":null,\"url\":\"y\",\"l\":[\"]\"]}")
                 (hasheq 'url "h/t" 'n "1.50" 'b "false"))
   (check-equal? (top-level-primitives #"[1]") (hasheq))
+  ;; a zip, read back by the system's unzip where there is one
+  (let ([z (zip-bytes (list (cons "a.txt" #"hello hello hello") (cons "b/c.json" #"{}")) '(2026 12 17 11 34 22))]
+        [unzip (find-executable-path "unzip")])
+    (when unzip
+      (define f (make-temporary-file "fhir-site-zip-~a.zip"))
+      (call-with-output-file f (lambda (o) (write-bytes z o)) #:exists 'truncate)
+      (check-equal? (with-output-to-string (lambda () (system* unzip "-p" f "a.txt"))) "hello hello hello")
+      (check-equal? (with-output-to-string (lambda () (system* unzip "-p" f "b/c.json"))) "{}")
+      (delete-file f)))
   ;; the same inputs, the same bytes
   (check-equal? (package-tgz es #:package-json "{}" #:mtime 1765970062) tgz))

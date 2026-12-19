@@ -814,25 +814,36 @@
               '())))
 
 ;; project-package : Project path path -> (listof (cons name (or string bytes)))   the guide's NPM
-;; package and its manifest (fragments.rkt `guide-package`), made at the end of a build from what it
-;; wrote: the resources' JSON includes and OpenAPI files under `pages`, the pages of `site` (for
-;; spec.internals), and the publication request the project holds
+;; package and its manifest (fragments.rkt `guide-package`), and the archives beside it
+;; (`guide-zips`), made at the end of a build from what it wrote: the resources' JSON includes and
+;; OpenAPI files under `pages`, the files of `site` (its pages for spec.internals, its downloads and
+;; CSV files for the archives), and the publication request the project holds
 (define (project-package p pages site)
   (define (file-or-false f) (and (file-exists? f) (file->bytes f)))
   (define ig (project-ig p))
-  (guide-package ig (map cdr (guide-files (project-resources p)))
-                 #:example? (project-example? p) #:run-date (hash-ref ig 'date "")
-                 #:json (lambda (r) (resource-package-json (project-site p) r))
-                 #:include (lambda (name) (file-or-false (build-path pages "_includes" name)))
-                 #:page (lambda (name) (file-or-false (build-path pages name)))
-                 #:other (let ([f (build-path (project-dir p) "publication-request.json")])
-                           (if (file-exists? f) (list (cons "publication-request.json" (file->bytes f))) '()))
-                 #:targets (if (directory-exists? site)
-                               (for/list ([f (in-list (directory-list site))]
-                                          #:when (and (regexp-match? #rx"[.]html$" (path->string f))
-                                                      (file-exists? (build-path site f))))
-                                 (path->string f))
-                               '())))
+  (define resources (map cdr (guide-files (project-resources p))))
+  (define names (site-names site))
+  (define other
+    (let ([f (build-path (project-dir p) "publication-request.json")])
+      (if (file-exists? f) (list (cons "publication-request.json" (file->bytes f))) '())))
+  (append
+   (guide-package ig resources
+                  #:example? (project-example? p) #:run-date (hash-ref ig 'date "")
+                  #:json (lambda (r) (resource-package-json (project-site p) r))
+                  #:include (lambda (name) (file-or-false (build-path pages "_includes" name)))
+                  #:page (lambda (name) (file-or-false (build-path pages name)))
+                  #:other other
+                  #:targets (filter (lambda (n) (regexp-match? #rx"[.]html$" n)) names))
+   (guide-zips resources #:example? (project-example? p) #:run-date (hash-ref ig 'date "")
+               #:site-file (lambda (name) (file-or-false (build-path site name)))
+               #:site-names names)))
+
+;; site-names : path -> (listof string)   the files at the top of a built site
+(define (site-names site)
+  (if (directory-exists? site)
+      (for/list ([f (in-list (directory-list site))] #:when (file-exists? (build-path site f)))
+        (path->string f))
+      '()))
 
 ;; project-guide-includes : Project -> (listof (cons name string))   the "Cross" fragments of the
 ;; guide as a whole (guide-includes.rkt): the cross-version analysis of an R4 or R4B guide over its

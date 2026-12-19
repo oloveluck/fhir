@@ -119,6 +119,10 @@
                 (let ([t (file->string (at "packaged-out" "pages" "_includes" "Patient-bob.json"))])
                   (string->bytes/utf-8 (substring t 9 (- (string-length t) 12)))))
   (check-true (file-exists? (at "packaged-out" "site" "package.manifest.json")))
+  ;; the archive of the examples holds each example's download as the site does
+  (let ([z (file->bytes (at "packaged-out" "site" "examples.json.zip"))])
+    (check-equal? (subbytes z 0 4) #"PK\3\4")
+    (check-true (regexp-match? #rx#"Patient-bob[.]json" z)))
   ;; made again from nothing, the same bytes
   (build-project (at "packaged") (at "packaged-again"))
   (check-equal? (file->bytes (at "packaged-again" "site" "package.tgz")) (file->bytes (at "packaged-out" "site" "package.tgz"))))
