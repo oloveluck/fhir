@@ -195,8 +195,7 @@
      (literal-problems (collection-file-path "site/build-project.rkt" "fhir")
                        #:code-sets (append core:code-sets tools:code-sets)
                        #:issue-types core:codes:issue-type #:issue-makers '()
-                       #:allowed
-                       '(("xml" . "a format a resource page is shown in (and also a guide-page-generation code)")))
+                       #:allowed '())
      '()))
   (test-case "site/snapshot.rkt"
     (check-equal?

@@ -1027,3 +1027,9 @@ every profile is drawn into `all-profiles.xlsx`). The incremental law holds for 
    of SNOMED, LOINC and VSAC value sets that only tx.fhir.org can make are said as not expanded.
    Asking tx.fhir.org for those is the owner's call.
 2. **Which "better" parts** after parity (section 2).
+
+## No XML or Turtle views (2026-12-19)
+At the owner's word, a site shows a resource as narrative and JSON only: `_data/info.json` says
+`excludexml` and `excludettl` "y" whatever the guide's parameters, and the pages link the JSON
+view alone. On Da Vinci CRD every tab to an XML or Turtle page is gone (only text inside the
+template's HTML comments still names one).

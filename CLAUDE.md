@@ -6835,3 +6835,11 @@ What it found in fhir-site, each in `tests/build-project-test.rkt`:
   CRD's cards and deviations pages were empty.
 Not made yet, seen on CRD: the publisher's requirement markup (`§id^actor§`), `{% fragment %}`,
 the publish box, the XML/TTL tabs.
+
+## No XML or Turtle tabs (2026-12-19)
+The owner: "Remove the xml and turtle tabs since no one uses". A build writes no XML or Turtle
+view of a resource, but the template's pages linked them (tabs and a "next" link to pages that
+were never made). `template.rkt` `info-json` sets `excludexml` and `excludettl` to "y" whatever
+the guide's parameters say, so the template shows neither tab; a page names the JSON view alone
+(`build-project.rkt`: formats `'("json")`; `pages.rkt`'s default too). fhir-examples'
+`fragments-compare.rkt` still passes all three formats to compare with an official run.

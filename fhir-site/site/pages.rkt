@@ -103,7 +103,7 @@
 (define format-names (hash "xml" "XML" "json" "JSON" "ttl" "TTL"))
 
 ;; pages-json : IG Defaults #:formats #:intros #:languages -> (listof (cons page hasheq))
-(define (pages-json ig defaults #:formats [formats '("xml" "json" "ttl")] #:intros [intros '()]
+(define (pages-json ig defaults #:formats [formats '("json")] #:intros [intros '()]
                     #:languages [langs '("en")])
   (define def (hash-ref ig 'definition))
   (define resources (hash-ref def 'resource '()))

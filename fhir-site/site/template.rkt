@@ -143,9 +143,10 @@
   (hasheq 'releaselabel (p (code:ig-parameters "releaselabel"))
           'copyrightyear (p (code:ig-parameters "copyrightyear"))
           'shownav (flag ig (code:ig-parameters "shownav"))
-          'excludexml (flag ig (code:ig-parameters "excludexml"))
+          ;; this build writes no XML or Turtle view of a resource, so the template shows no tab for one
+          'excludexml "y"
           'excludejson (flag ig (code:ig-parameters "excludejson"))
-          'excludettl (flag ig (code:ig-parameters "excludettl"))
+          'excludettl "y"
           'excludelogbinaryformat (flag ig (code:ig-parameters "excludelogbinaryformat"))
           'excludemap (flag ig (code:ig-parameters "excludemap"))
           'excludeflags (p (code:ig-parameters "excludeflags"))
@@ -375,7 +376,8 @@
   (define info (info-json ig))
   (check-equal? (hash-ref info 'releaselabel) "ballot")
   (check-equal? (hash-ref info 'shownav) "y")
-  (check-equal? (hash-ref info 'excludexml) "N")
+  (check-equal? (hash-ref info 'excludexml) "y")   ; whatever the guide says: no XML view is written
+  (check-equal? (hash-ref info 'excludejson) "N")
   (check-equal? (hash-ref info 'copyrightyear) "")
   ;; artifacts.json: an example of the guide's own profile names it
   (check-equal? (hash-ref (artifacts-json ig) '|Patient-p.html|)

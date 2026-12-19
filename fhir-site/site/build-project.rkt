@@ -110,13 +110,6 @@
 ;; data-name : string -> symbol   "_data/fhir.json" as Liquid names it: fhir
 (define (data-name rel) (string->symbol (regexp-replace #rx"[.]json$" (substring rel (string-length "_data/")) "")))
 
-;; official-formats : path|#f -> (listof string)   the views the pages link: the official run's
-;; pages name the XML and Turtle views as well when it wrote them
-(define (official-formats base)
-  (if (and base (for/or ([f (in-list (directory-list base))]) (regexp-match? #rx"[.]xml[.]html$" (path->string f))))
-      '("xml" "json" "ttl")
-      '("json")))
-
 ;; site-worker : (list dir snapshots formats pages site base now) -> (Message -> Answer)
 ;; what a worker process of a build does. A Message is (cons 'fragments (listof Job)), answered
 ;; with the units made and their files written (listof Made); (list 'guide), answered with the
@@ -272,7 +265,7 @@
     (begin0 (thunk)
             (set! phases (cons (cons name (/ (- (current-inexact-milliseconds) t0) 1000.0)) phases))))
   (define base (let ([d (build-path dir "temp" "pages")]) (and (directory-exists? d) d)))
-  (define formats (official-formats base))
+  (define formats '("json"))   ; the views the pages link: JSON alone (no XML or Turtle is written)
   (define pages (build-path out "pages"))
   (define includes (build-path pages "_includes"))
   (define site (build-path out "site"))
@@ -529,7 +522,6 @@
   (require rackunit)
   (check-equal? (batches '(1 2 3 4 5) 2) '((1 2) (3 4) (5)))
   (check-equal? (batches '() 2) '())
-  (check-equal? (official-formats #f) '("json"))
   (check-equal? (map folder-of '("index.html" "en/index.html" "a/b/c.html")) '("" "en" "a/b"))
   ;; which pages a change reaches: `a` asked for one fragment and one key of the guide's data,
   ;; `b` for another fragment and went through a whole data file; `logo.png` was copied
