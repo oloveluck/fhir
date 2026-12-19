@@ -6823,7 +6823,8 @@ publisher exactly". A datatype's cell text is the narrative renderer's (`narrati
 The owner: "Try rendering the da Vinci crd spec and show me some screenshots from it using my IG
 publisher". CRD 2.2.1's FSH compiled by `raco fsh` (fsh's CLAUDE.md, the section of that name:
 predefined resources, `url only uri`, primitive `_` extensions, the ImplementationGuide with pages
-and groups) and built by `raco fhir-site build`: 1,384 pages, 130 s from nothing on four jobs.
+and groups) and built by `raco fhir-site build`: 1,384 pages, about 10 s from nothing on four jobs (130 s
+when first measured: the next section but one).
 What it found in fhir-site, each in `tests/build-project-test.rkt`:
 - **The guide's own extensions have snapshots in the definitions** (project.rkt `drawn-definition`):
   a profile's tables read an extension the guide defines, which had only its differential, and 10
@@ -6843,3 +6844,20 @@ were never made). `template.rkt` `info-json` sets `excludexml` and `excludettl` 
 the guide's parameters say, so the template shows neither tab; a page names the JSON view alone
 (`build-project.rkt`: formats `'("json")`; `pages.rkt`'s default too). fhir-examples'
 `fragments-compare.rkt` still passes all three formats to compare with an official run.
+
+## A dependency's archive read once a machine; the IG Publisher on the same machine (2026-12-19)
+The owner asked for the official IG Publisher run on CRD and the slow parts of a CRD build fixed
+(`docs/ig-publisher-plan.md`, the section of that name). On one 4-core machine: IPS 217.5 s
+official against 14.1–16.7 s here (`--jobs 4`, from nothing); CRD 210.4 s (262.4 s the first time)
+against 9.5–10.2 s, 17.8 s in one process. What made CRD look slow (130 s) was not the guide-wide
+includes the profile blamed but how a dependency was read when the IG Publisher had not installed
+it in `~/.fhir/packages`: every file asked of the package's archive was a pass over it, in every
+process (VSAC's: 6–7 s a pass). fhir-site's project.rkt reads the files a site needs of an
+archive in one pass and keeps them once a machine (`archive-files`); 137 s -> 18.6 s, the same
+site. Lessons: (1) a build's time depends on what OTHER tools have installed on the machine:
+measure with and without `~/.fhir/packages` (a HOME whose `.fhir/packages` links only some of the
+real ones; PLTADDONDIR and FHIR_CACHE_DIR set to the real ones); (2) Racket's `untar` misreads the
+header after an entry the handler leaves unread whose size is a whole number of blocks: read every
+entry through, or let `#:filter` skip it; (3) the earlier IPS records were a faster machine: run the
+old code (a `git archive` of the module folder first on PLTCOLLECTS) before calling a change slower.
+

@@ -32,6 +32,7 @@
          (only-in fhir/serialize/read-json read-fhir-json)
          (only-in fhir/package-store package-entries package-entry-kind package-entry-url entry-bytes)
          (only-in fhir/package read-package)
+         (only-in file/gunzip gunzip-through-ports) (only-in file/untar untar)
          (only-in fhir/package-set find-package package-manifest [package-file named-package])
          (only-in fhir/sd/sd-index current-sd-packages)
          fhir/spec-package (only-in fhir/core/r4/codes code:type-derivation-rule code:structure-definition-kind
@@ -112,8 +113,7 @@
     [d (define f (build-path d file))
        (and (file-exists? f) (call-with-input-file f fast-read-json))]
     [else
-     (define tgz (find-package name version))
-     (define text (and tgz (package-file tgz (list (string-append "package/" file) file))))
+     (define text (archive-text name version file))
      (and text (fast-bytes->jsexpr (string->bytes/utf-8 (regexp-replace #rx"^\uFEFF" text ""))))]))
 
 ;; package-text : string string string -> string|#f   a file of a package as text (relative to package/)
@@ -122,9 +122,50 @@
   (cond
     [d (define f (build-path d file))
        (and (file-exists? f) (call-with-input-file f (lambda (in) (port->string in))))]
-    [else
-     (define tgz (find-package name version))
-     (and tgz (package-file tgz (list (string-append "package/" file) file)))]))
+    [else (archive-text name version file)]))
+
+;; archive-text : string string string -> string|#f   a file of a package's archive (relative to
+;; package/): one the site reads of every package (`archive-files`) as kept, any other read from it
+(define (archive-text name version file)
+  (define tgz (find-package name version))
+  (cond
+    [(not tgz) #f]
+    [(member file kept-names) (let ([f (assoc file (archive-files tgz))]) (and f (cdr f)))]
+    [else (package-file tgz (list (string-append "package/" file) file))]))
+
+;; archive-files : path -> (listof (cons string string))   what a site reads of a dependency's
+;; archive beyond its definitions (which fhir/package-store indexes): `kept-names` and the resources
+;; of `archive-kinds` at the archive's top, by name under package/, in the archive's order. Read in
+;; one pass and kept once a machine: a large package (VSAC's, 15,332 resources) takes seconds to
+;; inflate, and a build asked it for one file after another, in each of its processes.
+(define kept-names '("package.json" "other/spec.internals"))
+(define archive-kinds '("OperationDefinition" "ImplementationGuide" "SearchParameter" "NamingSystem"))
+(define archive-file-rx
+  (pregexp (string-append "^package/(" (string-join archive-kinds "|") ")-[^/]*[.]json$")))
+(define (archive-files tgz)
+  (kept-of tgz "site-files-2" (lambda () (read-archive-files tgz))))
+(define (read-archive-files tgz)
+  (define found '())
+  (call-with-input-file tgz
+    (lambda (in)
+      (define-values (pin pout) (make-pipe (* 1024 1024)))
+      (define inflate (thread (lambda () (gunzip-through-ports in pout) (close-output-port pout))))
+      ;; an archive's end may be malformed: what was read before it stands
+      (with-handlers ([exn:fail? void])
+        (untar pin #:handle-entry
+               (lambda (kind path content size attribs)
+                 (when (eq? kind 'file)
+                   ;; every entry is read through: untar misreads the next header after an entry
+                   ;; left unread whose size is a whole number of blocks (VSAC's other/.index.db,
+                   ;; before its package.json)
+                   (define bs (if (> size 0) (read-bytes size content) #""))
+                   (define n (path->string path))
+                   (define rel (and (string-prefix? n "package/") (substring n 8)))
+                   (when (and rel (or (member rel kept-names) (regexp-match? archive-file-rx n)))
+                     (set! found (cons (cons rel (bytes->string/utf-8 bs #\?)) found))))
+                 '())))
+      (kill-thread inflate)))
+  (reverse found))
 
 ;; dependency-manifest : string string -> Manifest|#f   a package's package.json as the dependency
 ;; tables read it (its dependencies in the order written)
@@ -132,21 +173,28 @@
   (define t (package-text name version "package.json"))
   (and t (read-manifest t)))
 
-;; package-resources : string string regexp -> (listof Resource)   a package's resources whose file
-;; name the pattern takes
-(define (package-resources name version rx)
+;; package-resources : string string (listof string) -> (listof Resource)   a package's resources of
+;; these kinds (by their files' names: `<Kind>-<id>.json`)
+(define (package-resources name version kinds)
   (define d (publisher-cache name version))
+  (define rx (pregexp (string-append "^(" (string-join kinds "|") ")-.*[.]json$")))
+  (define tgz (and (not d) (find-package name version)))
   (cond
     [d (for*/list ([f (in-list (directory-list d))]
                    #:when (regexp-match? rx (path->string f))
                    [j (in-value (call-with-input-file (build-path d f) fast-read-json))]
                    #:when (hash? j))
          j)]
-    [else
-     (define tgz (find-package name version))
-     (if tgz
-         (let-values ([(m rs ex) (read-package tgz #:select (lambda (f) (regexp-match? rx f)))]) (map cdr rs))
-         '())]))
+    [(not tgz) '()]
+    ;; the kinds a site reads of every package: from what is kept of its archive
+    [(andmap (lambda (k) (member k archive-kinds)) kinds)
+     (for*/list ([f (in-list (archive-files tgz))]
+                 #:when (regexp-match? rx (car f))
+                 [j (in-value (with-handlers ([exn:fail? (lambda (_) #f)])
+                                (fast-bytes->jsexpr (string->bytes/utf-8 (regexp-replace #rx"^\uFEFF" (cdr f) "")))))]
+                 #:when (hash? j))
+       j)]
+    [else (let-values ([(m rs ex) (read-package tgz #:select (lambda (f) (regexp-match? rx f)))]) (map cdr rs))]))
 
 ;; package-definitions : string string -> (hash url -> (promise jsexpr))   a package's
 ;; StructureDefinitions, ValueSets, CodeSystems and OperationDefinitions by canonical, each read when
@@ -170,7 +218,7 @@
        (define f (build-path d (hash-ref e 'filename)))
        (values (hash-ref e 'url) (delay (call-with-input-file f fast-read-json))))]
     [d
-     (for/hash ([j (in-list (package-resources name version #rx"^(StructureDefinition|ValueSet|CodeSystem|OperationDefinition)-.*[.]json$"))]
+     (for/hash ([j (in-list (package-resources name version defining-types))]
                 #:when (string? (hash-ref j 'url #f)))
        (values (hash-ref j 'url) j))]
     [else
@@ -179,8 +227,7 @@
          (for/fold ([h (for/hash ([e (in-list (package-entries tgz))]
                                   #:when (and (member (package-entry-kind e) defining-types) (package-entry-url e)))
                          (values (package-entry-url e) (delay (fast-bytes->jsexpr (entry-bytes e)))))])
-                   ([j (in-list (let-values ([(m rs ex) (read-package tgz #:select (lambda (f) (regexp-match? #rx"^OperationDefinition-.*[.]json$" f)))])
-                                  (map cdr rs)))]
+                   ([j (in-list (package-resources name version '("OperationDefinition")))]
                     #:when (string? (hash-ref j 'url #f)))
            (hash-set h (hash-ref j 'url) j))
          (hash))]))
@@ -422,7 +469,7 @@
         (for/list ([d (in-list extension-packages)])
           (define manifest (package-json (car d) (cdr d) "package.json"))
           (define paths (package-paths manifest (or (package-json (car d) (cdr d) "other/spec.internals") (hasheq))))
-          (for/list ([j (in-list (package-resources (car d) (cdr d) #rx"^SearchParameter-.*[.]json$"))])
+          (for/list ([j (in-list (package-resources (car d) (cdr d) '("SearchParameter")))])
             (list j (hash-ref paths (hash-ref j 'url) #f) (hash-ref manifest 'name))))))))
   (define txcache (build-path dir "input-cache" "txcache"))
   (define own (and (eq? snapshots 'own)
@@ -504,7 +551,7 @@
       (for/list ([d (in-list packages)])
         (define manifest (package-json (car d) (cdr d) "package.json"))
         (define paths (package-paths (or manifest (hasheq)) (or (package-json (car d) (cdr d) "other/spec.internals") (hasheq))))
-        (for/list ([ns (in-list (package-resources (car d) (cdr d) #rx"^NamingSystem-.*[.]json$"))])
+        (for/list ([ns (in-list (package-resources (car d) (cdr d) '("NamingSystem")))])
           (define url (or (hash-ref ns 'url #f) (ext-value ns url-ext)))
           (cons ns (entry ns (and url (hash-ref paths url #f)))))))
      (for/list ([r (in-list resources)] #:when (equal? (hash-ref r 'resourceType #f) "NamingSystem"))
@@ -1016,7 +1063,7 @@
      (for*/list ([d (in-list packages)]
                  [m (in-value (package-json (car d) (cdr d) "package.json"))]
                  #:when m
-                 [pig (in-list (package-resources (car d) (cdr d) #rx"^ImplementationGuide-.*[.]json$"))]
+                 [pig (in-list (package-resources (car d) (cdr d) '("ImplementationGuide")))]
                  [g (in-list (hash-ref pig 'global '()))])
        (global (car d) (cdr d) (hash-ref m 'url #f) (hash-ref g 'type "") (hash-ref g 'profile "")))))
   (append
@@ -1109,4 +1156,25 @@
                 (hasheq 'genDate "Thu, Dec 17, 2026 11:34+0000" 'genDay "17/12/2026"))
   (check-equal? (hash-ref (generation-facts "2024-02-29T09:05:00-05:00") 'genDate) "Thu, Feb 29, 2024 09:05-0500")
   (check-equal? (hash-ref (generation-facts "2000-01-01T00:00:00Z") 'genDate) "Sat, Jan 1, 2000 00:00+0000")
-  (check-false (generation-facts "2026-12-17")))
+  (check-false (generation-facts "2026-12-17"))
+  ;; what a site reads of a dependency's archive, in one pass: package.json after an entry whose
+  ;; size is a whole number of blocks (as VSAC's archive holds it), spec.internals, the resources of
+  ;; the kinds it keeps at the archive's top (not an example's, not another kind)
+  (let ([dir (make-temporary-file "archive~a" 'directory)])
+    (define (put rel text)
+      (define f (build-path dir rel))
+      (make-directory* (let-values ([(d n m) (split-path f)]) d))
+      (call-with-output-file f (lambda (o) (void (write-string text o)))))
+    (put "package/other/.index.db" (make-string 12288 #\A))
+    (put "package/OperationDefinition-op.json" "{\"resourceType\": \"OperationDefinition\", \"url\": \"http://x/op\"}")
+    (put "package/ValueSet-vs.json" "{\"resourceType\": \"ValueSet\"}")
+    (put "package/example/SearchParameter-ex.json" "{\"resourceType\": \"SearchParameter\"}")
+    (put "package/other/spec.internals" "{\"paths\": {}}")
+    (put "package/package.json" "{\"name\": \"p\"}")
+    (define tgz (build-path dir "p.tgz"))
+    (parameterize ([current-directory dir])
+      (tar-gzip tgz "package/other/.index.db" "package/OperationDefinition-op.json" "package/ValueSet-vs.json"
+                "package/example/SearchParameter-ex.json" "package/other/spec.internals" "package/package.json"))
+    (check-equal? (map car (read-archive-files tgz))
+                  '("OperationDefinition-op.json" "other/spec.internals" "package.json"))
+    (delete-directory/files dir)))

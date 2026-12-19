@@ -1045,3 +1045,46 @@ At the owner's word, after reading screenshots of CRD and IPS, the shell's style
 - "Show n more" is a small link button; an element table fills its card;
 - the footer is left-aligned and padded, and its colour continues below a short page;
 - headings clear the sticky menu when linked to.
+
+## Against the IG Publisher on one machine; reading a dependency's archive (2026-12-19)
+The official IG Publisher 3.0.11 and this build, both on the same 4-core machine, the same day:
+
+| guide | the IG Publisher | `raco fhir-site build`, `--jobs 4` | one process |
+|---|---|---|---|
+| IPS 2.0.1 | 217.5 s | 14.1–16.7 s | — |
+| Da Vinci CRD 2.2.1 | 262.4 s first, 210.4 s again | 9.5–10.2 s | 17.8 s |
+
+Every build here is from nothing (an empty output folder), with the machine's caches as they are
+after one earlier build. CRD with an empty `FHIR_CACHE_DIR` as well: 18.6 s. The IG Publisher's
+time includes validation and its QA report, which a build here does not do. The IG Publisher has
+no incremental build; here an unchanged guide takes about 0.4 s and one edit 3 to 6 s.
+
+The IPS times recorded above (8.9–9.5 s) were on an earlier machine: the code as of 5d2cd90 takes
+15.1–15.5 s on this one, and today's about 1 s more (the spreadsheets: 5 to 7 s of CPU over the
+workers). By fragment kind, in one process, IPS's 25 s of CPU are most of all `json-html` (5.9 s)
+and `json` (3.7 s, where narratives are made).
+
+**A dependency read from its archive** (project.rkt `archive-files`, `archive-text`). A build reads
+a dependency from the IG Publisher's package folder (`~/.fhir/packages`) when it is there, else
+from the package's archive. From an archive, every file asked for — `package.json`,
+`other/spec.internals`, the OperationDefinitions, ImplementationGuides, SearchParameters and
+NamingSystems — was a pass over the archive until the file was found, again in every process.
+VSAC's package (15,332 resources, `package.json` at its end) took 6 to 7 s a pass: CRD took 137 s
+in one process when the IG Publisher had not installed it. Those files are now read in one pass
+and kept once a machine; the same build takes 18.6 s (32 s the first time, which reads the
+archives), and its site is the one built from `~/.fhir/packages`, file for file but the run's
+dates. Found on the way: Racket's `untar` misreads the header after an entry its handler leaves
+unread when that entry's size is a whole number of blocks (VSAC's `other/.index.db`, 12,288 bytes,
+before its `package.json`), so the reader reads every entry through; tests in project.rkt and
+kept.rkt hold an archive of that layout.
+
+A build again after one edit to an example (IPS, `--jobs 4`, the same machine): 5.7–6.1 s, where
+the code as of 5d2cd90 takes 4.4–4.6 s. The difference is the guide-wide includes ("lists": 3.2 s
+against 2.0 s), made again after any edit: the two guide-wide workbooks (`guide-spreadsheets`,
+1.1 s, most of it writing every profile as published and the all-profiles sheet's XML) are made
+even when no profile changed. Making the guide-wide includes record their reads, as fragments do,
+is the next step there.
+
+Not done, measured first: splitting the guide-wide includes into several jobs. On CRD they take
+about 4.4 s in a worker and on IPS 4.7 s, against fragment phases of 6 and 9 s: no longer the
+critical path.

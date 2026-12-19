@@ -458,24 +458,29 @@ that runs Jekyll (Ruby) at the end. @tt{raco fhir-site build} makes the same sit
 project folder (the guide's FSH output, its pages and its template) with neither Java nor Ruby:
 
 @verbatim{
-$ raco fhir-site build ips -o out --jobs 4
-ips -> out/site
-  1320 pages rendered, 1444 files copied
-  made here: 7349 fragments, 1316 page stubs, 13 data files
+$ raco fhir-site build crd -o out --jobs 4
+crd -> out/site
+  1384 pages rendered, 1701 files copied
+  made here: 9908 fragments, 1380 page stubs, 13 data files
+  42 warnings (41 kinds), the commonest:
+    x1 input/pagecontent/cards.md: the page keyword {% fragment %} is not done here
   ...
-  9.5 s (changes 0.0, data 0.5, stubs 0.5, lists 0.9, files 0.3, fragments 6.3, pages 0.8, state 0.1)
-$ raco fhir-site build ips -o out --jobs 4
-ips -> out/site
+  11.0 s (changes 0.0, data 0.7, stubs 0.9, lists 0.7, files 0.5, fragments 6.3, pages 1.1, package 0.7, state 0.1)
+$ raco fhir-site build crd -o out --jobs 4
+crd -> out/site
   0 pages rendered, 0 files copied
-  made here: 0 fragments (7349 kept from the last build), 0 page stubs, 0 data files
-  0.4 s (changes 0.1, files 0.1, fragments 0.0, pages 0.1, state 0.1)
+  made here: 0 fragments (9908 kept from the last build), 0 page stubs, 0 data files
+  ...
+  0.6 s (changes 0.1, files 0.2, fragments 0.0, pages 0.1, state 0.1)
 }
 
-That is the International Patient Summary guide (IPS 2.0.1) on four cores. The official
-publisher takes about 210 seconds for it on the same machine. A second build makes only what a
-change reaches: nothing above, five or six seconds after an edit to one resource. Built again
-after any edit, the site is the site built from nothing, file for file; that is tested for
-fifteen kinds of edit on IPS.
+That is Da Vinci Coverage Requirements Discovery (CRD 2.2.1), compiled from its FSH by
+@tt{raco fsh}, on four cores. On the same machine the official publisher takes 210 seconds for
+it (262 the first time), and 218 for the International Patient Summary guide (IPS 2.0.1), which
+builds here in about 15 seconds. The publisher also validates the guide and writes a QA report,
+which this build does not. A second build makes only what a change reaches: nothing above, about
+six seconds after an edit to one resource. Built again after any edit, the site is the site
+built from nothing, file for file; that is tested for fifteen kinds of edit on IPS.
 
 What it makes is held to an official run of IPS, file by file: the data files, the page stubs,
 the profile tables and snapshots, the JSON views and downloads, the tree images, the guide's
