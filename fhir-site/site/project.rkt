@@ -26,7 +26,7 @@
 ;;;   A Dependency is (cons name version): a package the guide is built on.
 
 (require (only-in fhir/site/cross-version publisher-types extension-root)
-         racket/contract racket/file racket/list racket/string racket/promise json file/tar
+         racket/contract racket/file racket/path racket/list racket/string racket/promise json file/tar
          (only-in fhir/serialize/fast-json fast-read-json fast-bytes->jsexpr)
          (only-in fhir/serialize/read-json read-fhir-json)
          (only-in fhir/package-store package-entries package-entry-kind package-entry-url entry-bytes)
@@ -43,7 +43,7 @@
          (only-in fhir/site/dependency-table dependency-includes read-manifest)
          (only-in racket/port port->string)
          (only-in fhir/igtools/codes code:ig-parameters)
-         fhir/site/fragments fhir/site/txcache fhir/site/expansions fhir/site/template fhir/site/pages
+         fhir/site/fragments (only-in fhir/site/package write-zip) fhir/site/txcache fhir/site/expansions fhir/site/template fhir/site/pages
          fhir/site/definitions fhir/site/data fhir/site/reads
          (only-in file/sha1 sha1-bytes bytes->hex-string) (only-in fhir/canonical canonical-url core-definition-url)
          (only-in fhir/site/stubs property page-stubs)
@@ -70,6 +70,7 @@
           [project-lists (-> project? (listof (cons/c string? string?)))]
           [project-guide-includes (-> project? (listof (cons/c string? string?)))]
           [project-package (-> project? path-string? path-string? (listof (cons/c string? (or/c string? bytes?))))]
+          [write-site-zip! (-> project? path-string? void?)]
           [project-fragments (-> project? hash? (listof (cons/c string? string?)))]
           [dependency-order (-> (listof (cons/c string? string?)) (-> string? string? (listof (cons/c string? string?)))
                                 (listof (cons/c string? string?)))]))
@@ -837,6 +838,31 @@
    (guide-zips resources #:example? (project-example? p) #:run-date (hash-ref ig 'date "")
                #:site-file (lambda (name) (file-or-false (build-path site name)))
                #:site-names names)))
+
+;; The page `full-ig.zip` opens with: the site, one folder down (Publisher.REDIRECT_SOURCE)
+(define site-zip-redirect
+  (string-append "<html lang=\"en\">\r\n<head>\r\n<meta http-equiv=\"Refresh\" content=\"0; url=site/index.html\"/>\r\n</head>\r\n"
+                 "<body>\r\n<p>See here: <a href=\"site/index.html\">this link</a>.</p>\r\n</body>\r\n</html>\r\n"))
+
+;; write-site-zip! : Project path -> void   `full-ig.zip` in the site: every file of the site under
+;; `site/` (but this archive itself), in name order, then the page that opens it — what the IG
+;; Publisher offers as the whole guide to download. Written as it goes (a site is tens of MB).
+(define (write-site-zip! p site)
+  (define target (build-path site "full-ig.zip"))
+  (define files
+    (sort (for/list ([f (in-directory site)]
+                     #:when (and (file-exists? f) (not (equal? (simplify-path f) (simplify-path target)))))
+            (path->string (find-relative-path (simplify-path (path->complete-path site)) (simplify-path (path->complete-path f)))))
+          string<?))
+  (define temp (path-add-extension target #".part"))
+  (call-with-output-file temp #:exists 'truncate
+    (lambda (out)
+      (write-zip (append (for/list ([f (in-list files)])
+                           (cons (string-append "site/" f) (lambda () (file->bytes (build-path site f)))))
+                         (list (cons "index.html" (lambda () (string->bytes/utf-8 site-zip-redirect)))))
+                 (run-zip-time (hash-ref (project-ig p) 'date ""))
+                 out)))
+  (rename-file-or-directory temp target #t))
 
 ;; site-names : path -> (listof string)   the files at the top of a built site
 (define (site-names site)

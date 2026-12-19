@@ -121,6 +121,7 @@
                               (listof (cons/c string? (or/c string? bytes?))))]
           [escape-xml (-> (or/c string? #f) string?)]
           [resource-package-json (-> site? hash? bytes?)]
+          [run-zip-time (-> string? (listof exact-nonnegative-integer?))]
           [guide-zips (-> (listof hash?) #:example? (-> hash? any/c) #:run-date string?
                           #:site-file (-> string? (or/c bytes? #f)) #:site-names (listof string?)
                           (listof (cons/c string? bytes?)))]))
@@ -1755,8 +1756,11 @@
 ;; example's JSON download as the site holds it, and `csvs.zip`, every CSV file of the site; in name
 ;; order (the publisher's are in a hash set's), stamped with the run date. An archive with nothing
 ;; to hold is not made, as the publisher makes none.
+;; run-zip-time : string -> (list y mo d h mi s)   the run date as an archive stamps its files
+(define (run-zip-time run-date) (let ([ps (run-parts run-date)]) (if ps (take ps 6) '(1980 1 1 0 0 0))))
+
 (define (guide-zips resources #:example? example? #:run-date run-date #:site-file site-file #:site-names names)
-  (define when (let ([ps (run-parts run-date)]) (if ps (take ps 6) '(1980 1 1 0 0 0))))
+  (define when (run-zip-time run-date))
   (define (archive name files)
     (if (null? files) '() (list (cons name (zip-bytes (sort files string<? #:key car) when)))))
   (append

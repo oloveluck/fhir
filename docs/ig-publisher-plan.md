@@ -635,7 +635,7 @@ first. The owner: "I still think there is room for improvements to the efficienc
 while making the functionality just as good as the official one").
 
 `raco fhir-site build <project> [-o <out>] [--jobs n] [--snapshots own|published]
-[--shell own|template] [--full]` builds a guide's site whole. IPS 2.0.1, one machine (4 cores), this toolkit's own snapshots:
+[--shell own|template] [--full] [--full-ig-zip]` builds a guide's site whole. IPS 2.0.1, one machine (4 cores), this toolkit's own snapshots:
 
 | build | time | made |
 |---|---|---|
@@ -937,8 +937,11 @@ order and stamped with the run date. IPS: the same 44 and 71 names; 42 and 67 th
 others files already named (two examples' narratives; the four reference lists' "uses", in a hash
 set's order there). Not made, each named: `definitions.json.zip` holds the publisher's in-memory
 resources at the END of its run, after it has pinned canonicals and reworked value sets (38 of its
-74 entries are this package's even allowing for the pins); `full-ig.zip` (the whole site again:
-50 MB for IPS, whose deflating in Racket would cost the build several seconds; an owner's call);
+74 entries are this package's even allowing for the pins); `full-ig.zip` is made only when asked for
+(`--full-ig-zip`, the owner's choice: deflating the whole site again costs IPS 10 s, a 31 MB
+archive of every file under `site/`, in name order, then the publisher's redirect page as
+`index.html`; a build not asked for it removes one an earlier build made, and the official run's
+own archive is no longer carried over from its pages folder — build.rkt `run-products`);
 `expansions.json(.zip)` (expansions a terminology server makes); `excels.zip` (with the
 spreadsheets); the version packages (`package.r4.tgz`, `package.r4b.tgz`,
 `package-combined.tgz`) and the language package. **The Schematron is out of scope**, with the XML

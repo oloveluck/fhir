@@ -6617,7 +6617,7 @@ steps, each held to an official run of IPS 2.0.1 (fhir-examples `ig-site/`: `dat
   `fragments.rkt` (a resource's fragments by kind; `fragment-features.rkt` is the coverage table)
   -> `build.rkt` (`build-site`: Liquid and Markdown in Racket, what Jekyll does) ->
   `build-project.rkt` + `cli.rkt` (`raco fhir-site build <project> [-o out] [--jobs n]
-  [--snapshots own|published] [--shell own|template] [--full]`).
+  [--snapshots own|published] [--shell own|template] [--full] [--full-ig-zip]`).
 - **Measured on IPS** (4 cores): the official tool 206–213 s; from nothing 11.8 s on four worker
   processes (23.4 s on one); nothing changed 0.3 s; after one edit 2 to 5 s. (Since the pass
   below: 7.3–7.9 s and 19.4 s.)
@@ -6785,8 +6785,9 @@ indexes the same, spec.internals the same paths in the same order; the six other
 (`url` is the canonical, not the publisher's local folder; tool-version/tool-build name this
 toolkit; three resources already named). Beside it `examples.json.zip` and `csvs.zip` (built
 from the site's files: 42/44 and 67/71 entries the same, the others already named);
-`definitions.json.zip`, `full-ig.zip` and the version and language packages are not made, and the
-Schematron is out of scope (XML). fhir-site now depends on db-lib (the index), lazily required. Method: a value read from the written JSON lacks what the publisher held in memory for
+`full-ig.zip` only with `--full-ig-zip` (10 s more for IPS; removed by a build not asked for it;
+the official run's own copy is not carried over); `definitions.json.zip` and the version and
+language packages are not made, and the Schematron is out of scope (XML). fhir-site now depends on db-lib (the index), lazily required. Method: a value read from the written JSON lacks what the publisher held in memory for
 a resource it writes as another type (an R5 ActorDefinition is a Basic: no url) — read such a
 resource's url and version from its published form; and a JSON file the publisher writes with its
 own writer ends in a newline, the SQLite schema text in CR LF.

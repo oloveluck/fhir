@@ -34,6 +34,10 @@
           [package-tgz (->* ((listof entry?) #:package-json string? #:mtime exact-nonnegative-integer?)
                             (#:index? boolean?) bytes?)]
           [tar-bytes (-> (listof (cons/c string? bytes?)) exact-nonnegative-integer? bytes?)]
+          [write-zip (-> (listof (cons/c string? (-> bytes?)))
+                         (list/c exact-nonnegative-integer? exact-nonnegative-integer? exact-nonnegative-integer?
+                                 exact-nonnegative-integer? exact-nonnegative-integer? exact-nonnegative-integer?)
+                         output-port? void?)]
           [zip-bytes (-> (listof (cons/c string? bytes?)) (list/c exact-nonnegative-integer? exact-nonnegative-integer? exact-nonnegative-integer?
                                                                  exact-nonnegative-integer? exact-nonnegative-integer? exact-nonnegative-integer?)
                          bytes?)]
@@ -370,33 +374,39 @@
 ;; deflated and stamped with the time given (local, as a zip's DOS time holds it): the archives the
 ;; IG Publisher offers beside its package (ZipGenerator)
 (define (zip-bytes files when)
+  (define out (open-output-bytes))
+  (write-zip (for/list ([f (in-list files)]) (cons (car f) (lambda () (cdr f)))) when out)
+  (get-output-bytes out))
+
+;; write-zip : (listof (cons name (-> bytes))) (list y mo d h mi s) output-port -> void   the same,
+;; written as it goes: each file's bytes asked for when its turn comes, so an archive of a whole
+;; site is never held in memory
+(define (write-zip files when out)
   (define-values (y mo d h mi sec) (apply values when))
   (define dos-time (+ (arithmetic-shift h 11) (arithmetic-shift mi 5) (quotient sec 2)))
   (define dos-date (+ (arithmetic-shift (max 0 (- y 1980)) 9) (arithmetic-shift mo 5) d))
   (define (u16 n) (integer->integer-bytes n 2 #f #f))
   (define (u32 n) (integer->integer-bytes n 4 #f #f))
-  (define out (open-output-bytes))
+  (define written 0)
+  (define (emit! bs) (write-bytes bs out) (set! written (+ written (bytes-length bs))))
   (define central
     (for/list ([f (in-list files)])
       (define name (string->bytes/utf-8 (car f)))
-      (define body (cdr f))
+      (define body ((cdr f)))
       (define packed (open-output-bytes))
-      (define-values (read written crc) (deflate (open-input-bytes body) packed))
+      (define-values (read-count packed-count crc) (deflate (open-input-bytes body) packed))
       (define data (get-output-bytes packed))
-      (define offset (file-position out))
+      (define offset written)
       (define common (bytes-append (u16 20) (u16 #x0800) (u16 8) (u16 dos-time) (u16 dos-date)
                                    (u32 crc) (u32 (bytes-length data)) (u32 (bytes-length body))
                                    (u16 (bytes-length name)) (u16 0)))
-      (write-bytes (bytes-append (u32 #x04034b50) common name) out)
-      (write-bytes data out)
+      (emit! (bytes-append (u32 #x04034b50) common name))
+      (emit! data)
       (bytes-append (u32 #x02014b50) (u16 20) common (u16 0) (u16 0) (u16 0) (u32 0) (u32 offset) name)))
-  (define start (file-position out))
-  (for ([c (in-list central)]) (write-bytes c out))
-  (define size (- (file-position out) start))
-  (write-bytes (bytes-append (u32 #x06054b50) (u16 0) (u16 0) (u16 (length files)) (u16 (length files))
-                             (u32 size) (u32 start) (u16 0))
-               out)
-  (get-output-bytes out))
+  (define start written)
+  (for ([c (in-list central)]) (emit! c))
+  (emit! (bytes-append (u32 #x06054b50) (u16 0) (u16 0) (u16 (length files)) (u16 (length files))
+                       (u32 (- written start)) (u32 start) (u16 0))))
 
 ;; ~r-pad : string natural -> string   left-padded with zeros to a width
 (define (~r-pad s w) (string-append (make-string (max 0 (- w (string-length s))) #\0) s))

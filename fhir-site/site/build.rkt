@@ -58,16 +58,23 @@
           looked-up (make-hash) (make-hash) (hash-count base-data)))
 
 ;; source-files : Source -> (listof File)   the files Jekyll writes, sorted by path: the source's
-;; own, and the base's that the source does not have
+;; own, and the base's that the source does not have — but the official run's own products that
+;; it leaves in its pages folder (`run-products`), which are of the official site, not this one
 (define (source-files s)
   (define own (map path->string (site-files (source-src s))))
   (define own? (for/hash ([rel (in-list own)]) (values rel #t)))
   (define under
     (if (source-base s)
-        (for/list ([rel (in-list (map path->string (site-files (source-base s))))] #:unless (hash-ref own? rel #f)) rel)
+        (for/list ([rel (in-list (map path->string (site-files (source-base s))))]
+                   #:unless (or (hash-ref own? rel #f) (member rel run-products)))
+          rel)
         '()))
   (sort (append (for/list ([rel (in-list own)]) (cons rel #t)) (for/list ([rel (in-list under)]) (cons rel #f)))
         string<? #:key car))
+
+;; run-products : (listof string)   what the IG Publisher writes into its pages folder as it ends a
+;; run (the whole site as one archive: Publisher's "Build final .zip", into its temp folder)
+(define run-products '("full-ig.zip"))
 
 ;; file-path : Source File -> path   where a file is read from
 (define (file-path s f) (build-path (if (cdr f) (source-src s) (source-base s)) (car f)))

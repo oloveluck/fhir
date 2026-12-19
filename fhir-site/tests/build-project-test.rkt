@@ -123,6 +123,15 @@
   (let ([z (file->bytes (at "packaged-out" "site" "examples.json.zip"))])
     (check-equal? (subbytes z 0 4) #"PK\3\4")
     (check-true (regexp-match? #rx#"Patient-bob[.]json" z)))
+  ;; the whole site as one archive only when asked for, and gone when no longer asked for
+  (check-false (file-exists? (at "packaged-out" "site" "full-ig.zip")))
+  (build-project (at "packaged") (at "packaged-out") #:zip-site? #t)
+  (let ([z (file->bytes (at "packaged-out" "site" "full-ig.zip"))])
+    (check-true (regexp-match? #rx#"site/en/Patient-bob[.]html" z))
+    (check-true (regexp-match? #rx#"index[.]html" z))
+    (check-false (regexp-match? #rx#"site/full-ig[.]zip" z)))
+  (build-project (at "packaged") (at "packaged-out"))
+  (check-false (file-exists? (at "packaged-out" "site" "full-ig.zip")))
   ;; made again from nothing, the same bytes
   (build-project (at "packaged") (at "packaged-again"))
   (check-equal? (file->bytes (at "packaged-again" "site" "package.tgz")) (file->bytes (at "packaged-out" "site" "package.tgz"))))

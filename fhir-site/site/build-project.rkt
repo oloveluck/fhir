@@ -67,7 +67,7 @@
          (contract-out
           [build-project (->* (path-string? path-string?)
                               (#:jobs exact-positive-integer? #:snapshots (or/c 'own 'published) #:full? boolean?
-                               #:shell (or/c 'own 'template) #:now (or/c string? #f))
+                               #:shell (or/c 'own 'template) #:now (or/c string? #f) #:zip-site? boolean?)
                               built?)])
          site-worker)
 
@@ -250,18 +250,18 @@
 ;; `now` dates the guide when it is made here (else the time the build starts, the same in every
 ;; worker process)
 (define (build-project dir out #:jobs [jobs 1] #:snapshots [snapshots 'own] #:full? [full? #f] #:shell [shell 'own]
-                       #:now [now #f])
+                       #:now [now #f] #:zip-site? [zip-site? #f])
   ;; the worker processes a build starts are closed when it ends, however it ends
   (define pools '())
   (define (started pool) (set! pools (cons pool pools)) pool)
   (dynamic-wind
    void
-   (lambda () (build dir out jobs snapshots full? shell (or now (current-run-time)) started))
+   (lambda () (build dir out jobs snapshots full? shell (or now (current-run-time)) started zip-site?))
    (lambda () (for-each close-worker-pool pools))))
 
-;; build : path path natural symbol boolean symbol string (Pool -> Pool) -> Built   the build itself;
-;; `started` is told each pool of workers it starts
-(define (build dir out jobs snapshots full? shell now started)
+;; build : path path natural symbol boolean symbol string (Pool -> Pool) boolean -> Built   the build
+;; itself; `started` is told each pool of workers it starts; `zip-site?` asks for full-ig.zip
+(define (build dir out jobs snapshots full? shell now started zip-site?)
   (define phases '())
   (define (timed name thunk)
     (define t0 (current-inexact-milliseconds))
@@ -459,6 +459,15 @@
            (lambda ()
              (for ([f (in-list (project-package p pages site))])
                (write-if-changed! (build-path site (car f)) (as-bytes (cdr f)))))))
+  ;; ---- the whole site as one archive, when asked for (it costs seconds: the site is deflated
+  ;; again); made again whenever anything changed, as the package is
+  (define site-zip (build-path site "full-ig.zip"))
+  (cond
+    [(and zip-site? (not (and same-inputs? (null? made) (file-exists? site-zip))))
+     (timed "full-ig.zip" (lambda () (write-site-zip! p site)))]
+    ;; not asked for: one an earlier build made is not this site's
+    [(and (not zip-site?) (file-exists? site-zip)) (delete-file site-zip)]
+    [else (void)])
   ;; ---- what the next build needs
   (define all-reads
     (for*/hash ([(key ks) (in-hash units)] [(k u) (in-hash ks)] [read (in-list (cdr u))]) (values read #t)))
