@@ -24,6 +24,13 @@
                         '(("string" . "an OpenAPI schema's type and format (OpenAPI's word, not FHIR's)")
                           ("xml" . "what a CapabilityStatement's format holds for XML (a media type or its short name), looked for as text as the IG Publisher does"))))
      '()))
+  (test-case "site/package.rkt"
+    (check-equal?
+     (literal-problems (collection-file-path "site/package.rkt" "fhir")
+                       #:code-sets (append core:code-sets tools:code-sets)
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed '())
+     '()))
   (test-case "site/terminology-lists.rkt"
     (check-equal?
      (literal-problems (collection-file-path "site/terminology-lists.rkt" "fhir")

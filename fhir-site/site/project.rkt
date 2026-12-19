@@ -69,6 +69,7 @@
           [project-stubs (-> project? (listof (cons/c string? string?)))]
           [project-lists (-> project? (listof (cons/c string? string?)))]
           [project-guide-includes (-> project? (listof (cons/c string? string?)))]
+          [project-package (-> project? path-string? path-string? (listof (cons/c string? (or/c string? bytes?))))]
           [project-fragments (-> project? hash? (listof (cons/c string? string?)))]
           [dependency-order (-> (listof (cons/c string? string?)) (-> string? string? (listof (cons/c string? string?)))
                                 (listof (cons/c string? string?)))]))
@@ -811,6 +812,27 @@
           (if (null? (ig-parameter-values ig (code:ig-parameters "dataset")))
               (list (cons "../url-literals.json" "{}"))
               '())))
+
+;; project-package : Project path path -> (listof (cons name (or string bytes)))   the guide's NPM
+;; package and its manifest (fragments.rkt `guide-package`), made at the end of a build from what it
+;; wrote: the resources' JSON includes and OpenAPI files under `pages`, the pages of `site` (for
+;; spec.internals), and the publication request the project holds
+(define (project-package p pages site)
+  (define (file-or-false f) (and (file-exists? f) (file->bytes f)))
+  (define ig (project-ig p))
+  (guide-package ig (map cdr (guide-files (project-resources p)))
+                 #:example? (project-example? p) #:run-date (hash-ref ig 'date "")
+                 #:json (lambda (r) (resource-package-json (project-site p) r))
+                 #:include (lambda (name) (file-or-false (build-path pages "_includes" name)))
+                 #:page (lambda (name) (file-or-false (build-path pages name)))
+                 #:other (let ([f (build-path (project-dir p) "publication-request.json")])
+                           (if (file-exists? f) (list (cons "publication-request.json" (file->bytes f))) '()))
+                 #:targets (if (directory-exists? site)
+                               (for/list ([f (in-list (directory-list site))]
+                                          #:when (and (regexp-match? #rx"[.]html$" (path->string f))
+                                                      (file-exists? (build-path site f))))
+                                 (path->string f))
+                               '())))
 
 ;; project-guide-includes : Project -> (listof (cons name string))   the "Cross" fragments of the
 ;; guide as a whole (guide-includes.rkt): the cross-version analysis of an R4 or R4B guide over its

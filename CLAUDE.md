@@ -6772,3 +6772,19 @@ run and its exceptions named — after adding a code set to a core target, run e
 spec-driven test, not only the site's. Method: a fhir-site module edited and recompiled while the
 incremental law ran made the law fail with a contract error from the wrong export (a stale
 compiled dependent): the rule against editing during a law run is not about timings only.
+
+## The guide's NPM package (2026-12-19; `docs/ig-publisher-plan.md`, "The package")
+`fhir-site/site/package.rkt` writes `package.tgz` as HAPI's NPMPackageGenerator does (package.json,
+the resources, `openapi/`, `other/spec.internals` and the publication request, `.index.json`,
+`.index.db`), with `package.manifest.json` beside it. It is made at the END of a build from what
+the build wrote (`project-package` in project.rkt, called by build-project after the pages): the
+resources' JSON includes (their `{% raw %}` wrapper taken off), the OpenAPI files, the site's
+html pages (spec.internals' targets) — so nothing is derived twice, and a build where nothing
+changed skips it. Held to the official IPS package entry by entry: 118 of 124 the same bytes, the
+indexes the same, spec.internals the same paths in the same order; the six others named
+(`url` is the canonical, not the publisher's local folder; tool-version/tool-build name this
+toolkit; three resources already named). fhir-site now depends on db-lib (the index), lazily
+required. Method: a value read from the written JSON lacks what the publisher held in memory for
+a resource it writes as another type (an R5 ActorDefinition is a Basic: no url) — read such a
+resource's url and version from its published form; and a JSON file the publisher writes with its
+own writer ends in a newline, the SQLite schema text in CR LF.

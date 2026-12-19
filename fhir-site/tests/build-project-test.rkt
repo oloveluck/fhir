@@ -10,7 +10,7 @@
 ;;; fhir-site's own by default, the guide template's when asked for. And a build with worker
 ;;; processes: the same files as a build without.
 
-(require rackunit racket/file racket/list racket/string racket/path
+(require rackunit racket/file racket/list racket/string racket/path file/gunzip
          fhir/site/build-project
          "fixture-guide.rkt")
 
@@ -91,6 +91,37 @@
     (write-resource! (at "guide") stem (resource stem))
     (build-project (at "guide") (at "out"))
     (check-equal? (differing (tree (at "out")) first-tree) '() (string-append name ", undone"))))
+
+(test-case "the guide's NPM package beside the site"
+  (write-fixture! (at "packaged"))
+  (build-project (at "packaged") (at "packaged-out"))
+  ;; package-entries : path -> (listof (cons name bytes))   a package's files, in order
+  (define (package-entries f)
+    (define o (open-output-bytes))
+    (call-with-input-file f (lambda (in) (gunzip-through-ports in o)))
+    (define tar (get-output-bytes o))
+    (let loop ([at 0] [acc '()])
+      (define h (subbytes tar at (+ at 512)))
+      (if (zero? (bytes-ref h 0))
+          (reverse acc)
+          (let* ([name (bytes->string/utf-8 (car (regexp-match #rx#"^[^\0]*" h)))]
+                 [size (string->number (string-trim (bytes->string/utf-8 (subbytes h 124 135))) 8)])
+            (loop (+ at 512 (* 512 (quotient (+ size 511) 512)))
+                  (cons (cons name (subbytes tar (+ at 512) (+ at 512 size))) acc))))))
+  (define entries (package-entries (at "packaged-out" "site" "package.tgz")))
+  (define names (map car entries))
+  (check-equal? (first names) "package/package.json")
+  (check-equal? (take-right names 2) '("package/.index.json" "package/.index.db"))
+  (check-true (and (member "package/other/spec.internals" names) #t))
+  ;; every resource of the guide is there, an example among the examples, as its JSON file holds it
+  (check-true (and (member "package/examples/Patient-bob.json" names) #t))
+  (check-equal? (cdr (assoc "package/examples/Patient-bob.json" entries))
+                (let ([t (file->string (at "packaged-out" "pages" "_includes" "Patient-bob.json"))])
+                  (string->bytes/utf-8 (substring t 9 (- (string-length t) 12)))))
+  (check-true (file-exists? (at "packaged-out" "site" "package.manifest.json")))
+  ;; made again from nothing, the same bytes
+  (build-project (at "packaged") (at "packaged-again"))
+  (check-equal? (file->bytes (at "packaged-again" "site" "package.tgz")) (file->bytes (at "packaged-out" "site" "package.tgz"))))
 
 (test-case "a resource taken out of the guide leaves nothing behind"
   ;; the guide lists its resources, so this is another guide: everything is built again, and what

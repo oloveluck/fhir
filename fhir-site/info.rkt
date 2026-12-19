@@ -11,7 +11,7 @@
 (define pkg-desc "An implementation guide's web site from its FSH and JSON: Liquid and Markdown in Racket, the HL7 templates")
 (define pkg-authors '(oloveluck))
 (define license 'MIT)
-(define deps '("base" "fhir"))
+(define deps '("base" "fhir" "db-lib"))
 (define build-deps '("rackunit-lib"))
 (define raco-commands
   '(("fhir-site" (submod fhir/site/cli main) "build an implementation guide's web site from its project directory" #f)))

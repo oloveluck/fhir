@@ -77,6 +77,8 @@
          (only-in fhir/canonical canonical-url core-definition-url)
          (only-in fhir/site/json-html json-html json-compact json-download xml-size datatype-xml map-primitives)
          (only-in fhir/site/profile-csv profile-csv mappings-csv all-profiles-csv)
+                  (only-in fhir/site/package entry package-tgz package-json-text package-manifest-text spec-internals-text
+                  top-level-primitives)
          (only-in fhir/site/cross-version r5-definition as-basic publisher-types)
          (only-in fhir/site/table-images static-image named-background)
          (only-in fhir/site/pseudo-json pseudo-json)
@@ -113,7 +115,12 @@
           [guide-usage-stats-text (-> site? (listof hash?) string?)]
           [guide-terminology-lists (-> site? (listof hash?) (listof (cons/c string? string?)))]
           [guide-profiles-csv (-> site? (listof hash?) (listof (cons/c string? string?)))]
-          [escape-xml (-> (or/c string? #f) string?)]))
+          [guide-package (->* (hash? (listof hash?) #:example? (-> hash? any/c) #:run-date string?
+                                     #:include (-> string? (or/c bytes? #f)) #:page (-> string? (or/c bytes? #f)))
+                              (#:json (-> hash? bytes?) #:other (listof (cons/c string? bytes?)) #:targets (listof string?))
+                              (listof (cons/c string? (or/c string? bytes?))))]
+          [escape-xml (-> (or/c string? #f) string?)]
+          [resource-package-json (-> site? hash? bytes?)]))
 
 (struct per-language (plain each))
 
@@ -1678,6 +1685,136 @@
                 sd))
   (list (cons "../all-profiles.csv"
               (all-profiles-csv (sort sds string<? #:key (lambda (sd) (hash-ref sd 'id ""))) (site-xml s)))))
+
+;; guide-package : IG (listof Resource) #:example? #:run-date #:include #:page #:json #:other #:targets
+;;                 -> (listof (cons string (or string bytes)))
+;; the guide's NPM package beside the site (`package.tgz`, package.rkt) and its manifest
+;; (`package.manifest.json`), made from what the build has written: each resource is its JSON file
+;; as the site's include holds it (R.json, `include` of its name, its Liquid wrapper taken away),
+;; named by the type it is written as, an example in `examples/`; the guide first, then the rest by
+;; type and id as the publisher reads them; each CapabilityStatement's OpenAPI document (`page` of
+;; its name) in `openapi/`; `other/spec.internals`, where other guides find this one's pages
+;; (`targets`: the site's pages), and `other` (the project's publication request). Dated, and its
+;; files stamped, with the build's run date. A resource with no include is `json` of it. Needs no
+;; Site: made in the build's own process once the pages are rendered.
+(define (guide-package ig resources #:example? example? #:run-date run-date #:include include #:page page
+                       #:json [json-fallback #f] #:other [other '()] #:targets [targets '()])
+  (define (guide-of? r) (and (equal? (hash-ref r 'resourceType #f) "ImplementationGuide")
+                             (equal? (hash-ref r 'url #f) (hash-ref ig 'url #f))))
+  (define key (lambda (r) (cons (hash-ref r 'resourceType "") (hash-ref r 'id ""))))
+  (define ordered
+    (append (filter guide-of? resources)
+            (sort (filter (lambda (r) (not (guide-of? r))) resources)
+                  (lambda (a b) (let ([ka (key a)] [kb (key b)])
+                                  (or (string<? (car ka) (car kb))
+                                      (and (string=? (car ka) (car kb)) (string<? (cdr ka) (cdr kb)))))))))
+  ;; json-of : Resource -> bytes   a resource's compact JSON, as its include holds it
+  (define (json-of r)
+    (define base (format "~a-~a" (hash-ref r 'resourceType) (hash-ref r 'id)))
+    (define held (include (string-append base ".json")))
+    (if held
+        (let ([t (bytes->string/utf-8 held)])
+          (string->bytes/utf-8 (substring t (string-length "{% raw %}") (- (string-length t) (string-length "{% endraw %}")))))
+        (json-fallback r)))
+  (define jsons (for/list ([r (in-list ordered)]) (json-of r)))
+  (define resource-entries
+    (for/list ([r (in-list ordered)] [j (in-list jsons)])
+      (define written (let ([m (regexp-match #rx#"^{\"resourceType\":\"([^\"]*)\"" j)]) (if m (bytes->string/utf-8 (cadr m)) (hash-ref r 'resourceType))))
+      (entry (if (example? r) 'example 'resource) (format "~a-~a.json" written (hash-ref r 'id)) j)))
+  (define openapi-entries
+    (for*/list ([r (in-list ordered)] #:when (equal? (hash-ref r 'resourceType #f) "CapabilityStatement")
+                [name (in-value (format "~a.openapi.json" (hash-ref r 'id)))]
+                [b (in-value (page name))] #:when b)
+      (entry 'openapi name b)))
+  (define versions (let ([v (hash-ref ig 'fhirVersion '())]) (if (list? v) v (list v))))
+  (define date (package-date run-date))
+  (define canonical (or (canonical-of-guide ig) ""))
+  (define internals
+    (spec-internals-text
+     #:name (hash-ref ig 'packageId "") #:fhir-version (if (pair? versions) (car versions) "")
+     #:web canonical #:date (if (>= (string-length run-date) 10) (substring run-date 0 10) run-date)
+     #:date-time (string-append date (package-zone run-date))
+     #:paths (append* (for/list ([r (in-list ordered)] [j (in-list jsons)])
+                        (resource-paths r j canonical (guide-of? r)
+                                        (lambda (r) (published-resource r ig #:example? (and (example? r) #t) #:run-date run-date)))))
+     #:targets targets))
+  (list (cons "package.tgz"
+              (package-tgz (append resource-entries openapi-entries
+                                   (list (entry 'other "spec.internals" (string->bytes/utf-8 internals)))
+                                   (for/list ([o (in-list other)]) (entry 'other (car o) (cdr o))))
+                           #:package-json (package-json-text ig #:date date #:fhir-versions versions #:url canonical)
+                           #:mtime (run-seconds run-date)))
+        (cons "package.manifest.json" (package-manifest-text ig #:date date #:fhir-versions versions))))
+
+;; resource-package-json : Site Resource -> bytes   a resource's JSON as its include holds it,
+;; made anew (for a build that wrote no include for it)
+(define (resource-package-json s r)
+  (define p (published-resource r (site-ig s) #:example? (and ((site-example? s) r) #t) #:run-date (site-run-date s)))
+  (string->bytes/utf-8 (json-compact (download-form p r s #:pages? #t) (site-structure s))))
+
+;; resource-paths : Resource bytes string boolean (Resource -> Published) -> (listof (cons string string))   where a
+;; resource's page is, by each canonical it is known by (SpecMapManager.path, makeSpecFile): its url
+;; when that is not its place under the guide's canonical, its url with its version, and its place
+(define (resource-paths r json canonical guide? published)
+  (define j (top-level-primitives json))
+  (define type (hash-ref r 'resourceType ""))
+  (define id (hash-ref r 'id ""))
+  (define link (if guide? "index.html" (format "~a-~a.html" type id)))
+  (define place (format "~a/~a/~a" canonical type id))
+  ;; as the publisher holds it: a resource written as another type (an R5 ActorDefinition as a
+  ;; Basic) keeps its url and version
+  (define held (if (hash-ref j 'url #f) j (published r)))
+  (define (of k) (let ([v (hash-ref held k #f)]) (and (string? v) v)))
+  (define url (of 'url))
+  (define version (and url (of 'version)))
+  (append (if (and url (not (equal? url place))) (list (cons url link)) '())
+          (if (and url version) (list (cons (string-append url "|" version) link)) '())
+          (list (cons place link))))
+
+;; package-zone : string -> string   the run date's zone as Java's `Z` writes it ("+0000")
+(define (package-zone when)
+  (define ps (run-parts when))
+  (define off (if ps (list-ref ps 6) 0))
+  (define a (abs off))
+  (format "~a~a~a" (if (< off 0) "-" "+")
+          (pad2 (quotient a 60)) (pad2 (remainder a 60))))
+(define (pad2 n) (let ([t (number->string n)]) (if (< (string-length t) 2) (string-append "0" t) t)))
+
+;; canonical-of-guide : IG -> string|#f   the guide's canonical (its url before /ImplementationGuide/)
+(define (canonical-of-guide ig)
+  (define u (hash-ref ig 'url #f))
+  (and (string? u) (let ([m (regexp-match #rx"^(.*)/ImplementationGuide/[^/]*$" u)]) (if m (cadr m) u))))
+
+;; run-parts : string -> (list y mo d h mi s offset-minutes)|#f   a FHIR dateTime's parts
+(define (run-parts when)
+  (define m (regexp-match #px"^(\\d{4})-(\\d{2})-(\\d{2})(?:T(\\d{2}):(\\d{2})(?::(\\d{2}))?(?:[.]\\d+)?(Z|([+-])(\\d{2}):(\\d{2}))?)?" when))
+  (and m (let ([n (lambda (i) (if (list-ref m i) (string->number (list-ref m i)) 0))])
+           (list (n 1) (n 2) (n 3) (n 4) (n 5) (n 6)
+                 (if (list-ref m 8) (* (if (equal? (list-ref m 8) "-") -1 1) (+ (* 60 (n 9)) (n 10))) 0)))))
+
+;; package-date : string -> string   the run date as package.json writes it, "yyyyMMddHHmmss", in the
+;; zone it is given in
+(define (package-date when)
+  (define ps (run-parts when))
+  (if ps
+      (apply format "~a~a~a~a~a~a" (for/list ([v (in-list (take ps 6))] [w (in-list '(4 2 2 2 2 2))])
+                                    (let ([t (number->string v)]) (string-append (make-string (max 0 (- w (string-length t))) #\0) t))))
+      ""))
+
+;; run-seconds : string -> natural   the run date as seconds since 1970 (UTC), 0 for none
+(define (run-seconds when)
+  (define ps (run-parts when))
+  (if ps
+      (let*-values ([(y mo d h mi sec off) (apply values ps)]
+                    ;; days from 1970-01-01 to the date (the proleptic Gregorian calendar)
+                    [(yy) (if (<= mo 2) (sub1 y) y)]
+                    [(era) (quotient yy 400)]
+                    [(yoe) (- yy (* era 400))]
+                    [(doy) (+ (quotient (+ (* 153 (+ mo (if (> mo 2) -3 9))) 2) 5) (sub1 d))]
+                    [(doe) (+ (* yoe 365) (quotient yoe 4) (- (quotient yoe 100)) doy)]
+                    [(days) (+ (* era 146097) doe -719468)])
+        (max 0 (- (+ (* days 86400) (* h 3600) (* mi 60) sec) (* off 60))))
+      0))
 
 ;; download-form : Published Resource Site #:pages? boolean -> Published   a resource as written
 ;; (as-written), in the form the publisher's own types take (cross-version). The guide's lists its

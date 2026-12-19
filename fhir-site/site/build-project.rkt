@@ -452,6 +452,13 @@
                                                 #:stubs (append changed-stubs
                                                                 (filter (lambda (f) (not (included-name f))) changed-layer))
                                                 #:data data #:gone gone-files))]))))
+  ;; ---- the guide's NPM package, from what was written: made whenever the build runs (reading the
+  ;; resources' JSON back is a small part of a build), beside the pages
+  (unless (and same-inputs? (null? made) (file-exists? (build-path site "package.tgz")))
+    (timed "package"
+           (lambda ()
+             (for ([f (in-list (project-package p pages site))])
+               (write-if-changed! (build-path site (car f)) (as-bytes (cdr f)))))))
   ;; ---- what the next build needs
   (define all-reads
     (for*/hash ([(key ks) (in-hash units)] [(k u) (in-hash ks)] [read (in-list (cdr u))]) (values read #t)))

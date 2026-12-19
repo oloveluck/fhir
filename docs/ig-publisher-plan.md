@@ -862,7 +862,7 @@ ActorDefinition (the publisher's in-memory model of it is part R6: `capabilities
 their R5 form, with "X" anchors into R5's pages). A bare build still lacks the narratives of
 the four types this build redraws (actors, Bundles, the server statement, the operation;
 10 includes), the expansions only a terminology server makes
-(24), the spreadsheets (`.xlsx`), the Schematron, the package downloads; the XML and Turtle
+(24), the spreadsheets (`.xlsx`), the Schematron, the zips and the other packages (below); the XML and Turtle
 forms are out of scope.
 
 *The value set and code system lists* (`terminology-lists.rkt`; PublisherGenerator's
@@ -906,6 +906,32 @@ mappings to it (so a row is short by the mappings it lacks), a discriminator is 
 publisher builds the CSVs with XML on — which `json-html.rkt`'s `datatype-xml` writes from the
 same walk as the size count (definition order, `id` and an Extension's `url` as attributes). IPS:
 all 65 files byte for byte.
+
+*The package* (`package.rkt`; HAPI's `NPMPackageGenerator`, `NpmPackageIndexBuilder` and
+`PackageDependencyPlanner`, and the publisher's `SpecMapManager` and `makeSpecFile`):
+`package.tgz` and `package.manifest.json` beside the site, made at the end of a build from what it
+wrote (`project-package`: each resource's JSON include without its Liquid wrapper, the OpenAPI
+files, the site's pages) — so nothing is derived twice, and a build in which nothing changed does
+not make it again. In it: `package.json` (the dependencies as the planner plans them, the core
+package first), the resources (the guide first, then by type and id; an example in `examples/`;
+a resource the publisher writes as another type under that type's name), the OpenAPI files in
+`openapi/`, `other/spec.internals` (where a guide built on this one finds its pages) and the
+project's `publication-request.json`, then `.index.json` and `.index.db` (a SQLite file, its
+table made by the publisher's own text, lines and all). IPS, entry by entry against the official
+package: the same 124 names in the same order; 118 the same bytes; `.index.json` the same bytes,
+`.index.db` the same rows and schema, `spec.internals` the same paths in the same order and the
+same pages. The six that differ, each named: `package.json`'s `url` (the publisher writes its
+local output folder for a build that is not a publication, `file:///…`; this toolkit writes the
+guide's canonical, so no local path ships), `spec.internals`' `tool-version` and `tool-build`
+(this toolkit names itself) and its `targets` in name order (the publisher's are in the order
+its file system lists them), `.index.db`'s header bytes (SQLite's version), and three resources
+already named (the Server actor's R6 extension, the Consent narrative not ported, a naming
+system chosen in hash order). Not in it: the Schematron (`xml/`, next) and the publisher's QA
+files (`other/validation-summary.json`, `validation-oo.json`). Not made: the zips
+(`definitions.json.zip`, `examples.json.zip`, `csvs.zip`, `full-ig.zip`…), the version packages
+(`package.r4.tgz`, `package.r4b.tgz`, `package-combined.tgz`) and the language package. The
+archive itself differs by its gzip and its time stamps, so it is compared by entry. A full build
+of IPS takes 0.8 s more for it (gzip 0.3, the SQLite index 0.15).
 
 ## 5. Decisions for the owner
 
