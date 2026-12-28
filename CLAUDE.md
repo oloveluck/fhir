@@ -6885,9 +6885,15 @@ workspace, beside the nine verbs: Racket evaluated in a session whose names, wor
   (17 failures it did not want, and a 64 % HbA1c stored because a profile written is not a rule
   until it is enforced and nothing said so); after the fixes the second took 18 for a task of the
   same size (another clinic; 4 unwanted failures in 29 with its probing). Not a controlled
-  comparison, and nobody has compared `eval` with the nine verbs. What the second named is fixed
+  comparison (the next item is). What the second named is fixed
   since (columns in SELECT order, `check` taking all `keep!` takes, a reference to nobody said, wrong
   arguments answered with the usage line, `help` searching the text) and has not been tried again.
+- **Against the nine verbs** (`fhir-mcp/bench/eval-compare/`: PROTOCOL.md committed before the runs,
+  RESULTS.md): 40 sessions of one model, five tasks written by `eval`'s author, truth by construction. Both arms 20
+  of 20 right (the ceiling: no claim about correctness); `eval` 0.62 of the input tokens (0.55 to 0.69)
+  and 0.65 of the dollars, but 1.39 times the seconds and more failed calls (0.8 a session against 0.3).
+  Largest for writing (a third of the tokens), a sixth for a question or two. The pilot found that a server offering `eval`
+  alone still told its client about the nine tools (`session-instructions`, mcp/server.rkt).
 - **Found on the way**: the standalone `fhir-mcp` executable could not open a store — `build-tools.sh`
   did not list the store's modules for it, and `data: fhir.db` read as no data, with a warning only
   `check` shows. Listed now (as fhir-api's were), and `tools-smoke-test.sh` keeps a resource and
