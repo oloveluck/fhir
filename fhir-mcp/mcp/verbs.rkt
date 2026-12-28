@@ -18,7 +18,8 @@
          (only-in fhir/operation exn:fail:operation? exn:fail:operation-outcome)
          "workspace.rkt")
 
-(provide (contract-out [workspace-tools (-> hub? list?)]))
+(provide (contract-out [workspace-tools (-> hub? list?)]
+                       [answer-json (-> any/c string?)]))      ; an answer as JSON text, for eval.rkt
 
 ;; answer : thunk -> (values text error?)
 (define (answer thunk)

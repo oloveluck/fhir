@@ -6861,3 +6861,36 @@ header after an entry the handler leaves unread whose size is a whole number of 
 entry through, or let `#:filter` skip it; (3) the earlier IPS records were a faster machine: run the
 old code (a `git archive` of the module folder first on PLTCOLLECTS) before calling a change slower.
 
+## A session over MCP: the tool `eval` (2026-12-28)
+The owner: "I also want to add this eval capability over mcp to my FHIR racket library. I think it can
+be valuable there too" (after the same tool in their openEHR repository). One more way into the
+workspace, beside the nine verbs: Racket evaluated in a session whose names, words and data stay.
+- **`fhir-mcp/mcp/session.rkt`** is the vocabulary, over the hub's own procedures (what is kept is
+  staged and committed, so it is validated and leaves its Provenance): `resource resources fhirpath
+  cql sql vcl view run explain history describe operation check enforce! keep! write! pick help`.
+  Answers are VALUES: a resource its jsexpr, a table a list of rows (the columns' order is kept
+  beside a row, `orders`). **A guide's profiles are words** (`use`, over fhir/ig/guide; the core
+  types when a form first has a capitalised name): `(us-core-patient (name …))` is a valid resource
+  or an error; `use` puts the guide's package in the hub's context (`add-package!`), and `(use ".")`
+  makes words of the workspace's own profiles, with or without a sushi-config.yaml.
+- **`fhir-mcp/mcp/eval.rkt`**: `evaluate` (forms one by one, output captured, the first failure ends
+  them and says how many did not run, 120 s a call, 12,000 characters an answer), the tool, and
+  `interact` (`raco fhir-mcp repl`, piped too). **Not a sandbox**: it runs any code with the
+  process's permissions, so it is offered only when named (`--eval`, `--verbs eval`, `init --eval`) and
+  annotated destructive and open-world. The nine verbs and their byte ceiling are unchanged; `eval`
+  alone is about 3.1 KB of definition against 12.3.
+- `learn/session.md` (`learn://session`, `raco fhir guide session`) is a whole clinic in the session's
+  words; `tests/eval-test.rkt` runs every block of it, and the description's example as written.
+- **Two fresh agents** were given a clinic's task with nothing but the tool: the first took 72 calls
+  (17 failures it did not want, and a 64 % HbA1c stored because a profile written is not a rule
+  until it is enforced and nothing said so); after the fixes the second took 18 for a task of the
+  same size (another clinic; 4 unwanted failures in 29 with its probing). Not a controlled
+  comparison, and nobody has compared `eval` with the nine verbs. What the second named is fixed
+  since (columns in SELECT order, `check` taking all `keep!` takes, a reference to nobody said, wrong
+  arguments answered with the usage line, `help` searching the text) and has not been tried again.
+- **Found on the way**: the standalone `fhir-mcp` executable could not open a store — `build-tools.sh`
+  did not list the store's modules for it, and `data: fhir.db` read as no data, with a warning only
+  `check` shows. Listed now (as fhir-api's were), and `tools-smoke-test.sh` keeps a resource and
+  finds it. A session's first answer says such warnings.
+- Not done, named: deleting; `enforce!` of a published guide's profile by its word; a shorter way to
+  write a Quantity or a coding in a form.

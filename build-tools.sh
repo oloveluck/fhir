@@ -59,6 +59,10 @@ store="fhir/store/fhir-sqlite fhir/store/ig-server fhir/store/load fhir/store/fh
 # what the hub (fhir-mcp's, which the function server is built on) loads by name beside the languages
 hub="fml/project fml/print fsh/compile fsh/decompile fsh/ig fsh/instance-of fsh/project sql-on-fhir/compile fhir/store/bulk fhir/store/bundle fhir/store/census fhir/store/data-source fhir/store/ig-params fhir/package fhir/sd/sd-index fhir/conformance/validate"
 
+# what `eval` (fhir/mcp/eval) loads by name: the languages of the session's namespace, its own
+# vocabulary, and what that asks for when first used
+session="racket/base racket/list racket/string racket/match fhir/mcp/session fhir/mcp/eval fhir/ig/guide fhir/ig/describe fhirpath/parser/parse fhirpath/eval fhirpath/render fhir/serialize/from-json fhir/result/result"
+
 # tool | the module its raco command runs | the modules it loads by name
 tools=(
   "fhirpath|fhirpath/cli|$towers fhir/r6/types"
@@ -75,10 +79,10 @@ tools=(
   # store/build.rkt and what it asks by name
   "fhir-server|fhir/server-cli|$towers fhir/r6/schemas fhir/r6/types fhir/store/ig-params fhir/spec-package fhir/package-set fhir/conformance/validate fhir/sd/sd-index fhir/store/ig-plan fml/operations cql/operations fhir/questionnaire/operations fhir/reasoning/operations fhirpath/expression cql/expression fhir/store/build fhir/auth/authority fhir/auth/compartment fhir/package cql/fhir-values fhir/reasoning/defined-operation $store"
   "fhir-lsp|fhir/lsp-cli|$towers $languages fml/project"
-  "fhir-mcp|fhir/mcp-cli|$towers fhir/r6/types $workspaces $cqlmodels fml/project fml/print $operations"
+  "fhir-mcp|fhir/mcp-cli|$towers fhir/r6/types $workspaces $cqlmodels $hub $operations $store $session"
   # the function server (clients/python's wheel carries this one): the hub's languages and
   # operations, and the store behind a `data` that names one
-  "fhir-api|fhir/api-cli|$towers fhir/r6/types $workspaces $cqlmodels $hub $operations $store"
+  "fhir-api|fhir/api-cli|$towers fhir/r6/types $workspaces $cqlmodels $hub $operations $store $session"
 )
 
 # installed? : module-path -> status   the module's source file exists in an installed collection

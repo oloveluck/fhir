@@ -86,6 +86,8 @@ run "fhir-lsp: check a map"                  '^$|no problems|ok'          fhir-l
 run "fhir-mcp: a workspace"                  'workspace.yaml'             fhir-mcp init ws
 run "fhir-mcp: the tools"                    'stage'                      fhir-mcp tools
 run "fhir-mcp: a call"                       'fhirVersion|problems|files' fhir-mcp call check --workspace ws
+# the store: a build that lacked its code opened every fhir.db as no data at all
+run "fhir-mcp: a workspace's store, in a session" 'kept: 1'            fhir-mcp call eval --eval --workspace ws "code=(keep! (Patient (id \"ann\") (name (family \"Lee\")))) (printf \"kept: ~a\" (length (resources \"Patient\")))"
 run "fhir-api: the functions"                '^compile — '                fhir-api functions
 run "fhir-api: one call"                     '"values":\["Lee"\]'          fhir-api call fhirpath '{"expression":"name.family","resource":{"resourceType":"Patient","name":[{"family":"Lee"}]}}'
 run "fhir-api: a profile checked"            'is not an element of Patient' fhir-api call compile '{"files":{"p.fsh":"Profile: P\nParent: Patient\n* nmae 1..1\n"}}'

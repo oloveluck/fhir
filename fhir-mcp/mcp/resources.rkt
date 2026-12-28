@@ -129,6 +129,7 @@
     ("sql-on-fhir" . "SQL on FHIR ViewDefinitions: tables from resources; cheat sheet, links to the specification")
     ("ig" . "The implementation guide (sushi-config.yaml): the workspace's package id, canonical, version, dependencies and global profiles as one file, compiled to the ImplementationGuide that lists what the workspace defines; cheat sheet, worked example")
     ("capability" . "FHIR servers you declare (#lang fhir/capability): resources, interactions, search parameters, operations (new ones, and $validate, $expand, $transform … by reference); served over the workspace's SQLite store; cheat sheet, worked example")
+    ("session" . "The workspace as a Racket session, which the tool `eval` and `raco fhir-mcp repl` evaluate in: a whole clinic from a rule to an answer, in its own words")
     ("search" . "FHIR search syntax for query(\"search\"); link to the FHIR search specification")
     ("racket" . "FHIR in a Racket program, no server: the pipeline template, each piece checked, the API main.rkt uses, errors, versions")))
 ;; learn-text : topic -> string|#f   a language's own guide (`<id>/workspace`'s `guide`, kept and

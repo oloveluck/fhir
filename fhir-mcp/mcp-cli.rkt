@@ -12,6 +12,7 @@
 ;;;   raco fhir-mcp tools [same flags]   the tools offered, with their schemas (JSON)
 ;;;   raco fhir-mcp call <tool> ['<json arguments>'] [same flags]   run one tool, print its text (exit 1 on error)
 ;;;   raco fhir-mcp batch [<file> | -] [same flags]   many calls in one process, one per line
+;;;   raco fhir-mcp repl                 the workspace as a Racket session (mcp/session.rkt)
 ;;;   raco fhir-mcp export [--check]     the store's definitions as text in the `export` directory
 ;;;   raco fhir-mcp guide [<topic>]      a learn:// guide as text (the topics, without one): every
 ;;;                                      language's guide and the workspace's, with no server running
@@ -21,27 +22,30 @@
          (only-in fhir/subcommands run-subcommands usage-error)
          (only-in fhir/suggest did-you-mean)
          (only-in fhir/release release-of release-version fhir-version-list)
-         "mcp/server.rkt" "mcp/tools.rkt" "mcp/workspace.rkt" "mcp/verbs.rkt"
+         "mcp/server.rkt" "mcp/tools.rkt" "mcp/workspace.rkt" "mcp/verbs.rkt" racket/lazy-require
          racket/match (only-in "mcp/resources.rkt" current-result-resources learn-topics learn-text guide-blocks guide-block-text)
          (only-in "mcp/trail.rkt" current-agent))
+
+(lazy-require ["mcp/eval.rkt" (eval-tool interact)])
 
 (provide call-command batch-command    ; for the warm process (mcp-daemon.rkt)
          main)                          ; the whole command, for a program that carries it (`fhir-api mcp …`)
 
-(define flags "[--workspace <dir>] [--package <tgz|name>]… [--data <dir|file|url>] [--verbs v,…] [--indent]")
+(define flags "[--workspace <dir>] [--package <tgz|name>]… [--data <dir|file|url>] [--verbs v,…] [--eval] [--indent]")
 (define usages
   `(("serve" ,(format "raco fhir-mcp [serve] ~a   the server over stdin/stdout" flags))
     ("tools" ,(format "raco fhir-mcp tools ~a   the tools and their schemas" flags))
     ("call"  ,(format "raco fhir-mcp call <tool> ['<json>' | -] [key=value | key=@file | key:=<json> | key:=@file.json]… ~a   run one tool: arguments as a JSON object (- reads it from stdin) and/or one by one, a file's text with @" flags))
     ("batch" ,(format "raco fhir-mcp batch [<file> | -] ~a   many calls in one process: one per line, `<tool> key=value key=@file key:=<json> …` (quoted as a shell would, \\n inside double quotes a newline; # starts a comment; a line starting with ! is expected to fail), each answer after a `### <line>` header" flags))
+    ("repl" ,(format "raco fhir-mcp repl ~a   the workspace as a Racket session, at a terminal or over what is piped in: what the tool `eval` evaluates in" flags))
     ("export" ,(format "raco fhir-mcp export [--check] ~a   write the store's definitions as text into workspace.yaml's `export` directory (a commit of definitions does it); --check writes nothing and exits 1 when the directory is not up to date (for CI)" flags))
-    ("init"  "raco fhir-mcp init [<dir>] [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4]   make a directory a workspace an agent can use: workspace.yaml (data: fhir.db, a SQLite FHIR store), .mcp.json, CLAUDE.md")
+    ("init"  "raco fhir-mcp init [<dir>] [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4] [--eval]   make a directory a workspace an agent can use: workspace.yaml (data: fhir.db, a SQLite FHIR store), .mcp.json (with --eval, the tool eval too), CLAUDE.md")
     ("guide" "raco fhir-mcp guide [<topic> [--blocks | --block N|name]]   a guide (learn://<topic>) as text, its code blocks listed, or one (to save as a file); without a topic, the topics")))
 
 ;; An Opts is (opts workspace packages data rest indent? verbs), verbs #f (all) or a list of names
-(struct opts (workspace packages data rest indent? verbs))
+(struct opts (workspace packages data rest indent? verbs eval?))
 (define (read-flags args)
-  (let loop ([as args] [o (opts #f '() #f '() #f #f)])
+  (let loop ([as args] [o (opts #f '() #f '() #f #f #f)])
     (match-args as o loop)))
 (define (match-args as o loop)
   (cond [(null? as) (struct-copy opts o [packages (reverse (opts-packages o))] [rest (reverse (opts-rest o))])]
@@ -49,6 +53,7 @@
         [(and (equal? (car as) "--package") (pair? (cdr as))) (loop (cddr as) (struct-copy opts o [packages (cons (cadr as) (opts-packages o))]))]
         [(and (equal? (car as) "--data") (pair? (cdr as))) (loop (cddr as) (struct-copy opts o [data (cadr as)]))]
         [(equal? (car as) "--indent") (loop (cdr as) (struct-copy opts o [indent? #t]))]
+        [(equal? (car as) "--eval") (loop (cdr as) (struct-copy opts o [eval? #t]))]
         [(and (equal? (car as) "--verbs") (pair? (cdr as)))
          (loop (cddr as) (struct-copy opts o [verbs (string-split (cadr as) ",")]))]
         [else (loop (cdr as) (struct-copy opts o [rest (cons (car as) (opts-rest o))]))]))
@@ -58,20 +63,23 @@
   (define dir (or (opts-workspace o) (current-directory)))
   (unless (directory-exists? dir) (eprintf "fhir-mcp: no such directory: ~a\n" dir) (exit 2))
   (define h (open-hub dir #:data (opts-data o) #:packages (opts-packages o)))
-  (define tools (offered (workspace-tools h) (opts-verbs o)))
+  (define tools (offered h (opts-verbs o) (opts-eval? o)))
   (parameterize ([current-result-resources (cons (lambda () (hub-result-uris h)) (lambda (u) (hub-read-result h u)))])
     (with-hub h (lambda () (k h tools)))))
 
-;; offered : (listof Tool) (listof string) | #f -> (listof Tool)   the tools --verbs names, in the
-;; workspace's order; a name that is no verb is a usage error naming the verbs
-(define (offered tools names)
-  (cond [(not names) tools]
-        [else
-         (define known (map tool-name tools))
-         (for ([n (in-list names)] #:unless (member n known))
-           (eprintf "fhir-mcp: --verbs: `~a` is not a verb~a (the verbs: ~a)\n" n (did-you-mean n known) (string-join known ", "))
-           (exit 2))
-         (filter (lambda (t) (member (tool-name t) names)) tools)]))
+;; offered : hub (listof string) | #f boolean -> (listof Tool)   the tools --verbs names, in the
+;; workspace's order; a name that is no verb is a usage error naming the verbs. `eval` runs any code
+;; with this process's permissions, so it is there only when named: --eval, or among --verbs
+(define (offered h names eval?)
+  (define verbs (workspace-tools h))
+  (define known (map tool-name verbs))
+  (for ([n (in-list (or names '()))] #:unless (or (equal? n "eval") (member n known)))
+    (eprintf "fhir-mcp: --verbs: `~a` is not a verb~a (the verbs: ~a, eval)\n" n (did-you-mean n (cons "eval" known)) (string-join known ", "))
+    (exit 2))
+  (append (kept-tools verbs names)
+          (if (or eval? (and names (member "eval" names))) (list (eval-tool h)) '())))
+
+(define (kept-tools tools names) (if names (filter (lambda (t) (member (tool-name t) names)) tools) tools))
 
 ;; only-flags : command opts -> opts   a word that is not a flag is a usage error
 (define (only-flags cmd o)
@@ -83,6 +91,11 @@
 
 (define (tools-command args)
   (with-workspace (only-flags "tools" (read-flags args)) (lambda (h tools) (write-json (hasheq 'tools (map tool->jsexpr tools))) (newline))))
+
+;; repl-command : args -> void   exit 1 when a piped form failed
+(define (repl-command args)
+  (set-box! current-agent (or (getenv "FHIR_MCP_AGENT") "raco fhir-mcp repl"))
+  (with-workspace (only-flags "repl" (read-flags args)) (lambda (h tools) (exit (if (interact h) 0 1)))))
 
 ;; export-command : args -> void   the text export written, or (--check) compared
 (define (export-command args)
@@ -277,7 +290,7 @@
 ;; init-command : args -> void   a directory made ready for an agent (mcp/init.rkt); one line per file
 (define (init-command args)
   (define-values (dir fv)
-    (let loop ([as args] [dir #f] [fv "4.0.1"])
+    (let loop ([as (remove "--eval" args)] [dir #f] [fv "4.0.1"])
       (cond [(null? as) (values (or dir ".") fv)]
             [(and (equal? (car as) "--fhir-version") (pair? (cdr as)))
              ;; written as the release's own version, whichever way it was named (6.0.0, R6)
@@ -286,7 +299,7 @@
                                         (usage-error "fhir-mcp" usages "init" (format "--fhir-version ~a: ~a" (cadr as) fhir-version-list)))))]
             [(and (not dir) (not (regexp-match? #rx"^-" (car as)))) (loop (cdr as) (car as) fv)]
             [else (usage-error "fhir-mcp" usages "init" (format "unexpected ~a" (car as)))])))
-  (for ([r (in-list (init-workspace! dir #:fhir-version fv))])
+  (for ([r (in-list (init-workspace! dir #:fhir-version fv #:eval? (and (member "--eval" args) #t)))])
     (printf "~a ~a\n" (if (eq? (cdr r) 'written) "wrote" "kept ") (path->string (build-path dir (car r)))))
   (printf "The data is ~a, a SQLite FHIR store: stage and commit write it; raco fhir-server load ~a <dir> imports FHIR JSON.\nFrom an MCP client (Claude Code reads .mcp.json in ~a), or from the shell: raco fhir-mcp call <tool> … (run in ~a, or with --workspace ~a).\nGuides: raco fhir guide workspace (the MCP client reads them as learn://workspace).\n"
           (path->string (build-path dir "fhir.db")) (path->string (build-path dir "fhir.db")) dir dir dir))
@@ -332,7 +345,7 @@
      (exit 0)]
     [(or (null? args) (regexp-match? #rx"^--" (car args))) (serve-command args)]
     [else (run-subcommands "fhir-mcp" usages
-                           (hash "serve" serve-command "tools" tools-command "call" call-command "batch" batch-command "init" init-command "guide" guide-command "export" export-command)
+                           (hash "serve" serve-command "tools" tools-command "call" call-command "batch" batch-command "repl" repl-command "init" init-command "guide" guide-command "export" export-command)
                            args)]))
 
 (module+ main
@@ -342,8 +355,8 @@
   (require rackunit racket/file)
   ;; --verbs keeps the named tools, in the workspace's order
   (let ([ts (for/list ([n '("query" "describe" "stage")]) (tool n "" (hasheq) void))])
-    (check-equal? (map tool-name (offered ts '("describe" "query"))) '("query" "describe"))
-    (check-equal? (length (offered ts #f)) 3)
+    (check-equal? (map tool-name (kept-tools ts '("describe" "query"))) '("query" "describe"))
+    (check-equal? (length (kept-tools ts #f)) 3)
     (check-equal? (opts-verbs (read-flags '("--verbs" "query,describe"))) '("query" "describe")))
   ;; key=@file reads the file's text and keeps its name, so a stage's errors name the file
   (define f (make-temporary-file "args-~a.fsh"))

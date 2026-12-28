@@ -13,8 +13,9 @@
 
 (provide
  (contract-out
-  ;; init-workspace! : dir [#:fhir-version] -> (listof (cons file 'written|'kept))
-  [init-workspace! (->* (path-string?) (#:fhir-version string?) (listof (cons/c string? symbol?)))]
+  ;; init-workspace! : dir [#:fhir-version #:eval?] -> (listof (cons file 'written|'kept))
+  ;; #:eval? registers the server with its session offered beside the nine tools (mcp/eval.rkt)
+  [init-workspace! (->* (path-string?) (#:fhir-version string? #:eval? boolean?) (listof (cons/c string? symbol?)))]
   ;; mcp-server-entry : -> jsexpr   how a client starts this server over the current directory
   [mcp-server-entry (-> hash?)]))
 
@@ -63,7 +64,7 @@
                  "Without the MCP tools, from the shell: `" guide " workspace` (or `" guide " fsh`, `… cql`, …) prints a\n"
                  "guide, and `" tool " call <tool> key=value …` (or `" tool " batch -`, one call per line) runs a tool.\n"))
 
-(define (init-workspace! dir #:fhir-version [fv "4.0.1"])
+(define (init-workspace! dir #:fhir-version [fv "4.0.1"] #:eval? [eval? #f])
   (make-directory* dir)
   ;; put! : name thunk -> (cons name 'written|'kept)   the file unless it is already there
   (define (put! name write-it)
@@ -73,7 +74,7 @@
   (define (text s) (lambda (p) (call-with-output-file p (lambda (o) (write-string s o)) #:exists 'error)))
   (list (put! "workspace.yaml" (text (workspace-yaml fv)))
         (put! ".mcp.json" (lambda (p) (call-with-output-file p #:exists 'error
-                                        (lambda (o) (write-json (hasheq 'mcpServers (hasheq 'fhir (mcp-server-entry))) o)
+                                        (lambda (o) (write-json (hasheq 'mcpServers (hasheq 'fhir (let ([e (mcp-server-entry)]) (if eval? (hash-set e 'args (append (hash-ref e 'args) '("--eval"))) e)))) o)
                                                     (newline o)))))
         (put! "CLAUDE.md" (text (claude-md)))
         ;; what the tools keep between calls and the store are not sources: git cannot diff or merge
@@ -100,5 +101,9 @@
   ;; a second run keeps everything; an existing file is never overwritten
   (void (call-with-output-file (build-path d "CLAUDE.md") (lambda (o) (write-string "mine" o)) #:exists 'truncate))
   (check-equal? (map cdr (init-workspace! d)) '(kept kept kept kept))
+  (let ([e (make-temporary-file "init-eval-~a" 'directory)])
+    (init-workspace! e #:eval? #t)
+    (check-equal? (last (hash-ref (hash-ref (hash-ref (call-with-input-file (build-path e ".mcp.json") read-json) 'mcpServers) 'fhir) 'args)) "--eval")
+    (delete-directory/files e))
   (check-equal? (file->string (build-path d "CLAUDE.md")) "mine")
   (delete-directory/files d))

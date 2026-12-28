@@ -150,6 +150,31 @@ the shell too (@secref["shell"]).
 The split between @tt{stage} and @tt{commit} is deliberate. Staging shows what would change and
 whether it is allowed, and changes nothing; only a stage with no errors can be committed.
 
+@section[#:tag "session"]{One tool instead: a session}
+
+Each of the nine tools answers with text, so an agent that wants to use one answer in the next
+question has to copy it. There is a tenth tool, @tt{eval}, that works differently: it evaluates Racket in
+a session over the same workspace, where names and data stay from one call to the next.
+
+@verbatim|{(use "hl7.fhir.us.core")
+(define ann (us-core-patient (id "ann") (identifier (system "http://clinic.example/mrn") (value "1"))
+                             (name (given "Ann") (family "Lee")) (gender female)))
+(keep! ann #:why "registered at the front desk" #:by "Front desk")
+(fhirpath "name.family" (resources "Patient?gender=female"))}|
+
+The profiles of an implementation guide are words here, so a mistake in a resource is refused when
+it is written. What is kept is checked and recorded just as @tt{stage} and @tt{commit} do it.
+
+It is off unless you ask for it, because it is not a sandbox: @bold{the code an agent sends runs with your files
+and your permissions}, as it would in a shell. Give it to an agent you would trust with one.
+
+@verbatim|{raco fhir-mcp init --eval my-workspace     # register it for an agent, beside the nine tools
+raco fhir-mcp --eval                       # the server with it
+raco fhir-mcp --verbs eval                 # the server with it alone: a quarter of the tool text
+raco fhir-mcp repl                         # the same session at your own terminal}|
+
+@tt{raco fhir guide session} is one page that goes from a rule to a corrected result.
+
 @section[#:tag "files"]{The files an agent writes}
 
 The file's ending says which language it is in.

@@ -45,7 +45,7 @@
 ;; the database library, loaded when a store is first read (sql.rkt says why)
 (lazy-require [db (sqlite3-connect query-list disconnect)])
 
-(provide (struct-out hub) (struct-out stored) (struct-out change) (struct-out staged) hub-root open-hub data-remote? call-allowing-remote-writes
+(provide (struct-out hub) (struct-out stored) (struct-out change) (struct-out staged) hub-root open-hub add-package! data-remote? call-allowing-remote-writes
          configure! use-source! source-resources open-place store-file? data-store-path open-store with-hub guide-file? current-manifest current-repository hub-manifest sql-known path-string rel from-here at-root?
          inside argument-source shown-path path-from-here files-by-language refresh! settle! settled? refresh-unless-settled! problems-of problem-json count-severity
          state-dir saved-names next-number save-state! staged->jsexpr store! result-of result-of* stage-of
@@ -53,7 +53,7 @@
          use-data! hub-defined)
 
 (struct hub ([ws #:mutable] [warnings #:mutable] [packages #:mutable] [data #:mutable] [data-label #:mutable]
-             data-override extra-packages
+             data-override [extra-packages #:mutable]
              cache                    ; language -> Compiled (below): what its files were found to define
              [diagnostics #:mutable]  ; every problem of the last refresh
              results stages           ; uri -> Stored ; id -> Staged (in memory; saved in .fhir-mcp/ too)
@@ -436,6 +436,13 @@
 (struct compiled (files basis resources diagnostics))
 ;; same-resources? : (listof resource) (listof resource) -> boolean   the very same resources, in order
 (define (same-resources? a b) (and (= (length a) (length b)) (andmap eq? a b)))
+
+;; add-package! : hub package -> void   one more package in context, for as long as this hub is open
+(define (add-package! h p)
+  (unless (member p (hub-extra-packages h))
+    (set-hub-extra-packages! h (append (hub-extra-packages h) (list p)))
+    (configure! h (hub-root h))
+    (refresh! h)))
 
 ;; refresh! : hub -> void   every language's artifacts (recomputed only where a file changed),
 ;; registered, and every problem collected
