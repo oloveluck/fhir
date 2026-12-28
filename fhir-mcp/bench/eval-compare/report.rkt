@@ -1,0 +1,31 @@
+#lang racket/base
+
+;;; report.rkt — PROTOCOL.md's numbers from the sessions of a run: `racket report.rkt <sessions.jsonl>`.
+
+(require racket/list racket/file racket/string json)
+(define sessions (map string->jsexpr (file->lines (vector-ref (current-command-line-arguments) 0))))
+(define (of arm [t #f]) (filter (lambda (s) (and (equal? (hash-ref s 'arm) arm) (or (not t) (equal? (hash-ref s 'task) t)))) sessions))
+(define (mean l) (/ (apply + l) (max 1 (length l)) 1.0))
+(define (column k ss) (map (lambda (s) (hash-ref s k)) ss))
+(define names (remove-duplicates (column 'task sessions)))
+(define (k n) (format "~ak" (/ (round (/ n 100.0)) 10)))
+(define (show n places) (let ([e (expt 10 places)]) (format "~a" (/ (round (* n e 1.0)) e))))
+(define (row label a)
+  (printf "| ~a | ~a | ~a of ~a | ~a | ~a | ~a | ~a | ~a | $~a |\n" label (if (equal? (hash-ref (car a) 'arm) "eval") "eval" "nine tools")
+          (count (lambda (s) (hash-ref s 'right)) a) (length a) (k (mean (column 'input a))) (k (mean (column 'output a))) (show (mean (column 'calls a)) 1) (show (mean (column 'failed a)) 1)
+          (show (mean (column 'seconds a)) 0) (show (mean (column 'usd a)) 3)))
+(printf "| Task | Arm | Right | Input tokens | Output tokens | Calls | Failed calls | Seconds | Cost |\n|---|---|---|---|---|---|---|---|---|\n")
+(for* ([t names] [arm '("eval" "nine")]) (row t (of arm t)))
+(for ([arm '("eval" "nine")]) (row "**all**" (of arm)))
+;; the ratio of the arms' means, runs resampled within task and arm
+(random-seed 1)
+(define (resampled l) (for/list ([_ l]) (list-ref l (random (length l)))))
+(define (ratio key pick)
+  (/ (mean (append* (for/list ([t names]) (pick (column key (of "eval" t)))))) (mean (append* (for/list ([t names]) (pick (column key (of "nine" t))))))))
+(newline)
+(for ([key '(input output calls seconds usd)])
+  (define rs (sort (for/list ([_ 10000]) (ratio key resampled)) <))
+  (printf "eval / nine tools, ~a: ~a (95% interval ~a to ~a)\n" key (show (ratio key values) 2) (show (list-ref rs 250) 2) (show (list-ref rs 9749) 2)))
+(define wrong (filter (lambda (s) (not (hash-ref s 'right))) sessions))
+(newline)
+(for ([s wrong]) (printf "wrong: ~a ~a ~a: ~a\n" (hash-ref s 'task) (hash-ref s 'arm) (hash-ref s 'run) (string-join (hash-ref s 'wrong) "; ")))
