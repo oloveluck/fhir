@@ -39,7 +39,13 @@
     "A FHIR server is a <name>.capability.rkt file (#lang fhir/capability): run serves it over the same store. "
     "Data you have not seen: describe(\"data\"), describe(\"data/<Type>\"), query(\"find\", words) first. "
     "Read learn://fhir and learn://workspace first, and learn://<language> (fsh, cql, fhirpath, vcl, fml, sql-on-fhir, capability, search) before writing a language: each has a cheat sheet and links to its official specification.")))
-(provide current-server-instructions)
+;; what it is told when the session is the only tool: the text above names tools it would not have
+(define session-instructions
+  (string-append
+   "A FHIR workspace, worked in one tool: `eval`, a Racket session whose names and data stay between calls; its description is the vocabulary. "
+   "What is kept is validated and leaves a Provenance: give it a reason. Data you have not seen: (describe \"data\") first. "
+   "(help 'session) is a whole piece of work from start to finish; (help 'cql), (help 'fsh) … are the languages' guides."))
+(provide current-server-instructions session-instructions)
 ;; the protocol revisions this server speaks, newest first. What it uses of the protocol (tools,
 ;; resources, prompts, instructions) reads the same in each; tool annotations are 2025-03-26's and
 ;; are ignored by an older client.

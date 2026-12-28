@@ -87,7 +87,10 @@
   o)
 
 (define (serve-command args)
-  (with-workspace (only-flags "serve" (read-flags args)) (lambda (h tools) (serve tools))))
+  (with-workspace (only-flags "serve" (read-flags args)) (lambda (h tools)
+                                                               (if (equal? (map tool-name tools) '("eval"))
+                                                                   (parameterize ([current-server-instructions session-instructions]) (serve tools))
+                                                                   (serve tools)))))
 
 (define (tools-command args)
   (with-workspace (only-flags "tools" (read-flags args)) (lambda (h tools) (write-json (hasheq 'tools (map tool->jsexpr tools))) (newline))))
