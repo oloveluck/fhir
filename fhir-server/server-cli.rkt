@@ -155,7 +155,7 @@
          (for ([r (in-list published)])
            (define why (substring (cdr r) (string-length "stored as published: ")))
            (printf "  ~a: ~a\n" (car r) (if (> (string-length why) 160) (string-append (substring why 0 160) "…") why)))))
-     (printf "~a IG requirement(s) not met (raco fhir-server serve-ig ~a --gaps); ~a of them SHALL\n"
+     (printf "~a IG requirement(s) not met (fhir-server serve-ig ~a --gaps); ~a of them SHALL\n"
              (length gaps) ig (length (filter (lambda (g) (equal? (list-ref (gap->list g) 3) "SHALL")) gaps)))
      (define bearer (opt "--bearer" #f))
      (define authority (smart-authority (opt "--auth" #f) ((dynamic-require 'fhir/store/ig-plan 'ig-plan-core-tgz) (srv-plan srv))))

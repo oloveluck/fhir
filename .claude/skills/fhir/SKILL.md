@@ -129,7 +129,8 @@ files are its project (profiles, value sets, a few examples), compiled and check
 patient written there and staged too is a duplicate id. The trail names the agent `raco fhir-mcp call` unless `commit … agent="intake desk"` (or `FHIR_MCP_AGENT`) names who is writing; `agent=Practitioner/dr-ng` makes it a reference to that resource (the Provenance's `agent.who`). `describe … as=trail` shows a source file from where you call it (`patients.fsh`); SQL's `trail` keeps the workspace's own form (`../patients.fsh`), the same from anywhere. A capability
 app that `run` serves lives as long as the process that ran it: from the shell, serve it with
 `raco fhir-server serve app.capability.rkt --port 8080 --store fhir.db`.
-Not installed: the README's "Getting the tools" (Racket 9, then `raco pkg install` of the repositories).
+Not installed: `curl -fsSL https://raw.githubusercontent.com/oloveluck/fhir/main/install.sh | sh` puts the tools in
+`~/.local/bin`, without Racket (then each command here is typed without `raco`); from source, the README's "Build from source".
 
 Files in the workspace are its files: one you put there yourself is used as it is (`run path=…`
 reads it); `write` saves a file and answers its problems in the same call, `check` answers every

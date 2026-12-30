@@ -10,62 +10,56 @@ that only rises. The languages' own suites are in their repositories: [fsh](http
 
 | Suite | What it checks | Result |
 |---|---|---|
-| Round-trip, R5 and R4 core packages | every resource parses into the typed model and serialises back unchanged | R5 2968/2968 and 77 test-case examples; R4 4581/4581 and 72 |
-| IG examples (US Core 9.0.0, IPS 2.0.1) | every published example parses and round-trips | 274/274 |
-| IG validation (US Core, IPS, CRMI) | every example validates against the IG profiles it claims, with no false error | 330/330 clean (216 + 44 + 70) |
-| Validator differential (fhir-test-cases validator, with the Java validator's recorded outcomes) | each case's verdict against the reference's | no false positives; 22 of 26 invalid cases caught |
-| Validator against HL7's, on changed examples (six US Core 9.0.0 profiles: 28 published examples and 713 copies with one change each, judged by HL7's Java validator; `fhir-examples/value-experiment/verify/profile-cases.rkt`) | each resource's verdict against HL7's | 740 of 741 the same; none refused that HL7's passes (659 before the misses on the sample cases were fixed). The next six profiles, 3,145 cases: 3,111 the same and 5 refused that HL7's passes, all one cause (a best practice rule reported as an error); after it 3,116, none refused; the 29 passes read (three causes, fixed): 3,145 |
-| Invariants over the R5 core package | no error-level invariant violation on a valid resource | 2957/2968; the 11 are the package's own (sdf-27, scs-1) |
-| IG FHIRPath (US Core, IPS) | profile invariants on their examples; SearchParameter expressions | 6082 invariant checks pass and none fail (3 warnings; 2 dom-3 errors, from a multi-item `as()` the FHIRPath spec makes an error); 1330/1330 search expressions |
-| Snapshot generation (fhir-test-cases) | generated snapshots against the expected ones, element by element | paths 80/80, cardinality 476/478, types 235/236 |
-| Terminology (hl7.fhir.uv.tx-ecosystem 1.9.3) | `$expand`, `$validate-code`, `$lookup` and others against the suite's expected responses, refusals (an OperationOutcome where one is expected) included | 601/601 (319 more skipped, each with its reason under `-v`: the suites written for SNOMED CT, LOINC, OMOP and HGVS content, which is not shipped; tx.fhir.org's `$related` and `$batch-validate`; a reverse translation; three expansions of UCUM by rule) |
-| IG search (US Core 9.0.0) | each example found by searching on its own values | 2468/2468 probes |
-| IG server (US Core 9.0.0) | a server generated from the IG meets its CapabilityStatement | 0 unmet requirements |
-| FSH → package → server (mCODE 4.0.0) | mCODE compiled from its FSH, packed, served; its examples against its profiles | 283/283 validate; 0 unmet requirements |
-| Measure server (CQF Measures 5.0.0) | `$evaluate-measure` per patient over two eCQMs | 60/65 (the 5 are named in the test) |
-| MCP workspace (`fhir-mcp/tests/workspace-test.rkt`) | the nine tools end to end over a workspace of every language and a data directory; every worked example in `learn://` compiles | passes (`fhir/rest-data-source`'s FHIR-server data source has its own test against a stub server) |
+| Round trip: the core packages | every resource is read and written back unchanged | R4 4,581 of 4,581; R5 2,968 of 2,968; R6 2,805 of 2,805 |
+| Guide examples: US Core 9, IPS 2 | every published example is read and written back | 274 of 274 |
+| Guide validation: US Core, IPS, CRMI | every example is valid against the profiles it claims | 330 of 330 |
+| Validator: HL7's test cases | each case's verdict against the Java validator's | no false errors; 22 of 26 invalid cases caught |
+| Validator: changed US Core examples | the same verdict as HL7's validator | 740 of 741; the next six profiles, 3,145 of 3,145 |
+| Invariants: the R5 core package | no broken rule on a valid resource | 2,957 of 2,968 |
+| FHIRPath in guides: US Core, IPS | profiles' rules hold on their examples; search expressions run | 6,082 checks, none fail; 1,330 of 1,330 |
+| Snapshots: HL7's test cases | generated snapshots, element by element | paths 80 of 80; cardinality 476 of 478; types 235 of 236 |
+| Terminology: HL7's tx-ecosystem 1.9.3 | each operation's answer or refusal | 601 of 601 (319 skipped) |
+| Search: US Core 9 | each example is found by its own values | 5,412 of 5,412 |
+| Server: US Core 9 | a generated server meets the guide's requirements | none unmet |
+| FSH to package to server: mCODE 4 | compiled, packed, served; its examples are valid | 283 of 283 |
+| Measures: CQF Measures 5 | `$evaluate-measure`, patient by patient | 60 of 65 |
+| Agent workspace | the nine tools over every language; every guide's examples | passes |
+
+A result that was not perfect the first time has been worked on since, so it is on cases the code
+was corrected against. [Measurements](https://oloveluck.github.io/fhir/measurements/) gives first
+counts, and compares other tools.
 
 ## The misses, named
 
-- **Validator, 4 invalid cases not caught**: two are the `ctm-1` CareTeam cases, which the Java
-  validator flags only through a non-spec reading of `is` on an empty collection (matching it would
-  break FHIRPath conformance); one needs LOINC's codes and properties (a supplement); one's only
-  error is that the reference could not load an R5 extension definition.
-- **Validator against HL7's on changed examples, 1 of 741**: an NPI identifier with no value, where
-  the NPI rule comes out empty (held here, failed there). The sets measured since, each first
-  unread, are in fhir-examples' write-ups (`value-experiment/RESULTS.md`, `compare/python/RESULTS-2.md`).
-- **Terminology, 319 skipped**: each with its reason under `raco fhir-tx tck -v` (content not
-  shipped: SNOMED CT, LOINC, OMOP, HGVS; candidate operations).
-- **Invariants, 11**: ten logical models in the core package with a baseDefinition and no
-  `derivation` (sdf-27), and CodeSystem/fhir-types against the profile it claims (scs-1).
-- **Snapshots, 3**: version-induced. `prov-fi` is an R4 profile, and the resolver reads R5 bases.
-- **Measure server, 5**: two cases whose resources reference a bare id or a sibling patient, which a
-  server rightly leaves out of the patient's data, and the three corpus disagreements `cql` documents.
+- **Validator, 4 of HL7's cases not caught.** Two are caught by the Java validator only through a
+  reading of `is` that FHIRPath does not have. One needs LOINC. One is an error only because the
+  Java validator could not load an extension.
+- **Validator, 1 changed example.** An NPI identifier with no value: the rule gives no answer, which
+  counts as kept here and broken there.
+- **Invariants, 11.** Faults in the package itself: ten logical models with no `derivation`
+  (sdf-27), and one code system (scs-1).
+- **Snapshots, 3.** An R4 profile read against R5 bases.
+- **Terminology, 319 skipped.** Content that is not shipped (SNOMED CT, LOINC, OMOP, HGVS), and
+  operations that are not done. `raco fhir-tx tck -v` gives each reason.
+- **Measures, 5.** In two, resources name the patient in a way a server cannot follow. The other
+  three are disagreements that [cql](https://github.com/oloveluck/cql/blob/main/TESTING.md) explains.
 
 ## Speed
 
-Measured, not gated: `fhir-server/bench/store-bench.rkt` loads a bulk export and asks a fixed set
-of questions of the store, the same way each time. The numbers below are on the MIMIC-IV Clinical
-Database Demo on FHIR 2.1.0 (PhysioNet; 30 files, 928,935 resources, 813,540 of them Observations),
-on a four-core machine with nothing else running. "Before" is this repository at commit 5a9d601
-(2026-11-13, before the work the benchmark prompted), checked out and measured on the same machine
-as "now": timings from different machines, or different days on a shared one, are not comparable.
+The store, on the MIMIC-IV demo data (928,935 resources, 813,540 of them Observations), on four
+cores. One run in November 2026, and not a gate:
 
-| | Before | Now |
-|---|---|---|
-| `raco fhir-server load`, the whole dataset | not finished in 30 minutes | 3 min 19 s (4,674 resources a second) |
-| …a 61,396-resource sample of it | 102.2 s | 13.1 s |
-| a patient's observations, the first 10 of 48,554 | 272 ms | 39 ms |
-| …of one code (1,362 resources returned) | 214 ms | 172 ms |
-| …from a date on, sorted by date, the first 10 | 3,598 ms | 289 ms |
-| a patient's latest observation | 339 ms | 140 ms |
-| every observation of one code, counted (19,330) | 58 ms | 9 ms |
-| SQL over raw JSON: a patient's observations by `subject.reference` | 2.0 s | 2.0 s (56 ms through the reference index) |
+| Task | Time |
+|---|---|
+| load everything | 3 min 19 s; about 2 min since the loader was rewritten, on another machine |
+| one patient's observations, first 10 of 48,554 | 39 ms |
+| …of one code (1,362 returned) | 172 ms |
+| …from a date on, sorted, first 10 | 289 ms |
+| one patient's latest observation | 140 ms |
+| count every observation of one code (19,330) | 9 ms |
+| SQL over raw JSON, one patient's observations | 2.0 s (56 ms through the index) |
 
-Since that table (2026-11-30, another machine, so a pair of its own): the sample's load took 13.6
-to 14.1 s with the code of the table's "now" column and takes 9.3 to 9.5 s, three runs each, one
-after the other. The whole dataset has not been loaded again (its store does not fit on the disk
-this was measured on).
+To run it on data of your own:
 
 ```sh
 racket fhir-server/bench/store-bench.rkt sample <ndjson-dir> sample/     # the first 4,000 lines of each file
@@ -82,8 +76,5 @@ raco fhir-tx tck                      # the terminology suite
 raco fhir check all                   # the generated towers equal a fresh generation
 ```
 
-The standalone tools (`build-tools.sh`) are checked by running each from a build with no Racket
-collections visible; that check is manual.
-
-One test currently fails: `fhir-server/capability/declare.rkt`'s tests still expect three values
-from `parse-operation`, which returns one `parsed-operation` struct since commit 510ba5f.
+The downloaded tools are built, run and installed by the `wheels` workflow on each system
+(`tools-smoke-test.sh`, `release/test-install.sh`).

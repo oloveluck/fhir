@@ -236,7 +236,9 @@
                   d)])
       d))
   (let* ([ig (hash-set ig 'definition definition)]
-         [ig (hash-set ig 'dependsOn (with-auto-dependencies ig latest))]
+         [depends-on (with-auto-dependencies ig latest)]
+         ;; none at all (a guide of the core alone, on a machine with no HL7 packages): no empty list
+         [ig (if (null? depends-on) (hash-remove ig 'dependsOn) (hash-set ig 'dependsOn depends-on))]
          [ig (if (hash-has-key? ig 'license) ig (hash-set ig 'license (code:spdx-license "CC0-1.0")))]
          [ig (if (hash-has-key? ig 'language) ig (hash-set ig 'language "en"))]
          [ig (if (hash-has-key? ig 'date) ig (hash-set ig 'date now))])
@@ -263,4 +265,9 @@
   (check-false (version<? "6.10.0" "6.10.0-ballot"))
   (check-equal? (information (hasheq 'resourceType "StructureDefinition" 'kind "resource" 'derivation "constraint"))
                 "StructureDefinition:resource")
-  (check-equal? (information (hasheq 'resourceType "StructureDefinition" 'type "Extension")) "StructureDefinition:extension"))
+  (check-equal? (information (hasheq 'resourceType "StructureDefinition" 'type "Extension")) "StructureDefinition:extension")
+  (check-false (hash-has-key? (working-ig (hasheq 'resourceType "ImplementationGuide" 'version "1" 'fhirVersion '("4.0.1")
+                                                  'definition (hasheq 'resource '()))
+                                          '() '() (hasheq) #:latest (lambda (name) #f))
+                              'dependsOn)
+               "a guide that depends on nothing has no dependsOn"))

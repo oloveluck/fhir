@@ -23,6 +23,8 @@ on:
       - "release/**"
       - ".gitattributes"
       - "build-tools.sh"
+      - "tools-smoke-test.sh"
+      - "install.sh"
       - "clients/python/build_wheel.py"
       - "clients/python/test_wheel.py"
       - "clients/python/pyproject.toml"
@@ -106,7 +108,10 @@ jobs:
         run: |
           name="fhir-tools-${{ matrix.platform }}"
           mv tools "$name"
+          echo "$GITHUB_REF_NAME" > "$name/VERSION"
           tar -czf "$name.tar.gz" "$name"
+      - name: Install them with install.sh, as a user would
+        run: release/test-install.sh "fhir-tools-${{ matrix.platform }}.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: tools-${{ matrix.os }}
@@ -125,18 +130,29 @@ jobs:
         with:
           path: assets
           merge-multiple: true
+      # install.sh installs nothing that this file does not list
+      - name: Checksums
+        run: cd assets && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'EOF'
-          **The tools, without Racket.** Download the archive for your system, unpack it, and put
-          its `bin` folder on your `PATH`: `fhir-validate`, `fsh`, `cql`, `fhirpath`, `fml`, `vcl`,
-          `sql-on-fhir`, `fhir-server`, `fhir-tx`, `fhir-mcp`, `fhir-api`, `fhir-lsp` and `fhir`.
-          Linux needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later); macOS 11 or newer.
-          On macOS, a downloaded program is quarantined: `xattr -dr com.apple.quarantine fhir-tools-*`.
+          ## The command-line tools
 
-          **Python.** `pip install agentfhir` (the wheels are attached too).
+          ```sh
+          curl -fsSL https://raw.githubusercontent.com/oloveluck/fhir/main/install.sh | sh
+          ```
+
+          Linux x64 (glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later) and macOS 11 or
+          newer, Apple silicon or Intel. Nothing else has to be installed.
+
+          By hand: download the archive for your system, unpack it and put its `bin` folder on your
+          `PATH`. macOS quarantines what a browser downloads: `xattr -dr com.apple.quarantine fhir-tools-*`.
+
+          ## Python
+
+          Download the wheel for your system and `pip install` the file. It carries the engine.
           EOF
           gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" --notes-file notes.md

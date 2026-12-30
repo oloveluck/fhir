@@ -75,6 +75,7 @@ jobs:
       - name: Build the documentation
         run: |
           raco scribble +m --html --dest site --dest-name index.html --redirect-main https://docs.racket-lang.org/ ++style docs/manual.css docs/index.scrbl
+          raco scribble +m --html --dest site/measurements --dest-name index.html --redirect-main https://docs.racket-lang.org/ ++style docs/manual.css docs/measurements.scrbl
           raco scribble +m --html --dest site/fhir --dest-name index.html --redirect-main https://docs.racket-lang.org/ ++style docs/manual.css fhir/scribblings/fhir.scrbl
           raco scribble +m --html --dest site/fhir-tx --dest-name index.html --redirect-main https://docs.racket-lang.org/ ++style docs/manual.css fhir-tx/scribblings/fhir-tx.scrbl
           raco scribble +m --html --dest site/fhir-validation --dest-name index.html --redirect-main https://docs.racket-lang.org/ ++style docs/manual.css fhir-validation/scribblings/fhir-validation.scrbl

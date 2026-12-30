@@ -23,8 +23,19 @@ table.SVerbatim p {
   overflow-x: auto;
 }
 
-/* Look-up tables: a little air between rows and columns. */
-.maincolumn > table td,
-.SIntrapara > table td {
+/* Look-up tables: a line between rows and air around each cell, so that a cell of several lines
+   reads as one row. */
+table.boxed {
+  background: none;
+  border-top: 1px solid #b8b8b0;
+}
+
+table.boxed td {
   vertical-align: top;
+  padding: 0.4em 0.7em 0.4em 0;
+  border-bottom: 1px solid #e2e2dc;
+}
+
+table.boxed td p {
+  margin: 0;
 }

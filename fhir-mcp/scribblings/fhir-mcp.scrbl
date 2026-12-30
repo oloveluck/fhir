@@ -52,7 +52,7 @@ page} describes.
 @bold{2. Make a workspace.}
 
 @verbatim{
-$ raco fhir-mcp init clinic
+$ fhir-mcp init clinic
 wrote clinic/workspace.yaml
 wrote clinic/.mcp.json
 wrote clinic/CLAUDE.md
@@ -67,8 +67,8 @@ server; @tt{CLAUDE.md} is a short note telling the agent where to begin. The dat
 reads @tt{.mcp.json} and starts the server. For another client, the entry is:
 
 @verbatim|{{ "mcpServers": {
-    "fhir": { "command": "raco",
-              "args": ["fhir-mcp", "--workspace", "/path/to/clinic"] } } }}|
+    "fhir": { "command": "fhir-mcp",
+              "args": ["--workspace", "/path/to/clinic"] } } }}|
 
 @bold{4. Ask for something.} For example: @italic{"Record a patient, Ann Lee, born 25 December 1974,
 and her HbA1c of 9.4 % on 1 September 2025. It is from the lab report."} The agent writes the two
@@ -168,12 +168,12 @@ it is written. What is kept is checked and recorded just as @tt{stage} and @tt{c
 It is off unless you ask for it, because it is not a sandbox: @bold{the code an agent sends runs with your files
 and your permissions}, as it would in a shell. Give it to an agent you would trust with one.
 
-@verbatim|{raco fhir-mcp init --eval my-workspace     # register it for an agent, beside the nine tools
-raco fhir-mcp --eval                       # the server with it
-raco fhir-mcp --verbs eval                 # the server with it alone: a quarter of the tool text
-raco fhir-mcp repl                         # the same session at your own terminal}|
+@verbatim|{fhir-mcp init --eval my-workspace     # register it for an agent, beside the nine tools
+fhir-mcp --eval                       # the server with it
+fhir-mcp --verbs eval                 # the server with it alone: a quarter of the tool text
+fhir-mcp repl                         # the same session at your own terminal}|
 
-@tt{raco fhir guide session} is one page that goes from a rule to a corrected result.
+@tt{fhir guide session} is one page that goes from a rule to a corrected result.
 
 @section[#:tag "files"]{The files an agent writes}
 
@@ -204,7 +204,7 @@ answer names the next call.
 
 @italic{What is here?}
 
-@verbatim|{$ raco fhir-mcp call describe ref=data
+@verbatim|{$ fhir-mcp call describe ref=data
 {"data":"the SQLite store …/clinic/fhir.db (resources as JSONB; FHIR search; SQL)",
  "next":"describe ref=\"data/<Type>\": what a type's resources hold (its codes with their names,
          references, dates, elements); query language=find text=\"<words>\": where a word occurs
@@ -217,7 +217,7 @@ dates, the units of their values, and which elements every one of them carries.
 
 @italic{Where is the thing I was asked about?}
 
-@verbatim|{$ raco fhir-mcp call query language=find text=hemoglobin
+@verbatim|{$ fhir-mcp call query language=find text=hemoglobin
 {"columns":["where","value","text","resources","search","referencedBy"],"kind":"table",
  "result":"result://r1","summary":{"found":1},"total":1,"rows":[
 {"where":"Observation.code, combo-code","value":"http://loinc.org|4548-4","text":"Hemoglobin A1c",
@@ -229,7 +229,7 @@ resources.
 
 @italic{What is recorded about this patient?}
 
-@verbatim|{$ raco fhir-mcp call describe ref=Patient/ann as=summary
+@verbatim|{$ fhir-mcp call describe ref=Patient/ann as=summary
 {"holds":{"Observation":2},"is":{"birthDate":"1974-12-25","gender":"female","name":"Ann Lee"},
  "next":"query language=search text=\"<Type>?patient=Patient/ann&_sort=-date&_count=20\" for a
          page of one type, newest first …",
@@ -238,7 +238,7 @@ resources.
 With @tt{asof=<a time>} the summary also says which hospital stays were open at that time, which
 is what "the current visit" means in a question asked at a time. A search answers a page of rows,
 one resource to a row, with what each holds (its code, value, date, subject) rather than its JSON,
-and @tt{total}, every match. @tt{raco fhir guide data} is the one page an agent reads for this.
+and @tt{total}, every match. @tt{fhir guide data} is the one page an agent reads for this.
 
 @section[#:tag "tables"]{Tables over the data}
 
@@ -265,7 +265,7 @@ CREATE VIEW latest_a1c AS
 SELECT p.name, a.date, a.value
 FROM a1c a JOIN patients p ON p.id = a.patient
 WHERE a.date = (SELECT max(date) FROM a1c WHERE patient = a.patient)
-$ raco fhir-mcp call query language=sql text="SELECT * FROM latest_a1c ORDER BY name" as=csv
+$ fhir-mcp call query language=sql text="SELECT * FROM latest_a1c ORDER BY name" as=csv
 name,date,value
 Ann Lee,2025-11-03,8.9
 Bo Ruiz,2025-10-10,6.1}|
@@ -276,14 +276,14 @@ Bo Ruiz,2025-10-10,6.1}|
 @verbatim|{$ cat above.sql
 -- @param: limit decimal
 SELECT name, value FROM latest_a1c WHERE value > :limit
-$ raco fhir-mcp call run path=above.sql 'parameters:={"limit": 8}' as=csv
+$ fhir-mcp call run path=above.sql 'parameters:={"limit": 8}' as=csv
 name,value
 Ann Lee,8.9}|
 
 And a resource type is a table with no view written: @tt{FROM fhir.Observation o} reads the
 Observations, and @tt{o.<FHIRPath>} is a column (a view is made for it):
 
-@verbatim|{$ raco fhir-mcp call query language=sql text="SELECT o.value.ofType(Quantity).value AS value FROM fhir.Observation o WHERE o.subject.getReferenceKey(Patient) = 'bo'" as=csv
+@verbatim|{$ fhir-mcp call query language=sql text="SELECT o.value.ofType(Quantity).value AS value FROM fhir.Observation o WHERE o.subject.getReferenceKey(Patient) = 'bo'" as=csv
 value
 6.1}|
 
@@ -292,7 +292,7 @@ SQLQuery Libraries of the workspace, found by their canonicals. Over a store, a 
 view changes, so a view over a million resources is slow the first time only. This is also how an
 agent works with data whose users think in a relational schema: it defines the schema's tables
 over the FHIR store once, and queries written for that schema then run as they stand.
-@tt{raco fhir guide tables} is the agent's page for it.
+@tt{fhir guide tables} is the agent's page for it.
 
 @section[#:tag "changes"]{Saying only what changes}
 
@@ -303,7 +303,7 @@ rules that change:
 Instance: Observation/a1c-2
 * valueQuantity = 8.7 '%'
 * note.text = "typing error: the report says 8.7"
-$ raco fhir-mcp call stage fsh=@../fix.fsh
+$ fhir-mcp call stage fsh=@../fix.fsh
 {"changes":[{"action":"update","changed":["note: added [{\"text\":\"typing error: the report says 8.7\"}]",
  "valueQuantity.value: 8.9 → 8.7"],"resource":"Observation/a1c-2"}],"errors":0,
  "next":"commit stage=stage-2 writes the 1 change(s) to the store fhir.db","stage":"stage-2"}}|
@@ -322,7 +322,7 @@ Putting it in force is one line in @tt{workspace.yaml} (@tt{profiles:}), or
 Once in force, a rule is applied whenever data is staged, so a change that breaks it cannot be
 committed. @tt{check data:=true} applies the rules to everything already stored and counts what
 breaks which rule: the way to find out what a new rule would catch. The workspace guide
-(@tt{raco fhir guide workspace}) has a cookbook of common rules, each one tested.
+(@tt{fhir guide workspace}) has a cookbook of common rules, each one tested.
 
 @section{The record of every change}
 
@@ -333,7 +333,7 @@ happened. With @tt{audit: all} in the settings, every run and query leaves an Au
 
 Because the record is data, it can be asked about like any other:
 
-@verbatim|{$ raco fhir-mcp call query language=sql \
+@verbatim|{$ fhir-mcp call query language=sql \
     text="SELECT type, id, versionId, agent, reason, at FROM trail ORDER BY recorded" as=csv
 type,id,versionId,agent,reason,at
 Patient,ann,1,Dr Ng,entered from the lab report,../results.fsh:1
@@ -354,15 +354,15 @@ change; changing it means a new version, and the old one is kept.
 The files are working copies. Delete one and the definition is still in the store;
 @tt{write path=lab.fsh ref=<its address>} brings it back as text. Because git cannot compare a
 database, every commit of a definition also rewrites @tt{export/}: the same definitions as text
-files, which is what you put in git. @tt{raco fhir-mcp export --check} tells a build whether that
+files, which is what you put in git. @tt{fhir-mcp export --check} tells a build whether that
 folder is up to date.
 
-@tt{raco fhir guide ig} is the full account: versions, pinning a version, what depends on what.
+@tt{fhir guide ig} is the full account: versions, pinning a version, what depends on what.
 
 @section{Guides the agent reads}
 
 The server carries guides written for an agent: short, dense, every example tested. An agent reads
-them as @tt{learn://<topic>}; you can print the same text with @tt{raco fhir guide <topic>}.
+them as @tt{learn://<topic>}; you can print the same text with @tt{fhir guide <topic>}.
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @tt{fhir} "FHIR itself: which resource holds which fact, the shapes that recur, the usual code systems")
@@ -407,12 +407,12 @@ A FHIR server that needs a token reads it from the environment variable @tt{FHIR
 
 Every tool can be run by hand, which is how you check what an agent did, or script it.
 
-@verbatim|{raco fhir-mcp call stage fsh=@results.fsh     # one tool; @file passes a file's text
-raco fhir-mcp call commit stage=latest reason="from the lab report" agent="Dr Ng"
-raco fhir-mcp call describe ref=Observation/a1c-2/_history
-raco fhir-mcp batch session.txt                # many calls in one go, one per line
-raco fhir-mcp tools                            # the nine tools and their arguments
-raco fhir-mcp export --check                   # is export/ up to date?}|
+@verbatim|{fhir-mcp call stage fsh=@results.fsh     # one tool; @file passes a file's text
+fhir-mcp call commit stage=latest reason="from the lab report" agent="Dr Ng"
+fhir-mcp call describe ref=Observation/a1c-2/_history
+fhir-mcp batch session.txt                # many calls in one go, one per line
+fhir-mcp tools                            # the nine tools and their arguments
+fhir-mcp export --check                   # is export/ up to date?}|
 
 Run them inside the workspace folder, or add @litchar{--workspace <dir>}. An argument is
 @tt{name=value}; @tt{name=@"@"file} gives a file's contents; @tt{name:=<json>} gives a number, true or

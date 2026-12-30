@@ -14,7 +14,7 @@ is not a date, a code that is not among the allowed ones, a required field left 
 
 This package is the validator. You give it a resource, and it lists what is wrong and where. You can
 also give it stricter rules of your own or of a published guide, and it holds the resource to those
-too. The command is @tt{raco fhir-validate}.
+too. The command is @tt{fhir-validate}.
 
 Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR languages and tools.
 
@@ -35,8 +35,7 @@ could be checked (@secref["trust"]).}
 @section[#:tag "first"]{A first example}
 
 @bold{1. Install} the tools as the @hyperlink["https://oloveluck.github.io/fhir/"]{family's front
-page} describes. The command is then @tt{raco fhir-validate} (or @tt{fhir-validate}, if you built
-the standalone tools).
+page} describes.
 
 @bold{2. Have a resource.} Here it is a patient, in @tt{patient.json}:
 
@@ -47,7 +46,7 @@ the standalone tools).
 @bold{3. Check it.}
 
 @verbatim{
-$ raco fhir-validate patient.json --format text
+$ fhir-validate patient.json --format text
 patient.json: information informational: All OK
 }
 
@@ -63,7 +62,7 @@ report problems, for a program to read (@secref["cli"]).
  "gender": "femme", "birthDate": "1974-02-30"}}|
 
 @verbatim{
-$ raco fhir-validate bad.json --format text
+$ fhir-validate bad.json --format text
 bad.json: error code-invalid at Patient.gender: code `femme` not in required value set http://hl7.org/fhir/ValueSet/administrative-gender; it holds female, male, other, unknown
 bad.json: error invalid at Patient.birthDate: '1974-02-30' is not a valid date (February 1974 has 28 days)
 }
@@ -127,7 +126,7 @@ name their units in @hyperlink["https://ucum.org"]{UCUM}, the standard for unit 
 writes millimetres of mercury as @tt{mm[Hg]}:
 
 @verbatim{
-$ raco fhir-validate bp.json --fhir-version 4.0.1 --format text
+$ fhir-validate bp.json --fhir-version 4.0.1 --format text
 bp.json: warning code-invalid at Observation.component.value[x].code: `mmHg` is not a UCUM unit (mercury is written mm[Hg])
 }
 
@@ -197,7 +196,7 @@ JSON file. Give it after the resource. This is the US Core Patient profile, whic
 identifier, and the patient from the first example has none:
 
 @verbatim{
-$ raco fhir-validate patient.json StructureDefinition-us-core-patient.json --fhir-version 4.0.1 --format text
+$ fhir-validate patient.json StructureDefinition-us-core-patient.json --fhir-version 4.0.1 --format text
 patient.json: error required at Patient.identifier: minimum required = 1, but found 0
 }
 
@@ -208,7 +207,7 @@ A profile checks more than counts. The blood-pressure reading above has only its
 and the US Core blood-pressure profile wants two components, one of them the diastolic:
 
 @verbatim{
-$ raco fhir-validate bp.json StructureDefinition-us-core-blood-pressure.json --fhir-version 4.0.1 --format text
+$ fhir-validate bp.json StructureDefinition-us-core-blood-pressure.json --fhir-version 4.0.1 --format text
 bp.json: warning code-invalid at Observation.component.value[x].code: `mmHg` is not a UCUM unit (mercury is written mm[Hg])
 bp.json: error required at Observation.component: minimum required = 2, but found 1
 bp.json: error required at Observation.component: slice 'diastolic' requires 1, found 0
@@ -222,7 +221,7 @@ StructureDefinition does, or you name a guide's package (@secref["ig"]), which b
 version. US Core is written for R4, hence the option above.
 
 If you write your profiles in FHIR Shorthand you do not need this command at all:
-@hyperlink["https://oloveluck.github.io/fsh/"]{@tt{raco fsh check}} validates every example in a
+@hyperlink["https://oloveluck.github.io/fsh/"]{@tt{fsh check}} validates every example in a
 project against the project's profiles with this validator, and points at the line of the FHIR
 Shorthand that wrote the offending value.
 
@@ -238,7 +237,7 @@ The command reads it with the packages it depends on, finds in them every profil
 claims, and validates in the FHIR version the guide is written for:
 
 @verbatim{
-$ raco fhir-validate claims.json --package hl7.fhir.us.core-6.1.0 --format text
+$ fhir-validate claims.json --package hl7.fhir.us.core-6.1.0 --format text
 claims.json: error required at Patient.identifier: minimum required = 1, but found 0
 }
 
@@ -250,12 +249,12 @@ has no identifier (it is shown in @secref["trust"]). A package is named as it is
 A guide builds on other packages (extensions, code systems, another guide) and says which in its
 own @tt{package.json}. When one of them is not installed, the command says so on standard error,
 in a line that begins @tt{note:} and names each missing package: what those packages define is
-not checked until they are there. @tt{raco fhir fetch} gets a published package and everything it
+not checked until they are there. @tt{fhir fetch} gets a published package and everything it
 depends on from the FHIR package registry (packages.fhir.org), checks each download against the
 registry's checksum, and puts them where the commands look:
 
 @verbatim{
-$ raco fhir fetch hl7.fhir.au.core 2.0.0
+$ fhir fetch hl7.fhir.au.core 2.0.0
 }
 
 It prints one line for each package (@tt{fetched}, or @tt{have} for one that was already there) and
@@ -270,7 +269,7 @@ finds in them every profile a resource claims, the profiles those build on, and 
 use (@secref["program"]).
 
 @bold{Through a server made from the guide.}
-@hyperlink["../fhir-server/index.html"]{@tt{raco fhir-server serve-ig}} starts a FHIR server from an
+@hyperlink["../fhir-server/index.html"]{@tt{fhir-server serve-ig}} starts a FHIR server from an
 IG's package. It validates every resource written to it against the guide, refuses the invalid ones
 with the same issues, and answers @tt{$validate} requests.
 
@@ -314,11 +313,11 @@ identifier:
  "gender": "female", "birthDate": "1974-12-25"}}|
 
 @verbatim{
-$ raco fhir-validate claims.json --fhir-version 4.0.1 --format text
+$ fhir-validate claims.json --fhir-version 4.0.1 --format text
 claims.json: warning not-found at Patient.meta.profile[0]: the resource claims profile
   `http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient`, but nothing in context
   defines it: it was not checked against that profile
-$ raco fhir-validate claims.json --package hl7.fhir.us.core-6.1.0 --format text
+$ fhir-validate claims.json --package hl7.fhir.us.core-6.1.0 --format text
 claims.json: error required at Patient.identifier: minimum required = 1, but found 0
 }
 
@@ -339,17 +338,17 @@ What is never checked, whatever you give it, is listed in @secref["limits"].
 @subsection{Command line}
 
 @tabular[#:style 'boxed #:sep @hspace[2]
-(list (list @tt{raco fhir-validate r.json} "check against FHIR's rules for its type; the answer is an OperationOutcome")
-      (list @tt{raco fhir-validate r.json --format text} "one line per issue, for reading")
-      (list @tt{raco fhir-validate r.json p1.json p2.json} "also against these profiles (StructureDefinition files)")
-      (list @tt{raco fhir-validate r.json --package hl7.fhir.us.core-6.1.0} @elem{with a guide's package (a name, or a @tt{.tgz} file) and what it depends on in reach, so the profiles the resource claims are found; repeatable})
-      (list @tt{raco fhir-validate r.json --fhir-version 4.0.1} @elem{as FHIR R4; @tt{5.0.0} and @tt{6.0.0} likewise. Without it: the version the resource names, else the first package's, else R5})
-      (list @tt{raco fhir-validate --help} "the usage line"))]
+(list (list @tt{fhir-validate r.json} "check against FHIR's rules for its type; the answer is an OperationOutcome")
+      (list @tt{fhir-validate r.json --format text} "one line per issue, for reading")
+      (list @tt{fhir-validate r.json p1.json p2.json} "also against these profiles (StructureDefinition files)")
+      (list @tt{fhir-validate r.json --package hl7.fhir.us.core-6.1.0} @elem{with a guide's package (a name, or a @tt{.tgz} file) and what it depends on in reach, so the profiles the resource claims are found; repeatable})
+      (list @tt{fhir-validate r.json --fhir-version 4.0.1} @elem{as FHIR R4; @tt{5.0.0} and @tt{6.0.0} likewise. Without it: the version the resource names, else the first package's, else R5})
+      (list @tt{fhir-validate --help} "the usage line"))]
 
 @litchar{--format} chooses the form of the answer. @tt{outcome}, the default, prints the
 OperationOutcome as JSON on standard output:
 
-@verbatim|{$ raco fhir-validate bad.json
+@verbatim|{$ fhir-validate bad.json
 {"issue":[{"code":"code-invalid","diagnostics":"code `femme` not in required value set …","expression":["Patient.gender"],"severity":"error"},{"code":"invalid","diagnostics":"'1974-02-30' is not a valid date (February 1974 has 28 days)","expression":["Patient.birthDate"],"severity":"error"}],"resourceType":"OperationOutcome"}}|
 
 @tt{text} prints one line per issue on standard error. @tt{json} prints the OperationOutcome too.
@@ -357,11 +356,11 @@ OperationOutcome as JSON on standard output:
 A file that is not JSON at all is reported where reading stopped, and a key written twice in one
 object (which most JSON readers silently accept, keeping the last) is an error:
 
-@verbatim|{$ raco fhir-validate mal.json --format text
+@verbatim|{$ fhir-validate mal.json --format text
 mal.json:1:48: json parse error: expected , or } in object
  1 | {"resourceType": "Patient", "gender": "female" "x": 1}
    |                                                ^
-$ raco fhir-validate dup.json --format text
+$ fhir-validate dup.json --format text
 dup.json: error invalid at gender: duplicate JSON property 'gender'}|
 
 A file that does not exist, or an option the command does not have, is said in one line, with exit
@@ -466,7 +465,7 @@ the code is not checked. The service and what it can answer are described with
 You will often meet this validator through another tool rather than by its own command.
 
 @itemlist[
-@item{@bold{FHIR Shorthand.} @hyperlink["https://oloveluck.github.io/fsh/"]{@tt{raco fsh check}}
+@item{@bold{FHIR Shorthand.} @hyperlink["https://oloveluck.github.io/fsh/"]{@tt{fsh check}}
 validates a project's examples against its profiles and reports each issue at the line that wrote
 the value.}
 @item{@bold{Servers.} A @hyperlink["../fhir-server/index.html"]{fhir-server} validates every
@@ -528,7 +527,7 @@ FHIR itself whose formula cannot be evaluated, or answers nothing, counts as hel
 single resource, and are not checked, by design.}
 @item{@bold{A claimed profile that is not at hand.} The resource is checked without it, and a
 warning says so (@secref["trust"]). Give the guide's package with @litchar{--package}.}
-@item{@bold{No terminology service on the command line.} @tt{raco fhir-validate} checks codes against
+@item{@bold{No terminology service on the command line.} @tt{fhir-validate} checks codes against
 the value sets in the core package and in the packages you name. It has no option to ask a
 terminology server about SNOMED CT or LOINC codes.}
 @item{@bold{JSON only.} FHIR written as XML is not read.}]

@@ -46,9 +46,15 @@
                       (if v (format " (found ~a.~a)" (car v) (cadr v)) ""))
               #f]))
 
-;; run-editor : exe args dir -> string   the editor's output, in `dir`
+;; run-editor : exe args dir -> string   the editor's output, in `dir`. The manual's configuration
+;; starts `fhir-lsp`, the downloaded tool's name: here that is a script that runs this checkout's.
 (define (run-editor exe args dir)
-  (parameterize ([current-directory dir])
+  (define shim (build-path dir "fhir-lsp"))
+  (display-to-file (format "#!/bin/sh\nexec ~s fhir-lsp \"$@\"\n" (path->string (find-executable-path "raco"))) shim)
+  (file-or-directory-permissions shim #o755)
+  (parameterize ([current-directory dir]
+                 [current-environment-variables (environment-variables-copy (current-environment-variables))])
+    (putenv "PATH" (string-append (path->string (path->complete-path dir)) ":" (or (getenv "PATH") "")))
     (define out (open-output-string))
     (parameterize ([current-output-port out] [current-error-port out])
       (apply system* exe args))
@@ -70,7 +76,7 @@ for _, d in ipairs(vim.diagnostic.get(0)) do
   table.insert(out, "message: " .. d.message)
 end
 vim.api.nvim_win_set_cursor(0, { 4, 3 })
-local res = vim.lsp.buf_request_sync(0, "textDocument/hover", vim.lsp.util.make_position_params(), 30000)
+local res = vim.lsp.buf_request_sync(0, "textDocument/hover", vim.lsp.util.make_position_params(0, "utf-16"), 30000)
 for _, r in pairs(res or {}) do
   local c = r.result and r.result.contents
   local text = type(c) == "table" and (c.value or vim.inspect(c)) or tostring(c)
@@ -99,6 +105,7 @@ LUA
 (defun probe-wait (pred secs)
   (let ((end (+ (float-time) secs)))
     (while (and (not (funcall pred)) (< (float-time) end)) (accept-process-output nil 0.2))))
+(setq trusted-content :all)                        ; Emacs 31 checks trusted files only (the manual says so)
 (setq eglot-sync-connect 90 eglot-connect-timeout 120)
 (find-file "bp.fsh")
 (run-hooks 'post-command-hook)                    ; eglot-ensure connects after the first command

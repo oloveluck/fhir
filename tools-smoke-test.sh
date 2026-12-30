@@ -3,7 +3,7 @@
 #
 #   ./tools-smoke-test.sh [dist-dir]     (default: dist, as ./build-tools.sh writes it)
 #
-# Each of the thirteen executables is asked for one real piece of work, with a PATH that holds only
+# Each of the fourteen executables is asked for one real piece of work, with a PATH that holds only
 # the tools themselves (so no racket and no raco), from a scratch folder outside the source checkout. A line per check: ok, or
 # FAIL with what the tool said. Exit 1 when any failed.
 set -uo pipefail
@@ -63,6 +63,19 @@ cat > patients.view.json <<'EOF'
 {"resourceType":"ViewDefinition","name":"patients","status":"active","resource":"Patient",
  "select":[{"column":[{"name":"id","path":"id"},{"name":"family","path":"name.family.first()"}]}]}
 EOF
+# a guide's project as SUSHI and a template leave it, as small as one can be
+mkdir -p guide/fsh-generated/resources guide/template/{layouts,translations,scripts}
+cat > guide/fsh-generated/resources/ImplementationGuide-g.json <<'EOF'
+{"resourceType":"ImplementationGuide","id":"g","url":"http://example.org/ImplementationGuide/g","version":"0.1.0","name":"G","title":"G","status":"draft","packageId":"g","fhirVersion":["4.0.1"],
+ "definition":{"resource":[{"reference":{"reference":"Patient/ann"},"name":"Ann","exampleBoolean":true}],
+               "page":{"nameUrl":"toc.html","title":"Contents","generation":"html","page":[{"nameUrl":"index.html","title":"Home","generation":"markdown"}]},
+               "parameter":[{"code":"path-resource","value":"input/resources"}]}}
+EOF
+cp data/ann.json guide/fsh-generated/resources/Patient-ann.json
+echo '{"defaults":{"Any":{"base":"{{[type]}}-{{[id]}}.html","template-base":"template/layouts/layout-instance.html"}},"extraTemplates":[]}' > guide/template/config.json
+echo '{}' | tee guide/template/translations/stringsArtifacts.json > guide/template/translations/stringsBase.json
+echo '<grouping xmlns="http://hl7.org/fhir" id="-str-resource" name="Resource"/>' > guide/template/scripts/groupings.txt
+printf -- '---\n---\n<html><body>{%% include {{[type]}}-{{[id]}}-json-html.xhtml %%}</body></html>\n' > guide/template/layouts/layout-instance.html
 
 run "fhirpath: a path over a resource"       '^Ann$'                      fhirpath 'name.given' data/ann.json
 run "cql: a define over a patient"           'Female.*(true|#t)'          cql t.cql --data data/ann.json
@@ -91,6 +104,9 @@ run "fhir-mcp: a workspace's store, in a session" 'kept: 1'            fhir-mcp 
 run "fhir-api: the functions"                '^compile — '                fhir-api functions
 run "fhir-api: one call"                     '"values":\["Lee"\]'          fhir-api call fhirpath '{"expression":"name.family","resource":{"resourceType":"Patient","name":[{"family":"Lee"}]}}'
 run "fhir-api: a profile checked"            'is not an element of Patient' fhir-api call compile '{"files":{"p.fsh":"Profile: P\nParent: Patient\n* nmae 1..1\n"}}'
+run "fhir-site: a guide's web site"           '[1-9][0-9]* pages rendered' fhir-site build guide -o site
+run "fhir-site: a page of it"                'Lee'                        /bin/cat site/site/en/Patient-ann.html
+run "a tool's help names the tool, not raco" '^usage: fhir-validate '     fhir-validate --help
 
 if [ "$failed" -eq 0 ]; then echo "all ok: the tools in $bin run without Racket"
 else echo "$failed check(s) failed"; exit 1; fi

@@ -16,7 +16,7 @@ Answering them is the job of a @italic{terminology service}, and
 @hyperlink["https://hl7.org/fhir/terminology-service.html"]{FHIR} defines what one must answer.
 This package is a terminology service. It reads the code lists that FHIR and the published
 Implementation Guides ship, and answers those questions from the command line
-(@tt{raco fhir-tx}), over HTTP, or as functions in a program.
+(@tt{fhir-tx}), over HTTP, or as functions in a program.
 
 Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR languages and tools.
 
@@ -37,14 +37,13 @@ Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR
 @section[#:tag "first"]{A first example}
 
 @bold{1. Install} the tools as the @hyperlink["https://oloveluck.github.io/fhir/"]{family's front
-page} describes. The command is then @tt{raco fhir-tx} (or @tt{fhir-tx}, if you built the standalone
-tools).
+page} describes.
 
 @bold{2. Ask which codes a value set holds.} FHIR says a patient's gender must be one of a small
 set of codes. That set has a name, which is a web address:
 @tt{http://hl7.org/fhir/ValueSet/administrative-gender}. Ask for its members:
 
-@verbatim|{$ raco fhir-tx expand http://hl7.org/fhir/ValueSet/administrative-gender
+@verbatim|{$ fhir-tx expand http://hl7.org/fhir/ValueSet/administrative-gender
 {"expansion":{"contains":[{"code":"male","display":"Male","system":"http://hl7.org/fhir/administrative-gender","version":"5.0.0"},{"code":"female","display":"Female", …},{"code":"other","display":"Other", …},{"code":"unknown","display":"Unknown", …}],"total":4},"resourceType":"ValueSet","url":"http://hl7.org/fhir/ValueSet/administrative-gender"}}|
 
 The answer is JSON, a FHIR ValueSet resource. Its @tt{expansion.contains} is the list: four codes,
@@ -52,7 +51,7 @@ each with the text shown to people (@tt{display}) and the code system it comes f
 
 @bold{3. Ask whether a code is in it.} Give the value set, the code's system and the code:
 
-@verbatim|{$ raco fhir-tx validate-code http://hl7.org/fhir/ValueSet/administrative-gender http://hl7.org/fhir/administrative-gender female
+@verbatim|{$ fhir-tx validate-code http://hl7.org/fhir/ValueSet/administrative-gender http://hl7.org/fhir/administrative-gender female
 {"parameter":[{"name":"result","valueBoolean":true},{"name":"code","valueCode":"female"},{"name":"system","valueUri":"http://hl7.org/fhir/administrative-gender"},{"name":"display","valueString":"Female"}],"resourceType":"Parameters"}}|
 
 This answer is a FHIR @italic{Parameters} resource, a list of named values. The one to read is
@@ -60,7 +59,7 @@ This answer is a FHIR @italic{Parameters} resource, a list of named values. The 
 
 @bold{4. Make a mistake.} Ask about @tt{femme}:
 
-@verbatim|{$ raco fhir-tx validate-code http://hl7.org/fhir/ValueSet/administrative-gender http://hl7.org/fhir/administrative-gender femme
+@verbatim|{$ fhir-tx validate-code http://hl7.org/fhir/ValueSet/administrative-gender http://hl7.org/fhir/administrative-gender femme
 {"parameter":[{"name":"result","valueBoolean":false},{"name":"code","valueCode":"femme"},{"name":"system","valueUri":"http://hl7.org/fhir/administrative-gender"},{"name":"message","valueString":"Unknown code 'femme' in the CodeSystem 'http://hl7.org/fhir/administrative-gender'"}],"resourceType":"Parameters"}}|
 
 @tt{result} is false, and @tt{message} says why. Note that the command itself succeeded: "no" is an
@@ -107,33 +106,33 @@ has a command of the same name.
 
 @subsection[#:tag "expand"]{Which codes are in this value set? (@tt{$expand})}
 
-@tt{raco fhir-tx expand <value set>} lists the members, as in the first example. Listing a value
+@tt{fhir-tx expand <value set>} lists the members, as in the first example. Listing a value
 set's members is called @italic{expanding} it, and the list is its @italic{expansion}.
 
 Large value sets are read in parts. @litchar{--filter} keeps the members whose code or display
 contains a text (in any letter case); @litchar{--count} and @litchar{--offset} take a page of them.
 @tt{total} counts every member that passed the filter, not just the page:
 
-@verbatim|{$ raco fhir-tx expand http://hl7.org/fhir/ValueSet/administrative-gender --filter fem
+@verbatim|{$ fhir-tx expand http://hl7.org/fhir/ValueSet/administrative-gender --filter fem
 {"expansion":{"contains":[{"code":"female","display":"Female","system":"http://hl7.org/fhir/administrative-gender","version":"5.0.0"}],"total":1},"resourceType":"ValueSet","url":"http://hl7.org/fhir/ValueSet/administrative-gender"}}|
 
 @subsection[#:tag "validate-code"]{Is this code in it? (@tt{$validate-code})}
 
-@tt{raco fhir-tx validate-code <value set> <system> <code>} answers true or false in @tt{result},
+@tt{fhir-tx validate-code <value set> <system> <code>} answers true or false in @tt{result},
 with the code's display when it is found and a @tt{message} when it is not.
 
 It can check the display too. Systems often send a code with the wrong words beside it, which is a
 sign the wrong code was picked. @litchar{--display} gives the words you have:
 
-@verbatim|{$ raco fhir-tx validate-code http://hl7.org/fhir/ValueSet/administrative-gender http://hl7.org/fhir/administrative-gender female --display Woman
+@verbatim|{$ fhir-tx validate-code http://hl7.org/fhir/ValueSet/administrative-gender http://hl7.org/fhir/administrative-gender female --display Woman
 {"parameter":[{"name":"result","valueBoolean":false},{"name":"code","valueCode":"female"},{"name":"system","valueUri":"http://hl7.org/fhir/administrative-gender"},{"name":"display","valueString":"Female"},{"name":"message","valueString":"Wrong Display Name 'Woman', should be 'Female'"}],"resourceType":"Parameters"}}|
 
 @subsection[#:tag "lookup"]{What does this code mean? (@tt{$lookup})}
 
-@tt{raco fhir-tx lookup <system> <code>} gives what the code system says about one code. Here the
+@tt{fhir-tx lookup <system> <code>} gives what the code system says about one code. Here the
 code is @tt{required}, one of the kinds of problem a FHIR validator reports:
 
-@verbatim|{$ raco fhir-tx lookup http://hl7.org/fhir/issue-type required
+@verbatim|{$ fhir-tx lookup http://hl7.org/fhir/issue-type required
 {"parameter":[{"name":"name","valueString":"IssueType"},{"name":"version","valueString":"5.0.0"},{"name":"display","valueString":"Required element missing"},{"name":"definition","valueString":"A required element is missing."}],"resourceType":"Parameters"}}|
 
 @tt{name} and @tt{version} are the code system's; @tt{display} and @tt{definition} are the code's.
@@ -141,10 +140,10 @@ A code the system does not have is an error that says so (exit status 1), as the
 
 @subsection[#:tag "translate"]{What is this code in another system? (@tt{$translate})}
 
-@tt{raco fhir-tx translate <concept map> <code>} sends a code through a concept map. FHIR ships a
+@tt{fhir-tx translate <concept map> <code>} sends a code through a concept map. FHIR ships a
 map from its gender codes to the ones the older HL7 version 2 messages use:
 
-@verbatim|{$ raco fhir-tx translate http://hl7.org/fhir/ConceptMap/cm-administrative-gender-v2 female
+@verbatim|{$ fhir-tx translate http://hl7.org/fhir/ConceptMap/cm-administrative-gender-v2 female
 {"parameter":[{"name":"result","valueBoolean":true},{"name":"match","part":[{"name":"relationship","valueCode":"equivalent"},{"name":"concept","valueCoding":{"code":"F","system":"http://terminology.hl7.org/CodeSystem/v2-0001"}}]}],"resourceType":"Parameters"}}|
 
 Each @tt{match} is a target code and how good the match is: @tt{equivalent} here. A code can have
@@ -160,9 +159,9 @@ that made it (@tt{originMap}).
 
 Many code systems are trees: a broad code with narrower ones beneath it. FHIR's issue types are
 one: @tt{invalid} has @tt{structure}, @tt{required}, @tt{value} and @tt{invariant} under it.
-@tt{raco fhir-tx subsumes <system> <codeA> <codeB>} says how two codes stand:
+@tt{fhir-tx subsumes <system> <codeA> <codeB>} says how two codes stand:
 
-@verbatim|{$ raco fhir-tx subsumes http://hl7.org/fhir/issue-type invalid required
+@verbatim|{$ fhir-tx subsumes http://hl7.org/fhir/issue-type invalid required
 {"parameter":[{"name":"outcome","valueCode":"subsumes"}],"resourceType":"Parameters"}}|
 
 @tt{subsumes} means the first is the broader one. The other answers are @tt{subsumed-by} (the first
@@ -170,7 +169,7 @@ is the narrower), @tt{equivalent} and @tt{not-subsumed} (neither contains the ot
 the system does not have is an error, with exit code 1:
 
 @verbatim{
-$ raco fhir-tx subsumes http://hl7.org/fhir/issue-type required nosuch
+$ fhir-tx subsumes http://hl7.org/fhir/issue-type required nosuch
 fhir-tx: subsumes: unknown code nosuch in http://hl7.org/fhir/issue-type
 }
 
@@ -183,7 +182,7 @@ package, and can be repeated; the packages are searched in the order given.
 An Implementation Guide's value sets usually draw on code systems from the FHIR version the guide
 is written for, so name both: the guide, then its core package. US Core 6.1.0 is written for R4:
 
-@verbatim|{$ raco fhir-tx expand http://hl7.org/fhir/us/core/ValueSet/us-core-screening-assessment-observation-category \
+@verbatim|{$ fhir-tx expand http://hl7.org/fhir/us/core/ValueSet/us-core-screening-assessment-observation-category \
     --package hl7.fhir.us.core-6.1.0.tgz --package hl7.fhir.r4.core.tgz
 {"expansion":{"contains":[{"code":"sdoh","display":"SDOH","system":"http://hl7.org/fhir/us/core/CodeSystem/us-core-category","version":"6.1.0"},{"code":"functional-status","display":"Functional Status", …},{"code":"disability-status","display":"Disability Status", …},{"code":"cognitive-status","display":"Cognitive Status", …}],"total":4},"resourceType":"ValueSet","url":"http://hl7.org/fhir/us/core/ValueSet/us-core-screening-assessment-observation-category"}}|
 
@@ -209,7 +208,7 @@ answer, so you can tell "no" from "cannot say".
 @bold{A value set that lists such codes works, without displays.} Membership needs only the list.
 US Core's vital signs are LOINC codes written out one by one:
 
-@verbatim|{$ raco fhir-tx expand http://hl7.org/fhir/us/core/ValueSet/us-core-vital-signs \
+@verbatim|{$ fhir-tx expand http://hl7.org/fhir/us/core/ValueSet/us-core-vital-signs \
     --package hl7.fhir.us.core-6.1.0.tgz --package hl7.fhir.r4.core.tgz --count 3
 {"expansion":{"contains":[{"code":"59576-9","system":"http://loinc.org"},{"code":"8289-1","system":"http://loinc.org"},{"code":"77606-2","system":"http://loinc.org"}],"total":19},"resourceType":"ValueSet","url":"http://hl7.org/fhir/us/core/ValueSet/us-core-vital-signs"}}|
 
@@ -222,7 +221,7 @@ everything beneath it".
 (It also takes all of ICD-10-CM and ICD-9-CM, which are not shipped either.) The expansion holds the
 one listed code, and says that this is not every code:
 
-@verbatim|{$ raco fhir-tx expand http://hl7.org/fhir/us/core/ValueSet/us-core-condition-code \
+@verbatim|{$ fhir-tx expand http://hl7.org/fhir/us/core/ValueSet/us-core-condition-code \
     --package hl7.fhir.us.core-6.1.0.tgz --package hl7.fhir.r4.core.tgz
 fhir-tx: not every code is listed: the value set selects from http://snomed.info/sct,
   http://hl7.org/fhir/sid/icd-10-cm, http://hl7.org/fhir/sid/icd-9-cm by rule, and that content
@@ -239,7 +238,7 @@ For the same reason, a SNOMED CT code that the rules do include (type 2 diabetes
 for one) cannot be confirmed. @tt{validate-code} answers @tt{result} false, as the operation must
 answer true or false, and says why in two more parameters:
 
-@verbatim|{$ raco fhir-tx validate-code http://hl7.org/fhir/us/core/ValueSet/us-core-condition-code \
+@verbatim|{$ fhir-tx validate-code http://hl7.org/fhir/us/core/ValueSet/us-core-condition-code \
     http://snomed.info/sct 44054006 --package hl7.fhir.us.core-6.1.0.tgz --package hl7.fhir.r4.core.tgz
 {"parameter":[{"name":"result","valueBoolean":false},{"name":"code","valueCode":"44054006"},
   {"name":"system","valueUri":"http://snomed.info/sct"},
@@ -257,7 +256,7 @@ system that @italic{is} at hand gets a plain true or false.
 whose content is not there say so and exit with 1:
 
 @verbatim{
-$ raco fhir-tx lookup http://loinc.org 4548-4
+$ fhir-tx lookup http://loinc.org 4548-4
 fhir-tx: no CodeSystem http://loinc.org in the R5 core package (name others with --package)
 }
 
@@ -268,7 +267,7 @@ invalid (@hyperlink["../fhir-validation/index.html"]{fhir-validation}).
 A misspelt address is an error too, on the command line as over HTTP, not an empty answer:
 
 @verbatim{
-$ raco fhir-tx expand http://example.org/ValueSet/nope
+$ fhir-tx expand http://example.org/ValueSet/nope
 fhir-tx: no ValueSet http://example.org/ValueSet/nope in the R5 core package (name others with --package)
 }
 
@@ -278,7 +277,7 @@ Other software asks a terminology service its questions over the web, in the way
 One command starts such a server:
 
 @verbatim{
-$ raco fhir-tx serve --port 8080
+$ fhir-tx serve --port 8080
 terminology server on http://localhost:8080  (GET /metadata, /metadata?mode=terminology; Ctrl-C, or kill 8987, to stop)
 }
 
@@ -333,7 +332,7 @@ error status. An unknown value set is 404:
 @litchar{--url} sets the address the server gives as its own in its CapabilityStatement, for when
 it is reached through another name than @tt{localhost}. Serving needs the
 @hyperlink["../fhir-server/index.html"]{fhir-server} package, which is installed with the rest. A
-server generated from an Implementation Guide by @tt{raco fhir-server serve-ig} serves @tt{$expand}
+server generated from an Implementation Guide by @tt{fhir-server serve-ig} serves @tt{$expand}
 as well when the guide asks for it, over the value sets it stores and the guide's packages.
 
 The line the server prints when it is ready ends with its process id (@tt{Ctrl-C, or kill 8987, to
@@ -450,8 +449,8 @@ its codes or takes a whole code system from the same package (202 value sets in 
 with rules, imports or exclusions are left unchecked there.}
 @item{@bold{When a resource is validated.} The validator checks required bindings through this
 service when it is given one, else against those same built-in sets. Only the @tt{$validate}
-operation builds a service for itself; @tt{raco fhir-validate}, the generated servers and
-@tt{raco fsh check} use the built-in sets.}
+operation builds a service for itself; @tt{fhir-validate}, the generated servers and
+@tt{fsh check} use the built-in sets.}
 @item{@bold{When you ask}, by this service: over packages or resources, as commands, as operations,
 as FHIRPath's @tt{expand()}, @tt{validateVS()} and @tt{translate()}, over HTTP, and for VCL
 addresses.}]
@@ -464,18 +463,18 @@ not contain.
 @section[#:tag "cli"]{Command reference}
 
 @tabular[#:style 'boxed #:sep @hspace[2]
-(list (list @tt{raco fhir-tx expand <ValueSet url> [--filter t] [--count n] [--offset n]} "the value set's members")
-      (list @tt{raco fhir-tx validate-code <ValueSet url> <system> <code> [--display t]} "is the code in the set")
-      (list @tt{raco fhir-tx lookup <system> <code>} "what a code means")
-      (list @tt{raco fhir-tx translate <ConceptMap url> <code> [--system s]} "a code through a map")
-      (list @tt{raco fhir-tx subsumes <system> <codeA> <codeB>} "how two codes stand in the hierarchy")
-      (list @tt{raco fhir-tx serve [--port n] [--url base]} "every operation over HTTP")
+(list (list @tt{fhir-tx expand <ValueSet url> [--filter t] [--count n] [--offset n]} "the value set's members")
+      (list @tt{fhir-tx validate-code <ValueSet url> <system> <code> [--display t]} "is the code in the set")
+      (list @tt{fhir-tx lookup <system> <code>} "what a code means")
+      (list @tt{fhir-tx translate <ConceptMap url> <code> [--system s]} "a code through a map")
+      (list @tt{fhir-tx subsumes <system> <codeA> <codeB>} "how two codes stand in the hierarchy")
+      (list @tt{fhir-tx serve [--port n] [--url base]} "every operation over HTTP")
       (list @tt{raco fhir-tx tck [-v]} "run the conformance suite (see below)"))]
 
 Every command but @tt{tck} takes @litchar{--package <tgz|name>}, repeatable, searched in order;
 with none, the R5 core. The answer is the operation's FHIR JSON on standard output. Exit codes: 0
 when the question was answered (whatever the answer), 1 when it could not be or the suite fell
-below its floor, 2 when the command was called wrongly. @tt{raco fhir-tx <command> --help} prints a
+below its floor, 2 when the command was called wrongly. @tt{fhir-tx <command> --help} prints a
 command's usage.
 
 @section[#:tag "limits"]{Limits}

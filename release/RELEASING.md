@@ -2,14 +2,20 @@
 
 What a release is made of, and the steps. A release is two things, both made by the `wheels`
 workflow from a version tag: a GitHub release with every command-line tool for Linux and macOS
-(programs that run without Racket) and the Python wheels; and the wheels on PyPI. Nothing has
-been published yet.
+(programs that run without Racket), the Python wheels and their `SHA256SUMS`; and the wheels on
+PyPI.
+
+`install.sh`, at the root, is how a person gets the tools: it downloads the newest release's
+archive for their system, holds it to `SHA256SUMS`, and puts a launcher for each tool in
+`~/.local/bin`. It is fetched from `main`, so it must keep working with the newest release: the
+archive names and `SHA256SUMS` are what the two agree on. `release/test-install.sh <archive>` runs
+it in a scratch home; the workflow does so on each system.
 
 ## What is in a download
 
 `fhir-tools-<platform>.tar.gz` (linux-x64, macos-arm64, macos-x64): `./build-tools.sh` of every
 tool, run first by `./tools-smoke-test.sh` with a PATH that holds nothing else. Unpacked, its
-`bin` holds the thirteen programs, `lib` what they share, `share/fhir-packages` the HL7 packages.
+`bin` holds the fourteen programs, `VERSION` the tag, `lib` what they share, `share/fhir-packages` the HL7 packages.
 
 ## What is in a wheel
 

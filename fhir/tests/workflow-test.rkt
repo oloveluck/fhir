@@ -88,6 +88,16 @@
     (for ([f (in-list '("release/install-family.sh" "build-tools.sh" "clients/python/build_wheel.py" "clients/python/test_wheel.py"))])
       (check-true (and (regexp-match? (regexp-quote f) wheels) #t) f)
       (check-true (or (file-exists? (build-path repository f)) (directory-exists? (build-path repository f))) f)))
+  (test-case "install.sh asks for the archives the release makes, and for their checksums"
+    (define wheels (file->string (build-path repository ".github" "workflows" "wheels.yml")))
+    (define installer (file->string (build-path repository "install.sh")))
+    (define made (regexp-match* #px"platform: ([a-z0-9-]+)" wheels #:match-select cadr))
+    (define asked (regexp-match* #px"echo ((?:macos|linux)-[a-z0-9]+)" installer #:match-select cadr))
+    (check-true (pair? made))
+    (check-equal? (sort asked string<?) (sort made string<?))
+    (for ([text (in-list (list wheels installer))])
+      (check-true (and (regexp-match? #rx"SHA256SUMS" text) (regexp-match? #rx"fhir-tools-" text))))
+    (check-regexp-match #rx"release/test-install[.]sh" wheels))
   (test-case "the client is tested where the server is"
     ;; the Python client's tests are run by the docs workflow
     (check-regexp-match #rx"unittest discover -s clients/python/tests" text)

@@ -46,7 +46,7 @@ definition's text. FHIR Shorthand, CQL and the mapping language.}
 Shorthand, CQL and the mapping language.}
 @item{@bold{Complete what you are typing}: keywords, the names your project defines, the elements
 of a type. FHIR Shorthand, CQL and the mapping language.}
-@item{@bold{Check files without an editor}: @tt{raco fhir-lsp check} prints what the server would
+@item{@bold{Check files without an editor}: @tt{fhir-lsp check} prints what the server would
 show (@secref["check"]).}]
 
 @secref["languages"] says exactly what each language gets.
@@ -61,7 +61,7 @@ Install the tools as the @hyperlink["https://oloveluck.github.io/fhir/"]{family'
 describes. Then ask the server what it serves:
 
 @verbatim{
-$ raco fhir-lsp languages
+$ fhir-lsp languages
 fsh	.fsh
 cql	.cql
 fml	.fml .map
@@ -70,8 +70,9 @@ fhirpath	.fhirpath
 }
 
 If you see these five lines, the server is installed. The command an editor must start is
-@tt{raco fhir-lsp}, with nothing after it. (If you built the standalone tools, it is @tt{fhir-lsp}.)
-It talks to the editor over its standard input and output, which is what editors expect by default.
+@tt{fhir-lsp}, with nothing after it.
+(Installed from source instead, it is
+@tt{raco} with the one argument @tt{fhir-lsp}.) It talks to the editor over its standard input and output, which is what editors expect by default.
 
 @subsection{2. Tell your editor}
 
@@ -89,7 +90,7 @@ vim.api.nvim_create_autocmd("FileType", {
   callback = function()
     vim.lsp.start({
       name = "fhir-lsp",
-      cmd = { "raco", "fhir-lsp" },
+      cmd = { "fhir-lsp" },
       root_dir = vim.fs.root(0, { "sushi-config.yaml", ".git" }),
     })
   end,
@@ -114,7 +115,7 @@ them is opened.
 (add-to-list 'auto-mode-alist '("\\.fhirpath\\'" . fhirpath-mode))
 (with-eval-after-load 'eglot
   (add-to-list 'eglot-server-programs
-               '((fsh-mode cql-mode fml-mode vcl-mode fhirpath-mode) . ("raco" "fhir-lsp"))))
+               '((fsh-mode cql-mode fml-mode vcl-mode fhirpath-mode) . ("fhir-lsp"))))
 (dolist (hook '(fsh-mode-hook cql-mode-hook fml-mode-hook vcl-mode-hook fhirpath-mode-hook))
   (add-hook hook #'eglot-ensure))
 }|
@@ -128,8 +129,7 @@ made for this server yet. A general-purpose client extension does the job (one i
 @italic{Generic LSP Client}). Whichever you choose, give it:
 
 @itemlist[
-@item{the command @tt{raco} with the one argument @tt{fhir-lsp} (or the standalone @tt{fhir-lsp},
-if the extension takes a single program);}
+@item{the command @tt{fhir-lsp}, with no arguments;}
 @item{the files it applies to: @tt{.fsh}, @tt{.cql}, @tt{.fml}, @tt{.map}, @tt{.vcl} and
 @tt{.fhirpath};}
 @item{standard input and output as the way to talk to it, which is usually the default.}]
@@ -169,12 +169,12 @@ is.
 Work down this list. Each step rules out one cause.
 
 @itemlist[#:style 'ordered
-@item{@bold{Is the server installed?} Run @tt{raco fhir-lsp languages} in a terminal. It should
+@item{@bold{Is the server installed?} Run @tt{fhir-lsp languages} in a terminal. It should
 print the five lines shown above.}
 @item{@bold{Does the server see the mistake?} Run it on the file, with no editor involved:
 
 @verbatim{
-$ raco fhir-lsp check bp.fsh
+$ fhir-lsp check bp.fsh
 bp.fsh:5:3: fsh compile error: profile: BloodPressure: `efective` is not an element of Observation (did you mean `effective`?)
  5 | * efective[x] 1..1
    |   ^^^^^^^^^^^
@@ -183,8 +183,11 @@ bp.fsh:5:3: fsh compile error: profile: BloodPressure: `efective` is not an elem
 If this prints the problem, the server is fine and the editor is not reaching it. If it prints
 nothing, the server finds nothing wrong with the file.}
 @item{@bold{Can the editor find the command?} An editor started from a desktop icon may not have
-the same @tt{PATH} as your terminal. Give it the full path to @tt{raco} (the terminal command
-@tt{which raco} prints it), or start the editor from the terminal.}
+the same @tt{PATH} as your terminal. Give it the full path to @tt{fhir-lsp} (the terminal command
+@tt{which fhir-lsp} prints it), or start the editor from the terminal.}
+@item{@bold{Does Emacs trust the folder?} Emacs 31 shows problems only in files it trusts, and says
+@tt{untrusted content} otherwise. Name your folder in your settings:
+@tt{(setq trusted-content '("~/my-project/"))}.}
 @item{@bold{Did the editor start the server for this file?} The file's name must end in one of the
 extensions above. In Neovim, @tt{:lua print(#vim.lsp.get_clients({ bufnr = 0 }))} prints 1 when a
 server is attached to the file you are in. In Emacs, @tt{M-x eglot} starts the server by hand and
@@ -256,11 +259,11 @@ period when that time may be a single moment (@secref["check"] shows it).
 
 @section[#:tag "check"]{Checking files without an editor}
 
-@tt{raco fhir-lsp check} runs the same check on files you name and prints the result. Use it to see
+@tt{fhir-lsp check} runs the same check on files you name and prints the result. Use it to see
 what the editor should be showing, or in a script.
 
 @verbatim{
-$ raco fhir-lsp check adults.cql
+$ fhir-lsp check adults.cql
 adults.cql:4:15: cql compile error: in define "Age": unknown function 'AgeInYear' (did you mean `AgeInYears` or `AgeInYearsAt`?)
  4 | define "Age": AgeInYear()
    |               ^^^^^^^^^
@@ -270,7 +273,7 @@ Each problem is one line saying where it is and what it is, then the line of the
 under the place. A warning looks the same and says @tt{warning}:
 
 @verbatim{
-$ raco fhir-lsp check warn.cql
+$ fhir-lsp check warn.cql
 warn.cql:6:1: cql compile warning: in define "In Period": Choice<dateTime, Period, Timing, instant> against an interval reads only its Period member: a dateTime value gives null. Say which member you mean: (… as dateTime)
  6 | define "In Period": [Observation] O where O.effective during "Measurement Period"
    | ^^^^^^
@@ -285,9 +288,9 @@ other files are listed too.
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @bold{command} @bold{what it does})
-      (list @tt{raco fhir-lsp} "the server, for an editor to start; it reads and writes the protocol on standard input and output")
-      (list @tt{raco fhir-lsp check <file>…} "the problems in those files, printed")
-      (list @tt{raco fhir-lsp languages} "the languages served and their file extensions"))]
+      (list @tt{fhir-lsp} "the server, for an editor to start; it reads and writes the protocol on standard input and output")
+      (list @tt{fhir-lsp check <file>…} "the problems in those files, printed")
+      (list @tt{fhir-lsp languages} "the languages served and their file extensions"))]
 
 @section{How it works}
 
@@ -321,7 +324,7 @@ whole text on each change.
 
 @itemlist[
 @item{@bold{FHIR Shorthand examples are compiled, not validated.} The server reports what compiling
-the project finds. It does not hold each example to the profile it claims; @tt{raco fsh check
+the project finds. It does not hold each example to the profile it claims; @tt{fsh check
 <folder>} does that, and names the rule an example breaks.}
 @item{@bold{Hover, definition, completion and outline read the text.} A name is the word under the
 cursor. An FHIR Shorthand element is looked up in the base type as FHIR defines it, not as a

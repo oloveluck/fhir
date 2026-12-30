@@ -29,7 +29,7 @@ Implementation Guide, with nothing to write. A second compiles the guide's Engli
 requirement the generated server does not enforce goes to a coding agent, and the compiler checks
 the agent's code before it is served (@secref["build"]). Or you declare a server of your own in a
 short file: which resources, which searches, your own operations. All keep their data in a single
-SQLite file. The command is @tt{raco fhir-server}.
+SQLite file. The command is @tt{fhir-server}.
 
 These servers are for developing and testing against a specification. They are not built to face
 the internet: see @secref["limits"].
@@ -59,8 +59,10 @@ The smallest useful server: it keeps patients and observations, searches them, v
 written, and offers one operation of its own.
 
 @bold{1. Install} the tools as the @hyperlink["https://oloveluck.github.io/fhir/"]{family's front
-page} describes. The command is then @tt{raco fhir-server} (or @tt{fhir-server}, if you built the
-standalone tools). It needs the system's SQLite library.
+page} describes. A server you declare, as in this example, is a Racket file, so this page's first example
+needs the @hyperlink["https://oloveluck.github.io/fhir/"]{source install}, and its commands begin
+with @tt{raco}. A server from a published guide (@secref["serve-ig"]) needs only the downloaded
+tools.
 
 @bold{2. Write the server}, as @tt{study.capability.rkt}:
 
@@ -93,7 +95,7 @@ or a dose.}
 @tt{require} line brought in.}]
 
 You can also print this starting file instead of typing it:
-@tt{raco fhir guide capability --block smallest > study.capability.rkt}.
+@tt{fhir guide capability --block smallest > study.capability.rkt}.
 
 @bold{3. Check it.} This compiles the declarations and says what the server will offer:
 
@@ -219,9 +221,9 @@ example resources. It is distributed as a @italic{package}, one @tt{.tgz} file.
 That is a complete specification of a server, and @tt{serve-ig} builds the server from it:
 
 @verbatim{
-$ raco fhir-server serve-ig hl7.fhir.us.core --port 8080
+$ fhir-server serve-ig hl7.fhir.us.core --port 8080
 loaded 255 example(s); 0 rejected by validation
-0 IG requirement(s) not met (raco fhir-server serve-ig hl7.fhir.us.core --gaps); 0 of them SHALL
+0 IG requirement(s) not met (fhir-server serve-ig hl7.fhir.us.core --gaps); 0 of them SHALL
 FHIR server for hl7.fhir.us.core on http://localhost:8080  (store: /var/tmp/fhir-ig-17945801221794580122105.db; Ctrl-C, or kill 3282, to stop)
 }
 
@@ -275,9 +277,9 @@ leaves it out of @tt{/metadata} and reports it. @litchar{--gaps} prints the list
 has none, and the command says so; the International Patient Summary has one:
 
 @verbatim{
-$ raco fhir-server serve-ig hl7.fhir.us.core --gaps
+$ fhir-server serve-ig hl7.fhir.us.core --gaps
 hl7.fhir.us.core: no unmet requirement (every SHALL, SHOULD and MAY of its CapabilityStatement is served)
-$ raco fhir-server serve-ig hl7.fhir.uv.ips --gaps
+$ fhir-server serve-ig hl7.fhir.uv.ips --gaps
 Patient	operation	summary	SHOULD	operation not implemented
 }
 
@@ -307,7 +309,7 @@ of a guide that does describe a server.
 
 A guide you wrote yourself in FHIR Shorthand works too: give @tt{serve-ig} the guide's directory
 (the folder with its @tt{sushi-config.yaml}) and it compiles and packs it first, printing any
-problem at its line; or pack it yourself with @tt{raco fsh <dir> --pack}
+problem at its line; or pack it yourself with @tt{fsh <dir> --pack}
 (see @hyperlink["https://oloveluck.github.io/fsh/"]{fsh}).
 
 @subsection{An application from your own guide}
@@ -315,8 +317,8 @@ problem at its line; or pack it yourself with @tt{raco fsh <dir> --pack}
 Written this way the guide is the program: the rules a record must meet are a profile, the
 searches are a line each of the CapabilityStatement, and there is no application code.
 
-@verbatim|{$ raco fsh check guide
-$ raco fhir-server serve-ig guide --port 8080 --no-examples}|
+@verbatim|{$ fsh check guide
+$ fhir-server serve-ig guide --port 8080 --no-examples}|
 
 The package's @tt{store/app-guide.md} is this route on one page, with a whole small guide (a
 clinic's INR readings): what each line of the CapabilityStatement makes the server do, where each
@@ -365,7 +367,7 @@ the patient and encounter in context, who the user is (an @tt{id_token}), a refr
 read and search of that patient's data.
 
 @verbatim{
-raco fhir-server serve-ig hl7.fhir.us.core-8.0.0.tgz --db store.db --port 8093 --auth clients.json
+fhir-server serve-ig hl7.fhir.us.core-8.0.0.tgz --db store.db --port 8093 --auth clients.json
 }
 
 Discovery and the CapabilityStatement need no token:
@@ -478,7 +480,7 @@ the server writes the data to files, one resource to a line, and the client fetc
 are ready. This is the HL7 Bulk Data Access guide (version 2.0.0), and @tt{--bulk-export} serves it:
 
 @verbatim|{
-raco fhir-server serve-ig hl7.fhir.us.core --db store.db --port 8095 --no-examples --bulk-export
+fhir-server serve-ig hl7.fhir.us.core --db store.db --port 8095 --no-examples --bulk-export
 }|
 
 There are three exports: @tt{/$export} (everything the store holds), @tt{/Patient/$export} (every
@@ -595,7 +597,7 @@ When no guide describes the server you want, you write its declaration, as in @s
 file is a list of three kinds of form, in any order, among ordinary Racket definitions for the code
 of your operations. This section says what each form can express. The repository's
 @tt{fhir-server/capability/guide.md} goes further, with complete worked operations (an eGFR
-calculator with typed, bounded inputs; an output with a unit); @tt{raco fhir guide capability}
+calculator with typed, bounded inputs; an output with a unit); @tt{fhir guide capability}
 prints it.
 
 A declared server speaks FHIR R6, the version now being finalised. For the common resources
@@ -847,14 +849,14 @@ next open.
 
 @subsection{Loading files}
 
-@tt{raco fhir-server load} fills a store from files, with no server running: FHIR resources as
+@tt{fhir-server load} fills a store from files, with no server running: FHIR resources as
 JSON, Bundles (each entry is stored), bulk-data files (@tt{.ndjson} or @tt{.ndjson.gz}: one
 resource to a line, read a batch at a time, so a file of any size loads), and @tt{.cql} libraries
 (stored as Library resources). Here
 @tt{data/} holds a patient and one of her lab results:
 
 @verbatim{
-$ raco fhir-server load clinic.db data/
+$ fhir-server load clinic.db data/
 a1c.json: 1 resource(s)
 ann.json: 1 resource(s)
 loaded 2 resources into clinic.db (indexed for FHIR 4.0.1 search)
@@ -870,7 +872,7 @@ resource, a Bundle's entries included, held to its type and to the profiles it c
 anything is written. Each problem is printed with its file, and one error means nothing is loaded:
 
 @verbatim{
-$ raco fhir-server load clinic.db incoming/ --validate
+$ fhir-server load clinic.db incoming/ --validate
 bea.json: Patient/bea: error: Patient.gender: code `femme` not in required value set http://hl7.org/fhir/ValueSet/administrative-gender; it holds female, male, other, unknown
 bea.json: Patient/bea: error: Patient.birthDate: '1980-02-30' is not a valid date (February 1980 has 29 days)
 fhir-server load: 1 of 2 resource(s) are not valid FHIR 4.0.1 (2 error(s)): nothing was loaded
@@ -878,7 +880,7 @@ fhir-server load: 1 of 2 resource(s) are not valid FHIR 4.0.1 (2 error(s)): noth
 
 The command exits with status 1 and makes no store. Warnings are printed and do not stop the load.
 When the data claims a guide's profiles, name the guide with @litchar{--package hl7.fhir.us.core}
-(or a @tt{.tgz} file; repeatable), as for @tt{raco fhir-validate}: without it a claimed profile
+(or a @tt{.tgz} file; repeatable), as for @tt{fhir-validate}: without it a claimed profile
 that nothing in context defines is a warning, and the resource is checked against its base type
 alone.
 
@@ -896,10 +898,10 @@ exactly what loading the resources one by one stores.
 
 A resource is indexed for search when it is written. When the way values are indexed changes (a
 newer version of this package, a store loaded as another FHIR version), the resources already
-stored keep their old index entries. @tt{raco fhir-server reindex} works them out again:
+stored keep their old index entries. @tt{fhir-server reindex} works them out again:
 
 @verbatim{
-$ raco fhir-server reindex clinic.db
+$ fhir-server reindex clinic.db
 indexed 2 resources of clinic.db again (for FHIR 4.0.1 search)
 }
 
@@ -910,19 +912,19 @@ then a search by such a date finds nothing in it.
 @tt{--param <name>} indexes the named search parameters only and @tt{--kind date} every parameter
 of one kind, which takes less time and disk on a large store. A store made before dates were also
 kept as their records wrote them answers a date without a zone by UTC days until
-@tt{raco fhir-server reindex <store.db> --kind date} has run. Likewise a store made before a
+@tt{fhir-server reindex <store.db> --kind date} has run. Likewise a store made before a
 @tt{code} element was indexed under the system its binding names (below) finds
 @tt{status=http://hl7.org/fhir/observation-status|final} only after
-@tt{raco fhir-server reindex <store.db> --kind token}.
+@tt{fhir-server reindex <store.db> --kind token}.
 
 @subsection{Reading it with SQL}
 
-@tt{raco fhir-server sql} runs one SQL query over a store and prints the rows as CSV. It only
+@tt{fhir-server sql} runs one SQL query over a store and prints the rows as CSV. It only
 reads: anything but a @tt{SELECT} is refused. Each stored type is a table of that name with the
 columns @tt{id}, @tt{versionId}, @tt{lastUpdated} and @tt{resource}, the JSON. SQLite's @tt{->>}
 takes a value out of the JSON by its path:
 
-@verbatim|{$ raco fhir-server sql clinic.db "SELECT id, resource ->> '$.subject.reference' AS patient, resource ->> '$.valueQuantity.value' AS value, resource ->> '$.valueQuantity.unit' AS unit FROM Observation"
+@verbatim|{$ fhir-server sql clinic.db "SELECT id, resource ->> '$.subject.reference' AS patient, resource ->> '$.valueQuantity.value' AS value, resource ->> '$.valueQuantity.unit' AS unit FROM Observation"
 id,patient,value,unit
 a1c-1,Patient/ann,7.2,%}|
 
@@ -930,7 +932,7 @@ Two more tables span the types: @tt{resources} (every current resource, with a @
 and @tt{history} (every version ever written, the same columns):
 
 @verbatim{
-$ raco fhir-server sql clinic.db "SELECT type, count(*) AS n FROM resources GROUP BY type"
+$ fhir-server sql clinic.db "SELECT type, count(*) AS n FROM resources GROUP BY type"
 type,n
 Observation,1
 Patient,1
@@ -954,23 +956,23 @@ all that is needed. Here the files are the breast-cancer-screening measure and t
 patients from the public eCQM content (in the cql repository, under @tt{tests/vendor/ecqm}):
 
 @verbatim{
-$ raco fhir-server load measures.db ecqm/cql
+$ fhir-server load measures.db ecqm/cql
 …
 loaded 12 resources into measures.db (indexed for FHIR 4.0.1 search)
-$ raco fhir-server load measures.db ecqm/measure
+$ fhir-server load measures.db ecqm/measure
 …
 loaded 4 resources into measures.db (indexed for FHIR 4.0.1 search)
-$ raco fhir-server load measures.db ecqm/valueset
+$ fhir-server load measures.db ecqm/valueset
 …
 loaded 57 resources into measures.db (indexed for FHIR 4.0.1 search)
-$ raco fhir-server load measures.db ecqm/tests/BreastCancerScreeningsFHIR/denom-EXM125
-$ raco fhir-server load measures.db ecqm/tests/BreastCancerScreeningsFHIR/numer-EXM125-diagnosticReport
+$ fhir-server load measures.db ecqm/tests/BreastCancerScreeningsFHIR/denom-EXM125
+$ fhir-server load measures.db ecqm/tests/BreastCancerScreeningsFHIR/numer-EXM125-diagnosticReport
 }
 
 Then evaluate. The measure is named by its id or its canonical url, and the period is given as two
 dates:
 
-@verbatim|{$ raco fhir-server evaluate-measure measures.db BreastCancerScreeningsFHIR \
+@verbatim|{$ fhir-server evaluate-measure measures.db BreastCancerScreeningsFHIR \
     --period-start 2021-01-01 --period-end 2021-12-31 --tz-offset -07:00
 {"group":[{"measureScore":{"value":0.5},"population":[
   {"code":{"coding":[{"code":"initial-population", …}]},"count":2},
@@ -989,7 +991,7 @@ were written for seven hours behind UTC.
 The same operation is served over HTTP by a server generated from the CQF Measures guide, which
 asks for it:
 
-@verbatim|{$ raco fhir-server serve-ig hl7.fhir.us.cqfmeasures-5.0.0.tgz --capability measure-calculation-service-example \
+@verbatim|{$ fhir-server serve-ig hl7.fhir.us.cqfmeasures-5.0.0.tgz --capability measure-calculation-service-example \
     --load ecqm/cql --load ecqm/measure --load ecqm/valueset \
     --load ecqm/tests/BreastCancerScreeningsFHIR/denom-EXM125 \
     --load ecqm/tests/BreastCancerScreeningsFHIR/numer-EXM125-diagnosticReport \
@@ -1043,7 +1045,7 @@ derived from the list:
                                #:terminology-capabilities (current-terminology-capabilities)))
 ]
 
-That is what @hyperlink["../fhir-tx/index.html"]{@tt{raco fhir-tx serve}} does for the terminology
+That is what @hyperlink["../fhir-tx/index.html"]{@tt{fhir-tx serve}} does for the terminology
 operations.
 
 @subsection{The store directly}
@@ -1075,7 +1077,7 @@ In a @hyperlink["../fhir-mcp/index.html"]{fhir-mcp} workspace a declaration file
 (@tt{<name>.capability.rkt}) is one of the workspace's languages: the agent writes it and gets its
 mistakes back at their lines, runs it over the workspace's own store, and calls its operations. The
 guide written for an agent to read is @tt{fhir-server/capability/guide.md} (served as
-@tt{learn://capability}, printed by @tt{raco fhir guide capability}); every example in it is run by
+@tt{learn://capability}, printed by @tt{fhir guide capability}); every example in it is run by
 the tests. @tt{.claude/skills/fhir-serving} is the same ground for an agent using the command line.
 
 @section[#:tag "limits"]{Limits}
@@ -1105,7 +1107,7 @@ search does not convert units. String search covers names and addresses, not eve
 @item{@bold{Paging.} Pages are taken by position (@litchar{_offset}): a resource written between
 two requests can shift what the next page holds. There are @tt{next} and @tt{previous} links, no
 @tt{first} or @tt{last}. A history is not paged.}
-@item{@bold{@tt{raco fhir-server load} validates only when asked.} Without @litchar{--validate} it
+@item{@bold{@tt{fhir-server load} validates only when asked.} Without @litchar{--validate} it
 stores and indexes what it reads.}
 @item{@bold{Conditional writes} (@tt{If-None-Exist}, @tt{PUT /Type?param}, @tt{DELETE /Type?param})
 act on one match at most: a search that finds several is refused (412), and a conditional delete
@@ -1199,16 +1201,16 @@ has every suite, names the misses, and has the timings.
 @subsection[#:tag "commands"]{Commands}
 
 @tabular[#:style 'boxed #:sep @hspace[2]
-(list (list @tt{raco fhir-server serve-ig <ig> [options]} @elem{a server generated from a guide (@secref["serve-ig"] has the options)})
+(list (list @tt{fhir-server serve-ig <ig> [options]} @elem{a server generated from a guide (@secref["serve-ig"] has the options)})
       (list @tt{raco fhir-server build <ig|guide dir> -o <dir> [--agent '<command>'] [--rounds n] [--timeout s] [--capability id] [--json]} @elem{the whole guide compiled, its English by a coding agent, checked (@secref["build"])})
       (list @tt{raco fhir-server build <ig|guide dir> --list [--json]} "what the guide says in English that its generated server does not enforce")
       (list @tt{raco fhir-server serve <build dir> [--port n]} "a build served: its rules refuse writes, its code answers operations")
       (list @tt{raco fhir-server check <app.rkt>} "a declaration compiled: what it offers, or its mistakes")
       (list @tt{raco fhir-server serve <app.rkt> [port | --port n] [--store fhir.db] [--log]} "a declared server")
-      (list @tt{raco fhir-server load <store.db> <file|dir> [--validate]} @elem{resources, Bundles, bulk-data files and @tt{.cql} libraries into a store})
-      (list @tt{raco fhir-server reindex <store.db> [--fhir-version v] [--param name] [--kind kind]} "every stored resource indexed for search again; the named parameters, or those of a kind, only")
-      (list @tt{raco fhir-server sql <store.db> "SELECT …"} "one reading query over a store, as CSV")
-      (list @tt{raco fhir-server evaluate-measure <store.db> <Measure id|url> --period-start D --period-end D [--subject Patient/x] [--tz-offset ±hh:mm]} "a MeasureReport from a store"))]
+      (list @tt{fhir-server load <store.db> <file|dir> [--validate]} @elem{resources, Bundles, bulk-data files and @tt{.cql} libraries into a store})
+      (list @tt{fhir-server reindex <store.db> [--fhir-version v] [--param name] [--kind kind]} "every stored resource indexed for search again; the named parameters, or those of a kind, only")
+      (list @tt{fhir-server sql <store.db> "SELECT …"} "one reading query over a store, as CSV")
+      (list @tt{fhir-server evaluate-measure <store.db> <Measure id|url> --period-start D --period-end D [--subject Patient/x] [--tz-offset ±hh:mm]} "a MeasureReport from a store"))]
 
 Each takes @litchar{--help}. Exit codes: 0, 1 when the thing asked for failed (a declaration with
 mistakes, a port in use, an unknown measure), 2 when the command was called wrongly.

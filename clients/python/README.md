@@ -1,30 +1,19 @@
 # agentfhir
 
-A FHIR implementation designed for agents. [FHIR](https://hl7.org/fhir/) is the standard for
-health data, and it comes with small languages: one for what valid data looks like (FSH), one for
-clinical logic (CQL), one for questions of a record (FHIRPath), one for converting data (the
-mapping language), one for sets of codes (VCL), one for tables (SQL on FHIR). This package is all
-of them, from Python and as an MCP server: compile, check, run and validate, with every problem
-reported at its line, in words a model can act on.
+[FHIR](https://hl7.org/fhir/), the standard for health data, in Python: check resources, run FHIR's
+languages (FSH, CQL, FHIRPath, the mapping language, VCL, SQL on FHIR), and give an AI agent the
+tools to do the same. A mistake comes back as one line that says where it is.
 
-It is not on the Python Package Index yet. A wheel is built by the repository's `wheels`
-workflow (its artifacts), and it carries the engine itself, so nothing else has to be installed:
+## Install
+
+It is not on the Python Package Index yet. Download the wheel for your system from the
+[releases page](https://github.com/oloveluck/fhir/releases) (Linux x64, macOS), then:
 
 ```sh
 pip install agentfhir-0.1.0-py3-none-<your platform>.whl
 ```
 
-A `FhirContext` is FHIR at one version (`FhirContext()` is R4, `FhirContext.r5()` R5,
-`FhirContext.r6()` R6's fourth ballot). Calls go
-to one process of the engine. It starts in the background when you make the context (making one
-does not wait for it) and answers each call in well under a millisecond of overhead. While your
-program does something else, it loads what your first calls will need, so that they do not wait
-for it.
-
-Three things in it are made for agents, each below: the engine's tools over a folder of FHIR
-(`agentfhir mcp`, an MCP server the wheel carries, and `Workspace` for a loop of your own);
-pydantic classes made from a resource type or a profile, whose JSON Schema is what a language
-model is handed; and answers that are small, with a problem as one line at its place.
+The wheel carries the engine, so nothing else has to be installed.
 
 ## A first example
 
@@ -48,6 +37,9 @@ print(fhir.validate({"resourceType": "Patient", "gender": "florp"}).messages())
 True
 ['Patient.gender: error: code `florp` not in required value set http://hl7.org/fhir/ValueSet/administrative-gender; it holds female, male, other, unknown']
 ```
+
+`FhirContext()` is FHIR R4; `FhirContext.r5()` and `FhirContext.r6()` are the others. Each starts one
+engine process in the background and sends its calls there.
 
 ## Tools for an agent
 
@@ -788,135 +780,61 @@ FhirSourceError: Bad.cql:2:11: error: in define "A": unknown function 'Lst' (did
 
 ## Beside other FHIR libraries for Python
 
-Most Python libraries for FHIR do one thing: `fhirpathpy` evaluates FHIRPath, `fhir.resources`
-gives each resource a class and checks its shape. The other standard tools are programs in other
-runtimes that a Python program starts as a process: HL7's validator (Java), SUSHI and GoFSH for
-FHIR Shorthand (Node), the CQL translator and engines (Java, JavaScript), the mapping engine
-(Java). This package is one install, and each row below is a method on one object:
+Most Python libraries for FHIR do one job. The other standard tools are Java or Node programs.
 
 | | agentfhir | fhirpathpy | fhir.resources |
 |---|---|---|---|
 | FHIRPath | yes | yes | — |
-| check a resource against the base specification | yes: shape, codes, rules | — | shape |
-| check it against the profiles of an implementation guide | yes | — | — |
-| value sets: expand, check a code, look one up | yes | — | — |
-| FHIR Shorthand: profiles and data from text, and back | yes | — | — |
-| CQL: translate to ELM, and run over patients | yes | — | — |
-| mapping language: convert one shape to another | yes | — | — |
-| SQL on FHIR views, and SQL over them | yes | — | — |
-| FHIR search over data in memory, a folder or a store | yes | — | — |
-| a store that records who wrote what, and why | yes | — | — |
-| a class for each resource type | no: values are JSON; it takes theirs | — | yes |
+| check a resource against the base specification | shape, codes and rules | — | shape |
+| check it against a guide's profiles | yes | — | — |
+| value sets and codes | yes | — | — |
+| FHIR Shorthand, CQL, the mapping language | yes | — | — |
+| SQL on FHIR views | yes | — | — |
+| search, and a store that records who wrote what | yes | — | — |
+| a class for each resource type | yes, and for a profile | — | yes |
 
-**How much of FHIRPath.** HL7 publishes a test suite for FHIRPath: 934 expressions over
-resources, each with the answer it must give. This engine gives 932 of them, compared with their
-types. `fhirpathpy` 2.2.4, asked the same expressions and counted right whenever its values equal
-the expected ones whatever their type, gives 788; of the rest, 102 raise an error (`lowBoundary`,
-`highBoundary`, `sort`, `matchesFull`, `precision` are not implemented there).
-`racket bench/fhirpath-suite.rkt` is that count as a program.
-
-**What a check catches.** One published US Core example, changed in one way, eight ways
+What a check catches, in one published US Core example with one mistake planted in it
 (`python bench/validation.py`):
 
-| one published example, with | agentfhir | fhir.resources | HL7's validator (Java) |
+| Planted mistake | agentfhir | fhir.resources | HL7's validator (Java) |
 |---|---|---|---|
-| a code its required value set does not hold (`gender: florp`) | refused | accepted | refused |
-| a day the calendar lacks (`birthDate: 1980-02-30`) | refused | refused | refused |
-| an element the type does not have (`nmae`) | refused | refused | refused |
-| a value of another type (`active: "yes"`) | refused | accepted | refused |
-| an element the base type requires, left out (an Observation's `status`) | refused | refused | refused |
-| a rule of the base specification broken (a contact with no name, address or telecom) | refused | accepted | refused |
-| an element the profile requires, left out (a US Core Patient's `name`) | refused | accepted | refused |
-| a code the profile fixes, changed (a blood pressure's `code`) | refused | accepted | refused |
+| a code outside its value set (`gender: florp`) | refused | accepted | refused |
+| an impossible date (`1980-02-30`) | refused | refused | refused |
+| an unknown element (`nmae`) | refused | refused | refused |
+| a value of the wrong type (`active: "yes"`) | refused | accepted | refused |
+| a required element missing (`status`) | refused | refused | refused |
+| a base rule broken (a contact with no name, address or telecom) | refused | accepted | refused |
+| an element the profile requires, missing (`name`) | refused | accepted | refused |
+| a code the profile fixes, changed | refused | accepted | refused |
 
-The engine decides as HL7's validator does on all eight. On a larger set — 741 changed copies of
-US Core examples, each judged by HL7's validator — the two agree on 740, and the engine refuses
-nothing that HL7's passes.
-
-**What a check costs.** The 230 examples US Core 9.0.0 publishes, each held to the profiles it
-claims, from nothing to an answer for every one:
-
-| checked by | against | the whole run | a resource, once running | passed |
-|---|---|---|---|---|
-| agentfhir | the base specification and US Core's profiles | 2.1 s | 1.2 ms | 230 of 230 |
-| HL7's validator (Java), as a process | the same | 49 s | 35 ms | 230 of 230 |
-| fhir.resources | the base specification's shape | 0.4 s | 1.8 ms | 230 of 230 |
-
-(HL7's validator spends most of its run loading the guide; the time for a resource is its own
-account of validating. Its first run on a machine, which fills its package cache, took 79 s
-here. Versions: fhirpathpy 2.2.4, fhir.resources 8.3.0, HL7's validator_cli as downloaded in
-November 2026, with its terminology server off, as the engine's checks are offline.)
+[Measurements](https://oloveluck.github.io/fhir/measurements/) compares more libraries on larger
+sets.
 
 ## How fast it is
 
-The engine is a compiled program in a process of its own. Work done inside one call is quick;
-each call also pays for crossing to that process and back (about 0.1 ms). So one call over many
-resources beats a loop of calls, and data you use twice is worth loading once.
+Each call crosses to the engine's process and back, which costs about 0.1 ms. So ask about many
+resources in one call, and `load` data you will use again.
 
-`python bench/compare.py` times it beside two pure-Python libraries. On the machine this was
-written on (medians; 5,000 resources where it says many):
-
-| task | agentfhir | fhirpathpy | fhir.resources |
+| Task | agentfhir | fhirpathpy | fhir.resources |
 |---|---|---|---|
-| making a `FhirContext`; then its first answer | 4 ms; 0.72 s | no start | no start |
-| a new `FhirContext`'s first validation | 1.1 s | no start | no start |
-| one FHIRPath expression, one Patient | 0.15 ms | 0.050 ms | — |
-| the same expression over 5,000 Patients | 68 ms (one call) | 227 ms (a loop) | — |
-| validate one Patient | 0.22 ms | — | 0.034 ms |
-| validate 5,000 Patients | 417 ms (one call) | — | 195 ms (a loop) |
-| …with `FhirContext(workers=4)` | 100 ms (one call) | — | — |
-| …the Patients given as `fhir.resources` objects | 673 ms (one call) | — | 266 ms (writing them as JSON) |
-| one value from each of 5,000 Observations | 152 ms (a view) | 54 ms (a loop) | 343 ms (a loop) |
-| the same, the data loaded once | 85 ms (a view) | — | — |
-| that view asked again | 7 ms | — | — |
-| a SQL aggregate over that view, data loaded | 1.4 ms | — | — |
+| a new `FhirContext`'s first answer | 0.7 s | at once | at once |
+| one FHIRPath expression, one Patient | 0.15 ms | 0.05 ms | — |
+| the same, 5,000 Patients | 68 ms (one call) | 227 ms (a loop) | — |
+| validate one Patient | 0.22 ms | — | 0.03 ms (shape only) |
+| validate 5,000 Patients | 417 ms (one call) | — | 195 ms (a loop, shape only) |
+| …with `FhirContext(workers=4)` | 100 ms | — | — |
+| a view over 5,000 Observations | 152 ms | — | — |
+| …the data loaded once; then asked again | 85 ms; 7 ms | — | — |
+| CQL: four defines over 200 patients, data loaded | 32 ms | — | — |
+| a map over one resource | 0.5 ms | — | — |
+| a profile and its example, compiled and checked | 16 ms | — | — |
 
-Read a row as what the task costs each way, not as one engine against another: they do not do
-the same work. `fhirpathpy` is timed with its expression compiled once, walking Python dicts.
-`fhir.resources` checks that the data has the right shape; the engine's validation also checks
-codes against their value sets and the rules of profiles (it refuses `"gender": "florp"`, which
-`fhir.resources` accepts). An object costs what its library takes to write it as JSON: about
-0.05 ms each for `fhir.resources`, which is most of that row; a plain pydantic model writes
-itself in a thousandth of a millisecond, and its text goes into the call as it is. The machine
-these were taken on varies by about a fifth from run to run.
+Medians on one machine; `python bench/compare.py` prints them for yours.
 
-The languages, from the same script (one machine, medians; 200 patients with 1,000 results
-loaded once):
-
-| the languages | agentfhir |
-|---|---|
-| CQL: a library of four defines over the 200 patients | 32 ms |
-| …the library edited between runs (translated again) | 35 ms |
-| CQL: a library translated to ELM | 1.0 ms |
-| FSH: a profile and an example of it, compiled and checked | 16 ms |
-| mapping language: a map over one resource | 0.5 ms |
-| VCL: a value set expanded from its expression | 2 ms |
-| …a code checked against it | 0.5 ms |
-| search: the first over that data (its index is built) | 0.43 s |
-| …and each search after | 3 ms |
-
-A text you give twice is read once: a map, a library or a view asked again costs the run, not
-the parse.
-
-The first call of each kind loads what only it needs. Counted from the start of a new process,
-a first FHIRPath answer comes after about 0.7 s, a first validation after 0.9 s, a first view
-after 1.3 s, a first CQL run after 2 s and a first map after 1.8 s. The process does that
-loading by itself whenever nobody is asking, so after a few idle seconds (a notebook between
-cells, a program reading its input) each first call takes milliseconds — a map, a value set and
-a CQL library among them.
-
-Those starting times are from a source checkout. The executable a wheel carries starts the same
-way — its code is compiled files beside it, each read when it is first needed — and takes the
-same time within a few percent: built on one machine and timed one after the other, a first
-FHIRPath answer after 0.61 s (the checkout: 0.57 s) and a first validation after 0.68 s (0.68 s).
-
-Validation reads FHIR's own definitions from the core package. The first time that happens on a
-machine the engine unpacks them into your cache directory (27 MB for FHIR R4, about a second
-more, once); later processes read from there. `FHIR_CACHE_DIR` names another directory, and
-`FHIR_PACKAGE_CACHE=0` keeps the definitions in memory and writes nothing.
-
-The real cost of validating is the resource, not the call: a small Patient takes 0.05 ms inside
-the engine, a US Core example with its narrative and profile about 0.6 ms.
+- **First calls.** The first call of each kind loads what it needs: about 1 s for validation or a
+  view, 2 s for CQL or a map. An idle engine does this by itself within a few seconds.
+- **Disk.** The first validation on a machine unpacks FHIR's definitions into your cache directory
+  (27 MB for R4). `FHIR_CACHE_DIR` moves it; `FHIR_PACKAGE_CACHE=0` keeps it in memory.
 
 ## In a notebook
 
@@ -1026,7 +944,7 @@ A `Table` has `.rows`, `.columns`, `.notes`, `.column(name)`, `.to_pandas()`, `.
 
 Without a wheel, the package starts the engine it finds: the `FHIR_API_COMMAND` environment
 variable, `fhir-api` on the PATH, or `raco fhir-api` when Racket and the engine's packages are
-installed ([how](https://github.com/oloveluck/fhir#install-from-source)).
+installed ([how](https://github.com/oloveluck/fhir#build-from-source)).
 
 The engine is [oloveluck/fhir](https://github.com/oloveluck/fhir); this package is its
 `clients/python`.

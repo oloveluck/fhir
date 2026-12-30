@@ -3,7 +3,7 @@
 #
 #   ./build-tools.sh [out-dir] [tool…]  (default: dist, every tool; with names, those tools only)
 #
-# Run it once on a machine with Racket and the family's packages installed (README: "Install from
+# Run it once on a machine with Racket and the family's packages installed (README: "Build from
 # source"); copy out-dir anywhere — it needs no Racket. Each tool whose package is installed is
 # built from the module its `raco` command runs, with `raco exe`, and the tools are gathered with
 # `raco distribute` into out-dir/bin (the executables) and out-dir/lib (the runtime they share).
@@ -79,6 +79,7 @@ tools=(
   # store/build.rkt and what it asks by name
   "fhir-server|fhir/server-cli|$towers fhir/r6/schemas fhir/r6/types fhir/store/ig-params fhir/spec-package fhir/package-set fhir/conformance/validate fhir/sd/sd-index fhir/store/ig-plan fml/operations cql/operations fhir/questionnaire/operations fhir/reasoning/operations fhirpath/expression cql/expression fhir/store/build fhir/auth/authority fhir/auth/compartment fhir/package cql/fhir-values fhir/reasoning/defined-operation $store"
   "fhir-lsp|fhir/lsp-cli|$towers $languages fml/project"
+  "fhir-site|fhir/site/cli|$towers fhir/r6/types fhir/terminology/service"
   "fhir-mcp|fhir/mcp-cli|$towers fhir/r6/types $workspaces $cqlmodels $hub $operations $store $session"
   # the function server (clients/python's wheel carries this one): the hub's languages and
   # operations, and the store behind a `data` that names one
@@ -97,8 +98,9 @@ for entry in "${tools[@]}"; do
   if ! installed "$module"; then echo "skip $name ($module is not installed)"; continue; fi
   embed=()
   for lib in $libs; do installed "$lib" && embed+=(++lib "$lib"); done
-  printf '#lang racket/base\n(require (submod %s main))\n' "$module" > "$work/$name.rkt"
+  printf '#lang racket/base\n(require (submod fhir/standalone-names install) (submod %s main))\n' "$module" > "$work/$name.rkt"
   echo "build $name"
+  # fhir/standalone-names first: its help then says `fsh`, not `raco fsh`
   # ${a[@]+…}: an empty array is an unbound variable to macOS's bash 3.2 under set -u
   raco exe --collects-dest "$work/collects" ${embed[@]+"${embed[@]}"} -o "$work/$name" "$work/$name.rkt"
   built+=("$work/$name$exe")

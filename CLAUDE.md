@@ -145,7 +145,7 @@ This repo's root holds the family README/LICENSE and these notes; `fhir/`, `fhir
 `fhir-validation/` and `fhir-server/` are its five packages. Commands: `raco fhir` (foundation),
 `raco fhir-tx`, `raco fhir-validate`, `raco fhir-server`, and per language `raco fhirpath|cql|fsh|vcl|fml`.
 
-**Standalone tools** (`build-tools.sh`): the thirteen command-line tools as executables that run without
+**Standalone tools** (`build-tools.sh`): the fourteen command-line tools as executables that run without
 Racket — the READMEs lead with them, Racket and `#lang` come second. Each is `raco exe` of a one-line
 launcher that requires the tool's raco command module BY COLLECTION (a file path to `cli.rkt` would
 make `raco exe` see a module both as a library and as a path), with `++lib` for every module the tool
@@ -6900,3 +6900,27 @@ workspace, beside the nine verbs: Racket evaluated in a session whose names, wor
   finds it. A session's first answer says such warnings.
 - Not done, named: deleting; `enforce!` of a published guide's profile by its word; a shorter way to
   write a Quantity or a coding in a form.
+
+## The tools as a download; docs a person reads first (2026-12-30)
+The owner: "Can I have it install as a binary? I want to make this better for users", and "the
+measurements and docs are sloppy and need to be improved to be more concise and user readable".
+- **`install.sh`** (root) is the install the README leads with: the newest release's archive for the
+  system, held to the release's `SHA256SUMS`, unpacked in `~/.local/share/fhir-tools`, a launcher a
+  tool in `~/.local/bin` (marked: a file of that name it did not write is left alone).
+  `release/test-install.sh <archive>` runs it in a scratch home, on every system in the `wheels`
+  workflow; `fhir/tests/workflow-test.rkt` holds its archive names to the workflow's. A release is
+  a `v*` tag (`release/RELEASING.md`).
+- **`fhir-site` is the fourteenth standalone tool.** It builds with one process there: `fhir/parallel`
+  has no `racket` to start workers on.
+- **A standalone tool names itself** (`fhir/standalone-names`, required first by build-tools.sh's
+  launchers): `raco fsh` is `fsh` in what it writes on standard error, in `--help` and in `fhir guide`.
+  Standard output that is an answer is never touched.
+- **Documents write the command as a download has it** (`fhir-validate x.json`); `raco` stays only
+  where Racket is needed (`build`, a declared server, the generators and suites). The language
+  repositories' pages still write `raco fsh`.
+- **Measurements are one page** (`docs/measurements.scrbl`, published at `/measurements/`): tables, the
+  first count beside today's, what was lost as plainly as what was won. The README and the front page
+  hold five rows of it. A new finding goes there as a row, not into the front page as a paragraph.
+- A session with no Racket: `nix-build <nixos-unstable nixexprs> -A racket` from cache.nixos.org has
+  9.3; brag and br-parser-tools are on gitlab.com/mbutterick. Neovim and Emacs come the same way, for
+  `fhir-lsp/tests/editors-test.rkt`.

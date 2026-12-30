@@ -35,7 +35,7 @@ Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR
 @section{What you can do with it}
 
 @itemlist[
-@item{@bold{Read the guides from the command line}: @tt{raco fhir guide} prints the family's
+@item{@bold{Read the guides from the command line}: @tt{fhir guide} prints the family's
 guides, one per language and one for FHIR itself (@secref["cli-only"]).}
 @item{@bold{Start a small project from a template} and @bold{check every language file in a folder
 in one run}: @tt{raco fhir new pipeline} and @tt{raco fhir check-files} (@secref["modules"]).}
@@ -56,11 +56,11 @@ Install the tools as the @hyperlink["https://oloveluck.github.io/fhir/"]{family'
 describes. This package comes with them; there is nothing to set up. Three things on this page are
 worth knowing.
 
-@bold{The guides.} @tt{raco fhir guide} lists them, and @tt{raco fhir guide <topic>} prints one.
+@bold{The guides.} @tt{fhir guide} lists them, and @tt{fhir guide <topic>} prints one.
 They are written to be read quickly: a cheat sheet, a worked example, the common problems.
 
 @verbatim{
-$ raco fhir guide
+$ fhir guide
 fhir  FHIR for agents: which resource holds which fact, the shapes that recur (codes, quantities, references, choice elements), the usual code systems, links to the specification
 workspace  The workspace: files, the tools (write, check, run, query, explain, describe, apply, stage, commit), which language for which question, workspace.yaml
 fsh  FHIR Shorthand: profiles, extensions, value sets, examples; cheat sheet, worked example, links to the FSH specification
@@ -68,8 +68,8 @@ cql  Clinical Quality Language: patient logic and cohorts; cheat sheet, worked e
 …
 }
 
-A guide's examples can be saved as files: @litchar{raco fhir guide racket --blocks} lists the code
-blocks of the @tt{racket} guide, and @litchar{raco fhir guide racket --block minimal > main.rkt} saves the
+A guide's examples can be saved as files: @litchar{fhir guide racket --blocks} lists the code
+blocks of the @tt{racket} guide, and @litchar{fhir guide racket --block minimal > main.rkt} saves the
 one named @tt{minimal}. A block is asked for by its name or its number.
 
 @bold{One way of reporting a mistake.} Every tool in the family says where a problem is in the same
@@ -89,7 +89,7 @@ to print the same report for a program to read (@secref["diagnostics"]).
 you gave it, and 2 when it was called wrongly (an unknown option, a file that is not there). Every
 tool prints its usage with @litchar{--help}.
 
-The other commands of @tt{raco fhir} are in @secref["cli"].
+The other commands of @tt{fhir} are in @secref["cli"].
 
 @section[#:tag "first"]{A first example}
 
@@ -147,18 +147,18 @@ gets the resource as a value:
 
 @section[#:tag "cli"]{The command line}
 
-@tt{raco fhir} is this package's command. Half of it is for anyone, half for people who maintain
+@tt{fhir} is this package's command. Half of it is for anyone, half for people who maintain
 the package.
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @bold{command} @bold{what it does})
-      (list @tt{raco fhir guide [topic]} @elem{the list of guides, or one of them; @litchar{--blocks} lists a guide's code blocks, @litchar{--block N} or @litchar{--block <name>} prints one})
+      (list @tt{fhir guide [topic]} @elem{the list of guides, or one of them; @litchar{--blocks} lists a guide's code blocks, @litchar{--block N} or @litchar{--block <name>} prints one})
       (list @tt{raco fhir new pipeline <dir>} @elem{a copy of the Racket pipeline template in a new folder (@secref["modules"])})
       (list @tt{raco fhir new tests [dir]} @elem{the template's @tt{tests.rkt} alone, to put beside files of your own})
       (list @tt{raco fhir check-files [dir|file …]} @elem{every @tt{#lang} @tt{.fsh}, @tt{.map}, @tt{.cql} and @tt{.vcl} file compiled, each one's problem at its line, in one run})
-      (list @tt{raco fhir fetch <package> [version]} @elem{a published package (an implementation guide) and everything it depends on, from packages.fhir.org, put where the other commands find it; @litchar{--into dir} says where})
-      (list @tt{raco fhir roundtrip file.json [Type]} "read one resource and write it back; a quick test that it is well-formed FHIR")
-      (list @tt{raco fhir snapshot sd.json} @elem{a profile with its @italic{snapshot} filled in (@secref["words"])})
+      (list @tt{fhir fetch <package> [version]} @elem{a published package (an implementation guide) and everything it depends on, from packages.fhir.org, put where the other commands find it; @litchar{--into dir} says where})
+      (list @tt{fhir roundtrip file.json [Type]} "read one resource and write it back; a quick test that it is well-formed FHIR")
+      (list @tt{fhir snapshot sd.json} @elem{a profile with its @italic{snapshot} filled in (@secref["words"])})
       (list @tt{raco fhir roundtrip-tck [r4|r5]} "for maintainers: read and write back every resource HL7 publishes for that version")
       (list @tt{raco fhir regen [r6|r4|r5|all]} "for maintainers: regenerate the FHIR types from the specification")
       (list @tt{raco fhir check [r6|r4|r5|all]} "for maintainers: the generated types on disk equal a fresh generation"))]
@@ -166,12 +166,12 @@ the package.
 @tt{roundtrip} reads strictly, with the R6 types: an element FHIR does not define is refused.
 
 @verbatim|{
-$ raco fhir roundtrip odd.json
+$ fhir roundtrip odd.json
 roundtrip: parse failed: Patient: unknown field colour (see https://build.fhir.org/patient.html#Patient)
 }|
 
 To check a resource against FHIR's rules in full (allowed codes, required fields, a profile), use
-@tt{raco fhir-validate}, the validator's own command.
+@tt{fhir-validate}, the validator's own command.
 
 @tt{snapshot} needs the @tt{fhir-spec} package, and looks the profile's base up in the R5
 specification. It prints the profile again with every element spelt out: a profile that changes one
@@ -181,12 +181,12 @@ Exit codes are the family's: 0, 1 for a problem found (a resource that does not 
 files that differ), 2 for a wrong call, which prints one line and the usage:
 
 @verbatim{
-$ raco fhir roundtrip nope.json
-raco fhir roundtrip: no such file: nope.json
-usage: raco fhir roundtrip <file.json> [Type]
+$ fhir roundtrip nope.json
+fhir roundtrip: no such file: nope.json
+usage: fhir roundtrip <file.json> [Type]
 }
 
-Turning FHIR JSON into FHIR Shorthand is the @tt{fsh} package's (@litchar{raco fsh --decompile}).
+Turning FHIR JSON into FHIR Shorthand is the @tt{fsh} package's (@litchar{fsh --decompile}).
 
 @section[#:tag "forms"]{Resources as forms}
 
@@ -484,10 +484,10 @@ ok  fsh/intake.fsh
 
 It reads the files that start with a @tt{#lang} line, in the folders you name or the current one.
 It does not validate FSH examples against their profiles; that needs the whole project, and is
-@tt{raco fsh check}.
+@tt{fsh check}.
 
 @tt{raco fhir new tests} puts the template's @tt{tests.rkt} beside files you wrote yourself. The
-whole route, with the functions each file provides, is one page: @tt{raco fhir guide racket}.
+whole route, with the functions each file provides, is one page: @tt{fhir guide racket}.
 
 @section[#:tag "diagnostics"]{Reporting problems}
 
@@ -527,7 +527,7 @@ diagnostics as you type. What a language offers an editor is a contract defined 
 @item{@bold{For an agent.} @hyperlink["https://oloveluck.github.io/fhir/fhir-mcp/index.html"]{fhir-mcp}
 gives an agent a folder to work in, with tools to write, check, run and store. What a language
 offers there is a second contract defined here (@tt{fhir/lang/workspace}). The guides
-@tt{raco fhir guide} prints are the ones the agent reads; in the repository,
+@tt{fhir guide} prints are the ones the agent reads; in the repository,
 @tt{.claude/skills/} holds the same workflows for an agent using the command line.}]
 
 @section[#:tag "limits"]{Limits}
@@ -548,8 +548,7 @@ StructureDefinition resource; FHIR Shorthand does.}
 @item{@bold{Snapshots.} Generating a snapshot merges the profile's changes over its base, places
 named slices and expands the datatypes the profile reaches into. It does not handle a slice of a
 slice, work out a discriminator that is not stated, expand the slices of a choice element, or follow
-a @tt{contentReference}. @tt{raco fhir snapshot} reads the base from R5.}
-@item{@bold{@tt{raco fhir roundtrip}} reads with the R6 types only.}]
+a @tt{contentReference}.}]
 
 @section[#:tag "words"]{Words used here}
 

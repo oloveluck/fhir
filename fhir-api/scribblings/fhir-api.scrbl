@@ -59,9 +59,9 @@ Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR
 
 @section{A first example}
 
-Install the package. It is not on the Python Package Index yet: a wheel is built by this
-repository's @tt{wheels} workflow, and @secref["source"] says how to use a source checkout
-meanwhile. A wheel carries the toolkit itself, so nothing else is needed.
+Install the package. It is not on the Python Package Index yet: download the wheel for your system
+from the @hyperlink["https://github.com/oloveluck/fhir/releases"]{releases page} and give the file to
+@tt{pip}. A wheel carries the toolkit itself, so nothing else is needed.
 
 @verbatim[#:indent 2]{pip install agentfhir-0.1.0-py3-none-<your platform>.whl}
 
@@ -287,77 +287,30 @@ interrupted call was computing is ever taken for a later call's answer.
 
 @section{How fast it is}
 
-The toolkit is a compiled program, and it runs in a process of its own. That decides what is
-fast: work done inside one call is quick, and many small calls each pay for the crossing. The
-numbers below are from @tt{clients/python/bench/compare.py}, which you can run; it also times
-two pure-Python libraries on the same tasks. They do not do the same work (the toolkit's
-validation checks codes and profiles, a model library's checks shape), so read them as what each
-task costs, not as one engine against another.
+The toolkit runs in a process of its own, and each call costs about 0.1 ms to get there and back.
 
 @itemlist[
-@item{@bold{Starting.} Making a @tt{FhirContext} takes about a millisecond: the process starts
-behind it. While your program does something else, the process loads what first calls need
-(the FHIR types, the definitions, the view engine, CQL). Asked straight away instead, a first
-call waits for what it needs. Counted from making the @tt{FhirContext}: about 0.7 s to a first
-FHIRPath answer, 0.9 s to a first validation, 1.3 s to a first view, 2 s to a first CQL run,
-1.8 s to a first map.
-Asked after a pause of a few seconds, each first call takes milliseconds. (Those are from a
-source checkout; the executable a wheel carries reads its code as it needs it too, and starts in
-the same time within a few percent.)}
-@item{@bold{The definitions, once a machine.} Validation reads FHIR's own definitions from the
-core package. The first time, the toolkit unpacks them into your cache directory (27 MB for
-FHIR R4, about a second more, once); later processes read from there. @tt{FHIR_CACHE_DIR}
-names another directory; @tt{FHIR_PACKAGE_CACHE=0} keeps them in memory and writes nothing.}
-@item{@bold{One call.} About 0.1 ms for a FHIRPath expression over one resource, 0.2 ms to
-validate a small Patient. The resource is what costs, not the call: a US Core example with its
-narrative and profile takes about 0.6 ms.}
-@item{@bold{Many resources.} One call for all of them: one expression over 5,000 Patients
-takes 68 ms, validating them 417 ms. A loop of single calls costs the crossing each time.
-@tt{FhirContext(workers=4)} shares such a list between four processes: 100 ms for that
-validation, for four times the memory.}
-@item{@bold{Objects.} An object costs what its library takes to write it as JSON: about
-0.05 ms each for @tt{fhir.resources}, a thousandth of a millisecond for a plain pydantic
-model, whose text goes into the call as it is.}
-@item{@bold{The same data again.} @tt{load} it: a view over 5,000 Observations takes 152 ms
-with the resources sent in the call and 85 ms over loaded data; the same view asked again
-takes 7 ms (its rows are kept), and SQL over it about 1 ms.}
-@item{@bold{The languages.} A CQL library of four defines over 200 patients and their 1,000
-results takes about 30 ms (data loaded), a map over one resource 0.5 ms, a profile and an
-example of it in FHIR Shorthand 16 ms to compile and check, a value set expanded from a VCL
-expression 2 ms. A text given twice is read once: a map, a library or a view asked again costs
-the run, not the parse. The first search over loaded data builds its index (0.4 s for 1,200
-resources); each one after takes about 3 ms.}
-@item{@bold{Beside pure Python.} Walking dicts in the same process, a compiled @tt{fhirpathpy}
-expression answers one resource in 0.04 ms and a model library checks a Patient's shape in
-0.03 ms: for one small in-memory thing at a time they are quicker, and they check less.}]
+@item{@bold{Ask about many resources at once.} One expression over 5,000 Patients takes 68 ms in one
+call; validating them, 417 ms, or 100 ms with @tt{FhirContext(workers=4)} on four cores.}
+@item{@bold{Load data you use twice.} A view over 5,000 Observations takes 152 ms with the data sent,
+85 ms over loaded data, and 7 ms when it is asked again.}
+@item{@bold{The first call waits.} A new process answers its first FHIRPath question after about
+0.7 s, its first validation after 0.9 s and its first CQL after 2 s. Left idle for a few seconds, it
+loads all of these by itself.}
+@item{@bold{The first validation on a machine} unpacks FHIR's definitions into your cache directory
+(27 MB for R4). @tt{FHIR_CACHE_DIR} names another directory; @tt{FHIR_PACKAGE_CACHE=0} writes
+nothing.}]
+
+For one small question at a time, a library inside your own process is quicker: @tt{fhirpathpy}
+answers one in 0.05 ms, where this takes 0.15.
 
 @section{Beside other FHIR libraries for Python}
 
-Most Python libraries for FHIR do one thing: @tt{fhirpathpy} evaluates FHIRPath,
-@tt{fhir.resources} gives each resource a class and checks its shape. The other standard tools
-are programs in other runtimes that a Python program starts as a process: HL7's validator
-(Java), SUSHI and GoFSH for FHIR Shorthand (Node), the CQL translator and engines (Java,
-JavaScript), the mapping engine (Java). This package is one install: FHIRPath, validation
-against an implementation guide's profiles, terminology, FHIR Shorthand, CQL, the mapping
-language, SQL on FHIR views, search and a store. Three measurements, each a program in
-@tt{clients/python/bench} that you can run:
-
-@itemlist[
-@item{@bold{How much of FHIRPath.} HL7's test suite for FHIRPath has 934 expressions with the
-answers they must give. The toolkit gives 932, compared with their types. @tt{fhirpathpy} 2.2.4,
-counted right whenever its values equal the expected ones whatever their type, gives 788
-(@tt{racket bench/fhirpath-suite.rkt}).}
-@item{@bold{What a check catches.} A published US Core example with one mistake planted in it,
-eight kinds of mistake: a code outside its value set, an impossible date, an unknown element, a
-value of the wrong type, a required element missing, a rule of the base specification broken, an
-element the profile requires missing, a code the profile fixes changed. The toolkit refuses all
-eight, as HL7's validator does; @tt{fhir.resources} refuses three
-(@tt{python bench/validation.py}).}
-@item{@bold{What a check costs.} US Core's 230 published examples, each held to the profiles it
-claims, from nothing to an answer for every one: 2.1 s. HL7's validator, a Java program run as a
-process: 49 s (35 ms a resource once it has loaded the guide; the toolkit: 1.2 ms).}]
-
-The Python package's README has the tables.
+@tt{fhirpathpy} evaluates FHIRPath, and @tt{fhir.resources} gives each resource a class and checks its
+shape. This package does both jobs, and also checks against a guide's profiles and runs FHIR's other
+languages. With one mistake planted in a published example, eight kinds in turn, it refuses all
+eight, as HL7's validator does; @tt{fhir.resources} refuses three.
+@hyperlink["../measurements/index.html"]{Measurements} has the comparisons.
 
 @section{In a notebook}
 
@@ -381,9 +334,8 @@ validation's outcome show as HTML. It needs IPython, which a notebook has.
 
 Without a wheel, the package looks for the toolkit in this order: the command the
 @tt{FHIR_API_COMMAND} environment variable names; an executable bundled with the package;
-@tt{fhir-api} on the PATH (the standalone build, @tt{./build-tools.sh dist fhir-api}); and
-@tt{raco fhir-api}, which is there once Racket and the family's packages are installed. From a
-checkout of this repository:
+@tt{fhir-api} on the PATH (one of the downloaded tools); and @tt{raco fhir-api}, which is
+there once Racket and the toolkit's packages are installed. From a checkout of this repository:
 
 @verbatim[#:indent 2]{
 pip install ./clients/python
@@ -392,21 +344,20 @@ python3 -m unittest discover -s clients/python/tests
 
 @section{Another language than Python}
 
-The Python package is a thin client. The work is done by a process, @tt{raco fhir-api serve}
-(or the standalone @tt{fhir-api serve}), that reads one request on each line of its standard
+The Python package is a thin client. The work is done by a process, @tt{fhir-api serve}, that reads one request on each line of its standard
 input and writes one answer on each line of its output, as JSON-RPC 2.0:
 
 @verbatim[#:indent 2]{
-$ echo '{"jsonrpc":"2.0","id":1,"method":"fhirpath","params":{"expression":"name.family","resource":{"resourceType":"Patient","name":[{"family":"Lee"}]}}}' | raco fhir-api serve
+$ echo '{"jsonrpc":"2.0","id":1,"method":"fhirpath","params":{"expression":"name.family","resource":{"resourceType":"Patient","name":[{"family":"Lee"}]}}}' | fhir-api serve
 {"id":1,"jsonrpc":"2.0","result":{"values":["Lee"]}}
 }
 
 A request's @tt{method} is a function's name and its @tt{params} are the arguments by name.
-@tt{raco fhir-api functions} prints every function; @tt{raco fhir-api functions --json} prints
+@tt{fhir-api functions} prints every function; @tt{fhir-api functions --json} prints
 them with a JSON Schema for each one's arguments. That text is kept in this repository as
 @tt{clients/functions.json}, and the Python client's functions are generated from it
 (@tt{clients/python/generate.py}): a client for another language starts from the same file.
-@tt{raco fhir-api call fhirpath '<json arguments>'} makes one call from a shell.
+@tt{fhir-api call fhirpath '<json arguments>'} makes one call from a shell.
 
 A call that cannot be answered is an error with a code: @tt{-32601} for a function that does not
 exist, @tt{-32602} for arguments that are not the function's, @tt{-32000} when the function
