@@ -16,7 +16,7 @@
 (define license 'MIT)
 (define deps '("base" "fhir" "net-lib"))
 ;; the languages are loaded on demand (dynamic-require); the tests exercise them when installed
-(define build-deps '("rackunit-lib" "scribble-lib" "racket-doc" "fhirpath" "vcl" "cql" "fml" "fsh"))
+(define build-deps '("rackunit-lib" "scribble-lib" "racket-doc" "ucum" "fhirpath" "vcl" "cql" "fml" "fsh"))
 (define scribblings '(("scribblings/fhir-lsp.scrbl" ())))
 (define raco-commands
   '(("fhir-lsp" (submod fhir/lsp-cli main) "the language server for the FHIR languages (stdio); check files" #f)))

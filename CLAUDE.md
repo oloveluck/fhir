@@ -40,7 +40,7 @@ used to generate the implementation?" This is the first thing to hold new work t
   statement (its gaps are the report), not to a list of mine.
 
 ## Package map (the family)
-Thirteen Racket packages in seven git repos, plus `fhir-examples` (examples and the benchmark). The foundation keeps
+Sixteen Racket packages in eight git repos, plus `fhir-examples` (examples and the benchmark). The foundation keeps
 the `fhir` collection; each language is its own collection (`#lang cql`, `(require cql/compile)`).
 Rule that makes directories movable: **cross-directory imports use collection paths** (`fhir/model/node`),
 never `../model/node.rkt`. Dependency order (base first):
@@ -49,7 +49,8 @@ never `../model/node.rkt`. Dependency order (base first):
 |---|---|---|---|
 | `fhir` | `oloveluck/fhir` → `fhir/` | foundation: `result/ contracts.rkt model/ primitives/ kernel/ lang-gen/ serialize/ foundation/ codegen/ sd/ r4/ r5/ r6/ spec-package.rkt package.rkt registry.rkt data-source.rkt operation.rkt diagnostic.rkt subcommands.rkt cli.rkt` (`raco fhir`), foundation `tests/` and `examples/` | base |
 | `fhir-spec` | `oloveluck/fhir` → `fhir-spec/` | the vendored HL7 NPM packages (`*.tgz`) — data only, located via `fhir/spec-package` | base |
-| `fhirpath` | `oloveluck/fhirpath` | the FHIRPath engine (with UCUM, `print.rkt`), `raco fhirpath` | fhir |
+| `ucum` | `oloveluck/ucum` | UCUM units of measure: `#lang ucum`, the parser, exact conversion, names and suggestions (`(require ucum)`), `raco ucum` | fhir |
+| `fhirpath` | `oloveluck/fhirpath` | the FHIRPath engine (`print.rkt`), `raco fhirpath` | fhir, ucum |
 | `vcl` | `oloveluck/vcl` | `#lang vcl`, `raco vcl` | fhir |
 | `fhir-tx` | `oloveluck/fhir` → `fhir-tx/` | `terminology/service.rkt` ($expand, $validate-code, $lookup, $translate over packages or resources; the tx-service handle for %terminologies), `terminology/operations.rkt` (the same as fhir/operation values), the tx-ecosystem suite, `tx-cli.rkt` (`raco fhir-tx`) | fhir, fhir-spec, fhirpath, vcl |
 | `fhir-validation` | `oloveluck/fhir` → `fhir-validation/` | `conformance/validate.rkt`, the validation corpora and tests, `validate-cli.rkt` (`raco fhir-validate`); `ig/` — `#lang fhir/ig <guide>`, the language derived from an implementation guide (below) | fhir, fhir-spec, fhirpath, fhir-tx (fsh at run time, for a guide given as a folder) |
@@ -57,7 +58,7 @@ never `../model/node.rkt`. Dependency order (base first):
 | `fml` | `oloveluck/fml` | `#lang fml` (FHIR Mapping Language), `raco fml` | fhir, fhir-tx (`translate`), fhirpath |
 | `fsh` | `oloveluck/fsh` | `#lang fsh` (bidirectional), projects + packaging, `check.rkt`; `raco fsh`, `raco fsh check` | fhir, fhirpath, fhir-validation |
 | `fhir-server` | `oloveluck/fhir` → `fhir-server/` | `capability/ http/ store/` (SQLite), IG-generated servers, `$evaluate-measure`, `server-cli.rkt` (`raco fhir-server`), server tests | fhir, fhir-spec, fhirpath, fhir-tx, fhir-validation, cql, db-lib |
-| `fhir-lsp` | `oloveluck/fhir` → `fhir-lsp/` | the Language Server Protocol server for the five languages: `lsp/jsonrpc.rkt` (framing), `lsp/diagnostics.rkt` (fhir/diagnostic -> LSP), `lsp/languages.rkt` (the catalogue over `fhir/lang/support`), `lsp/server.rkt` (state, dispatch, loop; hover/definition/completion/symbols handed to the document's language support with its project), `lsp-cli.rkt` (`raco fhir-lsp`, `check`) | fhir (+ the languages' `support` modules at run time) |
+| `fhir-lsp` | `oloveluck/fhir` → `fhir-lsp/` | the Language Server Protocol server for the six languages: `lsp/jsonrpc.rkt` (framing), `lsp/diagnostics.rkt` (fhir/diagnostic -> LSP), `lsp/languages.rkt` (the catalogue over `fhir/lang/support`), `lsp/server.rkt` (state, dispatch, loop; hover/definition/completion/symbols handed to the document's language support with its project), `lsp-cli.rkt` (`raco fhir-lsp`, `check`) | fhir (+ the languages' `support` modules at run time) |
 | `fhir-mcp` | `oloveluck/fhir` → `fhir-mcp/` | the Model Context Protocol server over a WORKSPACE (below): `mcp/workspace.rkt` (the hub's contracted interface over `hub.rkt` — config, packages, data source, artifacts registered, results, stages — and a module per verb: `check.rkt`, `run.rkt`, `describe.rkt`, `apply.rkt`, `stage.rkt`), `mcp/verbs.rkt` (the nine tools), `learn/*.md` (`learn://` guides with the official references for the workspace, search and the languages that do not ship their own yet; a language's own guide comes from its repo, below; their examples compile in the test), `mcp/tools.rkt` (the Tool struct; operations loaded and applied to JSON; elements and definitions in the packages), `mcp/resources.rkt` (guides, packages, definitions, learn, results; prompts), `mcp/server.rkt` (dispatch, one JSON line per message), `mcp/init.rkt` (`raco fhir-mcp init`: workspace.yaml, data/, .mcp.json, CLAUDE.md), `mcp/search-index.rkt` (FHIR search over data that is files, through fhir-server's store, loaded on demand), `mcp/sql.rkt` (SQL over views and results, and over the workspace's store read-only), `mcp-cli.rkt` (`raco fhir-mcp [--workspace d]`, `init`, `guide`, `tools`, `call`), `mcp-main.rkt` + `mcp-daemon.rkt` (shell calls answered by a warm process) | fhir, fhir-lsp (+ the operations and languages at run time) |
 | `fhir-api` | `oloveluck/fhir` → `fhir-api/` | the toolkit's functions for programs in other languages: `api/functions.rkt` (THE TABLE: each function's name, parameters and answer, as data), `api/session.rkt` (a process's projects and data), `api/server.rkt` (JSON-RPC 2.0, a message to a line), `api-cli.rkt` (`raco fhir-api [serve]`, `functions [--json]`, `call`); the Python client is `clients/python` (below) | fhir, fhir-mcp (+ the languages at run time) |
 | `sql-on-fhir` | `oloveluck/sql-on-fhir` | `#lang sql-on-fhir`: a source language for views (`.sof`: a SQL dialect with FHIRPath, defined in its LANGUAGE.md, compiled to ViewDefinitions and back), the ViewDefinition model and operation definitions GENERATED from the IG package (`target.rkt`, `model/`), the view engine, `$sql-run`/`$sql-export` as operations; `raco sql-on-fhir` | fhir, fhirpath (fhir-spec to regenerate) |
@@ -138,8 +139,8 @@ material and point to a language's own skill.
 ## Package setup
 From `~/Projects` with the repos side by side (dependency order):
 ```sh
-raco pkg install --link --auto fhir/fhir fhir/fhir-spec fhirpath vcl fhir/fhir-tx fhir/fhir-validation cql fml fsh fhir/fhir-server fhir-examples
-raco setup --check-pkg-deps --pkgs fhir fhir-spec fhirpath vcl fhir-tx fhir-validation cql fml fsh fhir-server fhir-examples
+raco pkg install --link --auto fhir/fhir fhir/fhir-spec ucum fhirpath vcl fhir/fhir-tx fhir/fhir-validation cql fml fsh fhir/fhir-server fhir-examples
+raco setup --check-pkg-deps --pkgs fhir fhir-spec ucum fhirpath vcl fhir-tx fhir-validation cql fml fsh fhir-server fhir-examples
 ```
 This repo's root holds the family README/LICENSE and these notes; `fhir/`, `fhir-spec/`, `fhir-tx/`,
 `fhir-validation/` and `fhir-server/` are its five packages. Commands: `raco fhir` (foundation),
@@ -493,11 +494,11 @@ This codebase is written in the **How to Design Programs** idiom; keep new code 
 
 ## Verify
 ```sh
-raco test -p fhir fhir-spec fhirpath vcl fhir-tx fhir-validation cql fml fsh fhir-server fhir-examples
+raco test -p fhir fhir-spec ucum fhirpath vcl fhir-tx fhir-validation cql fml fsh fhir-server fhir-examples
 racket fhir/examples/patient.fhir6       # prints FHIR JSON
 racket fhir/examples/demo.cql            # #lang cql — prints ELM JSON
 raco fhir check all                      # determinism guard (r6 r4 r5)
-raco fhirpath --tck r5                   # FHIRPath conformance (or r4); raco fhirpath --ucum-tck
+raco fhirpath --tck r5                   # FHIRPath conformance (or r4); raco ucum --tck
 raco cql --tck                           # CQL expression conformance; raco fml --tck
 raco fhir roundtrip-tck r5               # parse+serialize round-trip the whole R5 corpus (or r4)
 raco fhir-tx tck                        # the terminology suite
@@ -699,7 +700,7 @@ why), driven by an execution harness, and gated by a floor that only rises:
 | **FML StructureMap form** | **every corpus map through its StructureMap and back; the tutorial run from the emitted resources by canonical; our StructureMap vs matchbox's rule by rule** | `raco fml --tck` | **58/58 round trip; 37/37 from our resources** (29/37 from the reference's, several predate their .map); **21/31 rules equal** |
 | **FML printer** | **every corpus map and every StructureMap resource matchbox ships written as the specified language (fml/print): parses, means the same StructureMap, a fixpoint, nothing beyond the specification but `conceptmap` and `share <id>`; the inter-version R4 maps in CI** | `raco fml --tck` | **58/58 maps, 25/25 resources** (332/332 in CI) |
 | **FML check** | **every corpus map checked against its structures** | `raco fml --tck` | **55/58 without an error finding** — the 3 are real (R4 elements R5 dropped; a typo in syntax.map) |
-| **UCUM** | **FHIR/Ucum-java UcumFunctionalTests.xml** | **`raco fhirpath --ucum-tck`** | **573/573** (all sections) |
+| **UCUM** | **FHIR/Ucum-java UcumFunctionalTests.xml** | **`raco ucum --tck`** | **573/573** (all sections) |
 | VCL | the spec page's 60 examples | `raco test vcl/` | 60/60 parse + fixpoint |
 | round-trip | HL7 examples + R4/R5 core packages | `raco fhir roundtrip-tck r5\|r4` | 2968+77, 4581+72 |
 | **IG examples** | **US Core 9.0.0, IPS 2.0.1 packages** | `tests/ig-examples-r4-test.rkt` | **274/274 parse+round-trip** |
@@ -6900,3 +6901,17 @@ workspace, beside the nine verbs: Racket evaluated in a session whose names, wor
   finds it. A session's first answer says such warnings.
 - Not done, named: deleting; `enforce!` of a published guide's profile by its word; a shorter way to
   write a Quantity or a coding in a form.
+
+## UCUM its own language (2026-12-30)
+The owner: "split out ucum from fhirpath into its own repo and language. fhirpath should build on the
+ucum language". `oloveluck/ucum` (collection `ucum`, history kept) sits between `fhir` and `fhirpath`;
+its CLAUDE.md has the parts and the comparison with the old engine. In the family:
+- fhirpath's quantities, cql, fhir-validation and fhir-tx require `ucum` themselves and name it in
+  their `deps`. `fhirpath/ucum` stays as a re-export: rules written by the build's agents require it.
+- UCUM's functional tests are `raco ucum --tck` (573/573); `raco fhirpath --ucum-tck` is gone.
+- The language server serves `.ucum`; `build-tools.sh` builds a fourteenth tool. No workspace support
+  (a unit defines no resource), so no `learn://ucum`: `guide.md` is in the repository.
+- **Every repository's docs workflow lists `ucum`**: the packages are on no catalogue, so a new package
+  at the bottom of the family has to be named wherever anything above it is installed.
+- What changed for the languages: a unit in round brackets (`mg/(kg.d)`) compares and converts, where it
+  was valid and compared to nothing; a text that is no unit (`g/12h`) no longer converts, wrongly.

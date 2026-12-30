@@ -4,7 +4,7 @@
 #
 #   release/lock-family.sh            (each repository's main, as GitHub has it now)
 #
-# This repository's packages are built together with six others (the languages). The docs
+# This repository's packages are built together with seven others (the languages). The docs
 # workflow installs those from their main branches, which is right for a build that should fail
 # when the tip breaks; a release — the wheel clients/python ships — has to say what it is made
 # of. Run this before tagging a release, read the diff, commit it with the tag.
@@ -12,7 +12,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-repositories=(fhirpath vcl cql fml fsh sql-on-fhir)
+repositories=(ucum fhirpath vcl cql fml fsh sql-on-fhir)
 {
   echo "# The commits of the family's other repositories a release is built from."
   echo "# Written by release/lock-family.sh; read by release/install-family.sh."

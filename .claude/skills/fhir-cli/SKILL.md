@@ -37,14 +37,14 @@ against the project's own profiles and positions each problem in the FSH.
 | command | suite | current |
 |---|---|---|
 | `raco fhirpath --tck r5\|r4` | HL7 FHIRPath | 1044/1044 (R5), 932/934 (R4) |
-| `raco fhirpath --ucum-tck` | UCUM functional tests | 573/573 |
+| `raco ucum --tck` | UCUM functional tests | 573/573 |
 | `raco cql --tck` | cqframework/cql-tests | 1817/1823 |
 | `raco fml --tck` | fhir-test-cases structure-mapping | 6/6 exec, 15/15 parse |
 | `raco fhir-tx tck` | hl7.fhir.uv.tx-ecosystem | 601/601 |
 | `raco fhir roundtrip-tck r5\|r4` | HL7 examples + core packages | R5 2968+77, R4 4581+72 |
 
 ## Standalone executables (`build-tools.sh`, repo root)
-`./build-tools.sh dist` builds every installed tool (`fsh cql fml vcl fhirpath sql-on-fhir fhir
+`./build-tools.sh dist` builds every installed tool (`fsh cql fml vcl fhirpath ucum sql-on-fhir fhir
 fhir-validate fhir-tx fhir-server fhir-lsp fhir-mcp`) into `dist/bin`, runnable without Racket; packages
 go to `dist/share/fhir-packages`, more are found through `FHIR_PACKAGE_PATH`. The commands are the
 `raco` ones without the prefix (`fsh check ig/`); `--tck`, `regen`/`check`/`fetch` and loading a `.rkt`
@@ -61,5 +61,5 @@ serve-ig|serve|load|evaluate-measure` — see **fhir-serving**. The benchmark: `
 ## Tests
 
 ```sh
-raco test -p fhir fhir-spec fhirpath vcl fhir-validation cql fml fsh fhir-server fhir-examples
+raco test -p fhir fhir-spec ucum fhirpath vcl fhir-validation cql fml fsh fhir-server fhir-examples
 ```

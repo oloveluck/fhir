@@ -3,7 +3,7 @@
 #
 #   ./tools-smoke-test.sh [dist-dir]     (default: dist, as ./build-tools.sh writes it)
 #
-# Each of the thirteen executables is asked for one real piece of work, with a PATH that holds only
+# Each of the fourteen executables is asked for one real piece of work, with a PATH that holds only
 # the tools themselves (so no racket and no raco), from a scratch folder outside the source checkout. A line per check: ok, or
 # FAIL with what the tool said. Exit 1 when any failed.
 set -uo pipefail
@@ -64,6 +64,7 @@ cat > patients.view.json <<'EOF'
  "select":[{"column":[{"name":"id","path":"id"},{"name":"family","path":"name.family.first()"}]}]}
 EOF
 
+run "ucum: a value in another unit"          '^4000 mg$'                 ucum 4 g mg
 run "fhirpath: a path over a resource"       '^Ann$'                      fhirpath 'name.given' data/ann.json
 run "cql: a define over a patient"           'Female.*(true|#t)'          cql t.cql --data data/ann.json
 run "vcl: an expression to its ValueSet"     '"system": ?"http://loinc.org"' vcl '(http://loinc.org)(4548-4)'

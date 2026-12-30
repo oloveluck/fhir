@@ -16,7 +16,7 @@
 (define license 'MIT)
 ;; fhir-spec: the vendored core packages make-r5-terminology / make-r4-terminology serve, and the
 ;; tx-ecosystem suite; vcl: implicit VCL value set urls; fhirpath: the tx-service handle
-(define deps '("base" "fhir" "fhir-spec" "fhirpath" "vcl"))
+(define deps '("base" "fhir" "fhir-spec" "ucum" "fhirpath" "vcl"))
 (define build-deps '("rackunit-lib" "scribble-lib" "racket-doc"))
 (define scribblings '(("scribblings/fhir-tx.scrbl" ())))
 (define raco-commands

@@ -26,8 +26,8 @@ patient.json: error invalid at Patient.birthDate: '1990-02-30' is not a valid da
 There are no downloads yet. With [Racket 9](https://racket-lang.org):
 
 ```sh
-for r in fhir fhirpath vcl cql fml fsh sql-on-fhir; do git clone https://github.com/oloveluck/$r.git; done
-raco pkg install --link --auto --batch --no-docs fhir/fhir fhir/fhir-spec fhirpath vcl fhir/fhir-tx \
+for r in fhir ucum fhirpath vcl cql fml fsh sql-on-fhir; do git clone https://github.com/oloveluck/$r.git; done
+raco pkg install --link --auto --batch --no-docs fhir/fhir fhir/fhir-spec ucum fhirpath vcl fhir/fhir-tx \
   fhir/fhir-validation cql fml fsh fhir/fhir-server fhir/fhir-lsp fhir/fhir-mcp fhir/fhir-api \
   fhir/fhir-site sql-on-fhir
 fhir/build-tools.sh dist            # optional: the tools as standalone binaries in dist/bin
@@ -41,7 +41,8 @@ From Python, see [agentfhir](clients/python/README.md).
 - [Using it with a coding agent](docs/agents.md).
 - The languages: [fsh](https://github.com/oloveluck/fsh), [cql](https://github.com/oloveluck/cql),
   [fml](https://github.com/oloveluck/fml), [vcl](https://github.com/oloveluck/vcl),
-  [fhirpath](https://github.com/oloveluck/fhirpath), [sql-on-fhir](https://github.com/oloveluck/sql-on-fhir).
+  [fhirpath](https://github.com/oloveluck/fhirpath), [sql-on-fhir](https://github.com/oloveluck/sql-on-fhir),
+  [ucum](https://github.com/oloveluck/ucum).
 - [How it is tested](TESTING.md).
 
 License: MIT. The HL7 packages in `fhir-spec/` are CC0-1.0.

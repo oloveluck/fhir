@@ -3,7 +3,7 @@
 ;;; diagnostic.rkt — machine-readable feedback for every language in the family.
 ;;;
 ;;; A Diagnostic is (diagnostic lang phase severity message loc):
-;;;   lang     : 'fsh | 'cql | 'fhirpath | 'vcl | 'fml
+;;;   lang     : 'fsh | 'cql | 'fhirpath | 'vcl | 'fml | 'ucum
 ;;;   phase    : 'lex | 'parse | 'compile | 'run
 ;;;   severity : 'error | 'warning
 ;;;   message  : a sentence for a person ("unexpected `used`")

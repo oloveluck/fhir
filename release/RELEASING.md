@@ -9,12 +9,12 @@ been published yet.
 
 `fhir-tools-<platform>.tar.gz` (linux-x64, macos-arm64, macos-x64): `./build-tools.sh` of every
 tool, run first by `./tools-smoke-test.sh` with a PATH that holds nothing else. Unpacked, its
-`bin` holds the thirteen programs, `lib` what they share, `share/fhir-packages` the HL7 packages.
+`bin` holds the fourteen programs, `lib` what they share, `share/fhir-packages` the HL7 packages.
 
 ## What is in a wheel
 
 - the toolkit's program, `fhir-api`, built with `./build-tools.sh <dir> fhir-api` from this
-  repository and the six language repositories at the commits `release/family.lock` names: a
+  repository and the seven language repositories at the commits `release/family.lock` names: a
   small executable, the Racket runtime, and the program's modules as compiled files beside them
   (`_bin/lib/plt/fhir-api/collects`), each read when it is first needed, with the guides, data
   models and libraries those modules read;

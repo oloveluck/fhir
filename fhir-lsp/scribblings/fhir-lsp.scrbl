@@ -17,7 +17,7 @@ a name is defined, and what could be typed next. Editors and servers speak a com
 @hyperlink["https://microsoft.github.io/language-server-protocol/"]{Language Server Protocol}, so
 one server works in any editor that speaks it.
 
-This package is that server for five languages:
+This package is that server for six languages:
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @bold{language} @bold{files} @bold{what it is for})
@@ -25,7 +25,8 @@ This package is that server for five languages:
       (list "Clinical Quality Language (CQL)" @tt{.cql} "logic over a patient's record")
       (list "FHIR Mapping Language" @elem{@tt{.fml}, @tt{.map}} "converting data from one shape to another")
       (list "ValueSet Compose Language (VCL)" @tt{.vcl} "a set of codes in one line")
-      (list "FHIRPath" @tt{.fhirpath} "a question asked of one resource"))]
+      (list "FHIRPath" @tt{.fhirpath} "a question asked of one resource")
+      (list "UCUM" @tt{.ucum} "a unit of measure"))]
 
 The problems it reports are the ones each language's own command-line tool reports, word for word.
 
@@ -67,6 +68,7 @@ cql	.cql
 fml	.fml .map
 vcl	.vcl
 fhirpath	.fhirpath
+ucum	.ucum
 }
 
 If you see these five lines, the server is installed. The command an editor must start is
@@ -83,9 +85,9 @@ gives a language does not matter.
 
 @verbatim|{
 vim.filetype.add({ extension = {
-  fsh = "fsh", cql = "cql", fml = "fml", map = "fml", vcl = "vcl", fhirpath = "fhirpath" } })
+  fsh = "fsh", cql = "cql", fml = "fml", map = "fml", vcl = "vcl", fhirpath = "fhirpath", ucum = "ucum" } })
 vim.api.nvim_create_autocmd("FileType", {
-  pattern = { "fsh", "cql", "fml", "vcl", "fhirpath" },
+  pattern = { "fsh", "cql", "fml", "vcl", "fhirpath", "ucum" },
   callback = function()
     vim.lsp.start({
       name = "fhir-lsp",
@@ -107,15 +109,17 @@ them is opened.
 (define-derived-mode fml-mode prog-mode "FML")
 (define-derived-mode vcl-mode prog-mode "VCL")
 (define-derived-mode fhirpath-mode prog-mode "FHIRPath")
+(define-derived-mode ucum-mode prog-mode "UCUM")
 (add-to-list 'auto-mode-alist '("\\.fsh\\'" . fsh-mode))
 (add-to-list 'auto-mode-alist '("\\.cql\\'" . cql-mode))
 (add-to-list 'auto-mode-alist '("\\.\\(fml\\|map\\)\\'" . fml-mode))
 (add-to-list 'auto-mode-alist '("\\.vcl\\'" . vcl-mode))
 (add-to-list 'auto-mode-alist '("\\.fhirpath\\'" . fhirpath-mode))
+(add-to-list 'auto-mode-alist '("\\.ucum\\'" . ucum-mode))
 (with-eval-after-load 'eglot
   (add-to-list 'eglot-server-programs
-               '((fsh-mode cql-mode fml-mode vcl-mode fhirpath-mode) . ("raco" "fhir-lsp"))))
-(dolist (hook '(fsh-mode-hook cql-mode-hook fml-mode-hook vcl-mode-hook fhirpath-mode-hook))
+               '((fsh-mode cql-mode fml-mode vcl-mode fhirpath-mode ucum-mode) . ("raco" "fhir-lsp"))))
+(dolist (hook '(fsh-mode-hook cql-mode-hook fml-mode-hook vcl-mode-hook fhirpath-mode-hook ucum-mode-hook))
   (add-hook hook #'eglot-ensure))
 }|
 
@@ -130,8 +134,8 @@ made for this server yet. A general-purpose client extension does the job (one i
 @itemlist[
 @item{the command @tt{raco} with the one argument @tt{fhir-lsp} (or the standalone @tt{fhir-lsp},
 if the extension takes a single program);}
-@item{the files it applies to: @tt{.fsh}, @tt{.cql}, @tt{.fml}, @tt{.map}, @tt{.vcl} and
-@tt{.fhirpath};}
+@item{the files it applies to: @tt{.fsh}, @tt{.cql}, @tt{.fml}, @tt{.map}, @tt{.vcl},
+@tt{.fhirpath} and @tt{.ucum};}
 @item{standard input and output as the way to talk to it, which is usually the default.}]
 
 Some client extensions run only one server for one language at a time. With those, set it up for
@@ -279,7 +283,7 @@ warn.cql:6:1: cql compile warning: in define "In Period": Choice<dateTime, Perio
 You can name several files, of different languages. @litchar{--format json} prints the problems as
 JSON and @litchar{--format outcome} as a FHIR OperationOutcome resource, for a program to read. The
 command exits with 1 when any problem is an error, 0 otherwise (warnings alone are 0), and 2 when a
-file does not exist. A file that is not in one of the five languages is skipped with a note. A
+file does not exist. A file that is not in one of the six languages is skipped with a note. A
 FHIR Shorthand file is checked with its project, as in the editor, so the problems of the project's
 other files are listed too.
 
@@ -399,7 +403,7 @@ The open documents by uri, the documents each one's last diagnostics went to, an
 @defstruct*[language ([id string?] [extensions (listof string?)])]{
 A language the server knows: its @tt{languageId} (also its collection) and the file extensions it
 owns. The catalogue is the foundation's (@tt{fhir/lang/support}).}
-@defthing[languages (listof language?)]{The catalogue: fsh, cql, fml, vcl, fhirpath.}
+@defthing[languages (listof language?)]{The catalogue: fsh, cql, fml, vcl, fhirpath, ucum.}
 @defproc[(language-of [path path-string?]) (or/c language? #f)]{By file extension.}
 @defproc[(language-by-id [id string?]) (or/c language? #f)]
 @defproc[(support-of [l language?]) (or/c lang-support? #f)]{The language's support, loaded from its

@@ -315,6 +315,7 @@ page starts from an empty folder.
       (list "compute over a patient's record: rules, cohorts, quality measures" "Clinical Quality Language (CQL)" @hyperlink["https://oloveluck.github.io/cql/"]{cql})
       (list "convert data from one shape to another" "FHIR Mapping Language" @hyperlink["https://oloveluck.github.io/fml/"]{fml})
       (list "name a set of codes" "ValueSet Compose Language (VCL)" @hyperlink["https://oloveluck.github.io/vcl/"]{vcl})
+      (list "check or convert a unit of measure" "UCUM" @hyperlink["https://oloveluck.github.io/ucum/"]{ucum})
       (list "ask a question of one resource" "FHIRPath" @hyperlink["https://oloveluck.github.io/fhirpath/"]{fhirpath})
       (list "turn resources into tables you can query" "SQL on FHIR" @hyperlink["https://oloveluck.github.io/sql-on-fhir/"]{sql-on-fhir})
       (list "write data in the words of an implementation guide" "the guide's own language" @secref["guide-language"])
@@ -495,11 +496,11 @@ There are no downloads yet, so you build the tools once. You need
 machine of the same kind.
 
 @verbatim{
-for r in fhir fhirpath vcl cql fml fsh sql-on-fhir; do
+for r in fhir ucum fhirpath vcl cql fml fsh sql-on-fhir; do
   git clone https://github.com/oloveluck/$r.git
 done
 raco pkg install --link --auto --batch --no-docs \
-  fhir/fhir fhir/fhir-spec fhirpath vcl fhir/fhir-tx fhir/fhir-validation \
+  fhir/fhir fhir/fhir-spec ucum fhirpath vcl fhir/fhir-tx fhir/fhir-validation \
   cql fml fsh fhir/fhir-server fhir/fhir-lsp fhir/fhir-mcp fhir/fhir-api \
   fhir/fhir-site sql-on-fhir
 fhir/build-tools.sh dist
@@ -510,7 +511,7 @@ The first two commands fetch the source and install it as Racket packages; after
 already works as @tt{raco <tool>} (@tt{raco fsh}, @tt{raco cql}, …). @tt{build-tools.sh} builds the
 standalone tools (@tt{fsh}, @tt{cql}, …) into @tt{dist/}, about 165 MB with the HL7 packages they
 read; a standalone tool starts as quickly as its @tt{raco} form. The two forms take the same arguments; these pages write @tt{raco <tool>}.
-@tt{fhir/tools-smoke-test.sh dist} then asks each of the thirteen for one piece of real work, with
+@tt{fhir/tools-smoke-test.sh dist} then asks each of the fourteen for one piece of real work, with
 nothing but the tools on the path, and prints a line for each.
 
 @tt{fhir-server} needs the system's SQLite library. A tool also looks for FHIR packages in the

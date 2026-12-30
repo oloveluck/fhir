@@ -33,7 +33,7 @@
          racket/list
          racket/string
          (only-in fhirpath/terminology tx-service tx-service?)
-         (only-in fhirpath/ucum ucum-valid? ucum-commensurable?)
+         (only-in ucum ucum-valid? ucum-commensurable?)
          (only-in fhir/serialize/jsexpr-util drop-false)
          (only-in fhir/serialize/from-json from-json)
          (only-in fhir/result/result ok? ok-value err? err-error validation-error-message)

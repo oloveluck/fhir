@@ -8,7 +8,7 @@
 ;;; their ids and file extensions — so a document of an absent language still gets an answer.
 ;;;
 ;;; A LangSupport is (lang-support id diagnose project-files entities hover definition complete):
-;;;   id            : the LSP languageId, also the collection ("fsh", "cql", "fml", "vcl", "fhirpath")
+;;;   id            : the LSP languageId, also the collection ("fsh", "cql", "fml", "vcl", "fhirpath", "ucum")
 ;;;   diagnose      : text path -> (listof diagnostic)   every problem in the document, positioned
 ;;;   project-files : path -> (listof path)   the other files that belong with the document (an FSH
 ;;;                   project's .fsh files, the .cql libraries beside a library); the hub adds the
@@ -61,8 +61,8 @@
 
 ;; ---- the catalogue ----------------------------------------------------------------------------
 (define extensions-by-language
-  (hash "fsh" '("fsh") "cql" '("cql") "fml" '("fml" "map") "vcl" '("vcl") "fhirpath" '("fhirpath")))
-(define language-ids '("fsh" "cql" "fml" "vcl" "fhirpath"))
+  (hash "fsh" '("fsh") "cql" '("cql") "fml" '("fml" "map") "vcl" '("vcl") "fhirpath" '("fhirpath") "ucum" '("ucum")))
+(define language-ids '("fsh" "cql" "fml" "vcl" "fhirpath" "ucum"))
 
 (define (language-id-of p)
   (define ext (let ([e (path-get-extension p)]) (and e (string-downcase (bytes->string/utf-8 (subbytes e 1))))))

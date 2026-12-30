@@ -47,7 +47,7 @@
          (only-in fhir/model/node fhir? fhir-type)
          (only-in (submod fhir/model/node unchecked) fhir-fields)
          (only-in fhirpath/value item->system)
-         (only-in fhirpath/ucum ucum-valid? ucum-suggestion ucum-convert)
+         (only-in ucum ucum-valid? ucum-suggestion ucum-convert)
          (only-in racket/format ~r)
          (only-in fhir/serialize/jsexpr-util drop-false)
          (only-in fhir/primitives/temporal calendar-problem)

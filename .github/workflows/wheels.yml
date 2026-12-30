@@ -131,7 +131,7 @@ jobs:
         run: |
           cat > notes.md <<'EOF'
           **The tools, without Racket.** Download the archive for your system, unpack it, and put
-          its `bin` folder on your `PATH`: `fhir-validate`, `fsh`, `cql`, `fhirpath`, `fml`, `vcl`,
+          its `bin` folder on your `PATH`: `fhir-validate`, `fsh`, `cql`, `fhirpath`, `fml`, `vcl`, `ucum`,
           `sql-on-fhir`, `fhir-server`, `fhir-tx`, `fhir-mcp`, `fhir-api`, `fhir-lsp` and `fhir`.
           Linux needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later); macOS 11 or newer.
           On macOS, a downloaded program is quarantined: `xattr -dr com.apple.quarantine fhir-tools-*`.
