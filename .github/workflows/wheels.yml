@@ -63,11 +63,11 @@ jobs:
         # the oldest Linux image offered (a wheel is tagged for the C library it was built
         # against, and installs on that or anything newer); macOS on Apple silicon and on Intel
         # (Windows is not built or tested)
-        os: [ubuntu-22.04, macos-15, macos-15-intel]
+        os: [ubuntu-22.04, macos-26, macos-15-intel]
         include:
           # Racket for the runner's own processor: left to its default the setup installs the Intel
           # build on Apple silicon too, and the wheel would be an Intel one under an arm64 name
-          - os: macos-15
+          - os: macos-26
             racket: arm64
             platform: macos-arm64
           - os: macos-15-intel
