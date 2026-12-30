@@ -134,8 +134,8 @@ made for this server yet. A general-purpose client extension does the job (one i
 
 @itemlist[
 @item{the command @tt{fhir-lsp}, with no arguments;}
-@item{the files it applies to: @tt{.fsh}, @tt{.cql}, @tt{.fml}, @tt{.map}, @tt{.vcl} and
-@tt{.fhirpath};}
+@item{the files it applies to: @tt{.fsh}, @tt{.cql}, @tt{.fml}, @tt{.map}, @tt{.vcl},
+@tt{.fhirpath} and @tt{.ucum};}
 @item{standard input and output as the way to talk to it, which is usually the default.}]
 
 Some client extensions run only one server for one language at a time. With those, set it up for
