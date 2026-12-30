@@ -6907,7 +6907,7 @@ measurements and docs are sloppy and need to be improved to be more concise and 
 - **`install.sh`** (root) is the install the README leads with: the newest release's archive for the
   system, held to the release's `SHA256SUMS`, unpacked in `~/.local/share/fhir-tools`, a launcher a
   tool in `~/.local/bin` (marked: a file of that name it did not write is left alone).
-  `release/test-install.sh <archive>` runs it in a scratch home, on every system in the `wheels`
+  `racket release/test-install.rkt <archive>` runs it in a scratch home, on every system in the `wheels`
   workflow; `fhir/tests/workflow-test.rkt` holds its archive names to the workflow's. A release is
   a `v*` tag (`release/RELEASING.md`).
 - **`fhir-site` is the fourteenth standalone tool.** It builds with one process there: `fhir/parallel`

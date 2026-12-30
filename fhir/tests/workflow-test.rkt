@@ -97,7 +97,7 @@
     (check-equal? (sort asked string<?) (sort made string<?))
     (for ([text (in-list (list wheels installer))])
       (check-true (and (regexp-match? #rx"SHA256SUMS" text) (regexp-match? #rx"fhir-tools-" text))))
-    (check-regexp-match #rx"release/test-install[.]sh" wheels))
+    (check-regexp-match #rx"release/test-install[.]rkt" wheels))
   (test-case "the client is tested where the server is"
     ;; the Python client's tests are run by the docs workflow
     (check-regexp-match #rx"unittest discover -s clients/python/tests" text)

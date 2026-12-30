@@ -77,4 +77,4 @@ raco fhir check all                   # the generated towers equal a fresh gener
 ```
 
 The downloaded tools are built, run and installed by the `wheels` workflow on each system
-(`tools-smoke-test.sh`, `release/test-install.sh`).
+(`tools-smoke-test.sh`, `release/test-install.rkt`).

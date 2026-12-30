@@ -8,7 +8,7 @@ PyPI.
 `install.sh`, at the root, is how a person gets the tools: it downloads the newest release's
 archive for their system, holds it to `SHA256SUMS`, and puts a launcher for each tool in
 `~/.local/bin`. It is fetched from `main`, so it must keep working with the newest release: the
-archive names and `SHA256SUMS` are what the two agree on. `release/test-install.sh <archive>` runs
+archive names and `SHA256SUMS` are what the two agree on. `racket release/test-install.rkt <archive>` runs
 it in a scratch home; the workflow does so on each system.
 
 ## What is in a download

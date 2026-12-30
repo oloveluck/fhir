@@ -111,7 +111,7 @@ jobs:
           echo "$GITHUB_REF_NAME" > "$name/VERSION"
           tar -czf "$name.tar.gz" "$name"
       - name: Install them with install.sh, as a user would
-        run: release/test-install.sh "fhir-tools-${{ matrix.platform }}.tar.gz"
+        run: racket release/test-install.rkt "fhir-tools-${{ matrix.platform }}.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: tools-${{ matrix.os }}
