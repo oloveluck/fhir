@@ -98,6 +98,7 @@ Give Ann a birth date (@tt{* birthDate = "1980-02-01"}) and the check passes.
       (list "ask a question of one resource" @hyperlink["https://oloveluck.github.io/fhirpath/"]{fhirpath} "FHIRPath")
       (list "turn resources into tables" @hyperlink["https://oloveluck.github.io/sql-on-fhir/"]{sql-on-fhir} "SQL on FHIR")
       (list "name a set of codes" @hyperlink["https://oloveluck.github.io/vcl/"]{vcl} "ValueSet Compose Language (VCL)")
+      (list "check or convert a unit of measure" @hyperlink["https://oloveluck.github.io/ucum/"]{ucum} "UCUM")
       (list "look up a code, or list a value set" @hyperlink["fhir-tx/index.html"]{fhir-tx} "")
       (list "run a FHIR server" @hyperlink["fhir-server/index.html"]{fhir-server} "")
       (list "build a guide’s web site" @seclink["site"]{fhir-site} "")

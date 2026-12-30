@@ -14,7 +14,7 @@
 (define pkg-desc "FHIR validation: a fail-open profile validator (cardinality, types, slicing, bindings, invariants), `raco fhir-validate`")
 (define pkg-authors '(oloveluck))
 (define license 'MIT)
-(define deps '("base" "fhir" "fhir-spec" "fhirpath" "fhir-tx"))
+(define deps '("base" "fhir" "fhir-spec" "ucum" "fhirpath" "fhir-tx"))
 (define build-deps '("rackunit-lib" "scribble-lib" "racket-doc"))
 (define scribblings '(("scribblings/fhir-validation.scrbl" ())))
 (define raco-commands

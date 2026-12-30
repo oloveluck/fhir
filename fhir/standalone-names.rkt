@@ -13,7 +13,7 @@
 
 ;; plain-names : bytes -> bytes   `raco <tool>` as `<tool>`, for this family's tools alone
 (define (plain-names text)
-  (regexp-replace* #px#"\\braco (?=(?:fhir(?:-[a-z]+)?|fhirpath|cql|vcl|fml|fsh|sql-on-fhir)\\b)" text #""))
+  (regexp-replace* #px#"\\braco (?=(?:fhir(?:-[a-z]+)?|fhirpath|ucum|cql|vcl|fml|fsh|sql-on-fhir)\\b)" text #""))
 
 ;; naming-plainly : output-port -> output-port   writes through to `out`, a piece at a time
 (define (naming-plainly out)
@@ -40,7 +40,7 @@
   (require rackunit)
   (check-equal? (plain-names #"usage: raco fhir-validate <f>\n  raco fsh check, raco sql-on-fhir run\n")
                 #"usage: fhir-validate <f>\n  fsh check, sql-on-fhir run\n")
-  (check-equal? (plain-names #"raco make x; raco fshx; raco pkg install fhir") #"raco make x; raco fshx; raco pkg install fhir")
+  (check-equal? (plain-names #"raco ucum 4 g mg; raco make x; raco fshx; raco pkg install fhir") #"ucum 4 g mg; raco make x; raco fshx; raco pkg install fhir")
   (check-true (for-a-reader? #("check" "--help")))
   (check-true (for-a-reader? #("guide" "cql")))
   (check-false (for-a-reader? #("run" "guide")))

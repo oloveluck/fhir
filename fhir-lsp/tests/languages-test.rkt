@@ -47,5 +47,6 @@
                 5)
 (check-language "vcl" "v.vcl" "(http://loinc.org)(85354-9;" "(http://loinc.org)(85354-9;55284-4)" #f)
 (check-language "fhirpath" "e.fhirpath" "name.given(" "name.given" #f)
+(check-language "ucum" "dose.ucum" "#lang ucum\nmg/msec\n" "#lang ucum\nmg/ms\n" 2)
 
 (delete-directory/files dir)

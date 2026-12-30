@@ -3,7 +3,7 @@
 #
 #   ./tools-smoke-test.sh [dist-dir]     (default: dist, as ./build-tools.sh writes it)
 #
-# Each of the fourteen executables is asked for one real piece of work, with a PATH that holds only
+# Each of the fifteen executables is asked for one real piece of work, with a PATH that holds only
 # the tools themselves (so no racket and no raco), from a scratch folder outside the source checkout. A line per check: ok, or
 # FAIL with what the tool said. Exit 1 when any failed.
 set -uo pipefail
@@ -77,6 +77,7 @@ echo '{}' | tee guide/template/translations/stringsArtifacts.json > guide/templa
 echo '<grouping xmlns="http://hl7.org/fhir" id="-str-resource" name="Resource"/>' > guide/template/scripts/groupings.txt
 printf -- '---\n---\n<html><body>{%% include {{[type]}}-{{[id]}}-json-html.xhtml %%}</body></html>\n' > guide/template/layouts/layout-instance.html
 
+run "ucum: a value in another unit"          '^4000 mg$'                 ucum 4 g mg
 run "fhirpath: a path over a resource"       '^Ann$'                      fhirpath 'name.given' data/ann.json
 run "cql: a define over a patient"           'Female.*(true|#t)'          cql t.cql --data data/ann.json
 run "vcl: an expression to its ValueSet"     '"system": ?"http://loinc.org"' vcl '(http://loinc.org)(4548-4)'

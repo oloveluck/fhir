@@ -13,7 +13,7 @@
 (define repo-roots
   (remove-duplicates
    (filter values
-           (for/list ([p (in-list '("fhir" "fsh" "cql" "fml" "vcl" "fhirpath" "sql-on-fhir" "fhir-examples"))])
+           (for/list ([p (in-list '("fhir" "fsh" "cql" "fml" "vcl" "ucum" "fhirpath" "sql-on-fhir" "fhir-examples"))])
              (define d (with-handlers ([exn:fail? (lambda (_) #f)]) (pkg-directory p)))
              (and d (if (equal? p "fhir") (simplify-path (build-path d 'up)) (simplify-path d)))))))
 

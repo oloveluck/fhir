@@ -4,6 +4,7 @@ Every suite is vendored with its source and license (a `SOURCE.txt` beside it) a
 that only rises. The languages' own suites are in their repositories: [fsh](https://github.com/oloveluck/fsh/blob/main/TESTING.md),
 [cql](https://github.com/oloveluck/cql/blob/main/TESTING.md), [fml](https://github.com/oloveluck/fml/blob/main/TESTING.md),
 [vcl](https://github.com/oloveluck/vcl/blob/main/TESTING.md), [fhirpath](https://github.com/oloveluck/fhirpath/blob/main/TESTING.md),
+[ucum](https://github.com/oloveluck/ucum/blob/main/TESTING.md),
 [sql-on-fhir](https://github.com/oloveluck/sql-on-fhir/blob/main/TESTING.md).
 
 ## Results

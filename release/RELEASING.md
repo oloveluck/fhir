@@ -15,7 +15,7 @@ it in a scratch home; the workflow does so on each system.
 
 `fhir-tools-<platform>.tar.gz` (linux-x64, macos-arm64, macos-x64): `./build-tools.sh` of every
 tool, run first by `./tools-smoke-test.sh` with a PATH that holds nothing else. Unpacked, its
-`bin` holds the fourteen programs, `VERSION` the tag, `lib` what they share, `share/fhir-packages` the HL7 packages.
+`bin` holds the fifteen programs, `VERSION` the tag, `lib` what they share, `share/fhir-packages` the HL7 packages.
 
 ## What is in a wheel
 

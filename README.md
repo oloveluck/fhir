@@ -36,6 +36,7 @@ patient.json: error invalid at Patient.birthDate: '1990-02-30' is not a valid da
 | convert data | [`fml`](https://github.com/oloveluck/fml) |
 | query a resource, or make tables of many | [`fhirpath`](https://github.com/oloveluck/fhirpath), [`sql-on-fhir`](https://github.com/oloveluck/sql-on-fhir) |
 | work with codes and value sets | `fhir-tx`, [`vcl`](https://github.com/oloveluck/vcl) |
+| check or convert a unit of measure | [`ucum`](https://github.com/oloveluck/ucum) |
 | run a server, or build a guide's web site | `fhir-server`, `fhir-site` |
 | get help in an editor, or give an [AI agent](docs/agents.md) the tools | `fhir-lsp`, `fhir-mcp` |
 
