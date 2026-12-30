@@ -37,6 +37,7 @@ jobs:
             "./fhir-mcp" \
             "./fhir-api" \
             "./fhir-site" \
+            "https://github.com/oloveluck/ucum.git" \
             "https://github.com/oloveluck/fhirpath.git" \
             "https://github.com/oloveluck/vcl.git" \
             "https://github.com/oloveluck/cql.git" \

@@ -20,7 +20,7 @@ tool, run first by `./tools-smoke-test.sh` with a PATH that holds nothing else. 
 ## What is in a wheel
 
 - the toolkit's program, `fhir-api`, built with `./build-tools.sh <dir> fhir-api` from this
-  repository and the six language repositories at the commits `release/family.lock` names: a
+  repository, `ucum` and the six language repositories at the commits `release/family.lock` names: a
   small executable, the Racket runtime, and the program's modules as compiled files beside them
   (`_bin/lib/plt/fhir-api/collects`), each read when it is first needed, with the guides, data
   models and libraries those modules read;
@@ -90,4 +90,4 @@ pydantic tests run there too).
   got as far as building the executable, where Racket's builder refuses a command line over
   1,024 characters; one test of the function server also fails there (a temporary folder it
   cannot delete while a file in it is open).
-- An sdist. A wheel is the product: building from source needs Racket and seven repositories.
+- An sdist. A wheel is the product: building from source needs Racket and eight repositories.

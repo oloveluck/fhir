@@ -61,8 +61,8 @@ You need [Racket 9](https://racket-lang.org). Each tool is then also a `raco` co
 (`raco fsh`), and each language a `#lang`.
 
 ```sh
-for r in fhir fhirpath vcl cql fml fsh sql-on-fhir; do git clone https://github.com/oloveluck/$r.git; done
-raco pkg install --link --auto --batch --no-docs fhir/fhir fhir/fhir-spec fhirpath vcl fhir/fhir-tx \
+for r in fhir ucum fhirpath vcl cql fml fsh sql-on-fhir; do git clone https://github.com/oloveluck/$r.git; done
+raco pkg install --link --auto --batch --no-docs fhir/fhir fhir/fhir-spec ucum fhirpath vcl fhir/fhir-tx \
   fhir/fhir-validation cql fml fsh fhir/fhir-server fhir/fhir-lsp fhir/fhir-mcp fhir/fhir-api \
   fhir/fhir-site sql-on-fhir
 fhir/build-tools.sh dist            # optional: the standalone programs, in dist/bin

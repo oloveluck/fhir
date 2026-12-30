@@ -306,11 +306,11 @@ Do this to use the languages from Racket, to run @tt{fhir-server build}, or on a
 download. You need @hyperlink["https://racket-lang.org"]{Racket 9}.
 
 @verbatim{
-for r in fhir fhirpath vcl cql fml fsh sql-on-fhir; do
+for r in fhir ucum fhirpath vcl cql fml fsh sql-on-fhir; do
   git clone https://github.com/oloveluck/$r.git
 done
 raco pkg install --link --auto --batch --no-docs \
-  fhir/fhir fhir/fhir-spec fhirpath vcl fhir/fhir-tx fhir/fhir-validation \
+  fhir/fhir fhir/fhir-spec ucum fhirpath vcl fhir/fhir-tx fhir/fhir-validation \
   cql fml fsh fhir/fhir-server fhir/fhir-lsp fhir/fhir-mcp fhir/fhir-api \
   fhir/fhir-site sql-on-fhir
 }
