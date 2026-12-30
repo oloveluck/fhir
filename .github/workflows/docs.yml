@@ -11,8 +11,10 @@ on:
 permissions:
   contents: write
 
+# a slot for each branch: a newer push replaces a run of its own branch, never another's (one slot for
+# all let a branch's push cancel the run on main that publishes the site)
 concurrency:
-  group: docs
+  group: docs-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
