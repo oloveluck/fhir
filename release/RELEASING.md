@@ -1,7 +1,7 @@
 # Releasing
 
 What a release is made of, and the steps. A release is two things, both made by the `wheels`
-workflow from a version tag: a GitHub release with every command-line tool for Linux and macOS
+workflow: a GitHub release with every command-line tool for Linux and macOS
 (programs that run without Racket), the Python wheels and their `SHA256SUMS`; and the wheels on
 PyPI.
 
@@ -59,15 +59,18 @@ The wheel's test (`clients/python/test_wheel.py`) runs both.
    packages that provide one module path (the packages here share the `fhir` collection); linked
    packages on a developer's machine never show it, so `fhir/tests/workflow-test.rkt` checks it
    before a push.
-4. **Tag.** `git tag v0.1.0 && git push origin v0.1.0` builds the same wheels and tools for the
-   tag, and the job `release` makes the GitHub release with them.
+4. **Release.** Raising the version on `main` is what releases. When the version has no tag yet
+   (`release/release-tag.sh`), the run on `main` creates the tag `v<version>` and the GitHub
+   release once every system has passed; when it has one, the run only builds and tests. A tag
+   pushed by hand (`git push origin v0.1.0`) releases the same way.
 5. **Publish** (once, to set up):
    - on pypi.org, add a *trusted publisher* for the project `agentfhir`: owner `oloveluck`,
      repository `fhir`, workflow `wheels.yml`, environment `pypi`;
    - in this repository's settings, add an environment named `pypi`, and a repository
      *variable* `PUBLISH_TO_PYPI` with the value `true`.
 
-   From then on a `v*` tag publishes its wheels after they pass. Until then the `publish` job
+   From then on a `v*` tag pushed by hand publishes its wheels after they pass; a tag the workflow
+   creates does not. Until then the `publish` job
    is skipped. By hand instead: download the run's artifacts and `twine upload *.whl`.
 
 ## To check a wheel yourself

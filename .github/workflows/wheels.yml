@@ -8,10 +8,12 @@
 # (release/lock-family.sh writes it before a release is tagged). Each wheel is installed into a
 # clean environment and the client's tests are run against it with nothing else on the PATH
 # (clients/python/test_wheel.py). The wheels are kept as the run's artifacts. They are published
-# to the Python Package Index only from a version tag, and only once the repository says so
+# to the Python Package Index only from a version tag pushed by hand, and only once the repository says so
 # (the variable PUBLISH_TO_PYPI: release/RELEASING.md); that job has not run yet. Every tool is
-# also built as a standalone program, run as someone without Racket runs it, and packed; a
-# version tag puts those archives and the wheels on a GitHub release (the job `release`).
+# also built as a standalone program, run as someone without Racket runs it, and packed. When the
+# version in clients/python/pyproject.toml has no tag yet, a run on main that passes creates the
+# tag and a GitHub release of those archives and the wheels (the jobs `version` and `release`):
+# raising the version on main is what releases. A tag pushed by hand releases too.
 name: wheels
 
 on:
@@ -43,7 +45,18 @@ defaults:
     shell: bash
 
 jobs:
+  # What this run releases: the tag pushed, or on main the version that has no tag yet; else nothing.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        run: release/release-tag.sh >> "$GITHUB_OUTPUT"
+
   wheel:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -105,10 +118,12 @@ jobs:
       - name: Run each tool as someone without Racket would
         run: ./tools-smoke-test.sh tools
       - name: Pack the tools
+        env:
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
         run: |
           name="fhir-tools-${{ matrix.platform }}"
           mv tools "$name"
-          echo "$GITHUB_REF_NAME" > "$name/VERSION"
+          echo "${RELEASE_TAG:-$GITHUB_REF_NAME}" > "$name/VERSION"
           tar -czf "$name.tar.gz" "$name"
       - name: Install them with install.sh, as a user would
         run: racket release/test-install.rkt "fhir-tools-${{ matrix.platform }}.tar.gz"
@@ -118,10 +133,11 @@ jobs:
           path: fhir-tools-*.tar.gz
           if-no-files-found: error
 
-  # The tools and the wheels of a tagged version, as a GitHub release: the downloads.
+  # The tools and the wheels of a version, as a GitHub release: the downloads. Creates the tag, at
+  # the commit that was built, when there is none.
   release:
-    needs: wheel
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, wheel]
+    if: needs.version.outputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -136,6 +152,7 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
         run: |
           cat > notes.md <<'EOF'
           ## The command-line tools
@@ -154,8 +171,8 @@ jobs:
 
           Download the wheel for your system and `pip install` the file. It carries the engine.
           EOF
-          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" \
-            --title "$GITHUB_REF_NAME" --notes-file notes.md
+          gh release create "$RELEASE_TAG" assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$RELEASE_TAG" --notes-file notes.md
 
   # The wheels of a tagged version, sent to the Python Package Index. Off until the repository
   # variable PUBLISH_TO_PYPI is "true" and PyPI trusts this workflow (release/RELEASING.md): it

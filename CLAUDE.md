@@ -6924,7 +6924,7 @@ measurements and docs are sloppy and need to be improved to be more concise and 
   tool in `~/.local/bin` (marked: a file of that name it did not write is left alone).
   `racket release/test-install.rkt <archive>` runs it in a scratch home, on every system in the `wheels`
   workflow; `fhir/tests/workflow-test.rkt` holds its archive names to the workflow's. A release is
-  a `v*` tag (`release/RELEASING.md`).
+  made by the workflow when the version on `main` has no tag (`release/RELEASING.md`).
 - **`fhir-site` is a standalone tool too** (fifteen, with `ucum`). It builds with one process there: `fhir/parallel`
   has no `racket` to start workers on.
 - **A standalone tool names itself** (`fhir/standalone-names`, required first by build-tools.sh's
