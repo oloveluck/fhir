@@ -6934,8 +6934,24 @@ measurements and docs are sloppy and need to be improved to be more concise and 
   where Racket is needed (`build`, a declared server, the generators and suites). The language
   repositories' pages still write `raco fsh`.
 - **Measurements are one page** (`docs/measurements.scrbl`, published at `/measurements/`): tables, the
-  first count beside today's, what was lost as plainly as what was won. The README and the front page
-  hold five rows of it. A new finding goes there as a row, not into the front page as a paragraph.
+  first count beside today's, what was lost as plainly as what was won. A new finding goes
+  there as a row. Since 2026-12-31 the README and the front page hold none of it (next section).
 - A session with no Racket: `nix-build <nixos-unstable nixexprs> -A racket` from cache.nixos.org has
   9.3; brag and br-parser-tools are on gitlab.com/mbutterick. Neovim and Emacs come the same way, for
   `fhir-lsp/tests/editors-test.rkt`.
+
+## The pitch, and a guide's site from an empty folder (2026-12-31)
+The owner: "talk less about comparison to other tools and have a more concise and clear pitch", "it
+isn't clear how the IG publisher code can be used", and "I dont really want to advertise the
+performance differences since performance is very dependent on the environment".
+- **The pitch** (README, front page): FHIR is a collection of languages; fast, complete, flexible, built
+  for agents. Speed is said as a characteristic (native binaries, fast compared to other open-source FHIR
+  tools), never as a table of times or a ratio, in any page for users; `docs/measurements.scrbl` holds
+  right answers and says how to time one's own case. "Why Racket?" is language-oriented programming:
+  the languages in one program, code as data.
+- **The front page's "Build a guide's web site" is run as written** from an empty folder, by the tools as
+  installed. Walking it found three things that stopped a first user, fixed in fhir-site: `#current` (what
+  most guides' `ig.ini` names) was asked of the registry, which holds releases only
+  (`templates.rkt`: the newest release; offline, the newest fetched before); no `ig.ini` was an error
+  (`default-template`, the HL7 templates' own base); and a guide compiled by `fsh` had no menu, which
+  SUSHI writes (`menu.rkt`, from sushi-config.yaml).

@@ -285,24 +285,21 @@ interrupt (Ctrl-C, a notebook's stop button), stops the toolkit's process: the c
 next call starts a new process, and data you loaded is loaded again by itself. Nothing an
 interrupted call was computing is ever taken for a later call's answer.
 
-@section{How fast it is}
+@section{Getting the best speed}
 
-The toolkit runs in a process of its own, and each call costs about 0.1 ms to get there and back.
+The engine is a native binary in a process of its own, and each call crosses to it and back.
 
 @itemlist[
-@item{@bold{Ask about many resources at once.} One expression over 5,000 Patients takes 68 ms in one
-call; validating them, 417 ms, or 100 ms with @tt{FhirContext(workers=4)} on four cores.}
-@item{@bold{Load data you use twice.} A view over 5,000 Observations takes 152 ms with the data sent,
-85 ms over loaded data, and 7 ms when it is asked again.}
-@item{@bold{The first call waits.} A new process answers its first FHIRPath question after about
-0.7 s, its first validation after 0.9 s and its first CQL after 2 s. Left idle for a few seconds, it
-loads all of these by itself.}
+@item{@bold{Ask about many resources at once.} One call for 5,000 patients is far quicker than 5,000
+calls. @tt{FhirContext(workers=4)} shares a long list among four processes.}
+@item{@bold{Load data you use twice.} Asking the same view again over loaded data is almost free.}
+@item{@bold{The first call of each kind waits} while the engine loads what it needs, a second or two at
+most. Left idle for a few seconds, it loads all of it by itself.}
 @item{@bold{The first validation on a machine} unpacks FHIR's definitions into your cache directory
 (27 MB for R4). @tt{FHIR_CACHE_DIR} names another directory; @tt{FHIR_PACKAGE_CACHE=0} writes
 nothing.}]
 
-For one small question at a time, a library inside your own process is quicker: @tt{fhirpathpy}
-answers one in 0.05 ms, where this takes 0.15.
+For one small question at a time, a library inside your own process is quicker.
 
 @section{Beside other FHIR libraries for Python}
 

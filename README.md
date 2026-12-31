@@ -1,10 +1,17 @@
 # fhir
 
-Command-line tools for the [HL7® FHIR®](https://hl7.org/fhir/) standard for exchanging health data.
+A fast, complete toolkit for the [HL7® FHIR®](https://hl7.org/fhir/) health data standard, built for
+people and AI agents to use together.
 
-They check FHIR data, run FHIR's languages (FHIR Shorthand, CQL, FHIRPath, the mapping language,
-VCL, SQL on FHIR), and turn an implementation guide into a working server or a web site. They read
-R4, R5 and the R6 ballot.
+**FHIR is a collection of languages.** Profiles, clinical logic, data mappings, queries and code sets
+each have one. This toolkit runs them all, and lets one program use several.
+
+- **Fast.** Native binaries that start quickly, and fast compared to other open-source FHIR tools.
+- **Complete.** One install checks data, runs seven languages, and turns an implementation guide into
+  a server or a web site. It reads R4, R5 and the R6 ballot.
+- **Flexible.** Use it from a terminal, an editor, Python, Racket or an agent.
+- **Built for agents.** An agent writes a few lines of a language, not pages of JSON, and each mistake
+  comes back at its line, saying what to fix.
 
 ## Install
 
@@ -37,37 +44,36 @@ patient.json: error invalid at Patient.birthDate: '1990-02-30' is not a valid da
 | query a resource, or make tables of many | [`fhirpath`](https://github.com/oloveluck/fhirpath), [`sql-on-fhir`](https://github.com/oloveluck/sql-on-fhir) |
 | work with codes and value sets | `fhir-tx`, [`vcl`](https://github.com/oloveluck/vcl) |
 | check or convert a unit of measure | [`ucum`](https://github.com/oloveluck/ucum) |
-| run a server, or build a guide's web site | `fhir-server`, `fhir-site` |
+| run a server | `fhir-server` |
+| build a guide's web site | `fhir-site` |
 | get help in an editor, or give an [AI agent](docs/agents.md) the tools | `fhir-lsp`, `fhir-mcp` |
 
 **[Documentation](https://oloveluck.github.io/fhir/)**: a first example, guides by task, the reference.
 
-## How it compares
+## Publish an implementation guide
 
-| | This toolkit | The best other tool tested |
-|---|---|---|
-| FHIRPath: HL7's test suite for R4 | 933 of 934 | 927 (fhir4ds) |
-| Validation: HL7's validator's verdict on two guides, before any miss was read | 98.1% | 79.8% (fhir.resources) |
-| CQL: test cases of 71 US quality measures | 3,452 of 3,509 (2,906 before its misses were read) | 3,375 (cql-execution) |
-| CQL: median time a case | 0.65 ms | 7.5 ms (cqf-fhir-cr) |
-| A guide's web site (IPS 2.0.1) | about 15 s, on four cores from source | 218 s (HL7's IG Publisher, which also validates) |
+`fhir-site` makes a guide's web site from its project folder, with no Java, Ruby or Jekyll:
 
-It is not always ahead: from Python, one small FHIRPath question takes 0.10 ms, and 0.01 ms in
-`fhirpathpy`. [Measurements](https://oloveluck.github.io/fhir/measurements/) has the rest, with what
-each number does not show. [TESTING.md](TESTING.md) lists the test suites.
+```sh
+fsh my-guide -o my-guide/fsh-generated/resources   # compile the FHIR Shorthand
+fhir-site build my-guide -o out                    # the site is in out/site
+```
+
+[Build a guide's web site](https://oloveluck.github.io/fhir/#(part._site)) starts from an empty folder.
+
+## Why Racket?
+
+Racket is made for building languages. Each FHIR language here is also a Racket language, so one
+program can use a profile, a map and a CQL library together. In Racket code is data, so a program can
+read a guide and turn it into a language or a server of its own. The binaries don't need Racket.
+
+How it is tested: [measurements](https://oloveluck.github.io/fhir/measurements/) and
+[TESTING.md](TESTING.md).
 
 ## Build from source
 
-You need [Racket 9](https://racket-lang.org). Each tool is then also a `raco` command
-(`raco fsh`), and each language a `#lang`.
-
-```sh
-for r in fhir ucum fhirpath vcl cql fml fsh sql-on-fhir; do git clone https://github.com/oloveluck/$r.git; done
-raco pkg install --link --auto --batch --no-docs fhir/fhir fhir/fhir-spec ucum fhirpath vcl fhir/fhir-tx \
-  fhir/fhir-validation cql fml fsh fhir/fhir-server fhir/fhir-lsp fhir/fhir-mcp fhir/fhir-api \
-  fhir/fhir-site sql-on-fhir
-fhir/build-tools.sh dist            # optional: the standalone programs, in dist/bin
-```
+For writing Racket programs in these languages, for `fhir-server build`, or for a system with no
+download: [build from source](https://oloveluck.github.io/fhir/#(part._source)).
 
 ## License
 

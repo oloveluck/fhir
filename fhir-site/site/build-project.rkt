@@ -59,7 +59,7 @@
          fhir/site/project fhir/site/build (only-in fhir/site/markdown markdown->html)
          (only-in fhir/site/fragments kinds) (only-in fhir/site/shell shell-files)
          (only-in fhir/site/working-ig current-run-time)
-         (only-in fhir/site/inputs input-files pubpack-files)
+         (only-in fhir/site/inputs input-files pubpack-files) (only-in fhir/site/menu menu-files)
          (only-in fhir/site/templates template-site-files)
          (only-in fhir/serialize/fast-json fast-bytes->jsexpr))
 
@@ -374,6 +374,7 @@
              (define all
                (append (template-site-files (project-template p) (project-languages p))
                        (pubpack-files (project-languages p))
+                       (menu-files dir (project-languages p))
                        inputs))
              ;; the later of two files of one name wins (the guide's own over the template's)
              (define by-name

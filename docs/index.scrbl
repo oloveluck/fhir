@@ -7,14 +7,21 @@
 
 @title{fhir: tools for HL7® FHIR®}
 
-@hyperlink["https://hl7.org/fhir/"]{FHIR} is the standard most health systems use to exchange data.
-A patient, a lab result and a prescription are each a small document called a @italic{resource}. An
-@italic{implementation guide} is a published set of rules for one use: which resources, holding what,
-served how.
+A fast, complete toolkit for @hyperlink["https://hl7.org/fhir/"]{FHIR}, the standard most health
+systems use to exchange data. It is built for people and AI agents to use together.
 
-This project is a set of command-line tools for working with both. They check data, run the small
-languages FHIR comes with, and turn an implementation guide into a server or a web site. You can use
-them from a terminal, from an editor, from Python or Racket, or hand them to an AI agent.
+@bold{FHIR is a collection of languages.} There is one for the rules data must follow, one for clinical
+logic, one for converting data, and others for queries, code sets and units. This toolkit runs them
+all, and lets one program use several.
+
+@itemlist[
+@item{@bold{Fast.} The tools are native binaries. They start quickly, and are fast compared to other
+open-source FHIR tools.}
+@item{@bold{Complete.} One install checks data, runs seven languages, and turns an implementation guide
+(a published set of rules for one use of FHIR) into a server or a web site.}
+@item{@bold{Flexible.} Use it from a terminal, an editor, Python, Racket or an agent.}
+@item{@bold{Built for agents.} An agent writes a few lines of a language, not pages of JSON, and each
+mistake comes back at its line, saying what to fix.}]
 
 @section[#:tag "install"]{Install}
 
@@ -101,7 +108,7 @@ Give Ann a birth date (@tt{* birthDate = "1980-02-01"}) and the check passes.
       (list "check or convert a unit of measure" @hyperlink["https://oloveluck.github.io/ucum/"]{ucum} "UCUM")
       (list "look up a code, or list a value set" @hyperlink["fhir-tx/index.html"]{fhir-tx} "")
       (list "run a FHIR server" @hyperlink["fhir-server/index.html"]{fhir-server} "")
-      (list "build a guide’s web site" @seclink["site"]{fhir-site} "")
+      (list "publish a guide as a web site" @seclink["site"]{fhir-site} "")
       (list "see mistakes in your editor as you type" @hyperlink["fhir-lsp/index.html"]{fhir-lsp} "")
       (list "give an AI agent a workspace" @hyperlink["fhir-mcp/index.html"]{fhir-mcp} "")
       (list "fetch a published guide, or read a language’s cheat sheet" @hyperlink["fhir/index.html"]{fhir} "")
@@ -111,6 +118,85 @@ Every tool prints its options with @tt{--help}. Some pages write a command as @t
 the same tool installed from source, and @tt{fsh} takes the same options.
 @hyperlink["https://oloveluck.github.io/fhir-examples/"]{fhir-examples} has programs that use several
 tools together.
+
+@section[#:tag "site"]{Build a guide's web site}
+
+@tt{fhir-site} turns an implementation guide's project folder into the web site its readers use: a
+page for each profile, value set and example, your own pages, and the downloads. It does the
+publishing half of HL7's IG Publisher, with no Java, Ruby or Jekyll.
+
+@bold{1. Make the folder.} It is laid out as other FHIR guides are, so one you already have works as it
+is.
+
+@verbatim|{
+my-guide/
+  sushi-config.yaml          the guide's name, version and menu
+  input/fsh/patient.fsh      profiles and examples, in FHIR Shorthand
+  input/pagecontent/index.md the home page, in Markdown
+}|
+
+@tt{sushi-config.yaml}:
+
+@verbatim|{
+id: example.clinic
+canonical: http://example.org/clinic
+name: ClinicGuide
+title: Clinic Guide
+status: draft
+version: 0.1.0
+fhirVersion: 4.0.1
+menu:
+  Home: index.html
+  Artifacts: artifacts.html
+}|
+
+@tt{input/fsh/patient.fsh}:
+
+@verbatim|{
+Profile: ClinicPatient
+Parent: Patient
+Id: clinic-patient
+Title: "Clinic Patient"
+Description: "A patient the clinic can contact."
+* birthDate 1..1
+* name 1..*
+
+Instance: ann
+InstanceOf: ClinicPatient
+Usage: #example
+* name.family = "Lee"
+* birthDate = "1980-02-01"
+}|
+
+@tt{input/pagecontent/index.md}:
+
+@verbatim|{
+How our clinic writes a patient.
+}|
+
+@bold{2. Compile the FHIR Shorthand, then build the site.}
+
+@verbatim|{
+$ fsh my-guide -o my-guide/fsh-generated/resources
+$ fhir-site build my-guide -o out
+}|
+
+@bold{3. Open @tt{out/site/en/index.html}.} The site is plain files, so any web host can serve
+@tt{out/site}. It includes the guide's package, @tt{package.tgz}, which other guides and tools can load.
+
+After an edit, run the same two commands. The build keeps what your edit does not reach.
+
+@itemlist[
+@item{@bold{Check it first.} @tt{fsh check my-guide} checks the profiles and examples. @tt{fhir-site} does
+not, and writes no QA report.}
+@item{@bold{The page template} is the one named in the folder's @tt{ig.ini}
+(@tt{template = hl7.fhir.template#current}), or a plain one when there is no @tt{ig.ini}. It is
+downloaded on the first build. For @tt{#current}, that is the newest release.}
+@item{@bold{The look.} Pages have a plain frame with no logo. @tt{--shell template} uses the template's
+own.}
+@item{@bold{Guides that use SUSHI} need only the second command, after SUSHI has run.}]
+
+@secref["limits"] says what the site leaves out.
 
 @section[#:tag "build"]{A guide compiled to a server}
 
@@ -210,22 +296,6 @@ wrong.rkt:5:11: fhir/ig build error: `status` is "finl", which is not one of its
 The file is a Racket module, so this needs the @seclink["source"]{source install}.
 @tt{fhir language hl7.fhir.us.core} lists a guide's words with either install.
 
-@section[#:tag "site"]{A guide's web site}
-
-HL7 publishes each guide as a web site made by its IG Publisher, which needs Java and Ruby.
-@tt{fhir-site} makes the site from the same project folder, without either:
-
-@verbatim{
-fhir-site build my-guide -o out
-}
-
-The folder is a guide's project after its FHIR Shorthand is compiled. A second build makes only what
-your change reaches. The result is held, file by file, to the IG Publisher's own output for the
-International Patient Summary guide.
-
-It does not validate the guide or write a QA report, and @secref["limits"] says what else is missing.
-The pages have a plain frame with no HL7 logo; @tt{--shell template} keeps the guide's own.
-
 @section[#:tag "python"]{From Python}
 
 @hyperlink["fhir-api/index.html"]{agentfhir} is one package with the tools inside it:
@@ -240,21 +310,32 @@ print(fhir.validate({"resourceType": "Patient", "gender": "florp"}).messages())
 It also makes pydantic classes from a guide's profiles, and gives an agent loop of your own the
 workspace's tools.
 
-@section[#:tag "racket"]{From Racket}
+@section[#:tag "racket"]{Why Racket?}
 
-Installed from source, each language is a @tt{#lang}. A file in one is a module: a program requires
-it, and a mistake in it stops the build.
+Racket is made for building languages, and FHIR is a collection of them.
+
+@itemlist[
+@item{@bold{The languages work together.} Each one is a Racket @tt{#lang}, and a file in it is a module.
+One program can load a profile, a map and a CQL library, and a mistake in any of them stops the
+build.}
+@item{@bold{Code is data.} A Racket program can read a FHIR definition as data and turn it into code.
+That is how a guide becomes @seclink["guide-language"]{a language of its own}, or
+@seclink["build"]{a server}.}]
+
+The binaries don't need Racket. To write programs like this one, @seclink["source"]{install from
+source}:
 
 @verbatim|{
 #lang racket/base
 (require json
-         (only-in "fsh/intake.fsh" canonical-of)     ; a profile, in FHIR Shorthand
-         (only-in "qr2patient.map" transform)        ; a map, in the FHIR Mapping Language
-         (only-in "Intake.cql" evaluate)             ; clinical logic, in CQL
+         (only-in "fsh/intake.fsh" canonical-of) ; a profile
+         (only-in "qr2patient.map" transform)    ; a map
+         (only-in "Intake.cql" evaluate)         ; clinical logic
          (only-in cql/value render))
 
 (define answers (call-with-input-file "qr.json" read-json))
-(define patient (transform answers #:validate (canonical-of "IntakePatient")))
+(define patient
+  (transform answers #:validate (canonical-of "IntakePatient")))
 (printf "~a, 65 or older: ~a\n"
         (hash-ref (car (hash-ref patient 'name)) 'text)
         (render (evaluate (list patient) #:define "Is 65 Or Older")))
@@ -268,19 +349,7 @@ Ana Rivera, 65 or older: true
 @tt{raco fhir new pipeline my-pipeline} writes that project, and @tt{raco fhir guide racket} explains
 it.
 
-@section[#:tag "compare"]{How it compares}
-
-@tabular[#:style 'boxed #:sep @hspace[1]
-(list (list "" @bold{This toolkit} @bold{The best other tool tested})
-      (list "FHIRPath: HL7’s test suite for R4" "933 of 934" "927 (fhir4ds)")
-      (list "Validation: HL7’s validator’s verdict on two guides, before any miss was read" "98.1%" "79.8% (fhir.resources)")
-      (list "CQL: test cases of 71 US quality measures" "3,452 of 3,509 (2,906 before its misses were read)" "3,375 (cql-execution)")
-      (list "CQL: median time a case" "0.65 ms" "7.5 ms (cqf-fhir-cr)")
-      (list "A guide’s web site (IPS 2.0.1)" "about 15 s, on four cores from source" "218 s (the IG Publisher, which also validates)"))]
-
-It is slower than a pure-Python library for one small question at a time, and it does not make a
-capable agent more accurate. @hyperlink["measurements/index.html"]{Measurements} has every
-comparison, including the ones it lost.
+How all of this is tested is on @hyperlink["measurements/index.html"]{Measurements}.
 
 @section[#:tag "versions"]{FHIR versions}
 

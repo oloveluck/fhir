@@ -50,7 +50,7 @@
 (define (release name pattern)
   (let loop ([rs (current-package-registries)] [first-error #f])
     (cond
-      [(null? rs) (raise (or first-error (exn:fail:user (format "fetch: the registry has no package ~a" name)
+      [(null? rs) (raise (or first-error (exn:fail:user (format "fetch: no package registry answered with ~a (is it a published package, and is there a network?)" name)
                                                         (current-continuation-marks))))]
       [else
        (define entry (registry-entry (car rs) name))

@@ -17,7 +17,8 @@
   (string-append
    "usage: raco fhir-site build <project> [-o <out>] [--jobs n] [--snapshots own|published]\n"
    "                            [--shell own|template] [--full] [--full-ig-zip]\n"
-   "  <project>    a guide's directory: fsh-generated/resources, template/, input/\n"
+   "  <project>    a guide's folder: sushi-config.yaml, input/, and fsh-generated/resources,\n"
+   "               which `fsh <project> -o <project>/fsh-generated/resources` writes from input/fsh\n"
    "  -o <out>     where the site goes (<out>/site; default <project>/fhir-site)\n"
    "  --jobs n     worker processes for the fragments and the pages (default: one per core)\n"
    "  --snapshots  own: each profile drawn from the snapshot generated here (the default);\n"
@@ -114,7 +115,9 @@
      (unless (directory-exists? project)
        (eprintf "fhir-site: cannot read ~a\n" project) (exit 2))
      (unless (directory-exists? (build-path project "fsh-generated" "resources"))
-       (eprintf "fhir-site: ~a has no fsh-generated/resources (a project is a guide's directory after SUSHI has run)\n" project)
+       (eprintf (string-append "fhir-site: ~a has no fsh-generated/resources: compile the guide first\n"
+                               "  fsh ~a -o ~a\n")
+                project project (path->string (build-path project "fsh-generated" "resources")))
        (exit 2))
      (define asked (third c))
      (define b (build-project project (hash-ref asked 'out)

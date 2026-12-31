@@ -10,7 +10,7 @@ It is not on the Python Package Index yet. Download the wheel for your system fr
 [releases page](https://github.com/oloveluck/fhir/releases) (Linux x64, macOS), then:
 
 ```sh
-pip install agentfhir-0.1.0-py3-none-<your platform>.whl
+pip install agentfhir-0.1.1-py3-none-<your platform>.whl
 ```
 
 The wheel carries the engine, so nothing else has to be installed.
@@ -810,31 +810,20 @@ What a check catches, in one published US Core example with one mistake planted 
 [Measurements](https://oloveluck.github.io/fhir/measurements/) compares more libraries on larger
 sets.
 
-## How fast it is
+## Getting the best speed
 
-Each call crosses to the engine's process and back, which costs about 0.1 ms. So ask about many
-resources in one call, and `load` data you will use again.
+The engine is a native binary in a process of its own, and each call crosses to it and back.
 
-| Task | agentfhir | fhirpathpy | fhir.resources |
-|---|---|---|---|
-| a new `FhirContext`'s first answer | 0.7 s | at once | at once |
-| one FHIRPath expression, one Patient | 0.15 ms | 0.05 ms | — |
-| the same, 5,000 Patients | 68 ms (one call) | 227 ms (a loop) | — |
-| validate one Patient | 0.22 ms | — | 0.03 ms (shape only) |
-| validate 5,000 Patients | 417 ms (one call) | — | 195 ms (a loop, shape only) |
-| …with `FhirContext(workers=4)` | 100 ms | — | — |
-| a view over 5,000 Observations | 152 ms | — | — |
-| …the data loaded once; then asked again | 85 ms; 7 ms | — | — |
-| CQL: four defines over 200 patients, data loaded | 32 ms | — | — |
-| a map over one resource | 0.5 ms | — | — |
-| a profile and its example, compiled and checked | 16 ms | — | — |
-
-Medians on one machine; `python bench/compare.py` prints them for yours.
-
-- **First calls.** The first call of each kind loads what it needs: about 1 s for validation or a
-  view, 2 s for CQL or a map. An idle engine does this by itself within a few seconds.
+- **Ask about many resources at once.** One call for 5,000 patients is far quicker than 5,000 calls.
+  For one small question at a time, a library inside your own process is quicker.
+- **Load data you use twice** with `load`. Asking the same view again is then almost free.
+- **Use more cores** with `FhirContext(workers=4)`.
+- **The first call of each kind waits** while the engine loads what it needs, a second or two at most.
+  An idle engine does this by itself.
 - **Disk.** The first validation on a machine unpacks FHIR's definitions into your cache directory
   (27 MB for R4). `FHIR_CACHE_DIR` moves it; `FHIR_PACKAGE_CACHE=0` keeps it in memory.
+
+`python bench/compare.py` measures it on your machine.
 
 ## In a notebook
 

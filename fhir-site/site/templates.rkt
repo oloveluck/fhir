@@ -5,7 +5,10 @@
 ;;;   - the template a guide names (ig.ini, `template = hl7.fhir.template#current`) and the templates
 ;;;     it is built on (its package.json's `base`, at the version its `dependencies` give), base
 ;;;     first. A template package is read from the FHIR package cache (~/.fhir/packages/<id>#<ver>:
-;;;     its files beside package/), else fetched from the package registry (a released version);
+;;;     its files beside package/), else fetched from the package registry. The registry holds
+;;;     releases only, so a build tag (`#current`, `#dev`, which most guides name) that is not in
+;;;     the package cache is the newest release; with the registry out of reach, the newest fetched
+;;;     before. A guide that names no template gets `default-template`;
 ;;;   - each template's files laid over the ones before (unPackWithAppend): a file named
 ;;;     `_append.X` is also joined to X, a line break (CR LF) between, when X is there;
 ;;;   - the templates' config.json files merged, base first (applyConfigChanges): an object merged
@@ -22,6 +25,7 @@
 (require racket/contract racket/file racket/list racket/string racket/path racket/port json
          file/gunzip file/untar file/sha1
          (only-in fhir/spec-package fhir-cache-directory)
+         (only-in fhir/package-set version<?)
          (only-in fhir/package-fetch fetch-package!))
 
 (provide (struct-out template)
@@ -45,6 +49,10 @@
          (define m (regexp-match #px"^\\s*template\\s*=\\s*(\\S+)\\s*$" l))
          (and m (cadr m)))))
 
+;; default-template : string   the template of a guide that names none: the base the HL7 templates are
+;; built on, which carries no organization's name or logo
+(define default-template "fhir2.base.template#latest")
+
 ;; package-cache : -> path   the FHIR package cache the IG Publisher and SUSHI share
 (define (package-cache) (build-path (find-system-path 'home-dir) ".fhir" "packages"))
 
@@ -55,8 +63,24 @@
   (cond
     [(directory-exists? d) d]
     [else
-     (define fetched (fetch-package! id version (build-path (fhir-cache-directory) "templates")))
-     (caddr fetched)]))
+     (define dir (build-path (fhir-cache-directory) "templates"))
+     (define newest? (member version '("current" "dev" "latest")))
+     (with-handlers ([(lambda (e) (and newest? (exn:fail? e) (newest-kept id dir)))
+                      (lambda (_) (newest-kept id dir))])
+       (caddr (fetch-package! id (if newest? "latest" version) dir)))]))
+
+;; newest-kept : id dir -> path|#f   the newest release of a template fetched before
+(define (newest-kept id dir)
+  (define rx (pregexp (string-append "^" (regexp-quote id) "-([0-9][^/]*)[.]tgz$")))
+  (define kept
+    (for*/list ([f (in-list (if (directory-exists? dir) (directory-list dir) '()))]
+                [m (in-value (regexp-match rx (path->string f)))] #:when m)
+      (cons (cadr m) (build-path dir f))))
+  (and (pair? kept) (cdr (argmax-version kept))))
+
+;; argmax-version : (listof (cons version any)) -> (cons version any)   the one of the newest version
+(define (argmax-version vs)
+  (for/fold ([best (car vs)]) ([v (in-list (cdr vs))]) (if (version<? (car best) (car v)) v best)))
 
 ;; source-files : Source -> (values (hash rel -> bytes) hash)   a template's files and its package.json
 (define (source-files src)
@@ -169,13 +193,13 @@
             (string->jsexpr (bytes->string/utf-8 (hash-ref files "config.json")))))
 
 ;; guide-template : path -> Template   the template a guide is built with: its template/ folder when
-;; that holds a config.json, else the one its ig.ini names, assembled from the packages
+;; that holds a config.json, else the one its ig.ini names, else the default, assembled from the
+;; packages
 (define (guide-template dir)
   (define folder (build-path dir "template"))
   (cond
     [(file-exists? (build-path folder "config.json")) (folder-template folder)]
-    [(guide-template-name dir) => open-template]
-    [else (raise-user-error 'fhir-site "~a: no template/ folder and no `template` in ig.ini" dir)]))
+    [else (open-template (or (guide-template-name dir) default-template))]))
 
 ;; template-file : Template string -> bytes|#f   one of its files, by its path in the template
 (define (template-file t rel) (hash-ref (template-files t) rel #f))
@@ -234,5 +258,11 @@
     (check-true (generated? "a.svg"))
     (check-false (generated? "a.xsvg.html"))
     (check-false (generated? "fragment-pagebegin.html")))
+  ;; the newest template fetched before, for when the registry cannot be asked
+  (let ([dir (make-temporary-file "templates~a" 'directory)])
+    (check-false (newest-kept "t.x" dir))
+    (for ([f (in-list '("t.x-1.9.0.tgz" "t.x-1.10.0.tgz" "t.x.y-3.0.0.tgz"))]) (call-with-output-file (build-path dir f) void))
+    (check-equal? (newest-kept "t.x" dir) (build-path dir "t.x-1.10.0.tgz"))
+    (delete-directory/files dir))
   (check-equal? (made-accessible #"a\n  [%accessibility-routines%]\nb" '()) #"a\nb")
   (check-equal? (made-accessible #"a\r\n  [%accessibility-routines%]\r\nb" '("x.y")) #"a\r\n  x.y(accessible);\r\nb"))

@@ -18,7 +18,7 @@ from .context import Data, Project, FhirContext
 from .aio import AsyncFhirContext
 from .workspace import ToolResult, Workspace
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "FhirContext", "AsyncFhirContext", "Workspace", "ToolResult", "Project", "Data", "Table", "Compiled", "Outcome", "Stage", "Commit", "CodeCheck", "Concept", "Match",

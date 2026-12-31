@@ -163,7 +163,8 @@
     (check-equal?
      (literal-problems (collection-file-path "site/templates.rkt" "fhir")
                        #:code-sets (append core:code-sets tools:code-sets)
-                       #:issue-types core:codes:issue-type #:issue-makers '())
+                       #:issue-types core:codes:issue-type #:issue-makers '()
+                       #:allowed '(("current" . "the build tag of a template package, as ig.ini writes it")))
      '()))
   (test-case "site/working-ig.rkt"
     (check-equal?

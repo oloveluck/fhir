@@ -8,19 +8,15 @@
 
 @title{Measurements}
 
-How the toolkit compares with other FHIR software, and what has been learned about using it with
-an AI agent. Every number was held to someone else's answers: HL7's test suites, HL7's own
+How often the toolkit gives the right answer, and what has been learned about using it with an AI
+agent. Every number was held to someone else's answers: HL7's test suites, HL7's own
 validator, or the published test cases of the content. The programs that produced them are in
 @hyperlink["https://github.com/oloveluck/fhir-examples"]{fhir-examples}; each section links its
 write-up.
 
-Two things to know when reading:
-
-@itemlist[
-@item{@bold{First and now.} When a measurement showed a mistake, the mistake was fixed, so today's
+@bold{First and now.} When a measurement showed a mistake, the mistake was fixed, so today's
 count is on cases the toolkit has been corrected against. Where it matters, the first count is
-given too: that is the one to expect on data nobody here has seen.}
-@item{@bold{Times} are from one four-core machine. Compare them within a table, not between tables.}]
+given too: that is the one to expect on data nobody here has seen.
 
 @section[#:tag "correct"]{Right answers}
 
@@ -50,45 +46,13 @@ Write-ups: @hyperlink[(string-append examples "compare/python")]{Python librarie
 
 @section[#:tag "speed"]{Speed}
 
-@subsection{From Python}
+The tools are native binaries, and in our own runs they were fast compared to other open-source FHIR
+tools. How fast depends on the machine, the data and how often you ask, so there is no table of times
+here. To measure your own case, run @tt{clients/python/bench/compare.py} from Python, or
+@tt{fhir-server/bench/store-bench.rkt} for loading and searching a store.
 
-@tabular[#:style 'boxed #:sep @hspace[1]
-(list (list @bold{Task} @bold{This toolkit} @bold{Others})
-      (list "one FHIRPath expression, one Patient" "0.10 ms" "fhir4ds 0.012 ms, fhirpathpy 0.013 ms")
-      (list "the same expression, 5,000 Patients" "44 ms" "fhir4ds 61 ms, fhirpathpy 68 ms")
-      (list "one US Core example against its profile" "1.8 ms" "pyfhircheck 6.1 ms")
-      (list "US Core’s 230 examples, from a standing start" "2.1 s" "HL7’s validator 49 s")
-      (list "a table from 5,000 Observations" "77 ms" "fhir4ds 2,427 ms")
-      (list "the same table, data already loaded" "32 ms" "fhir4ds 129 ms")
-      (list "a new process’s first answer" "0.79 s" "fhirpathpy 0.07 s, fhir4ds 0.45 s"))]
-
-The toolkit runs in a process of its own, so each call costs about 0.1 ms to get there and back. One
-call about many resources is quick; many calls about one small resource are quicker in a library
-inside your own process.
-
-@subsection{CQL over patients}
-
-@tabular[#:style 'boxed #:sep @hspace[1]
-(list (list @bold{Task} @bold{cql} @bold{cqf-fhir-cr (Java)} @bold{cql-execution (JavaScript)} @bold{fhir4ds (DuckDB)})
-      (list "one test case, median" "0.65 ms" "7.5 ms" "70.6 ms" "—")
-      (list "breast cancer screening, 11,600 patients" "2.0 s" "—" "766 s" "4.5 s, on four cores"))]
-
-@subsection{Building a guide's web site}
-
-@tabular[#:style 'boxed #:sep @hspace[1]
-(list (list @bold{Guide} @bold{@tt{fhir-site}} @bold{HL7’s IG Publisher})
-      (list "International Patient Summary 2.0.1" "15 s" "218 s")
-      (list "Da Vinci Coverage Requirements Discovery 2.2.1" "10 s" "210 s"))]
-
-The IG Publisher also validates the guide and writes a QA report, which @tt{fhir-site} does not. These
-times use four worker processes, which need the toolkit installed from source; the downloaded
-program uses one, and took 17.8 s for the second guide when it was timed that way.
-
-@subsection{Loading and searching a store}
-
-A hospital data set of 928,935 resources (MIMIC-IV demo) loads in about two minutes. The first ten
-of one patient's 48,554 observations take 39 ms to find.
-@hyperlink["https://github.com/oloveluck/fhir/blob/main/TESTING.md"]{TESTING.md} has the rest.
+From Python, ask about many resources in one call. Each call crosses to another process, so for many
+small questions one at a time, a library inside your own process is quicker.
 
 @section[#:tag "agents"]{With an AI agent}
 
