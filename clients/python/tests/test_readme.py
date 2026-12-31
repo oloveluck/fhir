@@ -28,6 +28,13 @@ OPTIONAL = ("pandas", "fhir", "pydantic", "IPython")
 OUT_PROMPT = re.compile(r"^Out\[\d+\]: ?\n?", re.MULTILINE)
 
 
+def as_released(text):
+    """The README's output with this package's version where it shows one: the version is the
+    release's, so a new one must not make the example wrong."""
+    from agentfhir import __version__
+    return re.sub(r"\d+\.\d+\.\d+(?= via fhir-mcp)", __version__, text)
+
+
 def missing_library(error):
     """The optional library an ImportError is about, or None."""
     name = (getattr(error, "name", None) or "").split(".")[0]
@@ -77,7 +84,7 @@ class TheReadme(unittest.TestCase):
                     left_out.append(f"{error.name} (of an example left out)")
                     continue
                 if i + 1 < len(blocks) and blocks[i + 1][0] == "text":
-                    self.assertEqual(printed, blocks[i + 1][1], "the example\n" + text)
+                    self.assertEqual(printed, as_released(blocks[i + 1][1]), "the example\n" + text)
         finally:
             if "fhir" in namespace:
                 namespace["fhir"].close()

@@ -79,7 +79,7 @@ clinic.close()
 ```text
 ['write', 'check', 'run', 'query', 'explain', 'describe', 'apply', 'stage', 'commit']
 1 error: fsh:3: Patient.gender: code `femal` not in required value set http://hl7.org/fhir/ValueSet/administrative-gender (did you mean `female`?); it holds female, male, other, unknown
-intake-assistant 0.1.0 via fhir-mcp wrote Patient/ann/_history/1
+intake-assistant 0.1.1 via fhir-mcp wrote Patient/ann/_history/1
 [{'resource': 'Patient/ann', 'name': 'Lee', 'gender': 'female'}]
 ```
 
