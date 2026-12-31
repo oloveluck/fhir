@@ -1,8 +1,9 @@
 # agentfhir
 
-[FHIR](https://hl7.org/fhir/), the standard for health data, in Python: check resources, run FHIR's
-languages (FSH, CQL, FHIRPath, the mapping language, VCL, SQL on FHIR), and give an AI agent the
-tools to do the same. A mistake comes back as one line that says where it is.
+Health data interoperability as a set of small languages, from Python. Check
+[FHIR](https://hl7.org/fhir/) data, run FHIR's languages (FSH, CQL, FHIRPath, the mapping language, VCL,
+SQL on FHIR), and give an AI agent the same tools. A mistake comes back as one line that says where
+it is.
 
 ## Install
 

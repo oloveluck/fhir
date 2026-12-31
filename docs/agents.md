@@ -1,5 +1,9 @@
 # Using the toolkit with a coding agent
 
+An agent works best where it can say little and be checked on all of it. FHIR's languages give it that:
+each is small, made for one problem, and has a checker that answers with a line and a reason. The
+text it leaves behind is short enough for a person to review.
+
 There are three ways in. The [README](../README.md#install) has the install.
 
 ## 1. A workspace (MCP)

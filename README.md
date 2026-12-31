@@ -1,17 +1,26 @@
 # fhir
 
-A fast, complete toolkit for the [HL7® FHIR®](https://hl7.org/fhir/) health data standard, built for
-people and AI agents to use together.
-
-**FHIR is a collection of languages.** Profiles, clinical logic, data mappings, queries and code sets
-each have one. This toolkit runs them all, and lets one program use several.
+Health data interoperability as a set of small languages, for people and AI agents. It is a toolkit
+for [HL7® FHIR®](https://hl7.org/fhir/), the standard health systems use to exchange data.
 
 - **Fast.** Native binaries that start quickly, and fast compared to other open-source FHIR tools.
-- **Complete.** One install checks data, runs seven languages, and turns an implementation guide into
+- **Complete.** One install runs seven languages, checks data, and turns an implementation guide into
   a server or a web site. It reads R4, R5 and the R6 ballot.
-- **Flexible.** Use it from a terminal, an editor, Python, Racket or an agent.
-- **Built for agents.** An agent writes a few lines of a language, not pages of JSON, and each mistake
-  comes back at its line, saying what to fix.
+- **Flexible.** Use it from a terminal, an editor, Python, Racket or an agent. One program can use
+  several of the languages.
+- **Language oriented.** Each problem gets the language made for it, and every language gets a checker.
+
+## Why languages, and why now?
+
+An LLM can write code for anything. That makes a language that can only say the right kind of thing
+more valuable, not less:
+
+- **Short.** A few lines stand for pages of JSON, so an agent reads and writes less.
+- **Constrained.** A profile can only describe data, and a map can only convert it. There is less to
+  get wrong, and a mistake comes back at its line.
+- **Readable.** A person can review what the agent wrote.
+
+FHIR already has these languages. This toolkit makes them work as one.
 
 ## Install
 
@@ -28,25 +37,44 @@ From Python, see [agentfhir](clients/python/README.md).
 
 ## Try it
 
+A lab result must say which patient it is about. In FHIR Shorthand, with an example that forgets
+(`clinic/a1c.fsh`):
+
 ```
-$ echo '{"resourceType":"Patient","gender":"femle","birthDate":"1990-02-30"}' > patient.json
-$ fhir-validate --format text patient.json
-patient.json: error code-invalid at Patient.gender: code `femle` not in required value set http://hl7.org/fhir/ValueSet/administrative-gender (did you mean `female`?); it holds female, male, other, unknown
-patient.json: error invalid at Patient.birthDate: '1990-02-30' is not a valid date (February 1990 has 28 days)
+Profile: HbA1cResult
+Parent: Observation
+* code = http://loinc.org#4548-4
+* subject 1..1
+* value[x] only Quantity
+* valueQuantity = '%'
+
+Instance: ann-a1c
+InstanceOf: HbA1cResult
+* status = #final
+* effectiveDateTime = "2026-11-02"
+* valueQuantity = 9.4 '%'
 ```
 
-| To | Use |
+```
+$ fsh check clinic
+clinic/a1c.fsh:8:1: fsh validate error: instance ann-a1c: Observation.subject: minimum required = 1, but found 0 (no rule of ann-a1c writes `subject`) (constrained by profile HbA1cResult at line 4)
+```
+
+[See the same clinic in every language](https://oloveluck.github.io/fhir/#(part._languages)).
+
+| The problem | The language |
 |---|---|
-| check data | `fhir-validate` |
-| write profiles and examples | [`fsh`](https://github.com/oloveluck/fsh) |
-| compute over patient records | [`cql`](https://github.com/oloveluck/cql) |
-| convert data | [`fml`](https://github.com/oloveluck/fml) |
-| query a resource, or make tables of many | [`fhirpath`](https://github.com/oloveluck/fhirpath), [`sql-on-fhir`](https://github.com/oloveluck/sql-on-fhir) |
-| work with codes and value sets | `fhir-tx`, [`vcl`](https://github.com/oloveluck/vcl) |
-| check or convert a unit of measure | [`ucum`](https://github.com/oloveluck/ucum) |
-| run a server | `fhir-server` |
-| build a guide's web site | `fhir-site` |
-| get help in an editor, or give an [AI agent](docs/agents.md) the tools | `fhir-lsp`, `fhir-mcp` |
+| say what valid data looks like | FHIR Shorthand: [`fsh`](https://github.com/oloveluck/fsh) |
+| decide something from a patient's record | Clinical Quality Language: [`cql`](https://github.com/oloveluck/cql) |
+| convert data from one shape to another | FHIR Mapping Language: [`fml`](https://github.com/oloveluck/fml) |
+| ask one record a question | FHIRPath: [`fhirpath`](https://github.com/oloveluck/fhirpath) |
+| turn records into tables | SQL on FHIR: [`sql-on-fhir`](https://github.com/oloveluck/sql-on-fhir) |
+| name a set of codes | ValueSet Compose Language: [`vcl`](https://github.com/oloveluck/vcl) |
+| write a unit of measure | UCUM: [`ucum`](https://github.com/oloveluck/ucum) |
+
+Around them: `fhir-validate` checks data, `fhir-tx` looks up codes, `fhir-server` serves a guide,
+`fhir-site` publishes one, `fhir-lsp` works in your editor, and `fhir-mcp` gives an
+[AI agent](docs/agents.md) a workspace.
 
 **[Documentation](https://oloveluck.github.io/fhir/)**: a first example, guides by task, the reference.
 

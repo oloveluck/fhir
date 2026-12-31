@@ -6955,3 +6955,8 @@ performance differences since performance is very dependent on the environment".
   (`templates.rkt`: the newest release; offline, the newest fetched before); no `ig.ini` was an error
   (`default-template`, the HL7 templates' own base); and a guide compiled by `fsh` had no menu, which
   SUSHI writes (`menu.rkt`, from sushi-config.yaml).
+- **The thesis, in the owner's words**: "with llms, dsls are more valuable than ever. a set of languages
+  constrained to solve problems of health data interoperability". The README and front page open with it;
+  the reasons given are short, constrained, readable, standard, NOT "more accurate" (the experiments do
+  not show that). The front page's "One clinic, seven languages" is one job across the languages, each
+  command run as shown.

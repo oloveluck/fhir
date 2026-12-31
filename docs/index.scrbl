@@ -7,21 +7,38 @@
 
 @title{fhir: tools for HL7® FHIR®}
 
-A fast, complete toolkit for @hyperlink["https://hl7.org/fhir/"]{FHIR}, the standard most health
-systems use to exchange data. It is built for people and AI agents to use together.
-
-@bold{FHIR is a collection of languages.} There is one for the rules data must follow, one for clinical
-logic, one for converting data, and others for queries, code sets and units. This toolkit runs them
-all, and lets one program use several.
+Health data interoperability as a set of small languages, for people and AI agents. It is a toolkit
+for @hyperlink["https://hl7.org/fhir/"]{FHIR}, the standard most health systems use to exchange data.
 
 @itemlist[
 @item{@bold{Fast.} The tools are native binaries. They start quickly, and are fast compared to other
 open-source FHIR tools.}
-@item{@bold{Complete.} One install checks data, runs seven languages, and turns an implementation guide
+@item{@bold{Complete.} One install runs seven languages, checks data, and turns an implementation guide
 (a published set of rules for one use of FHIR) into a server or a web site.}
-@item{@bold{Flexible.} Use it from a terminal, an editor, Python, Racket or an agent.}
-@item{@bold{Built for agents.} An agent writes a few lines of a language, not pages of JSON, and each
-mistake comes back at its line, saying what to fix.}]
+@item{@bold{Flexible.} Use it from a terminal, an editor, Python, Racket or an agent. One program can use
+several of the languages.}
+@item{@bold{Language oriented.} Each problem gets the language made for it, and every language gets a
+checker.}]
+
+@section[#:tag "why"]{Why languages, and why now?}
+
+Exchanging health data is several problems. What does a valid record look like? Which patients need
+attention? How does one system's form become another's record? FHIR has a small language for each.
+
+An LLM can write code for anything. That makes a language that can only say the right kind of thing
+more valuable, not less:
+
+@itemlist[
+@item{@bold{Short.} A few lines stand for pages of JSON, so an agent reads and writes less.}
+@item{@bold{Constrained.} A profile can only describe data, and a map can only convert it. There is less
+to get wrong, and a mistake comes back at its line.}
+@item{@bold{Readable.} A person who knows the clinic can read a rule an agent wrote and say whether it
+is right.}
+@item{@bold{Standard.} The languages are published standards. What you write is not tied to this
+toolkit.}]
+
+This toolkit makes them work as one: they share the same data, the same definitions and the same kind
+of error message. @secref["languages"] shows each at work.
 
 @section[#:tag "install"]{Install}
 
@@ -70,29 +87,107 @@ patient.json: error invalid at Patient.birthDate: '1990-02-30' is not a valid da
 Each line says where the mistake is and what is wrong. The command exits with 1 when there is an
 error, so a script can stop on it.
 
-Now write a rule of your own. A @italic{profile} adds rules to a kind of resource. This one, in
-FHIR Shorthand, says every patient has a birth date; the example under it does not follow the rule.
-Save it as @tt{patients/adult.fsh}:
+@section[#:tag "languages"]{One clinic, seven languages}
+
+A clinic follows its patients' HbA1c, a blood test for diabetes. Each part of the job is a few lines
+in the language made for it.
+
+@subsection{Say what a valid result looks like: FHIR Shorthand}
+
+A @italic{profile} adds rules to a kind of record. This one, in @tt{clinic/a1c.fsh}, says a result must
+name its patient. The example under it forgets to:
 
 @verbatim|{
-Profile: ClinicPatient
-Parent: Patient
-* birthDate 1..1
+Profile: HbA1cResult
+Parent: Observation
+* code = http://loinc.org#4548-4
+* subject 1..1
+* value[x] only Quantity
+* valueQuantity = '%'
 
-Instance: ann
-InstanceOf: ClinicPatient
-* name.family = "Lee"
+Instance: ann-a1c
+InstanceOf: HbA1cResult
+* status = #final
+* effectiveDateTime = "2026-11-02"
+* valueQuantity = 9.4 '%'
 }|
 
 @verbatim|{
-$ fsh check patients
-patients/adult.fsh:5:1: fsh validate error: instance ann: Patient.birthDate: minimum required = 1, but found 0 (no rule of ann writes `birthDate`) (constrained by profile ClinicPatient at line 3)
- 5 | Instance: ann
-   | ^^^^^^^^^
-fsh check: 1 example, 1 with errors; 1 error, 0 warnings
+$ fsh check clinic
+clinic/a1c.fsh:8:1: fsh validate error: instance ann-a1c: Observation.subject: minimum required = 1, but found 0 (no rule of ann-a1c writes `subject`) (constrained by profile HbA1cResult at line 4)
 }|
 
-Give Ann a birth date (@tt{* birthDate = "1980-02-01"}) and the check passes.
+Add @tt{* subject = Reference(Patient/ann)} and the check passes.
+
+@subsection{Decide who needs a call: CQL}
+
+@verbatim|{
+library Diabetes
+using FHIR version '4.0.1'
+include FHIRHelpers version '4.0.1'
+codesystem "LOINC": 'http://loinc.org'
+code "HbA1c": '4548-4' from "LOINC"
+context Patient
+
+define "Needs Follow Up":
+  exists ([Observation: "HbA1c"] O where O.value > 9 '%')
+}|
+
+The folder @tt{data} holds Ann's record and her result of 9.4 %:
+
+@verbatim|{
+$ cql diabetes.cql --data data
+Needs Follow Up: true
+}|
+
+@subsection{Turn a form into a record: the FHIR Mapping Language}
+
+@verbatim|{
+/// url = 'http://example.org/StructureMap/intake'
+/// name = 'Intake'
+
+uses "http://hl7.org/fhir/StructureDefinition/QuestionnaireResponse" as source
+uses "http://hl7.org/fhir/StructureDefinition/Patient" as target
+
+group intake(source form : QuestionnaireResponse, target patient : Patient) {
+  form.item as item where (linkId = 'born') -> patient.birthDate = (item.answer.value) "born";
+}
+}|
+
+@verbatim|{
+$ fml intake.map --transform form.json
+{"resourceType":"Patient","birthDate":"1980-02-01"}
+}|
+
+@subsection{Make a table of results: SQL on FHIR}
+
+@verbatim|{
+CREATE VIEW results WITH (status = 'active') AS
+SELECT subject.getReferenceKey(Patient) AS patient,
+       effective.ofType(dateTime) AS date,
+       value.ofType(Quantity).value AS a1c
+FROM Observation
+}|
+
+@verbatim|{
+$ sql-on-fhir run results.sof data --format csv
+patient,date,a1c
+ann,2026-11-02,9.4
+}|
+
+@subsection{Small questions: FHIRPath, VCL and UCUM}
+
+Some need one line. The patient's name, a set of two lab codes, and a result in another lab's unit:
+
+@verbatim|{
+$ fhirpath "name.given.first() & ' ' & name.family" data/ann.json
+Ann Lee
+$ vcl '(http://loinc.org)(4548-4;17856-6)' > hba1c-codes.json
+$ ucum 80 'mmol/mol' '%'
+8 %
+}|
+
+@tt{fhir guide} lists a cheat sheet for each language, written for an agent and useful to a person.
 
 @section[#:tag "tools"]{Which tool for what}
 
@@ -248,9 +343,13 @@ is Racket or CQL, so @tt{build} needs the @seclink["source"]{source install}.
 fhir-mcp init my-workspace
 }
 
-makes a folder that Claude Code, or any client of the Model Context Protocol, can work in. The agent
-writes FHIR's languages instead of long JSON, is told of each mistake at its line, and can store
-only data that passes your rules. Every change records who made it, when and why.
+makes a folder that Claude Code, or any client of the Model Context Protocol, can work in. The
+languages are what keep the agent's work checkable:
+
+@itemlist[
+@item{It writes a few lines instead of long JSON, and each mistake comes back at its line.}
+@item{It can store only data that passes your rules.}
+@item{Every change records who made it, when and why, with the text it came from.}]
 
 To change a stored record, the agent states only what changes:
 
