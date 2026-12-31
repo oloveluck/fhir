@@ -1,7 +1,7 @@
 # The commits of the family's other repositories a release is built from.
 # Written by release/lock-family.sh; read by release/install-family.sh.
-ucum 6299cc9f0c5c22c200f6296b11ba48283bcb0922
-fhirpath 132b2d5acdb1b6e741f7967f3b5659f832f205cc
+ucum ba58e6056af006e92db159422522799cc8ecb68f
+fhirpath d2ff0391415c77c492e10b3278f47dbc7940bb84
 vcl f802bec0b95d2d330f5a30ccbdaf56f144e93c8f
 cql 3666ba1e763a3b171c199d1146f72b61bac90221
 fml 1918ec6833b45d2ccc9b8809272890620cd138b8
