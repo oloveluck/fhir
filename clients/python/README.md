@@ -934,7 +934,7 @@ A `Table` has `.rows`, `.columns`, `.notes`, `.column(name)`, `.to_pandas()`, `.
 
 Without a wheel, the package starts the engine it finds: the `FHIR_API_COMMAND` environment
 variable, `fhir-api` on the PATH, or `raco fhir-api` when Racket and the engine's packages are
-installed ([how](https://github.com/oloveluck/fhir#build-from-source)).
+installed ([how](https://oloveluck.github.io/fhir/#(part._source))).
 
 The engine is [oloveluck/fhir](https://github.com/oloveluck/fhir); this package is its
 `clients/python`.

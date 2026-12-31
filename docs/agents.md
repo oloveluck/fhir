@@ -33,7 +33,7 @@ them to an agent loop you write.
 A guide's profiles, operations and value sets can be compiled to a server. Its English ("a pupil
 SHALL NOT have two completed doses of one vaccine") cannot, so `build` gives each such sentence to a
 coding agent and checks the code that comes back. This needs the
-[source install](../README.md#build-from-source).
+[source install](https://oloveluck.github.io/fhir/#(part._source)).
 
 ```
 $ raco fhir-server build guide -o app \

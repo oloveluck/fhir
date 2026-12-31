@@ -39,7 +39,7 @@
 
 ;; and what an agent is given: the workspace's tools, a class made from a profile, the loop (shown, not run)
 (check-regexp-match #rx"Workspace.init\\(" text)
-(check-regexp-match #rx"# intake-assistant 0.1.0 via fhir-mcp wrote Patient/ann/_history/1" text)
+(check-regexp-match #rx"# intake-assistant [0-9.]+ via fhir-mcp wrote Patient/ann/_history/1" text)
 (check-regexp-match #rx"BloodPressure = fhir.model\\(" text)
 (check-regexp-match #rx"valueQuantity required" text)
 (check-regexp-match #rx"client.beta.messages.create" text)

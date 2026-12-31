@@ -11,34 +11,11 @@ Health data interoperability as a set of small languages, for people and AI agen
 for @hyperlink["https://hl7.org/fhir/"]{FHIR}, the standard most health systems use to exchange data.
 
 @itemlist[
-@item{@bold{Fast.} The tools are native binaries. They start quickly, and are fast compared to other
-open-source FHIR tools.}
-@item{@bold{Complete.} One install runs seven languages, checks data, and turns an implementation guide
-(a published set of rules for one use of FHIR) into a server or a web site.}
-@item{@bold{Flexible.} Use it from a terminal, an editor, Python, Racket or an agent. One program can use
-several of the languages.}
-@item{@bold{Language oriented.} Each problem gets the language made for it, and every language gets a
-checker.}]
-
-@section[#:tag "why"]{Why languages, and why now?}
-
-Exchanging health data is several problems. What does a valid record look like? Which patients need
-attention? How does one system's form become another's record? FHIR has a small language for each.
-
-An LLM can write code for anything. That makes a language that can only say the right kind of thing
-more valuable, not less:
-
-@itemlist[
-@item{@bold{Short.} A few lines stand for pages of JSON, so an agent reads and writes less.}
-@item{@bold{Constrained.} A profile can only describe data, and a map can only convert it. There is less
-to get wrong, and a mistake comes back at its line.}
-@item{@bold{Readable.} A person who knows the clinic can read a rule an agent wrote and say whether it
-is right.}
-@item{@bold{Standard.} The languages are published standards. What you write is not tied to this
-toolkit.}]
-
-This toolkit makes them work as one: they share the same data, the same definitions and the same kind
-of error message. @secref["languages"] shows each at work.
+@item{@bold{Fast:} native binaries, fast compared to other open-source FHIR tools.}
+@item{@bold{Complete:} seven languages, a validator, servers and guide web sites.}
+@item{@bold{Flexible:} a terminal, an editor, Python, Racket or an agent.}
+@item{@bold{Built for agents:} a few lines instead of pages of JSON, and each mistake comes back at its
+line.}]
 
 @section[#:tag "install"]{Install}
 
@@ -189,25 +166,25 @@ $ ucum 80 'mmol/mol' '%'
 
 @tt{fhir guide} lists a cheat sheet for each language, written for an agent and useful to a person.
 
-@section[#:tag "tools"]{Which tool for what}
+@section[#:tag "tools"]{The tools}
+
+Each language has a page of its own: @hyperlink["https://oloveluck.github.io/fsh/"]{fsh},
+@hyperlink["https://oloveluck.github.io/cql/"]{cql}, @hyperlink["https://oloveluck.github.io/fml/"]{fml},
+@hyperlink["https://oloveluck.github.io/fhirpath/"]{fhirpath},
+@hyperlink["https://oloveluck.github.io/sql-on-fhir/"]{sql-on-fhir},
+@hyperlink["https://oloveluck.github.io/vcl/"]{vcl} and @hyperlink["https://oloveluck.github.io/ucum/"]{ucum}.
+The other tools:
 
 @tabular[#:style 'boxed #:sep @hspace[1]
-(list (list @bold{You want to} @bold{Tool} @bold{Language})
-      (list "check that a resource is valid" @hyperlink["fhir-validation/index.html"]{fhir-validate} "")
-      (list "say what valid data looks like, and write examples" @hyperlink["https://oloveluck.github.io/fsh/"]{fsh} "FHIR Shorthand")
-      (list "compute over patient records: rules, cohorts, quality measures" @hyperlink["https://oloveluck.github.io/cql/"]{cql} "Clinical Quality Language (CQL)")
-      (list "convert data from one shape to another" @hyperlink["https://oloveluck.github.io/fml/"]{fml} "FHIR Mapping Language")
-      (list "ask a question of one resource" @hyperlink["https://oloveluck.github.io/fhirpath/"]{fhirpath} "FHIRPath")
-      (list "turn resources into tables" @hyperlink["https://oloveluck.github.io/sql-on-fhir/"]{sql-on-fhir} "SQL on FHIR")
-      (list "name a set of codes" @hyperlink["https://oloveluck.github.io/vcl/"]{vcl} "ValueSet Compose Language (VCL)")
-      (list "check or convert a unit of measure" @hyperlink["https://oloveluck.github.io/ucum/"]{ucum} "UCUM")
-      (list "look up a code, or list a value set" @hyperlink["fhir-tx/index.html"]{fhir-tx} "")
-      (list "run a FHIR server" @hyperlink["fhir-server/index.html"]{fhir-server} "")
-      (list "publish a guide as a web site" @seclink["site"]{fhir-site} "")
-      (list "see mistakes in your editor as you type" @hyperlink["fhir-lsp/index.html"]{fhir-lsp} "")
-      (list "give an AI agent a workspace" @hyperlink["fhir-mcp/index.html"]{fhir-mcp} "")
-      (list "fetch a published guide, or read a language’s cheat sheet" @hyperlink["fhir/index.html"]{fhir} "")
-      (list "use all of it from Python" @hyperlink["fhir-api/index.html"]{agentfhir} ""))]
+(list (list @bold{You want to} @bold{Tool})
+      (list "check that a resource is valid" @hyperlink["fhir-validation/index.html"]{fhir-validate})
+      (list "look up a code, or list a value set" @hyperlink["fhir-tx/index.html"]{fhir-tx})
+      (list "run a FHIR server" @hyperlink["fhir-server/index.html"]{fhir-server})
+      (list "publish a guide as a web site" @seclink["site"]{fhir-site})
+      (list "see mistakes in your editor as you type" @hyperlink["fhir-lsp/index.html"]{fhir-lsp})
+      (list "give an AI agent a workspace" @hyperlink["fhir-mcp/index.html"]{fhir-mcp})
+      (list "fetch a published guide, or read a language’s cheat sheet" @hyperlink["fhir/index.html"]{fhir})
+      (list "use all of it from Python" @hyperlink["fhir-api/index.html"]{agentfhir}))]
 
 Every tool prints its options with @tt{--help}. Some pages write a command as @tt{raco fsh}: that is
 the same tool installed from source, and @tt{fsh} takes the same options.
