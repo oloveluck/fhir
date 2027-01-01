@@ -539,7 +539,7 @@
              (for/or ([w (in-list written)] [ch (in-list todo)]) (and (hash-ref w 'ok #f) (artifact? (change-resource ch)))))
         (hash-set answer1 'export (export! h))
         answer1))
-  (if (member agent '("raco fhir-mcp call" "raco fhir-mcp batch"))
+  (if (member agent '("fhir-mcp call" "fhir-mcp batch"))
       (hash-set answer 'note (format "the trail names the agent ~s; name who is writing with commit(agent: …) or FHIR_MCP_AGENT" agent))
       answer))
 

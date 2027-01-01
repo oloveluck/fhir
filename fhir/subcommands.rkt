@@ -9,19 +9,28 @@
 ;;;   handlers : (hash command -> (args-after-command -> any))
 ;;; usage-error : tool usages command [message] -> exits 2
 ;;; require-files! : tool usages command files -> void   a missing file is a usage error
+;;; run-from-source : string module-path [symbol|#f] -> any   a command whose module is not in the
+;;;   downloaded programs (a conformance suite, a generator): runs it, or says where to get it
 
 (require)
 
-(provide run-subcommands usage-error require-files!)
+(provide run-subcommands usage-error require-files! run-from-source)
 
 (define (overview tool usages)
   (string-append (format "usage: raco ~a <command> …\n" tool)
                  (apply string-append (for/list ([u (in-list usages)]) (format "  ~a\n" (cadr u))))))
 
 (define (usage-error tool usages cmd [msg #f])
-  (when msg (eprintf "raco ~a ~a: ~a\n" tool cmd msg))
-  (eprintf "usage: ~a\n" (cadr (assoc cmd usages)))
+  ;; in one piece each: a standalone tool names itself in what it writes (fhir/standalone-names)
+  (when msg (write-string (format "raco ~a ~a: ~a\n" tool cmd msg) (current-error-port)))
+  (write-string (format "usage: ~a\n" (cadr (assoc cmd usages))) (current-error-port))
   (exit 2))
+
+(define (run-from-source what module [export #f])
+  (cond [(with-handlers ([exn:fail? (lambda (_) #f)]) (module-declared? module #t)) (dynamic-require module export)]
+        [else
+         (eprintf "~a runs only from a source install: https://oloveluck.github.io/fhir/#(part._source)\n" what)
+         (exit 2)]))
 
 (define (require-files! tool usages cmd files)
   (for ([f (in-list files)] #:unless (file-exists? f))
@@ -35,7 +44,7 @@
     [(not cmd) (eprintf "~a" (overview tool usages)) (exit 2)]
     [(help? cmd) (display (overview tool usages)) (exit 0)]
     [(not (hash-ref handlers cmd #f))
-     (eprintf "raco ~a: unknown command ~a\n~a" tool cmd (overview tool usages)) (exit 2)]
+     (write-string (format "raco ~a: unknown command ~a\n~a" tool cmd (overview tool usages)) (current-error-port)) (exit 2)]
     [(ormap help? (cdr args)) (printf "usage: ~a\n" (cadr (assoc cmd usages))) (exit 0)]
     [else
      ;; `raco fhir guide workspace | head` closes the pipe early: end quietly, as a shell tool

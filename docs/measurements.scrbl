@@ -8,9 +8,9 @@
 
 @title{Measurements}
 
-How often the toolkit gives the right answer, and what has been learned about using it with an AI
-agent. Every number was held to someone else's answers: HL7's test suites, HL7's own
-validator, or the published test cases of the content. The programs that produced them are in
+How often the tools give the right answer, and what has been learned about using them with an AI
+agent. Every answer was checked against someone else's: HL7's test suites, HL7's own validator, or the
+test cases published with the content. The programs that produced them are in
 @hyperlink["https://github.com/oloveluck/fhir-examples"]{fhir-examples}; each section links its
 write-up.
 
@@ -31,14 +31,17 @@ given too: that is the one to expect on data nobody here has seen.
       (list "Terminology: HL7’s test suite" "601" "601 (319 more skipped)" "—"))]
 
 @itemlist[
-@item{@bold{Validation.} The toolkit refused nothing that HL7's validator accepts. Of the 978
-invalid resources, it named the place of the mistake in 926; HL7's validator did in 814.
+@item{@bold{FHIRPath.} Values are compared by number here, for every library alike. The suite wants one
+answer written @tt{-0.0}, and this engine writes @tt{0.0}; its own test run counts that as wrong, which
+is the 932 you will see elsewhere. fhirpathpy is version 3.0.2; an earlier one had 788.}
+@item{@bold{Validation.} On these two guides the toolkit refused nothing that HL7's validator accepts.
+Of the 978 invalid resources, it named the place of the mistake in 926; HL7's validator did in 814.
 @tt{fhir.resources} checks a resource's shape and not a guide's profiles, which is what most of
 these cases break.}
 @item{@bold{CQL.} Of the 57 cases still wrong, 43 need value sets the published content does not
 include.}
-@item{@bold{Terminology.} The skipped tests need SNOMED CT, LOINC or other content that is not
-shipped, or operations that are not done.}]
+@item{@bold{Terminology.} Most of the skipped tests need SNOMED CT, LOINC or other content that is not
+shipped; the others ask operations that are not done.}]
 
 Write-ups: @hyperlink[(string-append examples "compare/python")]{Python libraries},
 @hyperlink[(string-append examples "compare/cql-engines/RESULTS.md")]{CQL engines},
@@ -61,7 +64,7 @@ small questions one at a time, a library inside your own process is quicker.
 Claude Sonnet, graded by each benchmark's own grader:
 
 @tabular[#:style 'boxed #:sep @hspace[1]
-(list (list @bold{Benchmark} @bold{How the agent worked} @bold{Right} @bold{Tokens a task})
+(list (list @bold{Benchmark} @bold{How the agent worked} @bold{Right} @bold{Input tokens a task})
       (list "MedAgentBench, 300 tasks" "the task’s actions, as three tools" "300" "6k")
       (list "" "the workspace, from a shell" "300" "41k")
       (list "" "plain FHIR REST calls" "294" "38k")

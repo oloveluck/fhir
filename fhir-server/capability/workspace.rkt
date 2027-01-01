@@ -17,15 +17,14 @@
 ;;;   explain   : the CapabilityStatement's entry for a type (`Patient`) or an operation (`$bmi`)
 ;;; It also provides `guide` (capability/guide.md, fhir-mcp's learn://capability).
 
-(require racket/contract racket/list racket/string racket/port racket/file racket/path racket/runtime-path json
+(require (only-in "guide-text.rkt" guide)
+         racket/contract racket/list racket/string racket/port racket/file racket/path racket/runtime-path json
          racket/tcp
          (only-in fhir/lang/workspace ws-support run-result workspace-root workspace-config ws-config-data ws-config-canonical)
          (only-in fhir/diagnostic diagnostic loc exn:fail:diagnostic))
 
 (provide (contract-out [workspace-support any/c] [guide string?] [running-servers (-> (listof (cons/c path? string?)))]))
 
-(define-runtime-path guide-file "guide.md")
-(define guide (file->string guide-file))
 
 ;; ---- the racket that runs an app ------------------------------------------------------------
 ;; racket-command : -> path | #f   the Racket that runs a capability module (the tools' own, else PATH's)

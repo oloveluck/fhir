@@ -6,18 +6,16 @@
 
 @title{fhir-lsp: a language server for the FHIR languages}
 
-When you write a file in one of FHIR's languages, you want to know about a mistake while you are
-still on the line: a misspelt element, a function that does not exist, a bracket never closed. An
-editor cannot tell you by itself, because it does not know the language.
+@tt{fhir-lsp} makes your editor underline mistakes in FHIR's languages as you type: a misspelt element,
+a function that does not exist, a bracket never closed.
 
-A @italic{language server} is the piece that does. It is a program your editor starts in the
-background and sends your text to as you type. The server answers with the problems it finds and
-where they are, and the editor underlines them. The editor can also ask it what a name means, where
-a name is defined, and what could be typed next. Editors and servers speak a common protocol, the
-@hyperlink["https://microsoft.github.io/language-server-protocol/"]{Language Server Protocol}, so
-one server works in any editor that speaks it.
+It is a @italic{language server}, a program your editor starts in the background and sends your text
+to. The server answers with the problems it finds and where they are. The editor can also ask it what
+a name means, where a name is defined, and what could be typed next. It works in any editor that
+speaks the @hyperlink["https://microsoft.github.io/language-server-protocol/"]{Language Server
+Protocol}.
 
-This package is that server for six languages:
+It serves six languages:
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @bold{language} @bold{files} @bold{what it is for})
@@ -72,9 +70,9 @@ ucum	.ucum
 }
 
 If you see these six lines, the server is installed. The command an editor must start is
-@tt{fhir-lsp}, with nothing after it.
-(Installed from source instead, it is
-@tt{raco} with the one argument @tt{fhir-lsp}.) It talks to the editor over its standard input and output, which is what editors expect by default.
+@tt{fhir-lsp}, with nothing after it. (If you installed from source, it is @tt{raco} with the one
+argument @tt{fhir-lsp}.) It talks to the editor over standard input and output, which is what editors
+expect.
 
 @subsection{2. Tell your editor}
 
@@ -175,11 +173,12 @@ Work down this list. Each step rules out one cause.
 @itemlist[#:style 'ordered
 @item{@bold{Is the server installed?} Run @tt{fhir-lsp languages} in a terminal. It should
 print the six lines shown above.}
-@item{@bold{Does the server see the mistake?} Run it on the file, with no editor involved:
+@item{@bold{Does the server see the mistake?} Run it on the file, with no editor involved. For a FHIR
+Shorthand file the answer names the full path, shortened here:
 
 @verbatim{
 $ fhir-lsp check bp.fsh
-bp.fsh:5:3: fsh compile error: profile: BloodPressure: `efective` is not an element of Observation (did you mean `effective`?)
+…/bp.fsh:5:3: fsh compile error: profile: BloodPressure: `efective` is not an element of Observation (did you mean `effective`?)
  5 | * efective[x] 1..1
    |   ^^^^^^^^^^^
 }
@@ -198,8 +197,9 @@ server is attached to the file you are in. In Emacs, @tt{M-x eglot} starts the s
 says what went wrong if it cannot; @tt{M-x eglot-events-buffer} shows the conversation. In VS Code,
 the Output panel has an entry for the client extension.}
 @item{@bold{Is the language installed?} The server loads each language when a file of its kind is
-first opened. If that language's package is missing, the file gets one message saying so
-(@tt{the fsh package is not installed}) and the other languages keep working.}
+first opened. If you installed from source and a language's package is missing, its files get one
+message saying so (@tt{the fsh package is not installed}) and the other languages keep working. The
+downloaded tools have all six.}
 @item{@bold{Give it a moment.} The first check of a FHIR Shorthand file reads FHIR's definitions,
 which takes a couple of seconds. Later checks are quicker.}]
 
@@ -213,7 +213,8 @@ Every language gets its problems reported. Three of them get the rest.
       (list "CQL" "text that does not parse; every definition translated, each failure at its place, with warnings" "yes; into included libraries beside the file")
       (list "Mapping language" "text that does not parse; the map checked against the structures it names: an element the type lacks, a value that cannot go into its element, a wrong call to a group, a required element never written" "yes; into imported maps beside the file")
       (list "VCL" "the expression parsed and turned into a value set definition" "no")
-      (list "FHIRPath" "the expression parsed" "no"))]
+      (list "FHIRPath" "the expression parsed" "no")
+      (list "UCUM" "the unit parsed and looked up, with the spelling UCUM uses" "no"))]
 
 @subsection{FHIR Shorthand}
 
@@ -264,7 +265,14 @@ period when that time may be a single moment (@secref["check"] shows it).
 @section[#:tag "check"]{Checking files without an editor}
 
 @tt{fhir-lsp check} runs the same check on files you name and prints the result. Use it to see
-what the editor should be showing, or in a script.
+what the editor should be showing, or in a script. Save this as @tt{adults.cql}:
+
+@verbatim{
+library Adults version '1.0.0'
+using FHIR version '4.0.1'
+context Patient
+define "Age": AgeInYear()
+}
 
 @verbatim{
 $ fhir-lsp check adults.cql
@@ -274,7 +282,16 @@ adults.cql:4:15: cql compile error: in define "Age": unknown function 'AgeInYear
 }
 
 Each problem is one line saying where it is and what it is, then the line of the file with a marker
-under the place. A warning looks the same and says @tt{warning}:
+under the place. A warning looks the same and says @tt{warning}. Save this as @tt{warn.cql}:
+
+@verbatim{
+library Times version '1.0.0'
+using FHIR version '4.0.1'
+include FHIRHelpers version '4.0.1'
+parameter "Measurement Period" Interval<DateTime>
+context Patient
+define "In Period": [Observation] O where O.effective during "Measurement Period"
+}
 
 @verbatim{
 $ fhir-lsp check warn.cql
@@ -298,14 +315,13 @@ other files are listed too.
 
 @section{How it works}
 
-You do not need this to use the server. It explains what to expect from it.
+You do not need this to use the server.
 
 @bold{The server knows no language.} Each language package provides one value, its
 @italic{support}, with six functions: the problems in a text, the files that belong with it, its
 declarations, hover, definition and completion. The server loads a language's support the first time
 a file of that language is opened, and passes requests on. So a change to a language and to what the
-editor shows for it are made, and tested, in the same place. A language that is not installed costs
-nothing and breaks nothing.
+editor shows for it are made in the same place.
 
 @bold{Typing is never held up.} When you change a file, the server stores the new text at once, so
 hover and completion see it. The check itself runs on the side. If you type again before it has
@@ -331,19 +347,17 @@ whole text on each change.
 the project finds. It does not hold each example to the profile it claims; @tt{fsh check
 <folder>} does that, and names the rule an example breaks.}
 @item{@bold{Hover, definition, completion and outline read the text.} A name is the word under the
-cursor. An FHIR Shorthand element is looked up in the base type as FHIR defines it, not as a
+cursor. A FHIR Shorthand element is looked up in the base type as FHIR defines it, not as a
 profile or a dependency has narrowed it.}
 @item{@bold{CQL and the mapping language look beside the file.} Names resolve within the file, and
 includes and imports reach files in the same folder. Completion of element paths is for FHIR
 Shorthand only.}
-@item{@bold{VCL and FHIRPath} get their problems reported and nothing else. For FHIRPath that means
+@item{@bold{VCL, FHIRPath and UCUM} get their problems reported and nothing else. For FHIRPath that means
 syntax: a misspelt element is not reported, because a file holds an expression and not the resource
 it is asked of.}
 @item{@bold{No formatting, renaming or "find references".}}
 @item{@bold{A problem without a position lands on the first character} of the file. A language
-that is not installed is reported that way.}
-@item{@bold{Whole texts only.} The server asks for the full text on every change. Every editor
-supports this; on a very large file it is more to send.}]
+that is not installed is reported that way.}]
 
 @section{Words used here}
 
@@ -369,20 +383,13 @@ version and dependencies.}]
 @section{How it is tested}
 
 @itemlist[
-@item{The server's handling of each message is tested as a function from a message and a state to
-an answer: the handshake, opening, changing and closing a file, hover, definition, completion and
-outline, a message that is not JSON, shutting down.}
-@item{Each language's support is run on a small file with a mistake and on the corrected file: the
-problem must be an error naming the file (and, for FHIR Shorthand, the line), and the corrected
-file must come back clean.}
-@item{What each language reports is tested in that language's own repository, against the
-published test suites the family's @tt{TESTING.md} files describe.}
-@item{The Neovim and Emacs configurations above are run in the editors themselves
-(@tt{tests/editors-test.rkt}, with Neovim 0.10.4 and Emacs 29.3): each block is read out of this
-page as written and given to a headless editor, which opens the @tt{bp.fsh} of step 3. The server
-must attach, the misspelling must be reported with the message quoted there, hover on @tt{subject}
-must answer, and the correction must clear the problem. The test is skipped where an editor is not
-installed. VS Code is not tested: there is no extension of ours to run.}]
+@item{The server is asked each message of the protocol it answers, and a message that is not JSON.}
+@item{Each language is given a small file with a mistake, which must be reported, and the corrected
+file, which must come back clean.}
+@item{The Neovim and Emacs configurations above are read out of this page and run in Neovim 0.10.4 and
+Emacs 29.3 with the @tt{bp.fsh} of step 3: the misspelling must be reported, hover must answer, and
+the correction must clear the problem. VS Code is not tested.}
+@item{What each language reports is tested in that language's own repository.}]
 
 @section{Reference}
 

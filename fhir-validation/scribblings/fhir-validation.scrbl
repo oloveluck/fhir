@@ -50,9 +50,9 @@ $ fhir-validate patient.json --format text
 patient.json: information informational: All OK
 }
 
-Nothing was found. @litchar{--format text} asks for one line per finding, for a person to read;
-without it the same answer comes as a FHIR @italic{OperationOutcome}, the JSON document FHIR uses to
-report problems, for a program to read (@secref["cli"]).
+Nothing was found. @litchar{--format text} asks for one line per finding, for a person to read.
+Without it you get an @italic{OperationOutcome}, the JSON document FHIR uses to report problems, for
+a program to read (@secref["cli"]).
 
 @bold{4. Make two mistakes.} Write the gender in French and give February thirty days
 (@tt{bad.json}):
@@ -72,8 +72,8 @@ there is an error, so a script can stop on it.
 
 @section[#:tag "reading"]{Reading an issue}
 
-Every finding is called an @italic{issue}, and every issue line has the same five parts. Take the
-first line above:
+A finding is called an @italic{issue}, and every issue line has the same five parts. Take the first
+line above:
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @bold{part} @bold{here} @bold{what it is})
@@ -83,11 +83,12 @@ first line above:
       (list "place" @tt{at Patient.gender} @elem{the element, as a path from the top of the resource})
       (list "message" @elem{@tt{code `femme` not in …}} "what was found, the rule, and often what to write instead"))]
 
-The place is a dotted path: @tt{Patient.contact} is the @tt{contact} element of the patient,
-@tt{Observation.component.value[x].code} the code of the value of a component (@tt{value[x]} is how
-FHIR writes "the value, whichever type it has": @tt{valueQuantity}, @tt{valueString} …). A problem
-inside a nested part may be named from that part: @tt{Narrative.div} for the text of any resource,
-@tt{Observation.status} for an Observation contained in a Patient.
+The place is a dotted path into your JSON. An entry of a list is given by its number, from 0:
+@tt{Patient.contact} is the @tt{contact} element of the patient, and
+@tt{Observation.component[0].valueQuantity.code} is the code of the value of the first component. A
+rule about a list as a whole names the list, with no number. A few messages write @tt{value[x]}, as
+FHIR's own definitions do, for "the value, whichever type it has" (@tt{valueQuantity},
+@tt{valueString} …).
 
 The kinds you will meet:
 
@@ -108,10 +109,15 @@ The kinds you will meet:
 
 An @italic{invariant} is a rule FHIR or a profile writes as a formula over the resource, with a short
 key (@tt{pat-1}) and a sentence for people. When one is broken, the message gives the key, the
-sentence, and in parentheses what the validator found in the elements the rule looks at, so you can
-see which part failed:
+sentence, and in parentheses what the validator found in the elements the rule looks at. This
+observation (@tt{obs.json}) has a value, and also a reason for having none:
+
+@verbatim|{{"resourceType": "Observation", "status": "final", "code": {"text": "pulse"},
+ "valueQuantity": {"value": 72, "unit": "/min", "system": "http://unitsofmeasure.org", "code": "/min"},
+ "dataAbsentReason": {"text": "not measured"}}}|
 
 @verbatim{
+$ fhir-validate obs.json --format text
 obs.json: error invariant at Observation: obs-6: dataAbsentReason SHALL only be present if Observation.value[x] is not present (found dataAbsentReason = not measured; value = 72 '/min')
 }
 
@@ -121,18 +127,32 @@ An @bold{error} means the resource breaks a rule: it is not valid. A @bold{warni
 is probably wrong, but the resource is still valid. An @bold{information} line is only the
 "All OK" you get when nothing was found.
 
-Here is a blood-pressure reading whose unit is written the common way, @tt{mmHg}. FHIR quantities
-name their units in @hyperlink["https://ucum.org"]{UCUM}, the standard for unit codes, and UCUM
-writes millimetres of mercury as @tt{mm[Hg]}:
+Here is a blood-pressure reading, @tt{bp.json}, with only its systolic half:
+
+@verbatim|{{"resourceType": "Observation", "id": "bp", "status": "final",
+ "category": [{"coding": [{"system": "http://terminology.hl7.org/CodeSystem/observation-category",
+                           "code": "vital-signs"}]}],
+ "code": {"coding": [{"system": "http://loinc.org", "code": "85354-9"}]},
+ "subject": {"reference": "Patient/ann"},
+ "effectiveDateTime": "2025-03-04",
+ "component": [
+  {"code": {"coding": [{"system": "http://loinc.org", "code": "8480-6"}]},
+   "valueQuantity": {"value": 142, "unit": "mmHg",
+                     "system": "http://unitsofmeasure.org", "code": "mmHg"}}]}}|
+
+Its unit is written the common way, @tt{mmHg}. FHIR names units in
+@hyperlink["https://ucum.org"]{UCUM}, the standard for unit codes, which writes millimetres of
+mercury as @tt{mm[Hg]}:
 
 @verbatim{
 $ fhir-validate bp.json --fhir-version 4.0.1 --format text
-bp.json: warning code-invalid at Observation.component.value[x].code: `mmHg` is not a UCUM unit (mercury is written mm[Hg])
+bp.json: warning code-invalid at Observation.component[0].valueQuantity.code: `mmHg` is not a UCUM unit (mercury is written mm[Hg])
 }
 
-It is a warning, not an error, because published examples from HL7 itself contain such units; a
-system that computes with the value will still stumble on it, so fix it. Warnings come from two
-places: a unit that is not a UCUM unit, and an invariant that its author marked as a warning.
+It is a warning, not an error, because HL7's own published examples contain such units. Fix it all the
+same: a system that computes with the value will stumble on it. The other warnings are an invariant
+its author marked as a warning or as good practice, and something that could not be checked: a
+profile that was not found, or a form that was not found for its answers.
 
 The exit code follows errors only: 0 when there is none (warnings or not), 1 when there is at least
 one, 2 when the command was called wrongly.
@@ -148,7 +168,8 @@ defines one. The validator checks:
 @item{that @tt{resourceType} names a real type (@tt{`Observaton` is not a resource type (did you
 mean `Observation`?)});}
 @item{that every element is one the type has, spelt and capitalised as FHIR does;}
-@item{how many of each element there are: a required one is present, a single one is not a list;}
+@item{how many of each element there are, and that an element that may repeat is written as a list and
+a single one is not;}
 @item{that each value has the form of its type: a date is a real calendar date, a decimal a number
 and not a string, an id only the characters an id may have;}
 @item{that a value written under a choice (@tt{valueQuantity}, @tt{valueString} …) is of a type the
@@ -157,24 +178,17 @@ element allows;}
 @tt{gender} must be female, male, other or unknown);}
 @item{the type's invariants, and that a contained resource is referred to from the resource that
 holds it (or refers to it);}
-@item{a resource inside the resource — a contained one, an entry of a Bundle — against the profiles
-its own @tt{meta.profile} claims, and against what a reference to it may point at when that
-reference stays inside the resource (@tt{#id} for a contained resource; an entry found by its
-@tt{fullUrl}, as FHIR resolves references in a Bundle): a Composition whose @tt{subject} must be a
-patient of some profile is refused when the Patient entry it names does not meet that profile;}
-@item{a few rules about a whole resource: a value set's @tt{compose} names each code system by an
-absolute URI (a contained one by its url, with the @tt{valueset-system} extension), and a
-Questionnaire derived from another (@tt{derivedFrom}, with the derivation type @tt{extends} or
-@tt{compliesWith}) keeps what the other says of each item they share — its type, that it does not
-repeat, that it is required, its answer options — and, when it complies, adds no item;}
-@item{a QuestionnaireResponse against the Questionnaire it answers, when that form is at hand (a
-definition in context, or a resource of the data): every item is one the form has, where the form
-has it and in its order; a group holds items and a question answers; a question that does not
-repeat has one answer; each answer is of the question's type, one of its options or a code of its
-value set, no longer than its maximum length; a question the form's @tt{enableWhen} (or its
-@tt{enableWhenExpression}, read as FHIRPath) switches off is not answered; and, in a response
-that says it is @tt{completed} or @tt{amended}, every required item that is switched on is there.
-When the form is not at hand a warning says the answers were not held to it;}
+@item{a resource inside the resource (a contained one, or an entry of a Bundle) against the profiles
+it claims itself, and that it is of a type and profile the references to it allow. This is checked
+when the reference stays inside the resource: @tt{#id} for a contained resource, or an entry found by
+its @tt{fullUrl};}
+@item{that a value set's @tt{compose} names each code system by an absolute address, and that a
+Questionnaire derived from another keeps what the other says of the items they share;}
+@item{the answers in a QuestionnaireResponse against its Questionnaire, when that form is at hand:
+each item is one the form has, in its place and order; each answer is of the question's type and one
+of its options; a question that is switched off is not answered; and, once the response says it is
+@tt{completed} or @tt{amended}, no required answer is missing. When the form is not at hand, a
+warning says so;}
 @item{that the JSON itself is sound: no key written twice, nothing malformed.}]
 
 @bold{The rules of each profile it is held to.} A @italic{profile} narrows a type for one setting:
@@ -185,15 +199,23 @@ as above, with the profile's stricter answers, plus:
 
 @itemlist[
 @item{values a profile fixes or gives a pattern for;}
-@item{@italic{slices}: a profile can say that a repeating element must contain particular entries,
-told apart by a value. A blood pressure must have one component coded systolic and one coded
+@item{@italic{slices}: a profile can say that a repeating element must contain particular entries, and
+how to tell them apart. A blood pressure must have one component coded systolic and one coded
 diastolic; an entry that matches a slice is held to that slice's own rules.}]
 
 @section[#:tag "profiles"]{Checking against a profile}
 
 A profile is itself a FHIR resource, a @italic{StructureDefinition}, so on the command line it is a
-JSON file. Give it after the resource. This is the US Core Patient profile, which requires an
-identifier, and the patient from the first example has none:
+JSON file. Give it after the resource. To try it, take two profiles out of the US Core package, which
+came with the tools:
+
+@verbatim{
+$ P=~/.local/share/fhir-tools/share/fhir-packages/hl7.fhir.us.core-6.1.0.tgz
+$ tar -xzf $P --strip-components=1 package/StructureDefinition-us-core-patient.json
+$ tar -xzf $P --strip-components=1 package/StructureDefinition-us-core-blood-pressure.json
+}
+
+The Patient profile requires an identifier, and the patient from the first example has none:
 
 @verbatim{
 $ fhir-validate patient.json StructureDefinition-us-core-patient.json --fhir-version 4.0.1 --format text
@@ -203,22 +225,22 @@ patient.json: error required at Patient.identifier: minimum required = 1, but fo
 You can give several profiles. One written for another type than the resource's is passed over
 without a message: a Patient profile says nothing about an Observation.
 
-A profile checks more than counts. The blood-pressure reading above has only its systolic component,
-and the US Core blood-pressure profile wants two components, one of them the diastolic:
+A profile checks more than counts. The US Core blood-pressure profile wants two components, one of
+them the diastolic, and it fixes the unit:
 
 @verbatim{
 $ fhir-validate bp.json StructureDefinition-us-core-blood-pressure.json --fhir-version 4.0.1 --format text
-bp.json: warning code-invalid at Observation.component.value[x].code: `mmHg` is not a UCUM unit (mercury is written mm[Hg])
+bp.json: warning code-invalid at Observation.component[0].valueQuantity.code: `mmHg` is not a UCUM unit (mercury is written mm[Hg])
 bp.json: error required at Observation.component: minimum required = 2, but found 1
 bp.json: error required at Observation.component: slice 'diastolic' requires 1, found 0
+bp.json: error value at Observation.component[0].valueQuantity.code: value does not match fixed value "mm[Hg]"
 }
 
-@bold{FHIR versions.} FHIR has several versions in use, and a resource valid in one may not be in
-another. The command checks against R5 unless you say otherwise with
-@litchar{--fhir-version 4.0.1} (R4), @litchar{5.0.0} (R5) or @litchar{6.0.0} (R6), or unless the
-resource states its own version in a @tt{fhirVersion} element, as a CapabilityStatement or a
-StructureDefinition does, or you name a guide's package (@secref["ig"]), which brings its own
-version. US Core is written for R4, hence the option above.
+@bold{FHIR versions.} A resource valid in one version of FHIR may not be in another. The command
+takes the version you name (@litchar{--fhir-version 4.0.1} for R4, @litchar{5.0.0} for R5,
+@litchar{6.0.0} for R6, read as its fourth ballot). If you name none, it takes the one the resource states in a
+@tt{fhirVersion} element, as a StructureDefinition does; else the one a guide's package is written
+for (@secref["ig"]); else R5. US Core is written for R4, hence the option above.
 
 If you write your profiles in FHIR Shorthand you do not need this command at all:
 @hyperlink["https://oloveluck.github.io/fsh/"]{@tt{fsh check}} validates every example in a
@@ -229,54 +251,53 @@ Shorthand that wrote the offending value.
 
 An @italic{Implementation Guide} (IG) is a published set of profiles, value sets and examples for
 one purpose: US Core for exchanging records in the United States, the International Patient Summary,
-mCODE for cancer data. It is distributed as a @italic{package}, one @tt{.tgz} file. There are three
-ways to hold a resource to one.
+mCODE for cancer data. It is distributed as a @italic{package}, one @tt{.tgz} file. A resource says
+which of its profiles it follows by listing their addresses in @tt{meta.profile}. This patient,
+@tt{claims.json}, claims the US Core one, and has no identifier:
 
-@bold{On the command line, with the package.} Name the guide's package with @litchar{--package}.
-The command reads it with the packages it depends on, finds in them every profile the resource
-claims, and validates in the FHIR version the guide is written for:
+@verbatim|{{"resourceType": "Patient", "id": "ann",
+ "meta": {"profile": ["http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient"]},
+ "name": [{"family": "Lee", "given": ["Ann"]}],
+ "gender": "female", "birthDate": "1974-12-25"}}|
+
+@bold{On the command line.} Name the guide's package with @litchar{--package}. The command reads it
+with the packages it depends on, finds in them every profile the resource claims, and validates in
+the FHIR version the guide is written for:
 
 @verbatim{
 $ fhir-validate claims.json --package hl7.fhir.us.core-6.1.0 --format text
+note: hl7.fhir.us.core 6.1.0 depends on hl7.fhir.uv.bulkdata 2.0.0, … us.nlm.vsac 0.11.0, not installed here: what they define is not checked (fhir fetch hl7.fhir.us.core 6.1.0 gets them)
 claims.json: error required at Patient.identifier: minimum required = 1, but found 0
 }
 
-@tt{claims.json} is a patient that lists the US Core patient profile in its @tt{meta.profile} and
-has no identifier (it is shown in @secref["trust"]). A package is named as it is installed
-(@tt{hl7.fhir.us.core-6.1.0}), by its name alone (the newest version installed) or by its file
-(@tt{./my-guide.tgz}); repeat the option for more than one.
+A package is named with its version (@tt{hl7.fhir.us.core-6.1.0}), by its name alone (the newest
+version you have) or by its file (@tt{./my-guide.tgz}). Repeat the option for more than one.
 
-A guide builds on other packages (extensions, code systems, another guide) and says which in its
-own @tt{package.json}. When one of them is not installed, the command says so on standard error,
-in a line that begins @tt{note:} and names each missing package: what those packages define is
-not checked until they are there. @tt{fhir fetch} gets a published package and everything it
-depends on from the FHIR package registry (packages.fhir.org), checks each download against the
-registry's checksum, and puts them where the commands look:
+@bold{The packages a guide builds on.} A guide uses other packages: extensions, code systems, another
+guide. The @tt{note:} above (shortened here) lists the ones that are missing. What they define is
+not checked until they are there. @tt{fhir fetch} gets a published package and everything it depends
+on from packages.fhir.org, and puts them where the commands look:
 
 @verbatim{
 $ fhir fetch hl7.fhir.au.core 2.0.0
+fetched hl7.fhir.au.core 2.0.0 (0.6 MB)
+fetched hl7.fhir.au.base 6.0.0 (0.8 MB)
+…
 }
 
-It prints one line for each package (@tt{fetched}, or @tt{have} for one that was already there) and
-the folder they are in. After it, @litchar{--package hl7.fhir.au.core} finds the guide.
+After it, @litchar{--package hl7.fhir.au.core} finds the guide, with no note.
 
-To hold a resource to one profile it does not claim, give that profile's file instead, as in
-the section above: a package is an archive of JSON files, one per profile, so
-@tt{tar -xzf hl7.fhir.us.core-6.1.0.tgz package/StructureDefinition-us-core-patient.json} takes one out.
+@bold{A profile the resource does not claim.} Give that profile's file instead, as in
+@secref["profiles"].
 
-@bold{From a program, with the whole package.} There the validator takes a list of packages, and
-finds in them every profile a resource claims, the profiles those build on, and the value sets they
-use (@secref["program"]).
-
-@bold{Through a server made from the guide.}
+@bold{Through a server.}
 @hyperlink["../fhir-server/index.html"]{@tt{fhir-server serve-ig}} starts a FHIR server from an
 IG's package. It validates every resource written to it against the guide, refuses the invalid ones
 with the same issues, and answers @tt{$validate} requests.
 
-The packages that come with the tools (in the @tt{fhir-spec} package) are the core specification
-for R4, R5 and R6, US Core 6.1.0, 8.0.0 and 9.0.0, the International Patient Summary 2.0.1, mCODE
-4.0.0, CQF Measures 5.0.0, CRMI 2.0.0 and Genomics Reporting 2.0.0. Any other package is a file you
-download from @hyperlink["https://packages.fhir.org"]{packages.fhir.org}.
+These packages come with the tools: the core specification for R4, R5 and R6, US Core 6.1.0, 8.0.0
+and 9.0.0, the International Patient Summary 2.0.1, mCODE 4.0.0, CQF Measures 5.0.0, CRMI 2.0.0,
+Genomics Reporting 2.0.0 and Structured Data Capture 4.0.0. Get any other with @tt{fhir fetch}.
 
 @section[#:tag "trust"]{What it does not decide, and what that means for trust}
 
@@ -285,47 +306,35 @@ cannot find a profile, cannot work out which codes a value set holds, or cannot 
 invariant of FHIR itself, it says nothing about that point rather than guess. (This is sometimes
 called @italic{failing open}.)
 
-There is one place where it is strict on purpose: @bold{the rules a guide itself writes.} Nearly
-every guide is judged in the end by HL7's validator, so an invariant a profile adds is read as HL7's
-validator reads it. One whose formula answers nothing is not met (@tt{value > 0} says nothing of a
-record without a value: write @tt{value.exists() implies value > 0}); one whose formula fails when
-it is evaluated is not met, and the message says why; one this validator cannot evaluate at all is
-reported as a warning that it was not checked. A guide written with these messages in view is one
-HL7's validator reads the same way.
+It is strict in one place on purpose: @bold{the rules a guide itself writes.} Guides are judged in the
+end by HL7's validator, so these are read as it reads them. A rule that gives no answer is not met:
+@tt{value > 0} says nothing of a record without a value, so write @tt{value.exists() implies value >
+0}. A rule that fails while it is evaluated is not met, and the message says why. A rule this
+validator cannot evaluate at all is a warning that it was not checked.
 
-That makes its two answers worth different things.
+So its two answers are worth different things.
 
 @itemlist[
 @item{@bold{An error is real.} Each one states a fact about the resource and a rule the validator
-could read in full. It is held to this by the examples that guides publish: every example in US
-Core, the International Patient Summary and CRMI validates against its own profiles with no error
-(@secref["tested"]). You can act on an error without second-guessing it.}
+could read in full. You can act on it without second-guessing it (@secref["tested"] says how this is
+held).}
 @item{@bold{"All OK" means nothing was found in what could be checked.} It is not a certificate. A
 different validator, or this one with more to go on, may still find something.}]
 
 One such case is said out loud, because it is the easiest to misread: a profile the resource
-claims that the validator could not find. This patient claims the US Core profile, and has no
-identifier:
-
-@verbatim|{{"resourceType": "Patient", "id": "ann",
- "meta": {"profile": ["http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient"]},
- "name": [{"family": "Lee", "given": ["Ann"]}],
- "gender": "female", "birthDate": "1974-12-25"}}|
+claims that the validator could not find. Here is @tt{claims.json} from above without its guide's
+package:
 
 @verbatim{
 $ fhir-validate claims.json --fhir-version 4.0.1 --format text
 claims.json: warning not-found at Patient.meta.profile[0]: the resource claims profile
   `http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient`, but nothing in context
   defines it: it was not checked against that profile
-$ fhir-validate claims.json --package hl7.fhir.us.core-6.1.0 --format text
-claims.json: error required at Patient.identifier: minimum required = 1, but found 0
 }
 
-(The warning is one line; it is wrapped here to fit the page.) The first run had only FHIR's own
-rules, by which the patient is fine, so there is no error and the command exits 0. But it could not
-see the profile, and it says so. The second run was given the guide's package. So when a clean
-answer matters, make sure the validator had the profiles and packages the resource depends on, and
-read the warnings.
+(The warning is one line; it is wrapped here.) By FHIR's own rules the patient is fine, so there is no
+error and the command exits with 0. With the package, the missing identifier is found. So when a
+clean answer matters, give the validator the packages the resource depends on, and read the warnings.
 
 One thing is decided rather than passed over: a name that is simply wrong. A misspelt resource type
 or element is reported, with the nearest real name, because the packages at hand define all the
@@ -351,10 +360,10 @@ OperationOutcome as JSON on standard output:
 @verbatim|{$ fhir-validate bad.json
 {"issue":[{"code":"code-invalid","diagnostics":"code `femme` not in required value set …","expression":["Patient.gender"],"severity":"error"},{"code":"invalid","diagnostics":"'1974-02-30' is not a valid date (February 1974 has 28 days)","expression":["Patient.birthDate"],"severity":"error"}],"resourceType":"OperationOutcome"}}|
 
-@tt{text} prints one line per issue on standard error. @tt{json} prints the OperationOutcome too.
+@tt{text} prints one line per issue on standard error. @tt{json} prints the same OperationOutcome.
 
-A file that is not JSON at all is reported where reading stopped, and a key written twice in one
-object (which most JSON readers silently accept, keeping the last) is an error:
+A file that is not JSON is reported where reading stopped. A key written twice in one object, which
+most JSON readers accept in silence, is an error:
 
 @verbatim|{$ fhir-validate mal.json --format text
 mal.json:1:48: json parse error: expected , or } in object
@@ -368,8 +377,11 @@ code 2.
 
 @subsection[#:tag "program"]{From a program}
 
+From Python, see @hyperlink["../fhir-api/index.html"]{agentfhir}. The rest of this section is Racket,
+and needs the packages installed from source.
+
 In FHIR, validation is an @italic{operation} called @tt{$validate}. Here an operation is an ordinary
-function, so a Racket program validates by calling it. The resource is FHIR JSON as @tt{read-json}
+function, so a program validates by calling it. The resource is FHIR JSON as @tt{read-json}
 gives it; the answer is an OperationOutcome, also JSON.
 
 @racketblock[
@@ -386,8 +398,7 @@ gives it; the answer is an OperationOutcome, also JSON.
 ]
 
 @racket[current-sd-packages] is the list of packages to look things up in: the guide first, then
-the core package it is written for. With US Core in the list, the profile the patient claims is
-found and applied, which the command line could not do. @racket[spec-package-path] finds a package
+the core package it is written for. @racket[spec-package-path] finds a package
 that comes with the tools by its file name; a package you downloaded is just its path.
 
 To hold a resource to a profile it does not claim, name the profile by its address:
@@ -411,14 +422,15 @@ an error otherwise, so it can sit between two steps of a program:
 ]
 
 The message lists every error and names the profiles and the FHIR version; the exception carries the
-OperationOutcome. In a threaded pipeline it reads
+OperationOutcome. With @racket[~>], which passes a value through several calls, it reads
 @racket[(~> qr (transform #:srcMap fml) (ensure-valid #:profile url))].
 
 @bold{Where profiles are looked for.} A profile named by @racket[#:profile] or claimed in
 @tt{meta.profile} is looked for, in this order: among the resources of @racket[current-data-source]
 (StructureDefinitions you hold as data); among the definitions that Racket modules written in the
 family's languages have registered (a @tt{#lang fsh} file's profiles, once the file is required); in
-the packages of @racket[current-sd-packages]. With no packages set, the R5 core package is used.
+the packages of @racket[current-sd-packages]. With no packages set, that is
+the core package of the FHIR version your program loaded, else R5.
 
 @racketblock[
 (code:comment "an FSH project's profiles, compiled by fsh/project")
@@ -438,27 +450,25 @@ OperationOutcome:
 (parameterize ([current-sd-packages (list us-core r4-core)])
   (validate-issues bp #:profiles (list blood-pressure-profile)
                    #:terminology (make-terminology/packages (list us-core r4-core))))
-(code:comment "=> (list (issue \"warning\" \"code-invalid\" \"Observation.component.value[x].code\" \"`mmHg` is not a UCUM unit …\")")
-(code:comment "         (issue \"error\" \"required\" \"Observation.component\" \"minimum required = 2, but found 1\")")
-(code:comment "         (issue \"error\" \"required\" \"Observation.component\" \"slice 'diastolic' requires 1, found 0\"))")
+(code:comment "=> a list of four issues, the ones shown in the section on profiles:")
+(code:comment "(map issue-location …) => Observation.component[0].valueQuantity.code, Observation.component, …")
 ]
 
 @subsection[#:tag "codes"]{Which codes can be checked}
 
 Whether a code is allowed is a question about a value set, and answering it needs the list of codes
-the value set holds. The validator knows that list in two ways.
+the value set holds. The validator gets that list in two ways.
 
 @itemlist[
-@item{For the value sets FHIR itself binds as required and that list their codes (gender, an
-Observation's status and the like), the lists are built into the tools. The command line uses
-these, and only these.}
-@item{For anything else it asks a @italic{terminology service}, given as @racket[#:terminology]: a
-value set from a guide, or one defined by a rule ("every code below this one") rather than a list.
-@tt{$validate} builds a service over the data source and the packages by itself.}]
+@item{For the value sets FHIR itself requires and that list their codes (gender, an Observation's
+status), the lists are built into the tools.}
+@item{For any other, it works the list out from the packages in reach: on the command line, the core
+package and those named with @litchar{--package}. In a program you can also give a @italic{terminology
+service} to ask, as @racket[#:terminology].}]
 
 When neither can list the value set, for instance one drawn from SNOMED CT, which is not shipped,
-the code is not checked. The service and what it can answer are described with
-@hyperlink["../fhir-tx/index.html"]{fhir-tx}.
+the code is not checked. @hyperlink["../fhir-tx/index.html"]{fhir-tx} describes the service and what it
+can answer.
 
 @section{Where else it runs}
 
@@ -469,7 +479,7 @@ You will often meet this validator through another tool rather than by its own c
 validates a project's examples against its profiles and reports each issue at the line that wrote
 the value.}
 @item{@bold{Servers.} A @hyperlink["../fhir-server/index.html"]{fhir-server} validates every
-resource before it stores it and answers 422 with the issues when it is invalid; it serves
+resource before it stores it and answers with status 422 and the issues when it is invalid; it serves
 @tt{$validate} over HTTP.}
 @item{@bold{The mapping language.} @hyperlink["https://oloveluck.github.io/fml/"]{fml} can validate
 what a map produced and name the rule of the map that wrote the bad value.}
@@ -478,13 +488,14 @@ validated when it is staged, and a change with an error cannot be committed.}]
 
 @section[#:tag "limits"]{Limits}
 
-What the validator does not check. None of these produces a message: a resource that is wrong only
-in these ways gets "All OK".
+What the validator does not check. Unless the item says otherwise, there is no message: a resource
+that is wrong only in these ways gets "All OK".
 
 @itemlist[
-@item{@bold{References.} A reference to another resource (@tt{"reference": "Patient/ann"}) is not
-followed: not whether the target exists, not whether it is of an allowed type or profile, not a
-@tt{#id} pointing into @tt{contained}.}
+@item{@bold{References to other records.} A reference that leads out of the resource
+(@tt{"reference": "Patient/ann"}) is not followed: not whether the target exists, not whether it is
+of an allowed type or profile. Inside a Bundle, a relative reference is found only when the entry
+that holds it has a RESTful @tt{fullUrl}, which is FHIR's rule.}
 @item{@bold{Extensions.} An extension is checked for its shape: its elements, the type of its value,
 and that it holds a value or nested extensions and not both. When the packages in context hold
 the definition its @tt{url} names, it is held to that definition's types, nested extensions and
@@ -507,29 +518,23 @@ checked at all.}
 must come from are checked: the fewest and the most entries a slice may have, what the slice says
 of its entries at every depth, and that a closed slicing holds nothing but its slices. A slice
 whose value is given beside its discriminator (below it, or above it) cannot be told, and a record
-with an entry there is refused, as HL7's validator refuses it. Slices told apart by whether an
-element exists, by type or by position are not checked. Slices told apart by profile are checked
-where the element holds a resource (a Bundle's entries) or a value of a datatype; where the path
-follows a reference (@tt{resolve()}), they are not.}
-@item{@bold{References that lead elsewhere.} A reference to a resource that is not in the resource
-being checked (another record on a server) is not followed, and nothing is said of what it points
-at: not its type, not its profile. Inside a Bundle, a relative reference (@tt{Patient/123}) is
-found only when the entry that holds it has a RESTful @tt{fullUrl}, which is FHIR's rule.}
+with an entry there is refused, as HL7's validator refuses it. Slices told apart by type are
+checked for resources (a Bundle's entries) and for a choice element (@tt{value[x]}); by profile,
+wherever the value is in the resource. Slices told apart by whether an element exists, by position, or
+by following a reference (@tt{resolve()}) are not checked.}
 @item{@bold{The narrative.} A resource's human-readable text (@tt{text.div}) must not be empty; that
 it is well-formed XHTML is not checked.}
 @item{@bold{Some invariants.} The rules every element and every resource carries (@tt{ele-1}, the
-@tt{dom-} rules) are skipped. (@tt{ext-1}, an extension has
-a value or extensions, and @tt{dom-3}, a contained resource is referred to, are checked on the JSON; the invariants of datatypes, such as "a contact
-point with a value has a system", are evaluated at every value of the type.) An invariant
+@tt{dom-} rules) are skipped, except that an extension has a value or extensions (@tt{ext-1}) and
+that a contained resource is referred to (@tt{dom-3}). An invariant
 that depends on following a reference (@tt{resolve()}) finds nothing to follow, and an invariant of
 FHIR itself whose formula cannot be evaluated, or answers nothing, counts as held.}
 @item{@bold{Must-support.} A profile's "must support" flags are obligations on systems, not on a
 single resource, and are not checked, by design.}
 @item{@bold{A claimed profile that is not at hand.} The resource is checked without it, and a
 warning says so (@secref["trust"]). Give the guide's package with @litchar{--package}.}
-@item{@bold{No terminology service on the command line.} @tt{fhir-validate} checks codes against
-the value sets in the core package and in the packages you name. It has no option to ask a
-terminology server about SNOMED CT or LOINC codes.}
+@item{@bold{No terminology server.} @tt{fhir-validate} has no option to ask a server about SNOMED CT or
+LOINC codes.}
 @item{@bold{JSON only.} FHIR written as XML is not read.}]
 
 @section[#:tag "words"]{Words used here}
@@ -579,21 +584,13 @@ way, through a server generated from the guide.}
 2,957 show no broken invariant; the other 11 are real faults in the package (ten logical models
 without a @tt{derivation}, and one code system against a profile it claims).}
 @item{@bold{Against HL7's validator test cases.} On 67 cases with the reference validator's
-recorded verdicts, it never calls a valid case invalid, and catches 22 of the 26 invalid ones. Of
-the four it misses, two are a CareTeam invariant that holds as FHIRPath defines @tt{is} on nothing
-(the reference reads it otherwise), and two rest on content that is not here: LOINC's codes, and
-an extension definition the reference could not find.}
-@item{@bold{Against HL7's validator, resource by resource.} HL7's validator judged 741 resources:
-the 28 published examples of six US Core profiles, and 713 copies of them with one change each
-(an element removed, a code replaced, a list entry doubled, a value that is no value, an element
-the type does not have). This validator gives the same verdict on 740. It refuses none that
-HL7's passes; it passes one that HL7's refuses (an NPI identifier with no value: the NPI rule
-comes out empty there, which this validator counts as held). On the next six US Core profiles
-(3,145 cases, none read when the validator was changed) the verdict was the same on 3,111;
-reading the five it refused and HL7's passes found one cause (a best practice rule reported as an
-error), and after it the same on 3,116, refusing none HL7's passes; reading the 29 it passed and HL7's
-refuses found three places it did not look (a constraint on a choice element, nested
-Questionnaire items, a primitive's extensions), and after them the same on all 3,145.}]
+recorded verdicts, it never calls a valid case invalid, and catches 22 of the 26 invalid ones.}
+@item{@bold{Against HL7's validator, resource by resource.} HL7's validator judged the published
+examples of six US Core profiles and copies of them with one change each (an element removed, a code
+replaced, a list entry doubled): 741 resources. This validator gives the same verdict on 740, and on
+all 3,145 for the next six profiles. Both sets were used to correct it. On two guides it had never
+seen, it agreed on 1,780 of 1,815 the first time
+(@hyperlink["../measurements/index.html"]{Measurements}).}]
 
 The repository's @hyperlink["https://github.com/oloveluck/fhir/blob/main/TESTING.md"]{@tt{TESTING.md}}
 has every suite and names the misses.
@@ -627,11 +624,14 @@ does not itself break (ten logical models without @tt{derivation}, sdf-27; the f
 against the Shareable profile, scs-1). @racket[duplicates] are the paths of duplicate JSON keys from
 @racket[read-fhir-json/duplicates], each an error. Anything undecidable (an unresolvable type,
 profile or value set, an unparseable expression) is not reported.}
-@defstruct*[issue ([severity string?] [code string?] [path (or/c string? #f)] [msg string?])]{
+@defstruct*[issue ([severity string?] [code string?] [path (or/c string? #f)] [msg string?] [location (or/c string? #f)])]{
 One finding: @racket[severity] is @racket["error"], @racket["warning"] or @racket["fatal"];
 @racket[code] an OperationOutcome issue-type code (@racket["structure"], @racket["required"],
 @racket["value"], @racket["invalid"], @racket["code-invalid"], @racket["invariant"]); @racket[path]
-the dotted element path; @racket[msg] a sentence.}
+the element's path in the definition (@tt{Observation.component.value[x].code}); @racket[msg] a
+sentence; @racket[location] where it is in the resource
+(@tt{Observation.component[0].valueQuantity.code}), or @racket[#f] when the check knows only the
+path.}
 @defproc[(validate-json [resource hash?]
                         [#:profiles profiles (listof hash?) '()]
                         [#:terminology terminology any/c #f]

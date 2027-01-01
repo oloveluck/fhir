@@ -473,7 +473,7 @@
                     (with-handlers ([exn:fail? (lambda (e) (values '() (list (diagnostic (string->symbol lang) 'compile 'error (exn-message e) (loc (path-string (caar files)) #f #f #f #f)))))])
                       ((ws-support-artifacts sup) ws files))
                     (values '() (for/list ([f (in-list files)])
-                                  (diagnostic (string->symbol lang) 'compile 'error (format "the ~a package is not installed" lang) (loc (path-string (car f)) #f #f #f #f)))))]))
+                                  (diagnostic (string->symbol lang) 'compile 'error (not-installed lang) (loc (path-string (car f)) #f #f #f #f)))))]))
            (hash-set! (hub-cache h) lang (compiled files basis rs ds))
            (set! earlier (append earlier rs))
            (unregister-source! (list 'workspace lang))

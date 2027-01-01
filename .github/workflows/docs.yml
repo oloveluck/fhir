@@ -59,7 +59,7 @@ jobs:
           raco fhir-lsp languages
       - name: The MCP server (the nine tools, their budget, a workspace of every language, the dispatch)
         run: |
-          raco test fhir-mcp/mcp/tools.rkt fhir-mcp/mcp/resources.rkt fhir-mcp/mcp/server.rkt fhir-mcp/mcp/verbs.rkt fhir-mcp/tests/tool-budget-test.rkt fhir-mcp/tests/workspace-test.rkt fhir-mcp/tests/sof-test.rkt
+          raco test fhir-mcp/mcp/tools.rkt fhir-mcp/mcp/resources.rkt fhir-mcp/mcp/server.rkt fhir-mcp/mcp/verbs.rkt fhir-mcp/tests/tool-budget-test.rkt fhir-mcp/tests/workspace-test.rkt fhir-mcp/tests/sof-test.rkt fhir-mcp/tests/front-page-test.rkt
           raco fhir-mcp tools | head -c 400
       - name: The function server, and the Python client over it (clients/python)
         run: |

@@ -2,7 +2,8 @@
 
 FHIR (HL7 Fast Healthcare Interoperability Resources) holds health information as **resources**: JSON
 objects with a `resourceType`, an `id`, and the elements the specification defines for that type. A
-workspace works in R4 (4.0.1, what most systems exchange) or R5 (5.0.0), as `workspace.yaml` says.
+workspace works in R4 (4.0.1, what most systems exchange), R5 (5.0.0) or R6 (6.0.0-ballot4, a ballot), as
+`workspace.yaml` says.
 
 ## Official references
 - The specification: https://hl7.org/fhir/R4/ (R5: https://hl7.org/fhir/R5/)

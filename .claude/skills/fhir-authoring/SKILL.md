@@ -34,7 +34,7 @@ as an FSH Instance in a project whose `sushi-config.yaml` says `fhirVersion: 4.0
  (deceasedBoolean #f))
 ```
 
-Run: `racket examples/patient.fhir6` (prints FHIR JSON). The form macros reject at **compile time**:
+Run: `racket fhir/examples/patient.fhir6` (prints FHIR JSON). The form macros reject at **compile time**:
 unknown/duplicate/missing fields, cardinality, choice `[x]` min/max, wrong nested type heads, bad
 primitive literals, and **out-of-set required-binding codes** — `(Patient (gender "florp"))` is a
 syntax error that lists the valid codes.
@@ -48,7 +48,7 @@ syntax error that lists the valid codes.
   (gender 0 0))
 ```
 
-`raco make examples/us-core.sd`. Profiles narrow a base type's cardinality (checked at phase 1) and
+`raco make fhir/examples/us-core.sd`. Profiles narrow a base type's cardinality (checked at phase 1) and
 compile to a **delegating** form macro; `#:base` may be another profile (multi-level delegation).
 
 ## `#lang fhir/ig <guide>` — a guide's own language
@@ -107,13 +107,12 @@ the program at its line: `fhir-examples/examples/guide-language`.
 ## `#lang fsh` — FHIR Shorthand (bidirectional)
 
 The language repositories sit beside this one (`../fsh`, `../cql`, `../fml`, … from the fhir repo;
-`raco fhir guide <language>` (`raco fhir-mcp guide <language>` prints the same text) prints each guide
-from the installed package, wherever it is).
+`raco fhir guide <language>` prints each guide from the installed package, wherever it is).
 **The fsh repository's own skill (`fsh/.claude/skills/fsh`) is the guide**, with the language
 guide it points to (`fsh/guide.md`). In brief:
 
 A `.fsh` file is a module providing `document`/`compiled`/`resources`; `main` prints JSON.
-- `racket examples/patient.fsh` — compile one file.
+- `racket fhir/examples/patient.fsh` — compile one file.
 - `raco fsh <dir>` — SUSHI-style batch compile a folder into `fsh-generated/` (reads the project's
   `sushi-config.yaml`: canonical, FHIR version, dependency packages from fhir-spec).
 - `raco fsh <dir> --pack [out.tgz]` — also write a FHIR NPM package; serve it with
@@ -133,7 +132,7 @@ A `.fsh` file is a module providing `document`/`compiled`/`resources`; `main` pr
 
 Supports Profiles, Extensions (auto-scaffolded), ValueSets, CodeSystems (concept hierarchy),
 Instances, Invariants, Aliases, slicing (incl. reslicing + multi-discriminator), Logical models &
-custom Resources, Mappings, and RuleSets (incl. parameterized). Targets R5; emits differentials by
+custom Resources, Mappings, and RuleSets (incl. parameterized). FHIR version: `sushi-config.yaml`'s, else R5. Emits differentials by
 default, full snapshots opt-in.
 
 ## The languages together in one program
@@ -262,9 +261,9 @@ Each step reads its own FHIR version, which matters when they meet:
 | step | FHIR version | how to change it |
 |---|---|---|
 | FSH (`#lang fsh`, `raco fsh`) | the nearest `sushi-config.yaml`'s `fhirVersion`, else 5.0.0 | `fhirVersion: 4.0.1` in sushi-config.yaml |
-| FML (`#lang fml`, `transform`) | R5 types; an R4 source is read leniently (`fml warning: … not read`) | — |
-| `$validate`, `ensure-valid`, `#:validate` | the core package of `current-sd-packages`, else R5; the error names it | `(parameterize ([current-sd-packages …]) …)` |
-| CQL (`#lang cql`) | FHIR 4.0.1 (`using FHIR version '4.0.1'`) | — |
+| FML (`#lang fml`, `transform`) | the types the program has loaded, else R5; a source of another version is read leniently (`fml warning: … not read`) | `(require fhir/r4/schemas)`; `raco fml … --fhir-version 4.0.1` |
+| `$validate`, `ensure-valid`, `#:validate` | the core package of `current-sd-packages`, else the version whose types are loaded, else R5; the error names it | `(parameterize ([current-sd-packages …]) …)` |
+| CQL (`#lang cql`) | the library's `using FHIR version '4.0.1'` | `'5.0.0'` or `'6.0.0-ballot4'` there, with that version's FHIRHelpers |
 
 The error names the version it validated in: `invalid Patient against … (FHIR R5 (5.0.0))`. For an R4 pipeline, give
 FSH a `sushi-config.yaml` with `fhirVersion: 4.0.1`, require the R4 tower (`fhir/r4/schemas`: its
@@ -309,7 +308,10 @@ References: the canonical, the OperationDefinition, `"$code"` or `"Type/$code"`.
 definition's parameter names; an unknown one is an error that lists the valid ones. A Parameters
 resource after the subject supplies inputs known only at run time. Available: `$validate`,
 `$snapshot`, `$expand`, `ValueSet/$validate-code`, `$lookup`, `$translate`, `$transform` (FML as
-`#:srcMap`), `$evaluate-measure`. The same operations serve over HTTP — `serve-operations`, or
+`#:srcMap`), `$evaluate-measure`, `$care-gaps`, `$collect-data`, `Library/$evaluate` and `$cql`
+(`cql/operations`), `Questionnaire/$populate` and `$assemble`, `QuestionnaireResponse/$extract`
+(`fhir/questionnaire/operations`), `PlanDefinition/$apply`, `ActivityDefinition/$apply`
+(`fhir/reasoning/operations`). The same operations serve over HTTP — `serve-operations`, or
 `(operation "ValueSet/$expand")` in `#lang fhir/capability` — with /metadata derived from them
 (fhir-serving). Example: `fhir-examples/examples/pipeline.rkt`.
 
@@ -356,12 +358,12 @@ Maps are values (`fml/registry`): `(structure-map "http://…/StructureMap/x")` 
 (maps registered in the process, `current-data-source`, the packages) into a typed procedure
 (`smap-source`/`smap-target`; `compose-maps`); `$transform` takes `source` (canonical), `sourceMap`
 (resource) or `srcMap` (text). A StructureMap resource runs without its FML
-(`structuremap->fml`). Not run: `dateOp`, `escape`, `pointer`; JSON only (CDA/XML out of scope).
+(`structuremap->fml`). Not run: `dateOp`; JSON only (CDA/XML out of scope).
 
 ## `#lang fhir/capability` — declare an app
 
 Declares `server`/`resource`/`operation` forms and DERIVES the CapabilityStatement + one
-OperationDefinition per operation. `racket examples/patient-app.rkt` prints `/metadata`. See the
+OperationDefinition per operation. `racket fhir-server/examples/patient-app.rkt` prints `/metadata`. See the
 **fhir-serving** skill to expose it over HTTP. An inline `(operation $screen #:system #:in (...)
 #:out (...) #:handler h)` is ALSO an operation value: `$screen` is defined, registered by its
 canonical and provided, so a program applies it in-process (`($screen #:patient "ann")`,

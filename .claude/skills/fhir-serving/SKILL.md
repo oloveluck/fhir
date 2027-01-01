@@ -92,17 +92,18 @@ raco fhir-server serve-ig path/to/package.tgz --db store.db --no-examples
 raco fhir-server serve-ig guide/ --port 0 --no-examples    # a guide's FSH directory: compiled, packed, served
 raco fhir-server serve-ig guide/ --operation '$sql-run' --operation '$sql-export'   # also SQL on FHIR's queries over the store (raco sql-on-fhir run q.sql --server <url>)
 raco fhir fetch hl7.fhir.au.core 2.0.0                     # a guide that is not installed, with what it depends on
-raco fhir-server serve-ig hl7.fhir.us.core --auth clients.json   # SMART: /authorize, /token, scopes enforced
+raco fhir-server serve-ig hl7.fhir.us.core --port 8080 --auth clients.json --base-url http://localhost:8080   # SMART: /authorize, /token, scopes enforced
+raco fhir-server serve-ig hl7.fhir.us.core --bulk-export   # Bulk Data: /$export, /Patient/$export, /Group/<id>/$export
 ```
 `--auth clients.json` (`{"clients": [{"client_id", "jwks" | "jwks_uri", "scope"}, {"client_id",
 "token_endpoint_auth_method": "none", "redirect_uris", "scope"}]}`): the server issues five-minute
 access tokens at `/token` to a service that posts a JWT signed with its key (`client_credentials`,
-SMART Backend Services) and to an app a person allows at `/authorize` (the standalone launch: code
-and PKCE S256, `aud`, the patient in context, an `id_token` for `openid fhirUser`, refresh tokens
+SMART Backend Services) and to an app a person allows at `/authorize` (the standalone launch, or an
+EHR launch opened at `/ehr-launch`: code and PKCE S256, `aud`, the patient in context, an `id_token` for `openid fhirUser`, refresh tokens
 for `offline_access`); serves `/.well-known/smart-configuration`, `openid-configuration` and
 `jwks.json`; and holds every other request to the token's scopes (401 without one, 403 for what no
 scope grants; a `patient/` scope sees the patient's compartment). The authorize page is a stand-in
-for a login. Not done: EHR launch, introspection, client secrets (`docs/smart-plan.md`).
+for a login, and `/ehr-launch` for an EHR. Not done: introspection, client secrets (`docs/smart-plan.md`).
 A dependency the guide declares that is not installed is said on stderr when the server starts
 (what it defines is not checked); `raco fhir fetch <guide> <version>` gets it.
 Everything comes from the package: FHIR version, resource types, interactions, search parameters
@@ -115,8 +116,10 @@ implementation (`$docref`, `ValueSet/$expand`, `Measure/$evaluate-measure`). Lib
 in the guide's CapabilityStatement, `rest.resource.profile` is the type's system profile — EVERY
 create and update of the type is held to it, whatever the resource claims (`supportedProfile` only
 lists what a resource may claim) — and `referencePolicy = #enforced` refuses a reference to a
-resource the server does not hold. A search of your own is a `SearchParameter` Instance. What a
-guide cannot say: a rule about other stored resources, a computed answer.
+resource the server does not hold. A search of your own is a `SearchParameter` Instance. A rule about
+other stored resources is a `targetConstraint` on the definition a record instantiates; an operation of
+your own is an OperationDefinition with `cqf-library`, answered by a CQL Library. The same file says
+what a guide cannot say.
 
 ## Measure processing (CQL over the store)
 ```sh

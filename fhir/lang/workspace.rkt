@@ -80,6 +80,8 @@
   ;; workspace-support : id -> ws-support|#f   loaded from `<id>/workspace`; #f when not installed
   [workspace-support (-> string? (or/c ws-support? #f))]
   [current-workspace-supports (parameter/c (hash/c string? ws-support?))]
+  ;; not-installed : id -> string   why a language has no support here, for a message
+  [not-installed (-> string? string?)]
   ;; workspace-guide : id -> string|#f   the `guide` its `<id>/workspace` provides; #f when the
   ;; language is not installed or provides none
   [workspace-guide (-> string? (or/c string? #f))]
@@ -163,15 +165,28 @@
         [(string-suffix? name ".sql") "sql"]
         [else (language-id-of p)]))
 
+;; not-installed : id -> string   why a language has no support here
+(define (not-installed id)
+  (if (equal? id "capability")
+      "a server declared in #lang fhir/capability needs the source install: https://oloveluck.github.io/fhir/#(part._source)"
+      (format "the ~a package is not installed" id)))
+
 (define loaded (make-hash))
 (define guides (make-hash))
+;; guided-languages : the languages with a guide to read. A unit of measure is nobody's resource, so
+;; UCUM has a guide and no workspace support.
+(define (guide-module id)
+  (cond [(equal? id "ucum") 'ucum/guide]
+        [(equal? id "capability") 'fhir/capability/guide-text]
+        [else (support-module id)]))
+(define guided-languages (append workspace-languages '("ucum")))
 (define (workspace-guide id)
   (hash-ref! guides id
              (lambda ()
-               (and (member id workspace-languages)
+               (and (member id guided-languages)
                     (with-handlers ([exn:fail:filesystem:missing-module? (lambda (_) #f)]
                                     [exn:fail:syntax:missing-module? (lambda (_) #f)])
-                      (define g (dynamic-require (support-module id) 'guide (lambda () #f)))
+                      (define g (dynamic-require (guide-module id) 'guide (lambda () #f)))
                       (and (string? g) g))))))
 (define composers (make-hash))
 (define (workspace-composes? id)

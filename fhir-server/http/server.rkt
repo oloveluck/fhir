@@ -413,9 +413,12 @@
         (format "urn:uuid:~a" (random-uuid))))
   (define entries
     (for/list ([e (in-list (hash-ref js 'entry '()))])
-      (if (and (hash? e) (not (hash-ref e 'fullUrl #f)))
-          (hash-set e 'fullUrl (full-url (hash-ref e 'resource #f)))
-          e)))
+      (define given (and (hash? e) (hash-ref e 'fullUrl #f)))
+      (cond [(not (hash? e)) e]
+            [(not given) (hash-set e 'fullUrl (full-url (hash-ref e 'resource #f)))]
+            ;; a history's entries name theirs from the base ("Patient/ann")
+            [(and (string? given) (regexp-match? #px"^[A-Za-z]+/[^/:]+$" given)) (hash-set e 'fullUrl (format "~a/~a" base given))]
+            [else e])))
   (define with-entries (if (null? entries) js (hash-set js 'entry entries)))
   ;; the links: `self` first (the request as received), then the paging links the search gave,
   ;; which are relative to the base ("Patient?_count=2&_offset=2")
@@ -455,6 +458,6 @@
 (define (reason status)
   (case status
     [(200) "OK"] [(201) "Created"] [(202) "Accepted"] [(204) "No Content"] [(302) "Found"] [(304) "Not Modified"] [(400) "Bad Request"]
-    [(401) "Unauthorized"] [(403) "Forbidden"] [(404) "Not Found"] [(405) "Method Not Allowed"]
+    [(401) "Unauthorized"] [(403) "Forbidden"] [(404) "Not Found"] [(405) "Method Not Allowed"] [(406) "Not Acceptable"]
     [(409) "Conflict"] [(410) "Gone"] [(412) "Precondition Failed"] [(422) "Unprocessable Entity"]
     [(500) "Internal Server Error"] [else "OK"]))

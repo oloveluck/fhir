@@ -140,6 +140,12 @@ def encode(request: Any) -> bytes:
     return text.encode("utf-8") + b"\n"
 
 
+def package_argument(package: Any) -> str:
+    """A package as the engine takes it: a file by its full path, anything else as a name."""
+    text = os.fspath(package)
+    return os.path.abspath(text) if os.path.isfile(text) else text
+
+
 class Server:
     """One process of the function server.
 
@@ -178,7 +184,7 @@ class Server:
         """Start the process and return at once; `_greet` (the first call) checks what it is."""
         arguments = find_command(self._command) + ["serve", "--fhir-version", self.fhir_version]
         for package in self.packages:
-            arguments += ["--package", str(package)]
+            arguments += ["--package", package_argument(package)]
         self._process = start(arguments)
         self._greeted = False
         self.generation += 1

@@ -171,8 +171,8 @@ an `integer`, and any number — `75` as well as `75.0`, in a query or as a POST
 `decimal`; text in a query that does not read as the type (`60.5` for an integer, `abc` for a decimal)
 is refused with a 400. Declare a measurement
 (a QT interval, a heart rate, a weight) `decimal`, and keep `integer` for counts. A given input the
-operation does not take beside a required one missing is said as one mistake: parameter 'heartRate' is required (`hr` was given instead: is it this
-input?).
+operation does not take beside a required one missing is said as one mistake: `parameter 'heartRate' is
+required` with `hr` named as the input given instead.
 
 - An input or output is `[name type min max]`, `max` a number or `*`. Its type is a FHIR primitive —
   `integer`, `decimal`, `boolean`, `string`, `code`, `date`, `dateTime`, `uri` (also `positiveInt`,
@@ -207,8 +207,8 @@ input?).
   does not name (`weigth`: "did you mean `weight`?"), is answered 400 before the handler runs. Each
   operation's derived OperationDefinition is served at `GET /OperationDefinition/<code>` (and all of
   them at `GET /OperationDefinition`), so a client can read what `$bmi` takes. Its url is
-`urn:fhir-capability:operation:<code>` (the app's operations are found in-process by it), not under
-the server's `#:url`. The handler returns a resource built with the R6 forms
+  `urn:fhir-capability:operation:<code>` (the app's operations are found in-process by it), not under
+  the server's `#:url`. The handler returns a resource built with the R6 forms
   (`(Parameters (parameter (ParametersParameter (name "x") (valueString "…"))))`). A repeating field
   takes all its values in ONE form — two outputs are
   `(Parameters (parameter (ParametersParameter (name "egfr") (valueDecimal 57.5)) (ParametersParameter (name "stage") (valueString "G3a"))))`,

@@ -127,6 +127,7 @@
     ("vcl" . "ValueSet Compose Language: value sets in one line; cheat sheet, link to the VCL specification")
     ("fml" . "FHIR Mapping Language: converting between structures; cheat sheet, links to the mapping language specification")
     ("sql-on-fhir" . "SQL on FHIR ViewDefinitions: tables from resources; cheat sheet, links to the specification")
+    ("ucum" . "UCUM, units of measure: writing a unit, converting, what to write for one that is not UCUM's; link to the specification")
     ("ig" . "The implementation guide (sushi-config.yaml): the workspace's package id, canonical, version, dependencies and global profiles as one file, compiled to the ImplementationGuide that lists what the workspace defines; cheat sheet, worked example")
     ("capability" . "FHIR servers you declare (#lang fhir/capability): resources, interactions, search parameters, operations (new ones, and $validate, $expand, $transform … by reference); served over the workspace's SQLite store; cheat sheet, worked example")
     ("session" . "The workspace as a Racket session, which the tool `eval` and `raco fhir-mcp repl` evaluate in: a whole clinic from a rule to an answer, in its own words")

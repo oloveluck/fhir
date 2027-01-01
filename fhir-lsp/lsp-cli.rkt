@@ -9,7 +9,7 @@
 ;;;   raco fhir-lsp languages                the languages served, by file extension
 
 (require racket/list racket/string racket/file
-         (only-in fhir/diagnostic emit-diagnostics format-flag diagnostic-severity)
+         (only-in fhir/diagnostic emit-diagnostics format-flag diagnostic diagnostic-severity diagnostic-loc loc loc-source)
          (only-in fhir/subcommands run-subcommands usage-error require-files!)
          "lsp/server.rkt" "lsp/languages.rkt")
 
@@ -26,7 +26,13 @@
     (append*
      (for/list ([f (in-list files)])
        (define lang (language-of f))
-       (cond [lang (diagnose lang (file->string f) f)]
+       ;; a language that reads the file's whole project names files by their full paths: this one is
+       ;; named as it was given
+       (define whole (path->string (simplify-path (path->complete-path f))))
+       (define (as-given d)
+         (define l (diagnostic-loc d))
+         (if (and l (equal? (loc-source l) whole)) (struct-copy diagnostic d [loc (struct-copy loc l [source f])]) d))
+       (cond [lang (map as-given (diagnose lang (file->string f) f))]
              [else (eprintf "fhir-lsp: ~a: not a file of a language served (~a)\n" f
                             (string-join (append-map language-extensions languages) ", "))
                    '()]))))

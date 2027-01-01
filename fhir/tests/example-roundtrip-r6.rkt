@@ -18,7 +18,9 @@
   (for ([f (in-list (if (> (length pf) 20) (list-tail pf (- (length pf) 20)) pf))]) (printf "  FAIL ~a (~a)\n" (car f) (cdr f)))
   (values pp pf))
 
-(module+ main (void (report)))
+(module+ main
+  (define-values (_passed failures) (report))
+  (unless (null? failures) (exit 1)))
 
 (module+ test
   (define-values (pp pf) (report))

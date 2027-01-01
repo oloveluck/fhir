@@ -49,7 +49,7 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=".exe" ;; esac
 towers="fhir/r4/schemas fhir/r5/schemas"
 languages="fsh/support cql/support fml/support vcl/support fhirpath/support ucum/support"
 # what fhir-mcp's workspace loads by name: each language's workspace support
-workspaces="fsh/workspace fsh/ig-workspace cql/workspace fml/workspace vcl/workspace fhirpath/workspace sql-on-fhir/workspace"
+workspaces="fsh/workspace fsh/ig-workspace cql/workspace fml/workspace vcl/workspace fhirpath/workspace sql-on-fhir/workspace ucum/guide fhir/capability/guide-text"
 # what the CQL engine loads by name: the ModelInfo reader, for models given as ModelInfo documents
 cqlmodels="cql/model/modelinfo-xml"
 # the last two: what fhir/expression loads by name, the evaluators of FHIR's Expression languages

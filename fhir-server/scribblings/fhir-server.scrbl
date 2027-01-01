@@ -20,16 +20,21 @@ you @bold{search}: all the lab results of this patient, every patient born befor
 
 Every FHIR server also publishes a description of itself, called its @italic{CapabilityStatement}:
 which kinds of resource it holds, what can be done with each, which searches it answers. Other
-software reads that description to learn how to talk to it. In this package the description is
-never written by hand. It is worked out from what the server really does, so the two cannot
-disagree.
+software reads that description to learn how to talk to it. Here it is never written by hand. It is
+worked out from what the server really does, so the two cannot disagree.
 
-This package makes FHIR servers in three ways. One command builds a whole server from a published
-Implementation Guide, with nothing to write. A second compiles the guide's English too: each
-requirement the generated server does not enforce goes to a coding agent, and the compiler checks
-the agent's code before it is served (@secref["build"]). Or you declare a server of your own in a
-short file: which resources, which searches, your own operations. All keep their data in a single
-SQLite file. The command is @tt{fhir-server}.
+@tt{fhir-server} makes a FHIR server in three ways:
+@itemlist[
+@item{@bold{From a published Implementation Guide}, with one command and nothing to write
+(@secref["serve-ig"]).}
+@item{@bold{From a guide and its English too.} Each requirement the generated server does not enforce
+goes to a coding agent, and the agent's code is checked before it is served (@secref["build"]).}
+@item{@bold{From a short file of your own} that declares the resources, the searches and your own
+operations (@secref["declare"]).}]
+All three keep their data in a single SQLite file. The first needs only the downloaded tools. In the
+other two the code is Racket, so they need the
+@hyperlink["https://oloveluck.github.io/fhir/#(part._source)"]{source install}, and on this page their
+commands begin with @tt{raco}.
 
 These servers are for developing and testing against a specification. They are not built to face
 the internet: see @secref["limits"].
@@ -58,11 +63,9 @@ own as operations (@secref["declare"]).}
 The smallest useful server: it keeps patients and observations, searches them, validates what is
 written, and offers one operation of its own.
 
-@bold{1. Install} the tools as the @hyperlink["https://oloveluck.github.io/fhir/"]{family's front
-page} describes. A server you declare, as in this example, is a Racket file, so this page's first example
-needs the @hyperlink["https://oloveluck.github.io/fhir/"]{source install}, and its commands begin
-with @tt{raco}. A server from a published guide (@secref["serve-ig"]) needs only the downloaded
-tools.
+@bold{1. Install} from source, as the
+@hyperlink["https://oloveluck.github.io/fhir/#(part._source)"]{family's front page} describes: a server
+you declare is a Racket file. With only the downloaded tools, start at @secref["serve-ig"] instead.
 
 @bold{2. Write the server}, as @tt{study.capability.rkt}:
 
@@ -94,8 +97,8 @@ or a dose.}
 @item{@tt{(operation $validate)} offers FHIR's standard validation operation, which the
 @tt{require} line brought in.}]
 
-You can also print this starting file instead of typing it:
-@tt{fhir guide capability --block smallest > study.capability.rkt}.
+To print this file, with comments, instead of typing it:
+@tt{raco fhir guide capability --block smallest > study.capability.rkt}.
 
 @bold{3. Check it.} This compiles the declarations and says what the server will offer:
 
@@ -116,7 +119,7 @@ ok  study.capability.rkt  (FHIR 6.0.0-ballot4)
 $ raco fhir-server serve study.capability.rkt --port 0
 FHIR server on http://localhost:43493  (Ctrl-C, or kill 9711, to stop)
 search: strict (a parameter the app does not declare is refused, 400)
-store: …/study.db (created on the first request)
+store: /home/you/study.db (created on the first request)
 }
 
 The first line is the one to read: it gives the address the server answers at, with the port it
@@ -141,7 +144,7 @@ HTTP/1.1 201 Created
 Content-Type: application/fhir+json; charset=utf-8
 Location: http://localhost:43493/Patient/758d3b7eabba0b5caa0f666c6f64eaa0/_history/1
 …
-{"resourceType":"Patient","id":"758d3b7eabba0b5caa0f666c6f64eaa0","meta":{"versionId":"1","lastUpdated":"2026-11-13T14:28:02Z"},"name":[{"family":"Lee","given":["Ann"]}],"gender":"female","birthDate":"1974-12-25"}}|
+{"resourceType":"Patient","id":"758d3b7eabba0b5caa0f666c6f64eaa0","meta":{"versionId":"1","lastUpdated":"2027-01-01T17:30:12Z"},"name":[{"family":"Lee","given":["Ann"]}],"gender":"female","birthDate":"1974-12-25"}}|
 
 @tt{201 Created} means it was stored. The server gave the patient an @tt{id} and a version number,
 and @tt{Location} is the address of exactly this version.
@@ -181,7 +184,8 @@ shell will read it as a variable):
 The data stays in @tt{study.db}; start the server again and the patient is still there.
 
 @bold{A mistake in the file} is reported by @tt{check}, at its line, before anything is served.
-Write @tt{search} for @tt{search-type} and @tt{birthDate} for @tt{birthdate}:
+Write @tt{birthDate} for @tt{birthdate} in the Patient line and @tt{search} for @tt{search-type} in
+the Observation line:
 
 @verbatim{
 $ raco fhir-server check study.capability.rkt
@@ -191,12 +195,9 @@ study.capability.rkt:5:0: resource Patient: search parameter `birthDate`: FHIR d
 
 @section[#:tag "metadata"]{What a server says about itself}
 
-The CapabilityStatement is how a client finds out, without trying, what a server can do. It lists
-each resource type with its interactions, the names and kinds of its search parameters, and its
-operations. A client that wants to search observations by date looks there first.
-
-A hand-written statement goes stale: someone adds a search, or removes one, and forgets the
-description. Here that cannot happen, in either kind of server.
+The CapabilityStatement lists each resource type with its interactions, the names and kinds of its
+search parameters, and its operations. A client that wants to search observations by date looks
+there first.
 
 @itemlist[
 @item{For a server you declare, the statement is derived from the declarations, and the server does
@@ -224,10 +225,14 @@ That is a complete specification of a server, and @tt{serve-ig} builds the serve
 $ fhir-server serve-ig hl7.fhir.us.core --port 8080
 loaded 255 example(s); 0 rejected by validation
 0 IG requirement(s) not met (fhir-server serve-ig hl7.fhir.us.core --gaps); 0 of them SHALL
-FHIR server for hl7.fhir.us.core on http://localhost:8080  (store: /var/tmp/fhir-ig-17945801221794580122105.db; Ctrl-C, or kill 3282, to stop)
+FHIR server for hl7.fhir.us.core on http://localhost:8080  (store: /tmp/fhir-ig-17988246231798824623155.db; Ctrl-C, or kill 3282, to stop)
 }
 
-It takes about fifteen seconds to start. Everything came from the package:
+It takes about ten seconds to start. A note before these lines names the packages the guide depends
+on that do not come with the tools. What those define is not checked. @tt{fhir fetch hl7.fhir.us.core 9.0.0}
+downloads them, and the next start finds them.
+
+Everything came from the package:
 
 @itemlist[
 @item{@bold{The FHIR version.} US Core is written for FHIR R4, so this is an R4 server.}
@@ -268,7 +273,7 @@ calls it the system profile; @tt{supportedProfile} only lists profiles a resourc
 server holds every create and update of the type to it, whatever the resource claims. And a type
 whose @tt{referencePolicy} includes @tt{enforced} takes no create or update that refers to a
 resource of a served type the server does not hold. These two are what turn a guide into an
-application's rules; "An application from your own guide", below, shows them.
+application's rules (@secref["app"]).
 
 @subsection{Gaps: what the guide asks for that is not served}
 
@@ -283,7 +288,7 @@ $ fhir-server serve-ig hl7.fhir.uv.ips --gaps
 Patient	operation	summary	SHOULD	operation not implemented
 }
 
-Each line is the resource type, the kind of thing (an interaction, a search parameter, an include,
+Each line gives the resource type, the kind of thing (an interaction, a search parameter, an include,
 an operation), its name, how strongly the guide asks for it (SHALL, SHOULD or MAY), and why it is
 not served. The start-up line counts them, and how many are SHALL.
 
@@ -296,42 +301,29 @@ describe a server are US Core (@tt{hl7.fhir.us.core} is 9.0.0; @tt{hl7.fhir.us.c
 @tt{hl7.fhir.us.core-6.1.0}), the International Patient Summary (@tt{hl7.fhir.uv.ips}), mCODE
 (@tt{hl7.fhir.us.mcode-4.0.0}), CQF Measures (@tt{hl7.fhir.us.cqfmeasures-5.0.0}) and CRMI
 (@tt{hl7.fhir.uv.crmi-2.0.0}). A guide's dependencies on other packages are found the same way.
-@tt{--bulk-export} adds the Bulk Data guide's exports to any of them (@secref["bulk"]).
+The SDC guide (@tt{hl7.fhir.uv.sdc-4.0.0}) comes with them too.
 
-A guide that describes no server at all (a guide of rules, forms and measures: WHO's immunization
-guide, CDC's opioid prescribing rules) is served from what it holds: every resource type it has a
-resource of, the types its logic reads and its definitions make, each read, searched and written,
-and the operations for the definitions it holds (@tt{$apply} for its plans, @tt{$evaluate} for
-its libraries, @tt{$evaluate-measure} for its measures, @tt{$populate} and @tt{$extract} for its
-forms). The command says so when it starts. Its own definitions are stored as published, the ones
-that do not validate too, and those are listed. @tt{--capability held} asks for the same reading
-of a guide that does describe a server.
+Some guides describe no server: WHO's immunization guide and CDC's opioid prescribing rules hold
+rules, forms and measures. Such a guide is served from what it holds, and the command says so when it
+starts. You can read, search and write every resource type it has a resource of, and the types its
+logic reads and its definitions make. It answers the operations for the definitions it holds:
+@tt{$apply} for plans, @tt{$evaluate} for libraries, @tt{$evaluate-measure} for measures,
+@tt{$populate} and @tt{$extract} for forms. Its own definitions are stored as published, and those
+that do not validate are listed. @tt{--capability held} asks for the same reading of a guide that does
+describe a server.
 
 A guide you wrote yourself in FHIR Shorthand works too: give @tt{serve-ig} the guide's directory
 (the folder with its @tt{sushi-config.yaml}) and it compiles and packs it first, printing any
 problem at its line; or pack it yourself with @tt{fsh <dir> --pack}
 (see @hyperlink["https://oloveluck.github.io/fsh/"]{fsh}).
 
-@subsection{An application from your own guide}
-
-Written this way the guide is the program: the rules a record must meet are a profile, the
-searches are a line each of the CapabilityStatement, and there is no application code.
-
-@verbatim|{$ fsh check guide
-$ fhir-server serve-ig guide --port 8080 --no-examples}|
-
-The package's @tt{store/app-guide.md} is this route on one page, with a whole small guide (a
-clinic's INR readings): what each line of the CapabilityStatement makes the server do, where each
-kind of rule goes — a rule about a patient's other records that refuses a write (FHIR's
-@tt{targetConstraint} on the definition a record instantiates) and an operation of your own
-answered by a Library (@tt{cqf-library} on its OperationDefinition) among them — and what a guide
-cannot say. Every statement in it is run by the package's tests.
-
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @bold{option} @bold{what it does})
       (list @tt{--port n} "the port to listen on (8080 when absent)")
       (list @tt{--db store.db} "keep the data in this file between runs; without it, a temporary file whose name the start-up line gives")
       (list @tt{--capability <id>} "which of the guide's server CapabilityStatements to follow, when it has several (CQF Measures has four)")
+      (list @tt{--operation <$code>} @elem{serve this operation too, though the guide does not ask for it (@tt{'$sql-run'}, @tt{'Library/$evaluate'}); repeatable})
+      (list @tt{--bulk-export} @elem{the Bulk Data guide's exports (@secref["bulk"])})
       (list @tt{--load <file|dir>} @elem{also load these: FHIR JSON resources, Bundles, and @tt{.cql} files (stored as Library resources); repeatable})
       (list @tt{--no-examples} "do not load the guide's examples")
       (list @tt{--no-validate} "store what is written without validating it")
@@ -342,14 +334,30 @@ cannot say. Every statement in it is run by the package's tests.
       (list @tt{--topic <SubscriptionTopic.json>} @elem{notify subscribers of this topic (a FHIR R5 SubscriptionTopic resource); repeatable. The server then follows the Subscriptions R5 Backport guide's own server statement too: a @tt{Subscription} written to it is sent a handshake, each event and its heartbeats})
       (list @tt{--gaps} "print the unmet requirements and stop"))]
 
+@subsection[#:tag "app"]{An application from your own guide}
+
+In a guide of your own, the rules a record must meet are a profile, each search is a line of the
+CapabilityStatement, and there is no application code. With the guide in the folder @tt{guide}:
+
+@verbatim|{$ fsh check guide
+$ fhir-server serve-ig guide --port 8080 --no-examples}|
+
+@hyperlink["https://github.com/oloveluck/fhir/blob/main/fhir-server/store/app-guide.md"]{@tt{app-guide.md}}
+has this route on one page, with a whole small guide to copy (a clinic's INR readings). It says what
+each line of the CapabilityStatement makes the server do, where each kind of rule goes, how a rule
+about a patient's other records refuses a write, how an operation of your own is answered by a
+library of logic, and what a guide cannot say.
+
 @subsection[#:tag "smart"]{Access tokens: SMART}
-With @tt{--auth}, the server is its own authorization server, as SMART App Launch 2.2.0 describes
-one. Two kinds of client get tokens. A backend service proves who it is with a JWT signed by its
+
+With @tt{--auth}, the server hands out access tokens itself, as
+@hyperlink["https://hl7.org/fhir/smart-app-launch/"]{SMART App Launch} 2.2.0 describes, and refuses a
+request without one. Two kinds of client get tokens. A backend service proves who it is with a JWT signed by its
 own key (SMART Backend Services). An app that a person uses is sent to the server's
 authorization page, where the person signs in and allows it: started by the app (the standalone
-launch) or by an EHR (the EHR launch). Every
-request is then held to its token's scopes. The file lists the clients in OAuth's registration
-names:
+launch) or by an EHR, a hospital's record system (the EHR launch). A token carries @italic{scopes},
+which say what it may be used for, and every request is held to them. The file @tt{clients.json} lists
+the clients, in OAuth's registration names:
 
 @verbatim{
 {"clients": [{"client_id": "reporting",
@@ -367,7 +375,7 @@ the patient and encounter in context, who the user is (an @tt{id_token}), a refr
 read and search of that patient's data.
 
 @verbatim{
-fhir-server serve-ig hl7.fhir.us.core-8.0.0.tgz --db store.db --port 8093 --auth clients.json
+$ fhir-server serve-ig hl7.fhir.us.core-8.0.0 --db store.db --port 8093 --auth clients.json --base-url http://localhost:8093
 }
 
 Discovery and the CapabilityStatement need no token:
@@ -380,7 +388,7 @@ $ curl -s http://localhost:8093/.well-known/smart-configuration
 Anything else without a token is refused:
 
 @verbatim{
-$ curl -s -i http://localhost:8093/Patient/85
+$ curl -s -i http://localhost:8093/Patient/example
 HTTP/1.1 401 Unauthorized
 Content-Type: application/fhir+json; charset=utf-8
 Access-Control-Allow-Origin: *
@@ -417,7 +425,7 @@ where you choose who is signed in, the patient and the encounter, and give the a
 launch and sends the browser to the app with @tt{iss} (this server) and @tt{launch}:
 
 @verbatim{
-$ curl -s -i -X POST http://localhost:8093/ehr-launch --data-urlencode launch_url=https://app.example/launch --data-urlencode user=Practitioner/p1 --data-urlencode patient=Patient/85 | grep -i "^HTTP\|^Location"
+$ curl -s -i -X POST http://localhost:8093/ehr-launch --data-urlencode launch_url=https://app.example/launch --data-urlencode user=Practitioner/practitioner-1 --data-urlencode patient=Patient/example | grep -i "^HTTP\|^Location"
 HTTP/1.1 302 Found
 Location: https://app.example/launch?iss=http%3A%2F%2Flocalhost%3A8093&launch=5ZfwBA38rkLJfB5Juk5ZwZd9aucUFqfI
 }
@@ -437,8 +445,7 @@ A write under a @tt{patient/} scope is refused. A token granted @tt{openid fhirU
 the resource its @tt{fhirUser} names (the person who signed in) whatever its other scopes say:
 SMART calls that pair "permission to retrieve information about the current logged-in user".
 
-
-What else a token is held to, where SMART says nothing and this server decides:
+Where SMART says nothing, this server decides:
 @itemlist[
 @item{A transaction or batch is held entry by entry: each entry needs what its url asks, and a
 create or update needs write access to the type of the resource it carries, whatever its url says.
@@ -458,9 +465,9 @@ bring it at the same moment. A parameter given twice to @tt{/authorize} or @tt{/
 (OAuth: "MUST NOT be included more than once"). A browser's preflight (@tt{OPTIONS}) is answered,
 so an app in a page can send @tt{Authorization}.
 
-Without @tt{--base-url}, the server's url is read from each request's @tt{Host}: then a request
-chooses the @tt{aud} a client's signed assertion is checked against and the issuer of the
-@tt{id_token}s it receives. Give @tt{--base-url} whenever @tt{--auth} is given.
+Give @tt{--base-url} whenever you give @tt{--auth}. Without it, the server's url is read from each
+request's @tt{Host}: then a request chooses the @tt{aud} a client's signed assertion is checked
+against and the issuer of the @tt{id_token}s it receives.
 
 A refresh token is used once. Each refresh answers a new one, which the app keeps in place of
 the old (SMART: the app "should discard any previous @tt{refresh_token}"). A refresh token used a
@@ -471,7 +478,7 @@ after the user's decision, however often it is refreshed; one with @tt{online_ac
 @tt{offline_access} also ends when it has not been refreshed for an hour. SMART leaves both
 lengths to the server. An access token already issued keeps its five minutes.
 
-Not done: @tt{/ehr-launch} sends the browser to any launch url it is given.
+@tt{/ehr-launch} sends the browser to any launch url it is given: it does not check the url.
 
 @subsection[#:tag "bulk"]{Bulk data: @tt{$export}}
 
@@ -480,7 +487,7 @@ the server writes the data to files, one resource to a line, and the client fetc
 are ready. This is the HL7 Bulk Data Access guide (version 2.0.0), and @tt{--bulk-export} serves it:
 
 @verbatim|{
-fhir-server serve-ig hl7.fhir.us.core --db store.db --port 8095 --no-examples --bulk-export
+$ fhir-server serve-ig hl7.fhir.us.core --db bulk.db --port 8095 --bulk-export
 }|
 
 There are three exports: @tt{/$export} (everything the store holds), @tt{/Patient/$export} (every
@@ -489,7 +496,7 @@ patient's data: what FHIR's Patient compartment says is about a patient, and the
 at once with where to ask about it:
 
 @verbatim|{
-$ curl -i 'http://localhost:8095/Group/bulk-group/$export?_type=Patient,Condition' \
+$ curl -i 'http://localhost:8095/Patient/$export?_type=Patient,Condition' \
        -H 'Accept: application/fhir+json' -H 'Prefer: respond-async'
 HTTP/1.1 202 Accepted
 Content-Location: http://localhost:8095/bulk-status/442559cd97f41ba2a8da4c00bf09f18b
@@ -499,7 +506,7 @@ Asking that url answers 202 while the job runs, and then the list of files:
 
 @verbatim|{
 $ curl http://localhost:8095/bulk-status/442559cd97f41ba2a8da4c00bf09f18b
-{"error":[],"output":[{"count":2,"type":"Patient","url":"http://localhost:8095/bulk-file/442559cd97f41ba2a8da4c00bf09f18b/Patient.ndjson"},{"count":44,"type":"Condition","url":"http://localhost:8095/bulk-file/442559cd97f41ba2a8da4c00bf09f18b/Condition.ndjson"}],"request":"http://localhost:8095/Group/bulk-group/$export?_type=Patient,Condition","requiresAccessToken":false,"transactionTime":"2026-12-16T17:33:02.777Z"}
+{"error":[],"output":[{"count":4,"type":"Patient","url":"http://localhost:8095/bulk-file/442559cd97f41ba2a8da4c00bf09f18b/Patient.ndjson"},{"count":6,"type":"Condition","url":"http://localhost:8095/bulk-file/442559cd97f41ba2a8da4c00bf09f18b/Condition.ndjson"}],"request":"http://localhost:8095/Patient/$export?_type=Patient,Condition","requiresAccessToken":false,"transactionTime":"2027-01-01T17:31:55.019Z"}
 }|
 
 Each file is fetched with a plain GET. A @tt{DELETE} of the status url cancels the job and removes
@@ -521,10 +528,10 @@ forgets it.
 
 @section[#:tag "build"]{A server compiled from the whole guide}
 
-A guide says more in English than its profiles and its statement do: what a server or a record
-SHALL do. @tt{serve-ig} serves the formal parts and no more. @tt{build} compiles the English too.
-The formal parts are compiled as for @tt{serve-ig}. Each English requirement the generated server
-does not already enforce is given to a coding agent, and the agent's code is checked before
+A guide says more in English than its profiles and its CapabilityStatement do: what a server or a
+record SHALL do. @tt{serve-ig} serves the formal parts and no more. @tt{build} compiles the English
+too. Each requirement the generated server does not already enforce is given to a coding agent, and the
+agent's code is checked before
 anything is served. The agent is any command that reads a prompt on standard input and edits files
 in its working directory, which is the build directory.
 
@@ -535,7 +542,8 @@ $ raco fhir-server serve app --port 8080}|
 @tt{--list} prints each requirement with its id, the resource type or operation it concerns, its
 conformance word and where the guide states it. The second command writes @tt{app/}: the agent's
 code, its tests and @tt{build.lock}. The third serves the generated server with that code in front
-of it. The front page of these docs walks through a whole build of a school's guide.
+of it. The @hyperlink["https://oloveluck.github.io/fhir/"]{front page} walks through a whole build of a
+school's guide.
 
 @subsection{What happens in a build}
 
@@ -552,8 +560,8 @@ test in @tt{disputes.json}, and the next round's test pass corrects the test or 
 @item{@bold{The review pass} reads each new decline and agrees or disagrees, in
 @tt{reviewed.json}. A disagreement goes back to the code pass.}]
 
-Before any session, the compiler sets aside the requirements no server can hold: SHOULD and MAY,
-and the duties of a client. After each round it checks:
+Before any session, the compiler sets aside what is not a server's to enforce: SHOULD and MAY, and the
+duties of a client. After each round it checks:
 @itemlist[
 @item{each file loads;}
 @item{no rule refuses or raises on one of the guide's own examples;}
@@ -587,7 +595,8 @@ quotes the requirement's words and its id:
 
 @verbatim|{{"severity":"error","code":"business-rule","diagnostics":"A pupil SHALL NOT have two completed doses of one vaccine. (sa61ec8ac)","expression":["Immunization"]}}|
 
-The package's @tt{store/app-guide.md} has the same in more detail, and the repository
+@hyperlink["https://github.com/oloveluck/fhir/blob/main/fhir-server/store/app-guide.md"]{@tt{app-guide.md}}
+says more about builds, and the repository
 @hyperlink["https://github.com/oloveluck/fhir-examples/tree/main/examples"]{fhir-examples} has two
 recorded builds: a school's guide, and US Core 8.0.0.
 
@@ -595,10 +604,10 @@ recorded builds: a school's guide, and US Core 8.0.0.
 
 When no guide describes the server you want, you write its declaration, as in @secref["first"]. The
 file is a list of three kinds of form, in any order, among ordinary Racket definitions for the code
-of your operations. This section says what each form can express. The repository's
-@tt{fhir-server/capability/guide.md} goes further, with complete worked operations (an eGFR
-calculator with typed, bounded inputs; an output with a unit); @tt{fhir guide capability}
-prints it.
+of your operations. This section says what each form can express. The
+@hyperlink["https://github.com/oloveluck/fhir/blob/main/fhir-server/capability/guide.md"]{capability guide}
+goes further, with complete worked operations (an eGFR calculator with typed, bounded inputs; an
+output with a unit); @tt{raco fhir guide capability} prints it.
 
 A declared server speaks FHIR R6, the version now being finalised. For the common resources
 (Patient, most of Observation) the JSON is the same as in R4.
@@ -769,18 +778,19 @@ default it is stored as sent.}]
 
 @section[#:tag "rest"]{Pages, versions and conditional requests}
 
-These are FHIR's own rules for talking to a server; every server here follows them.
+These are FHIR's own rules for talking to a server; every server here follows them. The answers below
+are from the US Core server of @secref["serve-ig"], with the guide's examples in it.
 
 @bold{A search can be asked for a page at a time.} @litchar{_count} is the page size. The answer's
 @tt{total} is the number of resources that match, not the number on the page, and a @tt{next} link
-leads to the following page (@tt{previous} leads back). Here three patients match and two were
-asked for:
+leads to the following page (@tt{previous} leads back). Here four patients match and two were asked
+for:
 
 @verbatim|{
-$ curl -s "http://localhost:8080/Patient?gender=female&_count=2"
-{"resourceType":"Bundle","type":"searchset","total":3,
- "link":[{"relation":"self","url":"http://localhost:8080/Patient?gender=female&_count=2"},
-         {"relation":"next","url":"http://localhost:8080/Patient?gender=female&_count=2&_offset=2"}],
+$ curl -s "http://localhost:8080/Patient?_count=2"
+{"resourceType":"Bundle","type":"searchset","total":4,
+ "link":[{"relation":"self","url":"http://localhost:8080/Patient?_count=2"},
+         {"relation":"next","url":"http://localhost:8080/Patient?_count=2&_offset=2"}],
  "entry":[ … two patients … ]}
 }|
 
@@ -793,10 +803,11 @@ the url.
 resource's @tt{meta.versionId}, and @tt{Last-Modified} its @tt{meta.lastUpdated}:
 
 @verbatim|{
-$ curl -s -i http://localhost:8080/Patient/d044f915
+$ curl -s -i http://localhost:8080/Patient/example
 HTTP/1.1 200 OK
 ETag: W/"1"
-Last-Modified: Fri, 13 Nov 2026 20:39:31 GMT
+Last-Modified: Fri, 01 Jan 2027 17:30:30 GMT
+…
 }|
 
 @bold{A read can say which version you already have.} Send that version back as
@@ -804,9 +815,10 @@ Last-Modified: Fri, 13 Nov 2026 20:39:31 GMT
 server answers 304 and sends nothing:
 
 @verbatim|{
-$ curl -s -i http://localhost:8080/Patient/d044f915 -H 'If-None-Match: W/"1"'
+$ curl -s -i http://localhost:8080/Patient/example -H 'If-None-Match: W/"1"'
 HTTP/1.1 304 Not Modified
 ETag: W/"1"
+Last-Modified: Fri, 01 Jan 2027 17:30:30 GMT
 Content-Length: 0
 }|
 
@@ -815,8 +827,11 @@ update would otherwise overwrite each other without knowing. With @tt{If-Match},
 or delete is carried out only if the version named is still the current one:
 
 @verbatim|{
-$ curl -s -i -X PUT http://localhost:8080/Patient/d044f915 -H 'If-Match: W/"7"' …
+$ curl -s http://localhost:8080/Patient/example > patient.json
+$ curl -s -i -X PUT http://localhost:8080/Patient/example -H 'If-Match: W/"7"' \
+       -H 'Content-Type: application/fhir+json' -d @patient.json
 HTTP/1.1 412 Precondition Failed
+…
 {"resourceType":"OperationOutcome","issue":[{"severity":"error","code":"conflict","diagnostics":"If-Match: W/\"7\", but the current version is W/\"1\": the resource has changed since you read it"}]}
 }|
 
@@ -843,7 +858,7 @@ name.
 Both kinds of server keep their data in one SQLite file. SQLite is a database that lives in a
 single file and needs no separate program; you can copy the file, back it up, or open it with any
 SQLite tool. Inside, each resource is kept as its JSON, with every earlier version and the search
-indexes. Two files with the same name plus @tt{-wal} and @tt{-shm} may sit beside it while a server
+indexes. Two files named after it plus @tt{-wal} and @tt{-shm} may sit beside it while a server
 is running or after it was stopped abruptly; they are part of the store and are read again at the
 next open.
 
@@ -854,6 +869,16 @@ JSON, Bundles (each entry is stored), bulk-data files (@tt{.ndjson} or @tt{.ndjs
 resource to a line, read a batch at a time, so a file of any size loads), and @tt{.cql} libraries
 (stored as Library resources). Here
 @tt{data/} holds a patient and one of her lab results:
+
+@verbatim|{
+data/ann.json
+{"resourceType":"Patient","id":"ann","name":[{"family":"Lee","given":["Ann"]}],"gender":"female","birthDate":"1974-12-25"}
+
+data/a1c.json
+{"resourceType":"Observation","id":"a1c-1","status":"final","code":{"coding":[{"system":"http://loinc.org","code":"4548-4"}]},
+ "subject":{"reference":"Patient/ann"},"effectiveDateTime":"2026-05-02",
+ "valueQuantity":{"value":7.2,"unit":"%","system":"http://unitsofmeasure.org","code":"%"}}
+}|
 
 @verbatim{
 $ fhir-server load clinic.db data/
@@ -869,16 +894,17 @@ started over the store later finds them.
 
 By itself @tt{load} checks nothing: it stores what it reads. Add @litchar{--validate} to have every
 resource, a Bundle's entries included, held to its type and to the profiles it claims before
-anything is written. Each problem is printed with its file, and one error means nothing is loaded:
+anything is written. Each problem is printed with its file, and one error means nothing is loaded.
+Here @tt{incoming/} holds two patients, and one has a wrong gender and an impossible birth date:
 
 @verbatim{
-$ fhir-server load clinic.db incoming/ --validate
+$ fhir-server load new.db incoming/ --validate
 bea.json: Patient/bea: error: Patient.gender: code `femme` not in required value set http://hl7.org/fhir/ValueSet/administrative-gender; it holds female, male, other, unknown
 bea.json: Patient/bea: error: Patient.birthDate: '1980-02-30' is not a valid date (February 1980 has 29 days)
 fhir-server load: 1 of 2 resource(s) are not valid FHIR 4.0.1 (2 error(s)): nothing was loaded
 }
 
-The command exits with status 1 and makes no store. Warnings are printed and do not stop the load.
+The command exits with status 1 and @tt{new.db} is not made. Warnings are printed and do not stop the load.
 When the data claims a guide's profiles, name the guide with @litchar{--package hl7.fhir.us.core}
 (or a @tt{.tgz} file; repeatable), as for @tt{fhir-validate}: without it a claimed profile
 that nothing in context defines is a warning, and the resource is checked against its base type
@@ -886,36 +912,25 @@ alone.
 
 @subsection{Large files}
 
-A bulk export is one resource to a line (@tt{.ndjson}, often gzipped), a file to a type, and can
-hold hundreds of thousands of resources. @tt{load} reads such files as a stream and spreads the
-work over every core of the machine: worker processes read the lines, stamp the resources and work
-out their search index entries, and one process writes. When the store is empty, the search
-indexes are built once at the end instead of entry by entry. The hospital dataset this is measured
-on (a public intensive-care dataset of 928,935 resources, most of them observations) loads in a little over three minutes on four cores, about 4,700 resources a second. What is stored is
-exactly what loading the resources one by one stores.
+A bulk export holds one resource to a line (@tt{.ndjson}, often gzipped), a file to a type, and can
+run to hundreds of thousands of resources. @tt{load} reads such files as a stream and spreads the work
+over every core of the machine. A public intensive-care dataset of 928,935 resources loads in about two
+minutes on four cores. What is stored is exactly what loading the resources one by one stores.
 
 @subsection{Indexing again}
 
-A resource is indexed for search when it is written. When the way values are indexed changes (a
-newer version of this package, a store loaded as another FHIR version), the resources already
-stored keep their old index entries. @tt{fhir-server reindex} works them out again:
+A resource is indexed for search when it is written. After an upgrade that changes how values are
+indexed, or for a store loaded as another FHIR version, the stored resources keep their old index
+entries. @tt{fhir-server reindex} works them out again:
 
 @verbatim{
 $ fhir-server reindex clinic.db
 indexed 2 resources of clinic.db again (for FHIR 4.0.1 search)
 }
 
-It happens in one transaction: a reindex that is interrupted leaves the store as it was. A store
-made before periods (an encounter's, a procedure's) were indexed as dates needs it once: until
-then a search by such a date finds nothing in it.
-
-@tt{--param <name>} indexes the named search parameters only and @tt{--kind date} every parameter
-of one kind, which takes less time and disk on a large store. A store made before dates were also
-kept as their records wrote them answers a date without a zone by UTC days until
-@tt{fhir-server reindex <store.db> --kind date} has run. Likewise a store made before a
-@tt{code} element was indexed under the system its binding names (below) finds
-@tt{status=http://hl7.org/fhir/observation-status|final} only after
-@tt{fhir-server reindex <store.db> --kind token}.
+It happens in one transaction: a reindex that is interrupted leaves the store as it was. On a large
+store, @tt{--param <name>} indexes only the named search parameters and @tt{--kind date} every
+parameter of one kind, which takes less time and disk.
 
 @subsection{Reading it with SQL}
 
@@ -953,9 +968,11 @@ as a Measure resource that points to a library of logic in
 
 A store that holds the Measure, its libraries, the value sets they use and the patients' records is
 all that is needed. Here the files are the breast-cancer-screening measure and two of its test
-patients from the public eCQM content (in the cql repository, under @tt{tests/vendor/ecqm}):
+patients, from public measure content that the cql repository carries:
 
 @verbatim{
+$ git clone https://github.com/oloveluck/cql
+$ cd cql/tests/vendor
 $ fhir-server load measures.db ecqm/cql
 …
 loaded 12 resources into measures.db (indexed for FHIR 4.0.1 search)
@@ -1000,12 +1017,13 @@ asks for it:
 $ curl 'http://localhost:8080/Measure/BreastCancerScreeningsFHIR/$evaluate-measure?periodStart=2021-01-01&periodEnd=2021-12-31&subject=Patient/numer-EXM125-diagnosticReport'
 $ curl 'http://localhost:8080/Measure/$evaluate-measure?measure=http://ecqi.healthit.gov/ecqms/Measure/BreastCancerScreeningsFHIR&periodStart=2021-01-01&periodEnd=2021-12-31'}|
 
-The first answers the individual report (numerator 1), the second the summary above. What kinds of
-measure are computed is a limit of the CQL package: proportion measures, counted per patient.
+The first answers the individual report (numerator 1), the second the summary above. Proportion,
+ratio, continuous-variable and cohort measures are computed, counted by patient or by episode. Composite
+measures are not.
 
 @section[#:tag "racket"]{From a program}
 
-Everything the commands do is a function in Racket. This section shows the main ones;
+Everything the commands do is a function in Racket (from the source install). This section shows the main ones;
 @secref["reference"] has them all.
 
 @subsection{A server from a guide}
@@ -1076,9 +1094,11 @@ Bundles. Search is driven by a @italic{catalog} of search parameters read from a
 In a @hyperlink["../fhir-mcp/index.html"]{fhir-mcp} workspace a declaration file
 (@tt{<name>.capability.rkt}) is one of the workspace's languages: the agent writes it and gets its
 mistakes back at their lines, runs it over the workspace's own store, and calls its operations. The
-guide written for an agent to read is @tt{fhir-server/capability/guide.md} (served as
-@tt{learn://capability}, printed by @tt{fhir guide capability}); every example in it is run by
-the tests. @tt{.claude/skills/fhir-serving} is the same ground for an agent using the command line.
+@hyperlink["https://github.com/oloveluck/fhir/blob/main/fhir-server/capability/guide.md"]{capability guide}
+is written for an agent to read (@tt{raco fhir guide capability} prints it, and a workspace serves it as
+@tt{learn://capability}). The
+@hyperlink["https://github.com/oloveluck/fhir/blob/main/.claude/skills/fhir-serving/SKILL.md"]{@tt{fhir-serving} skill}
+covers the same ground for an agent using the command line.
 
 @section[#:tag "limits"]{Limits}
 
@@ -1087,23 +1107,19 @@ the search parameters, includes, interactions and operations it cannot do as gap
 reported anywhere but here.
 
 @itemlist[
-@item{@bold{Not for production.} The server speaks plain HTTP. For TLS, put a proxy in front that
-ends it and sends @tt{Forwarded: proto=https} (RFC 7239; @tt{X-Forwarded-Proto} is read too): the
-urls the server hands out (@tt{Location}, the SMART discovery document, a search's links) are then
-@tt{https}. Access control is one fixed token
-(@litchar{--bearer}) or SMART (@litchar{--auth} with @litchar{--base-url}, @secref["smart"]), whose sign-in page is a
-stand-in for a login, as is the EHR it launches apps from. Token introspection and client
-secrets are not done. Run
-these servers on your own machine or a trusted network.}
+@item{@bold{Not for production.} Run these servers on your own machine or a trusted network. Access
+control is one fixed token (@litchar{--bearer}) or SMART (@secref["smart"]), whose sign-in page and EHR
+are stand-ins. Token introspection and client secrets are not done. The server speaks plain HTTP. For
+TLS, put a proxy in front that ends it and sends @tt{Forwarded: proto=https} (or
+@tt{X-Forwarded-Proto}): the urls the server hands out are then @tt{https}.}
 @item{@bold{Search that is not done.} Reverse chaining (@litchar{_has}), a chain of more than one
 step (one step is done: @tt{patient.name=…}, @tt{medication.code=…}), composite and special
-parameters, @litchar{_summary}, @litchar{_elements},
+parameters, @litchar{_summary} (only @tt{count} is done), @litchar{_elements},
 @litchar{_total}, @litchar{_filter}, @litchar{_text}, @litchar{_content}, @litchar{:iterate}, the
 modifiers @litchar{:above}, @litchar{:below}, @litchar{:in} and
 @litchar{:identifier}, and searching across all types at once.
-Of @litchar{_summary} only @tt{count} is done. A lenient server answers as if the unsupported part
-were not there (@secref["search"]). Quantity
-search does not convert units. String search covers names and addresses, not every complex type.}
+A lenient server answers as if the unsupported part were not there, and says so
+(@secref["search"]). Quantity search does not convert units. String search covers names and addresses, not every complex type.}
 @item{@bold{Paging.} Pages are taken by position (@litchar{_offset}): a resource written between
 two requests can shift what the next page holds. There are @tt{next} and @tt{previous} links, no
 @tt{first} or @tt{last}. A history is not paged.}
@@ -1118,25 +1134,25 @@ not of the whole server, no @litchar{_at}, no paging.}
 @item{@bold{Transactions.} A server generated from a guide (and @racket[make-store-app]) accepts
 transaction and batch Bundles at @tt{POST /}: a transaction is all or nothing, and temporary
 @tt{urn:} references between its entries are resolved. Its entries may be POST, PUT and DELETE; no
-GET or PATCH entries, and no conditional ones. On a generated server each resource in a Bundle is
+GET or PATCH entries, and no conditional ones (an entry's @tt{ifNoneExist} is not read). On a generated server each resource in a Bundle is
 validated as a single write is: a transaction with an invalid entry is refused whole, and a batch
 answers that entry with its problems (422) and writes the others. A declared server has no
 transaction endpoint.}
 @item{@bold{PATCH} takes JSON Patch only, not FHIRPath Patch.}
 @item{@bold{Transport.} JSON only, no XML and no content negotiation. HTTP/1.1, one request per
-connection; no HEAD or OPTIONS, no CORS headers.}
-@item{@bold{Operations.} Those implemented in the family (validation, terminology, snapshot,
-transform, measure evaluation, US Core's @tt{$docref}) and the ones you declare. No
-@tt{$everything} or patient compartments (bulk export reads the compartment: @secref["bulk"]), no GraphQL. Subscriptions
-(@tt{serve-ig --topic}) notify over rest-hook only, once, with no retry; a subscription's events
-and their numbers are kept in the process, so a server started again counts from 1.}
+connection; no HEAD. OPTIONS and CORS headers are there only with @litchar{--auth}.}
+@item{@bold{Operations.} Those implemented in the family (validation, terminology, snapshots, maps,
+CQL libraries, measures, plans, forms, SQL on FHIR, US Core's @tt{$docref}) and the ones you declare.
+No @tt{$everything}, no search by compartment (@tt{/Patient/ann/Observation}), no GraphQL.}
+@item{@bold{Subscriptions} (@tt{serve-ig --topic}) notify over rest-hook only, once, with no retry. Their
+events and numbers are kept in the process, so a server started again counts from 1.}
 @item{@bold{FHIR versions.} A declared server is R6 and cannot be made R4 or R5; an R4 client's
 JSON is accepted where the two versions agree (the capability guide lists where they differ). A
 generated server has its guide's version.}
-@item{@bold{A generated server's CapabilityStatement} keeps some of the guide's flags as written
+@item{@bold{A generated server's CapabilityStatement} keeps some of the guide's flags
 (@tt{conditionalCreate}, @tt{conditionalUpdate}, @tt{versioning}, @tt{updateCreate}) as written,
 and always lists transaction and batch.}
-@item{@bold{Measures.} Proportion measures counted per patient; see the limits of
+@item{@bold{Measures.} No composite measures; see the limits of
 @hyperlink["https://oloveluck.github.io/cql/"]{cql}.}]
 
 @section[#:tag "words"]{Words used here}
@@ -1179,7 +1195,7 @@ Against published guides, used as the specification of a server:
 @itemlist[
 @item{@bold{US Core 9.0.0.} The generated server serves all 31 resource types with no unmet
 requirement at any level; the guide's examples load through validation with none rejected; and each
-example is found by searching on its own values, 2468 searches out of 2468.}
+example is found by searching on its own values, 5,412 searches out of 5,412.}
 @item{@bold{mCODE 4.0.0}, compiled from its FHIR Shorthand source, packed and served here: all 283
 examples validate against its profiles, with no unmet requirement.}
 @item{@bold{CQF Measures 5.0.0.} A measure server generated from the guide evaluates two published
@@ -1189,9 +1205,8 @@ test with the reason.}
 every OperationDefinition and a search result are run through the validator. The examples of the
 capability guide are run as written, over a real socket.}]
 
-Speed is measured on one dataset, the same way each time (@tt{fhir-server/bench/store-bench.rkt}):
-a public intensive-care dataset of 928,935 resources. It loads in a little over three minutes, and a search for one patient's ten most recent observations among
-them answers in under a fifth of a second.
+Speed is measured on a public intensive-care dataset of 928,935 resources. It loads in about two
+minutes, and the first ten of one patient's 48,554 observations come back in 39 ms.
 
 The repository's @hyperlink["https://github.com/oloveluck/fhir/blob/main/TESTING.md"]{@tt{TESTING.md}}
 has every suite, names the misses, and has the timings.

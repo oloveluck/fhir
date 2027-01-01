@@ -8,13 +8,20 @@ it is.
 ## Install
 
 It is not on the Python Package Index yet. Download the wheel for your system from the
-[releases page](https://github.com/oloveluck/fhir/releases) (Linux x64, macOS), then:
+[releases page](https://github.com/oloveluck/fhir/releases), then give the file to `pip`:
 
 ```sh
-pip install agentfhir-0.1.1-py3-none-<your platform>.whl
+pip install ./agentfhir-*.whl
 ```
 
-The wheel carries the engine, so nothing else has to be installed.
+| your system | the file whose name ends in |
+|---|---|
+| Linux x64 (glibc 2.35 or newer: Ubuntu 22.04, Debian 12) | `manylinux_2_35_x86_64.whl` |
+| macOS, Apple silicon | `macosx_11_0_arm64.whl` |
+| macOS, Intel | `macosx_11_0_x86_64.whl` |
+
+It needs Python 3.9 or newer. The wheel carries the engine, so nothing else has to be installed. Some
+examples below also use pandas, pydantic or `fhir.resources`, and say so.
 
 ## A first example
 
@@ -48,7 +55,7 @@ An agent works in a *workspace*: a folder of files in the FHIR languages, with i
 FHIR store unless you say otherwise). The engine gives it nine tools there, whatever the number
 of languages: `write` and `check` (a file, with every problem at its line), `run` and `query`
 (FHIRPath, CQL, FHIR search, views, SQL), `explain`, `describe`, `apply` (any FHIR operation),
-and `stage` and `commit` — validated writes that record who changed what, and why.
+and `stage` and `commit` (validated writes that record who changed what, and why).
 
 For an MCP client (Claude Code, Claude Desktop, any other), the package is the server:
 
@@ -230,8 +237,8 @@ print(fhir.elm(library)["library"]["identifier"])
 ```
 
 `cql` answers one row per patient and one column per define; `elm` gives the library translated to ELM.
-A library's parameters are given by name, as Python values — a number, a `date` or `datetime`, a
-tuple of two for an Interval — or as CQL text; `over` asks for one patient:
+A library's parameters are given by name, as CQL text or as Python values: a number, a `date` or
+`datetime`, a tuple of two for an Interval. `over` asks for one patient:
 
 ```python
 from datetime import date
@@ -397,7 +404,8 @@ Provenance is written from here. Without `remote=True` the commit is refused and
 
 Values are FHIR JSON, and you can give objects instead. Anything that writes itself as JSON goes
 in as it is: a pydantic model (so `fhir.resources`, and models of your own), a dataclass,
-`fhirclient`'s models. `model=` gives an answer back as objects.
+`fhirclient`'s models. `model=` gives an answer back as objects. The examples here need
+`pip install pydantic fhir.resources`.
 
 ```python
 from fhir.resources.R4B.humanname import HumanName
@@ -447,7 +455,7 @@ ann
 
 pydantic checks the shape a model declares. FHIR asks more: a code its value set holds, the
 rules of the base specification, whatever a profile adds. `agentfhir.pydantic` runs the
-toolkit's validation, and FHIRPath, where pydantic runs its own, and what is wrong is a pydantic
+engine's validation, and FHIRPath, where pydantic runs its own, and what is wrong is a pydantic
 `ValidationError` whose `loc` is the element:
 
 ```python
@@ -496,8 +504,8 @@ datatype too (`Patient.name[0].given[1]` is `("name", 0, "given", 1)`).
 Where you have no class, the engine makes one from the definition itself: a resource type, a
 profile of an implementation guide in context, or a profile you wrote. A field for each element
 under its FHIR name, a list where it repeats, required where the definition requires it, a
-`Literal` where a required binding allows a few codes — and what a profile assigns is already
-there, so it need not be said:
+`Literal` where a required binding allows a few codes. What a profile assigns is already there, so
+it need not be said:
 
 ```python
 import json
@@ -577,7 +585,9 @@ out as FHIR names it. A choice is read by its own name: `observation.value` is w
 as that value; so does a required element whose class is settled entirely (a category that must
 be exactly one coding), and a list whose required entries are. `Model.fhir_slices[element][name]` is the class of one named entry of a list, made from
 the slice's own rules; for an extension the profile names, it is made from the extension's own
-definition, with its url already there. With US Core in context:
+definition, with its url already there. Here US Core is in context. Its package file is downloaded
+from `https://packages.fhir.org/hl7.fhir.us.core/9.0.0`, saved as `hl7.fhir.us.core.tgz`, and given by
+its path:
 
 ```py
 core = "http://hl7.org/fhir/us/core/StructureDefinition/"
@@ -795,7 +805,7 @@ Most Python libraries for FHIR do one job. The other standard tools are Java or 
 | a class for each resource type | yes, and for a profile | — | yes |
 
 What a check catches, in one published US Core example with one mistake planted in it
-(`python bench/validation.py`):
+(`python bench/validation.py`, in a source checkout's `clients/python`):
 
 | Planted mistake | agentfhir | fhir.resources | HL7's validator (Java) |
 |---|---|---|---|
@@ -824,11 +834,12 @@ The engine is a native binary in a process of its own, and each call crosses to 
 - **Disk.** The first validation on a machine unpacks FHIR's definitions into your cache directory
   (27 MB for R4). `FHIR_CACHE_DIR` moves it; `FHIR_PACKAGE_CACHE=0` keeps it in memory.
 
-`python bench/compare.py` measures it on your machine.
+`python bench/compare.py`, in a source checkout's `clients/python`, measures it on your machine.
 
 ## In a notebook
 
-`%load_ext agentfhir.jupyter` adds a cell magic for each language. What a cell defines stays
+`%load_ext agentfhir.jupyter` adds a cell magic for each language (with pandas, a table shows as a
+DataFrame). What a cell defines stays
 for the cells after it, so a profile written in one cell is what a later cell validates against,
 and a view written in one is a table the next joins.
 
@@ -927,8 +938,8 @@ A `Table` has `.rows`, `.columns`, `.notes`, `.column(name)`, `.to_pandas()`, `.
   other processes, for R5 and for R6 (its fourth ballot, 6.0.0-ballot4). R4 (4.0.1) is the
   default.
 - Numbers pass through JSON, so a decimal written `1.50` arrives as `1.5`.
-- A wheel carries the FHIR R4, R5 and R6 core packages. An implementation guide is given by its
-  package file: `FhirContext(packages=["hl7.fhir.us.core-6.1.0.tgz"])`.
+- A wheel carries the FHIR R4, R5 and R6 core packages. An implementation guide is given by the
+  path of its package file: `FhirContext(packages=["hl7.fhir.us.core.tgz"])`.
 
 ## From a source checkout
 

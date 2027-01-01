@@ -65,7 +65,14 @@
   (define flag? (lambda (name) (and (member name args) #t)))
   (define ig (car args))
   (define package (guide-package ig))
-  (define db (opt "--db" (path->string (make-temporary-file "fhir-ig-~a.db"))))
+  (define db (opt "--db" #f))
+  ;; no --db: a store in a temporary file, gone when the server stops
+  (unless db
+    (set! db (path->string (make-temporary-file "fhir-ig-~a.db")))
+    (void (plumber-add-flush! (current-plumber)
+                              (lambda (_) (for ([suffix (in-list '("" "-wal" "-shm"))])
+                                            (define f (string-append db suffix))
+                                            (with-handlers ([exn:fail? void]) (when (file-exists? f) (delete-file f))))))))
   (define port (string->number (opt "--port" "8080")))
   (define offset (let ([o (opt "--tz-offset" #f)])
                    (cond [(and o (regexp-match #px"^([+-])([0-9]{2}):([0-9]{2})$" o))
@@ -104,7 +111,7 @@
          (let ([refusals (dynamic-require 'fhir/store/build 'build-refusals)])
            (lambda (js previous data) (refusals built js previous data)))))
   (define srv
-    (with-handlers ([exn:fail:user? (lambda (e) (eprintf "serve-ig: ~a\n" (exn-message e)) (exit 2))])
+    (with-handlers ([exn:fail:user? (lambda (e) (eprintf "serve-ig: ~a\n" (regexp-replace #rx"^serve-ig: " (exn-message e) "")) (exit 2))])
       (make-ig-server store (ig-package-path package) #:validate? (not (flag? "--no-validate")) #:rules rules
                       #:url (format "http://localhost:~a" port)
                       #:capability (opt "--capability" #f) #:offset offset #:topics topics
@@ -201,6 +208,10 @@
   (printf "(what an operation answers is checked when it runs: serve it and call each once)\n"))
 
 (define (cmd-serve file port-str [store #f] #:log? [log? #f])
+  ;; the language's reader: the downloaded tools carry no Racket to compile a module with
+  (unless (with-handlers ([exn:fail? (lambda (_) #f)]) (module-declared? 'fhir/capability/lang/reader #t))
+    (eprintf "fhir-server: a server declared in #lang fhir/capability needs the source install: https://oloveluck.github.io/fhir/#(part._source)\n")
+    (exit 2))
   (define serve-app (dynamic-require 'fhir/http/server 'serve-app))
   ;; --store: every resource declared without a repository lives in that SQLite FHIR store
   (define app (parameterize ([(dynamic-require 'fhir/capability/runtime 'current-repository-factory)

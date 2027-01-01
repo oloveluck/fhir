@@ -19,14 +19,14 @@ A patient, a lab result, a prescription are each a small JSON document called a 
 and the standard says exactly what each one may contain: which fields, how many of each, what a date
 or a code must look like.
 
-Every tool in this family has to do the same few things with resources: read one, check that each
-value is what FHIR says it must be, write it back out unchanged, and say where a mistake is. This
-package is where that is done, once, for the three FHIR versions in use (R4, R5 and R6). The
-languages and tools (@tt{fsh}, @tt{cql}, @tt{fml}, the validator, the server) are built on it.
+Every tool in this family reads resources, checks their values, writes them back unchanged and says
+where a mistake is. This package does that for all of them, for FHIR R4, R5 and R6.
 
-You will rarely use it directly. If you only use the command-line tools, it is installed with them
-and works underneath; @secref["cli-only"] is all you need from this page. If you write programs in
-Racket, this is the library you program against, and the rest of the page is for you.
+If you use the command-line tools, @secref["cli-only"] is all you need from this page. If you write
+programs in Racket, this is the library you program against, and the rest of the page is for you. That
+part needs Racket and the packages installed from source, as the
+@hyperlink["https://oloveluck.github.io/fhir/"]{front page} describes; its commands begin with
+@tt{raco}.
 
 Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR languages and tools.
 
@@ -35,8 +35,10 @@ Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR
 @section{What you can do with it}
 
 @itemlist[
-@item{@bold{Read the guides from the command line}: @tt{fhir guide} prints the family's
-guides, one per language and one for FHIR itself (@secref["cli-only"]).}
+@item{@bold{Print a cheat sheet} for a language, or for FHIR itself: @tt{fhir guide}
+(@secref["cli-only"]).}
+@item{@bold{Get a published guide and everything it depends on}: @tt{fhir fetch}
+(@secref["cli-only"]).}
 @item{@bold{Start a small project from a template} and @bold{check every language file in a folder
 in one run}: @tt{raco fhir new pipeline} and @tt{raco fhir check-files} (@secref["modules"]).}
 @item{@bold{Write a resource as a checked form}: in @hash-lang[] @tt{fhir/r6} a misspelt field, a
@@ -53,16 +55,16 @@ text, as JSON or as a FHIR resource (@secref["diagnostics"]).}]
 @section[#:tag "cli-only"]{If you only use the command-line tools}
 
 Install the tools as the @hyperlink["https://oloveluck.github.io/fhir/"]{family's front page}
-describes. This package comes with them; there is nothing to set up. Three things on this page are
-worth knowing.
+describes. The @tt{fhir} command comes with them.
 
 @bold{The guides.} @tt{fhir guide} lists them, and @tt{fhir guide <topic>} prints one.
-They are written to be read quickly: a cheat sheet, a worked example, the common problems.
+Each has a cheat sheet, a worked example and the common problems.
 
 @verbatim{
 $ fhir guide
 fhir  FHIR for agents: which resource holds which fact, the shapes that recur (codes, quantities, references, choice elements), the usual code systems, links to the specification
-workspace  The workspace: files, the tools (write, check, run, query, explain, describe, apply, stage, commit), which language for which question, workspace.yaml
+data  Reading a FHIR store in one page: what a type holds, a patient as of a time, words to codes, search (chains, profiles, counts), rows, FSH answers, SQL
+…
 fsh  FHIR Shorthand: profiles, extensions, value sets, examples; cheat sheet, worked example, links to the FSH specification
 cql  Clinical Quality Language: patient logic and cohorts; cheat sheet, worked example, links to the CQL specification and reference
 …
@@ -71,6 +73,17 @@ cql  Clinical Quality Language: patient logic and cohorts; cheat sheet, worked e
 A guide's examples can be saved as files: @litchar{fhir guide racket --blocks} lists the code
 blocks of the @tt{racket} guide, and @litchar{fhir guide racket --block minimal > main.rkt} saves the
 one named @tt{minimal}. A block is asked for by its name or its number.
+
+@bold{Published guides.} @tt{fhir fetch <package> [version]} gets an implementation guide and every
+package it depends on from packages.fhir.org, and puts them where the other commands look. After this
+one, @tt{fhir-validate --package hl7.fhir.au.core} works:
+
+@verbatim{
+$ fhir fetch hl7.fhir.au.core 2.0.0
+fetched hl7.fhir.au.core 2.0.0 (0.6 MB)
+fetched hl7.fhir.au.base 6.0.0 (0.8 MB)
+…
+}
 
 @bold{One way of reporting a mistake.} Every tool in the family says where a problem is in the same
 form: the file, the line and the column, the message, then the line itself with a marker under the
@@ -93,11 +106,10 @@ The other commands of @tt{fhir} are in @secref["cli"].
 
 @section[#:tag "first"]{A first example}
 
-This example writes one resource and has it checked. It needs Racket.
+This example writes one resource and has it checked.
 
-@bold{1. Install} as the @hyperlink["https://oloveluck.github.io/fhir/"]{front page} describes. Of
-the packages it installs, this page needs two: @tt{fhir} (this one, which depends on nothing but
-Racket itself) and @tt{fhir-spec} (the FHIR specification as HL7 publishes it, which the tools read).
+@bold{1. Install} Racket and the packages from source, as the
+@hyperlink["https://oloveluck.github.io/fhir/"]{front page} describes.
 
 @bold{2. Write a resource.} FHIR resources are usually written as JSON. Here you write one as a
 @italic{form} instead: the same content, with parentheses, in a file whose first line names the
@@ -132,8 +144,7 @@ patient.fhir6:3:36: Patient: "florp" is not in the required value set for Patien
 
 The same happens for a field FHIR does not define (@tt{Patient: unknown field Patient.actve}), a
 date that is no date (@tt{Patient: invalid date value: "1974-02-30"}), a required field left out,
-or a field given twice. Nothing has to run for these to be found: they are caught when the file is
-built.
+or a field given twice. They are caught when the file is built, before anything runs.
 
 @bold{5. Use it from a program.} The file is also a Racket module. Another program requires it and
 gets the resource as a value:
@@ -147,8 +158,8 @@ gets the resource as a value:
 
 @section[#:tag "cli"]{The command line}
 
-@tt{fhir} is this package's command. Half of it is for anyone, half for people who maintain
-the package.
+Commands written with @tt{raco} need the source installation. The last three are for people who
+maintain the package.
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @bold{command} @bold{what it does})
@@ -157,13 +168,19 @@ the package.
       (list @tt{raco fhir new tests [dir]} @elem{the template's @tt{tests.rkt} alone, to put beside files of your own})
       (list @tt{raco fhir check-files [dir|file …]} @elem{every @tt{#lang} @tt{.fsh}, @tt{.map}, @tt{.cql} and @tt{.vcl} file compiled, each one's problem at its line, in one run})
       (list @tt{fhir fetch <package> [version]} @elem{a published package (an implementation guide) and everything it depends on, from packages.fhir.org, put where the other commands find it; @litchar{--into dir} says where})
+      (list @tt{fhir language <guide> [word]} @elem{the words an implementation guide defines, or one word with its elements and a form to start from; @litchar{--form r.json} writes a resource in them (@secref["forms"])})
       (list @tt{fhir roundtrip file.json [Type]} "read one resource and write it back; a quick test that it is well-formed FHIR")
       (list @tt{fhir snapshot sd.json} @elem{a profile with its @italic{snapshot} filled in (@secref["words"])})
-      (list @tt{raco fhir roundtrip-tck [r4|r5]} "for maintainers: read and write back every resource HL7 publishes for that version")
-      (list @tt{raco fhir regen [r6|r4|r5|all]} "for maintainers: regenerate the FHIR types from the specification")
-      (list @tt{raco fhir check [r6|r4|r5|all]} "for maintainers: the generated types on disk equal a fresh generation"))]
+      (list @tt{raco fhir roundtrip-tck [r4|r5|r6]} "read and write back every resource HL7 publishes for that version")
+      (list @tt{raco fhir regen <target>} @elem{regenerate what is generated from the specification and from guides; @litchar{--help} lists the targets, and @tt{all} is every one})
+      (list @tt{raco fhir check <target>} "the generated files on disk equal a fresh generation"))]
 
-@tt{roundtrip} reads strictly, with the R6 types: an element FHIR does not define is refused.
+@tt{roundtrip} and @tt{snapshot} take @litchar{--fhir-version 4.0.1}, @litchar{5.0.0} or
+@litchar{6.0.0}. Without it, @tt{roundtrip} reads with the R6 types and @tt{snapshot} with the version
+the profile states, else R5.
+
+@tt{roundtrip} reads strictly: an element FHIR does not define is refused. Here @tt{odd.json} is a
+Patient with a @tt{colour}:
 
 @verbatim|{
 $ fhir roundtrip odd.json
@@ -173,18 +190,8 @@ roundtrip: parse failed: Patient: unknown field colour (see https://build.fhir.o
 To check a resource against FHIR's rules in full (allowed codes, required fields, a profile), use
 @tt{fhir-validate}, the validator's own command.
 
-@tt{snapshot} needs the @tt{fhir-spec} package, and looks the profile's base up in the R5
-specification. It prints the profile again with every element spelt out: a profile that changes one
+@tt{snapshot} prints the profile again with every element spelt out: an R5 profile that changes one
 element of Patient comes back with all 45.
-
-Exit codes are the family's: 0, 1 for a problem found (a resource that does not parse, generated
-files that differ), 2 for a wrong call, which prints one line and the usage:
-
-@verbatim{
-$ fhir roundtrip nope.json
-fhir roundtrip: no such file: nope.json
-usage: fhir roundtrip <file.json> [Type]
-}
 
 Turning FHIR JSON into FHIR Shorthand is the @tt{fsh} package's (@litchar{fsh --decompile}).
 
@@ -239,6 +246,33 @@ loose.sd:3:20: profile: name: min 0 loosens base min 1 (a profile may only narro
 This covers how many values a field has, nothing more. Real profiles (fixed values, bindings to
 value sets, slices, invariants) are written in FHIR Shorthand, with the
 @hyperlink["https://oloveluck.github.io/fsh/"]{fsh} package.
+
+@subsection{A guide's own words: @hash-lang[] @tt{fhir/ig}}
+
+A published guide can be a language too. Its profiles are the forms, the names of its slices are
+words, and what it fixes need not be written. This file, @tt{bp.rkt}, is a US Core blood pressure:
+
+@racketmod[#:file "bp.rkt" #,(tt "fhir/ig hl7.fhir.us.core")
+(us-core-blood-pressure
+  (id "bp1")
+  (status final)
+  (subject (reference "Patient/ann"))
+  (effectiveDateTime "2026-01-05")
+  (systolic (valueQuantity (value 120) (unit "mmHg")))
+  (diastolic (valueQuantity (value 80) (unit "mmHg"))))]
+
+@tt{racket bp.rkt} prints the whole Observation, 66 lines of JSON. A mistake stops the build at its
+place, and so does a resource that breaks the guide's rules:
+
+@verbatim{
+bp.rkt:5:11: fhir/ig build error: `status` is "finl", which is not one of its codes (did you mean `final`?): registered, preliminary, final, amended, corrected, cancelled, entered-in-error, unknown
+ 5 |   (status finl)
+   |           ^^^^
+}
+
+@tt{fhir language hl7.fhir.us.core} lists the guide's words, and @tt{fhir language hl7.fhir.us.core
+us-core-blood-pressure} shows one of them. The resource is of the FHIR version the guide is written
+for, here R4. This language comes with the @tt{fhir-validation} package.
 
 @section[#:tag "json"]{Reading and writing FHIR JSON}
 
@@ -307,16 +341,14 @@ are a module you load; the family calls the set of them a @italic{tower}.
       (list "R5 (5.0.0)" @racket[(require fhir/r5/schemas)] "the same")
       (list "R6 (6.0.0-ballot4)" @racket[(require fhir/r6/types)] @elem{the same, and the forms of @hash-lang[] @tt{fhir/r6}}))]
 
-Load one version in a program. The types are known by name (@tt{Patient}, @tt{Observation}), so a
-second version loaded into the same process would replace the first one's.
+Load one version in a program: the types are known by name (@tt{Patient}), so a second version would
+replace the first one's.
 
 Each version also brings its operation definitions as data (@tt{fhir/r4/operations},
 @tt{fhir/r5/operations}, @tt{fhir/r6/operations}) and the code lists FHIR fixes (@tt{terminology}),
 which is how @racket[(gender "florp")] is caught.
 
-All of this is generated from the specification HL7 publishes, and never edited by hand:
-@tt{raco fhir regen} writes it and @tt{raco fhir check} confirms that what is on disk is what a
-fresh generation gives.
+All of this is generated from the specification HL7 publishes (@tt{raco fhir regen}).
 
 @section[#:tag "operations"]{Operations as functions}
 
@@ -365,7 +397,10 @@ makes the name known; without it you get @tt{no operation $validate is registere
       (list @elem{@tt{$validate}, and @racket[ensure-valid]} @tt{fhir/conformance/operations} "fhir-validation")
       (list @elem{@tt{$expand}, @tt{$validate-code}, @tt{$lookup}, @tt{$subsumes}, @tt{$find-matches}, @tt{$translate}, @tt{$closure}} @tt{fhir/terminology/operations} "fhir-tx")
       (list @tt{$transform} @tt{fml/operations} "fml")
-      (list @tt{$evaluate-measure} @tt{cql/measure} "cql")
+      (list @elem{@tt{$populate}, @tt{$assemble}, @tt{$extract}} @tt{fhir/questionnaire/operations} "fhir")
+      (list @tt{$apply} @tt{fhir/reasoning/operations} "fhir")
+      (list @elem{@tt{$evaluate-measure}, @tt{$collect-data}, @tt{$care-gaps}} @tt{cql/measure} "cql")
+      (list @elem{@tt{Library/$evaluate}, @tt{$cql}} @tt{cql/operations} "cql")
       (list @elem{@tt{$sql-run}, @tt{$sql-export}} @tt{sql-on-fhir/operations} "sql-on-fhir"))]
 
 @tt{$validate} answers with a report whether or not the resource is valid. @racket[ensure-valid] is
@@ -387,7 +422,7 @@ answers with over HTTP, and you can add your own: @racket[make-operation] and
 @section[#:tag "finding"]{How definitions and data are found}
 
 A profile, a value set, a map: each has a web address, its @italic{canonical url}, and everything
-that refers to it uses that address. Nothing is fetched from the address; it is a name. When an
+that refers to it uses that address. The address is a name; nothing is fetched from it. When an
 operation needs the definition behind one, it looks in three places, in this order.
 
 @itemlist[
@@ -414,7 +449,7 @@ is enough for its definitions to be found by address. You can register resources
 Two sources that define the same address differently are an error naming both.}
 @item{@bold{The published packages}: @racket[current-sd-packages]. FHIR itself and each
 Implementation Guide are published as a @italic{package}, a @tt{.tgz} file. By default this is the
-R5 specification. To validate against a published guide, name its package, then the FHIR version it
+specification of the FHIR version your program loaded, else R5. To validate against a published guide, name its package, then the FHIR version it
 is built on:
 
 @racketblock[
@@ -426,9 +461,8 @@ is built on:
 (code:comment "  Patient.identifier minimum required = 1, but found 0")
 ]
 
-@racket[spec-package-path] finds a package by file name in the @tt{fhir-spec} package, in the
-directories of @racket[current-package-directories], and in those the environment variable
-@tt{FHIR_PACKAGE_PATH} names.}]
+@racket[spec-package-path] finds a package by file name: one that comes with the tools, one
+@tt{fhir fetch} got, or one in a directory the environment variable @tt{FHIR_PACKAGE_PATH} names.}]
 
 @section[#:tag "modules"]{Language files as modules}
 
@@ -533,22 +567,18 @@ offers there is a second contract defined here (@tt{fhir/lang/workspace}). The g
 @section[#:tag "limits"]{Limits}
 
 @itemlist[
-@item{@bold{Forms are for R6 only.} R4 and R5 can be read, written, navigated and validated; there
-is no @tt{#lang fhir/r4} or @tt{fhir/r5} to write them as forms.}
-@item{@bold{One FHIR version per program.} Types are registered by name, so two versions loaded
-together would replace each other's.}
+@item{@bold{Forms are for R6 only.} R4 and R5 can be read, written, navigated and validated, and written
+in a guide's words with @tt{#lang fhir/ig}; there is no @tt{#lang fhir/r4} or @tt{fhir/r5}.}
+@item{@bold{One FHIR version per program} (@secref["versions"]).}
 @item{@bold{JSON only.} FHIR's XML form is not read or written, here or anywhere in the family.}
-@item{@bold{A mistake in a @tt{.fhir6} file is named, not located.} The message says which field
-and which value are wrong; it does not give the line.}
 @item{@bold{Fixed code lists.} A code is checked as the file builds only where FHIR requires a list
 whose codes the specification itself spells out. A list defined by a rule, or one that draws on
 another list, is not checked at that stage.}
 @item{@bold{@hash-lang[] @tt{fhir/sd}} narrows how many values a field has. It does not write a
 StructureDefinition resource; FHIR Shorthand does.}
 @item{@bold{Snapshots.} Generating a snapshot merges the profile's changes over its base, places
-named slices and expands the datatypes the profile reaches into. It does not handle a slice of a
-slice, work out a discriminator that is not stated, expand the slices of a choice element, or follow
-a @tt{contentReference}.}]
+named slices and expands the datatypes the profile reaches into. It does not work out a discriminator
+that is not stated, or fill in an element defined as another one (a @tt{contentReference}).}]
 
 @section[#:tag "words"]{Words used here}
 
@@ -587,9 +617,8 @@ file names the language it is written in.}]
 Against what HL7 publishes, not only its own examples:
 
 @itemlist[
-@item{Every resource in the R5 and R4 core packages is read into the typed model and written back
-unchanged: 2968 and 4581 resources, and HL7's 77 and 72 test examples. @tt{raco fhir roundtrip-tck}
-runs it.}
+@item{Every resource in the R4, R5 and R6 core packages is read into the typed model and written back
+unchanged: 4,581, 2,968 and 2,805 resources.}
 @item{Every example two published guides ship (US Core 9.0.0 and the International Patient Summary
 2.0.1) reads and writes back: 274 of 274.}
 @item{Generated snapshots are compared, element by element, with the ones HL7's test cases expect:
@@ -597,8 +626,8 @@ runs it.}
 @item{The generated types are regenerated and compared byte for byte with what is committed
 (@tt{raco fhir check}).}]
 
-The repository's @tt{TESTING.md} has the whole table for this repository's packages, and names the
-cases that differ.
+The repository's @hyperlink["https://github.com/oloveluck/fhir/blob/main/TESTING.md"]{@tt{TESTING.md}}
+has the whole table, and names the cases that differ.
 
 @section{Reference}
 
@@ -770,10 +799,11 @@ file name before parsing.}
 @defmodule[fhir/spec-package]
 
 @defproc[(spec-package-path [file string?] [#:optional? optional? boolean? #f]) (or/c path? #f)]{
-A package by file name (@racket["hl7.fhir.r5.core.tgz"]): @racket[current-package-directories] first,
-then the @tt{fhir-spec} collection, the directories @tt{FHIR_PACKAGE_PATH} names, and
-@tt{share/fhir-packages} beside a standalone tool. Missing is an error unless @racket[optional?].}
-@defparam[current-package-directories dirs (listof path-string?)]{Directories of packages searched before @tt{fhir-spec}, for fetched IGs.}
+A package by file name (@racket["hl7.fhir.r5.core.tgz"]): in @racket[current-package-directories]
+first, then in @tt{fhir-spec}. Missing is an error unless @racket[optional?].}
+@defparam[current-package-directories dirs (listof path-string?)]{Directories of packages searched
+before @tt{fhir-spec}. At the start: those @tt{FHIR_PACKAGE_PATH} names, @tt{share/fhir-packages}
+beside a standalone tool, and the one @tt{fhir fetch} writes to.}
 @defproc[(spec-package-available?) boolean?]{Is @tt{fhir-spec} installed.}
 
 @subsection[#:style 'unnumbered]{@tt{fhir/package-set}}
@@ -818,7 +848,7 @@ The candidates near enough to be what was meant, closest first; none when nothin
 
 @defparam[current-sd-packages packages (or/c #f (listof path-string?))]{
 The packages (.tgz) profiles, value sets and code systems resolve from, in priority order: an IG, its
-dependencies, then core. @racket[#f] means @tt{fhir-spec}'s R5 core. The validator, the terminology
+dependencies, then core. @racket[#f] means the core package of the FHIR version loaded, else R5's. The validator, the terminology
 service and the FSH compiler all read it.}
 @defproc[(resolve-sd-raw [ref string?]) (or/c hash? #f)]{A StructureDefinition by canonical (a @tt{|version} is dropped), name, id or bare type code.}
 @defproc[(resolve-canonical-raw [type (or/c "CodeSystem" "ValueSet" "StructureDefinition" "StructureMap" "ConceptMap")] [ref string?]) (or/c hash? #f)]{
@@ -1080,7 +1110,7 @@ any of those files, as the editor holds them when they are open.}
 @defthing[language-ids (listof string?)]
 @defthing[extensions-by-language (hash/c string? (listof string?))]
 @defproc[(language-id-of [path path-string?]) (or/c string? #f)])]{
-The family's languages as data: @racket['("fsh" "cql" "fml" "vcl" "fhirpath")], each one's file
+The family's languages as data: @racket['("fsh" "cql" "fml" "vcl" "fhirpath" "ucum")], each one's file
 extensions, and the language of a file by its extension.}
 @defproc[(language-support [id string?]) (or/c lang-support? #f)]{The language's support, loaded on first use; @racket[#f] when its package is not installed.}
 @defparam[current-language-supports supports (hash/c string? lang-support?)]{Supports given by hand, consulted first: a test's stand-in, an embedder's own.}

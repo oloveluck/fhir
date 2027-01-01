@@ -97,7 +97,7 @@
 
 ;; repl-command : args -> void   exit 1 when a piped form failed
 (define (repl-command args)
-  (set-box! current-agent (or (getenv "FHIR_MCP_AGENT") "raco fhir-mcp repl"))
+  (set-box! current-agent (or (getenv "FHIR_MCP_AGENT") "fhir-mcp repl"))
   (with-workspace (only-flags "repl" (read-flags args)) (lambda (h tools) (exit (if (interact h) 0 1)))))
 
 ;; export-command : args -> void   the text export written, or (--check) compared
@@ -121,7 +121,7 @@
   (define name (car rest))
   (define arguments (call-arguments (cdr rest)))
   ;; who the trail names: the shell, unless FHIR_MCP_AGENT says who is at it
-  (set-box! current-agent (or (getenv "FHIR_MCP_AGENT") "raco fhir-mcp call"))
+  (set-box! current-agent (or (getenv "FHIR_MCP_AGENT") "fhir-mcp call"))
   (set-box! call-style 'shell)
   (with-workspace o
     (lambda (h tools)
@@ -142,7 +142,7 @@
   (define lines (for/list ([l (in-list (string-split text "\n"))]
                            #:unless (regexp-match? #px"^\\s*(#|$)" l))
                   (string-trim l)))
-  (set-box! current-agent (or (getenv "FHIR_MCP_AGENT") "raco fhir-mcp batch"))
+  (set-box! current-agent (or (getenv "FHIR_MCP_AGENT") "fhir-mcp batch"))
   (set-box! call-style 'shell)
   (with-workspace o
     (lambda (h tools)

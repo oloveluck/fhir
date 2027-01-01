@@ -128,8 +128,9 @@ In tests (the template's `tests.rkt` uses each):
 
 ## FHIR versions
 FSH: the nearest `sushi-config.yaml`'s `fhirVersion`, else 5.0.0. FML: R5 types (R4 sources read
-leniently, with a warning for what is dropped). Validation: R5 unless `current-sd-packages` names
-another core package; its error says which. CQL: FHIR 4.0.1. A Patient or most Observations are
+leniently, with a warning for what is dropped). Validation: the version whose types the program has loaded (R5
+when none, and after a map has run) unless `current-sd-packages` names another core package; its error
+says which. CQL: FHIR 4.0.1. A Patient or most Observations are
 written alike in R4 and R5, so the defaults work for them.
 
 More: the fhir-authoring skill (each `#lang` in detail), `fhir-examples/examples/intake-pipeline/`.

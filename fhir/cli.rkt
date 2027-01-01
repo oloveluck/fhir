@@ -115,6 +115,11 @@
 ;; examples/intake-pipeline: an FSH profile, an FML map, a CQL library and main.rkt) to start from;
 ;; the compiled/ folders are left behind. A rerun's agent copied it with a `racket -e` inside `cp`.
 (define templates '(("pipeline" "fhir-examples" "examples" "intake-pipeline")))
+;; from-the-examples : string -> void   where a template is when it is not installed (it is a Racket
+;; program, so it comes with a source install)
+(define (from-the-examples what)
+  (eprintf "new: ~a is in the fhir-examples repository. With a source install (https://oloveluck.github.io/fhir/#(part._source)):\n  git clone https://github.com/oloveluck/fhir-examples.git\n  raco pkg install --link --auto fhir-examples\n" what))
+
 ;; raco fhir new tests [dir] — the template's tests.rkt alone, beside files of one's own (it finds their
 ;; layout: the folder declaring a Profile, the one holding Instances, the QuestionnaireResponse json);
 ;; a rerun's agent generated the whole template to take this one file out of it
@@ -122,7 +127,7 @@
   (define src (with-handlers ([exn:fail? (lambda (_) #f)])
                 (collection-file-path "tests.rkt" "fhir-examples" "examples" "intake-pipeline")))
   (unless (and src (file-exists? src))
-    (eprintf "new: the tests are in the fhir-examples package: raco pkg install fhir-examples\n") (exit 1))
+    (from-the-examples "the tests") (exit 1))
   (define to (build-path dir "tests.rkt"))
   (when (file-exists? to) (eprintf "new: ~a already exists\n" (path->string to)) (exit 2))
   (make-directory* dir)
@@ -137,7 +142,7 @@
   (define src (with-handlers ([exn:fail? (lambda (_) #f)])
                 (apply collection-file-path "main.rkt" (cdr spec))))
   (unless (and src (file-exists? src))
-    (eprintf "new: the ~a template is in the fhir-examples package: raco pkg install fhir-examples\n" kind) (exit 1))
+    (from-the-examples (format "the ~a template" kind)) (exit 1))
   (when (or (file-exists? dir) (directory-exists? dir))
     (eprintf "new: ~a already exists\n" dir) (exit 2))
   (define-values (from _n _d) (split-path src))
@@ -182,8 +187,8 @@
 (define (cmd-check-files args)
   (for ([a (in-list args)] #:unless (or (file-exists? a) (directory-exists? a)))
     (usage-error "fhir" usages "check-files" (format "no file or directory ~a" a)))
-  (define files ((dynamic-require 'fhir/check-files 'files-to-check) (if (null? args) (list ".") args)))
-  (define check (dynamic-require 'fhir/check-files 'check-file))
+  (define files ((run-from-source "fhir check-files" 'fhir/check-files 'files-to-check) (if (null? args) (list ".") args)))
+  (define check (run-from-source "fhir check-files" 'fhir/check-files 'check-file))
   (define shown (lambda (p) (let ([r (path->string (find-relative-path (simplify-path (current-directory)) p))])
                               (if (regexp-match? #rx"^[.][.]/[.][.]/" r) (path->string p) r))))
   (define failed
@@ -290,7 +295,7 @@
                (lambda (as)
                  (define v (or (arg as 0) "r5"))
                  (unless (member v '("r4" "r5" "r6")) (usage-error "fhir" usages "roundtrip-tck"))
-                 (dynamic-require `(submod ,(string->symbol (string-append "fhir/tests/example-roundtrip-" v)) main) #f)))
+                 (run-from-source "fhir roundtrip-tck" `(submod ,(string->symbol (string-append "fhir/tests/example-roundtrip-" v)) main))))
           (cmd "snapshot" (lambda (given)
                             (define-values (release as) (version-option given "snapshot"))
                             (needs-file as)

@@ -23,7 +23,8 @@
 ;;; A Loaded is (loaded source label place resources): the open data source, what to call it, the
 ;;; place it was read from (#f for resources given), and the resources given (#f for a place).
 
-(require racket/contract racket/file racket/list racket/path racket/string json file/sha1
+(require (only-in fhir/package-set package-file)
+         racket/contract racket/file racket/list racket/path racket/string json file/sha1
          (only-in fhir/lang/workspace open-workspace workspace-config ws-config-fhir-version)
          (only-in fhir/release releases release-of release-named release-name release-version)
          (only-in fhir/data-source resources->data-source bundle-resources)
@@ -72,6 +73,8 @@
 ;; "6.0.0-ballot4" are one session: R6 is its fourth ballot).
 (define (open-session #:fhir-version [asked "4.0.1"] #:packages [packages '()])
   (define v (release-version (release-named asked #:who 'fhir-api)))
+  (for ([p (in-list packages)] #:unless (package-file p))
+    (raise-user-error 'fhir-api "no package ~a: give the path of its .tgz file, or the name of one that is installed (fhir fetch <name> gets one)" p))
   (session (make-temporary-file "fhir-api-~a" 'directory) v packages (make-hash) '() (make-hash) 0))
 
 (define (close-session! s)

@@ -20,7 +20,7 @@
 
 (require racket/list racket/string (only-in racket/os getpid)
          (only-in json jsexpr->string)
-         (only-in fhir/subcommands run-subcommands usage-error)
+         (only-in fhir/subcommands run-subcommands usage-error run-from-source)
          (only-in fhir/spec-package spec-package-path)
          (only-in fhir/release release-of release-name release-core-package load-release-types! fhir-version-choices fhir-version-list)
          (only-in fhir/sd/sd-index current-sd-packages)
@@ -161,7 +161,7 @@
                                   (or (string->number (option opts "--port" "8080")) (usage-error "fhir-tx" usages "serve" "--port needs a number"))
                                   (option opts "--url")))
          "tck"           (lambda (as) (parameterize ([current-command-line-arguments (list->vector as)])
-                                        (dynamic-require '(submod fhir/terminology/tests/run-tx main) #f))))
+                                        (run-from-source "fhir-tx tck" '(submod fhir/terminology/tests/run-tx main)))))
    args))
 
 (module+ test

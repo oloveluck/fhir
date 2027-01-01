@@ -40,6 +40,9 @@ InstanceOf: HbA1cResult
 ```
 $ fsh check clinic
 clinic/a1c.fsh:8:1: fsh validate error: instance ann-a1c: Observation.subject: minimum required = 1, but found 0 (no rule of ann-a1c writes `subject`) (constrained by profile HbA1cResult at line 4)
+ 8 | Instance: ann-a1c
+   | ^^^^^^^^^
+fsh check: 1 example, 1 with errors; 1 error, 0 warnings
 ```
 
 [See the same clinic in every language](https://oloveluck.github.io/fhir/#(part._languages)).

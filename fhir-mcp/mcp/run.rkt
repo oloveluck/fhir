@@ -38,7 +38,7 @@
                                                v)))))
 
 (define (support-for lang)
-  (or (workspace-support lang) (error 'run (format "the ~a package is not installed" lang))))
+  (or (workspace-support lang) (error 'run (not-installed lang))))
 
 ;; execute : hub language path|#f text options -> run-result
 (define (execute h lang path text opts)

@@ -26,7 +26,7 @@ import subprocess
 import threading
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
-from ._server import encode, start, stop
+from ._server import encode, package_argument, start, stop
 from .errors import FhirEngineNotFound, FhirProcessError, FhirUsageError
 
 __all__ = ["Workspace", "ToolResult"]
@@ -86,7 +86,7 @@ class Workspace:
         if data is not None:
             self._arguments += ["--data", os.fspath(data)]
         for package in packages:
-            self._arguments += ["--package", str(package)]
+            self._arguments += ["--package", package_argument(package)]
         if tools is not None:
             self._arguments += ["--verbs", ",".join(tools)]
         self._lock = threading.Lock()

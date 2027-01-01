@@ -32,9 +32,16 @@
           [else (string-split said)]))
   (and (pair? words) words))
 
+;; program-of-its-own? : -> boolean   is `fhir-mcp` a program here: one on the PATH, or this process
+;; itself (the downloaded tools, whose folder a new user may not have put on the PATH yet)
+(define (program-of-its-own?)
+  (define-values (_dir name _) (split-path (find-system-path 'run-file)))
+  (or (and (path? name) (regexp-match? #rx"^fhir-mcp(?:[.]exe)?$" (path->string name)))
+      (and (find-executable-path "fhir-mcp") #t)))
+
 (define (mcp-server-entry)
   (cond [(carried-command) => (lambda (words) (hasheq 'command (car words) 'args (append (cdr words) '("--workspace" "."))))]
-        [(find-executable-path "fhir-mcp") (hasheq 'command "fhir-mcp" 'args '("--workspace" "."))]
+        [(program-of-its-own?) (hasheq 'command "fhir-mcp" 'args '("--workspace" "."))]
         [else (hasheq 'command "raco" 'args '("fhir-mcp" "--workspace" "."))]))
 
 (define (workspace-yaml fhir-version)
@@ -54,6 +61,7 @@
   ;; the shell's way to the same guides and tools, by the command this installation has
   (define-values (guide tool)
     (cond [(carried-command) => (lambda (words) (let ([c (string-join words " ")]) (values (string-append c " guide") c)))]
+          [(program-of-its-own?) (values "fhir guide" "fhir-mcp")]
           [else (values "raco fhir guide" "raco fhir-mcp")]))
   (string-append "# FHIR workspace\n\n"
                  "This directory is a FHIR workspace served by the `fhir` MCP server (.mcp.json). Read the resource\n"

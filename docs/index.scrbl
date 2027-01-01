@@ -92,6 +92,9 @@ InstanceOf: HbA1cResult
 @verbatim|{
 $ fsh check clinic
 clinic/a1c.fsh:8:1: fsh validate error: instance ann-a1c: Observation.subject: minimum required = 1, but found 0 (no rule of ann-a1c writes `subject`) (constrained by profile HbA1cResult at line 4)
+ 8 | Instance: ann-a1c
+   | ^^^^^^^^^
+fsh check: 1 example, 1 with errors; 1 error, 0 warnings
 }|
 
 Add @tt{* subject = Reference(Patient/ann)} and the check passes.
@@ -186,8 +189,7 @@ The other tools:
       (list "fetch a published guide, or read a language’s cheat sheet" @hyperlink["fhir/index.html"]{fhir})
       (list "use all of it from Python" @hyperlink["fhir-api/index.html"]{agentfhir}))]
 
-Every tool prints its options with @tt{--help}. Some pages write a command as @tt{raco fsh}: that is
-the same tool installed from source, and @tt{fsh} takes the same options.
+Every tool prints its options with @tt{--help}.
 @hyperlink["https://oloveluck.github.io/fhir-examples/"]{fhir-examples} has programs that use several
 tools together.
 
@@ -461,7 +463,7 @@ raco pkg install --link --auto --batch --no-docs \
   fhir/fhir-site sql-on-fhir
 }
 
-Each tool is then a @tt{raco} command: @tt{raco fsh}, @tt{raco cql}. To make the standalone programs
+Each tool is then a @tt{raco} command with the same options: @tt{raco fsh}, @tt{raco cql}. To make the standalone programs
 yourself, run @tt{fhir/build-tools.sh dist}; they go in @tt{dist/bin}, and
 @tt{fhir/tools-smoke-test.sh dist} tries each one. The store needs SQLite 3.45 or newer, and
 @tt{fhir/release/build-sqlite.sh} builds one if yours is older.

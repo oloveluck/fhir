@@ -8,16 +8,15 @@
 
 @title{fhir-mcp: a FHIR workspace for an AI agent}
 
-An AI agent such as Claude can do real work with health data, if it has the right place to do it:
-somewhere to write things down, a way to check them, a store for the data, and a record of what it
-did. @tt{fhir-mcp} is that place. You say what you want ("record these lab results", "who has an
+@tt{fhir-mcp} gives an AI agent such as Claude a place to work with health data: files to write in, a
+checker, a store for the data, and a record of what it did. You say what you want ("record these lab results", "who has an
 HbA1c above 9 %?", "no result may be entered without a patient"); the agent writes it in one of
 FHIR's languages, the tools check it and run it, and every change to the data is kept with who made
 it, when, why and from what.
 
-The name: the @hyperlink["https://modelcontextprotocol.io"]{Model Context Protocol} (MCP) is the
-standard way an agent is given tools. This is an MCP server whose tools work on a
-@italic{workspace}, a folder on your machine.
+The @hyperlink["https://modelcontextprotocol.io"]{Model Context Protocol} (MCP) is the standard way an
+agent is given tools. This is an MCP server whose tools work on a @italic{workspace}, a folder on your
+machine. You can run the same tools yourself from the shell.
 
 Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR languages and tools.
 
@@ -42,7 +41,8 @@ what it was before.}
 @item{@bold{Convert data}: a filled-in form into a Patient, one shape into another, with a map.}
 @item{@bold{Publish definitions}: profiles, value sets and libraries with versions, kept in the same
 store, mirrored as text for git.}
-@item{@bold{Stand up a server}: a FHIR server over the same data, declared in a short file.}]
+@item{@bold{Stand up a server}: a FHIR server over the same data, declared in a short file. (This one
+needs the @hyperlink["https://oloveluck.github.io/fhir/#(part._source)"]{source install}.)}]
 
 @section[#:tag "first"]{A first example}
 
@@ -70,9 +70,13 @@ reads @tt{.mcp.json} and starts the server. For another client, the entry is:
     "fhir": { "command": "fhir-mcp",
               "args": ["--workspace", "/path/to/clinic"] } } }}|
 
+Each step below shows what you ask, what the agent writes, and the command that does the same from the
+shell. To follow without an agent, keep the @tt{.fsh} files beside @tt{clinic/} and run the commands
+inside it.
+
 @bold{4. Ask for something.} For example: @italic{"Record a patient, Ann Lee, born 25 December 1974,
 and her HbA1c of 9.4 % on 1 September 2025. It is from the lab report."} The agent writes the two
-resources in FHIR Shorthand:
+resources in FHIR Shorthand, here @tt{results.fsh}:
 
 @verbatim|{Instance: ann
 InstanceOf: Patient
@@ -92,25 +96,55 @@ InstanceOf: Observation
 It then @italic{stages} them, which checks each one and says what would change, and @italic{commits}
 the stage, which writes them:
 
-@verbatim|{stage  -> {"changes":[{"action":"create","resource":"Patient/ann"},
-                       {"action":"create","resource":"Observation/a1c-1"}],"errors":0, …}
-commit -> {"agent":"Dr Ng","reason":"entered from the lab report",
-           "written":[{"version":"Patient/ann/_history/1", …},
-                      {"version":"Observation/a1c-1/_history/1", …}], …}}|
+@verbatim|{$ fhir-mcp call stage fsh=@../results.fsh
+{"changes":[{"action":"create","resource":"Patient/ann"},
+            {"action":"create","resource":"Observation/a1c-1"}],"errors":0,
+ "next":"commit stage=stage-1 writes the 2 change(s) to the store fhir.db","stage":"stage-1"}
+$ fhir-mcp call commit stage=latest agent="Dr Ng" reason="entered from the lab report"
+{"agent":"Dr Ng", … "reason":"entered from the lab report","stage":"stage-1",
+ "written":[{"ok":true,"resource":"Patient/ann","status":"201 Created","version":"Patient/ann/_history/1"},
+            {"ok":true,"resource":"Observation/a1c-1","status":"201 Created","version":"Observation/a1c-1/_history/1"}]}}|
 
 @bold{5. Add a rule.} @italic{"An HbA1c must be between 3 and 20 %."} The agent writes a profile with
-that rule and puts it in force. From then on:
+that rule, here @tt{rule.fsh}:
 
-@verbatim|{stage (an HbA1c of 94 %) ->
-  "errors": ["bad.fsh:7: Observation: a1c-range: An HbA1c is between 3 % and 20 %
-              (found valueQuantity.value = 94)"]}|
+@verbatim|{Profile: A1cResult
+Parent: Observation
+Id: a1c-result
+* obeys a1c-range
 
-The change is refused. The message names the rule, the value it found, and the line that wrote it.
+Invariant: a1c-range
+Description: "An HbA1c is between 3 % and 20 %"
+Severity: #error
+Expression: "code.coding.where(system = 'http://loinc.org' and code = '4548-4').exists() implies (value.ofType(Quantity).value >= 3 and value.ofType(Quantity).value <= 20)"}|
 
-@bold{6. Correct something, and look back.} A result entered as 9.9 % should have been 8.9 %. The
-agent stages the correction (@tt{"changed": ["valueQuantity.value: 9.9 → 8.9"]}) and commits it
-with the reason. The history of that result (@tt{describe ref=Observation/a1c-2/_history}) then
-says, in short:
+Then it puts the rule in force:
+
+@verbatim|{$ fhir-mcp call write path=rule.fsh text=@../rule.fsh enforce:=true
+{ … "enforced":["Observation: http://example.org/fhir/StructureDefinition/a1c-result"], … "problems":[], … "written":true}}|
+
+From then on a result that breaks it is refused. Here @tt{bad.fsh} holds a second HbA1c of Ann's,
+@tt{a1c-2} on 3 November 2025, typed as 94 %:
+
+@verbatim|{$ fhir-mcp call stage fsh=@../bad.fsh
+{"changes":[{"action":"create","errors":["../bad.fsh:7: Observation: a1c-range: An HbA1c is between 3 % and 20 %
+  (found valueQuantity.value = 94)"],"resource":"Observation/a1c-2"}],"errors":1, …}}|
+
+The message names the rule, the value it found, and the line that wrote it.
+
+@bold{6. Correct something, and look back.} Say @tt{a1c-2} was stored as 9.9 %, and the report says 8.9.
+The agent writes only what changes, here @tt{fix.fsh}:
+
+@verbatim|{Instance: Observation/a1c-2
+* valueQuantity = 8.9 '%'}|
+
+It stages that and commits it with the reason:
+
+@verbatim|{$ fhir-mcp call stage fsh=@../fix.fsh
+{"changes":[{"action":"update","changed":["valueQuantity.value: 9.9 → 8.9"],"resource":"Observation/a1c-2"}],"errors":0, …}
+$ fhir-mcp call commit stage=latest agent="Dr Ng" reason="typing error: the report says 8.9"}|
+
+@tt{fhir-mcp call describe ref=Observation/a1c-2/_history} then says, in short:
 
 @verbatim|{version 2  Dr Ng  "typing error: the report says 8.9"  value: 9.9 → 8.9
 version 1  Dr Ng  "November result"                    created}|
@@ -186,11 +220,11 @@ The file's ending says which language it is in.
       (list @tt{*.fhirpath} "one FHIRPath expression" "its value over each resource" "the value of each part of it")
       (list @tt{*.vcl} "one VCL expression: a value set" "the codes it holds" "which part of it holds a given code")
       (list @elem{@tt{*.map}, @tt{*.fml}} "FHIR Mapping Language: a conversion" "each source converted, the result checked" "one conversion, its problems at the map's rules")
-      (list @tt{*.view.json} "a SQL on FHIR view: a table over resources" "its rows" "the rows one resource gives, and why")
+      (list @elem{@tt{*.sof}, @tt{*.view.json}} "a SQL on FHIR view: a table over resources" "its rows" "the rows one resource gives, and why")
       (list @tt{*.sql} "SQL, as SQL on FHIR writes it: CREATE VIEW makes a table over the views, a SELECT alone is a query" "the query's rows, with its parameters" "")
       (list @tt{*.json} "any FHIR resource" "its validation" "its problems")
       (list @tt{sushi-config.yaml} "the implementation guide" "what the workspace defines, as a list" "")
-      (list @tt{*.capability.rkt} "a FHIR server, declared" "the server, started over the workspace's store" "what it supports"))]
+      (list @tt{*.capability.rkt} "a FHIR server, declared (source install only)" "the server, started over the workspace's store" "what it supports"))]
 
 What one file defines, the others can use by its address: a CQL library reads a value set written
 in VCL; examples are checked against the profiles beside them; what a map produces is checked as it
@@ -198,18 +232,20 @@ is produced.
 
 @section[#:tag "reading"]{Data the agent has not seen}
 
-Most of the time the data is already there: a store loaded from a hospital's export, with codes
-and shapes nobody has described to the agent. Three questions find its way around, and each
-answer names the next call.
+Often the data is already there: a store loaded from a hospital's export, with codes and shapes nobody
+has described to the agent. @tt{fhir-server load fhir.db <folder>} loads FHIR JSON or a bulk export
+into the workspace's store. Three questions then show what is in it, and each answer names the next
+call. The answers here are from the example above, after a second patient, Bo Ruiz, and his result were
+added.
 
 @italic{What is here?}
 
 @verbatim|{$ fhir-mcp call describe ref=data
-{"data":"the SQLite store …/clinic/fhir.db (resources as JSONB; FHIR search; SQL)",
+{"data":"the SQLite store /home/you/clinic/fhir.db (resources as JSONB; FHIR search; SQL)",
  "next":"describe ref=\"data/<Type>\": what a type's resources hold (its codes with their names,
          references, dates, elements); query language=find text=\"<words>\": where a word occurs
          and the search that finds it",
- "resources":7,"types":{"AuditEvent":1,"Observation":3,"Patient":2,"Provenance":1}}}|
+ "resources":13,"types":{"AuditEvent":4,"Observation":3,"Patient":2,"Provenance":4}}}|
 
 @tt{describe ref=data/Observation} then says what the Observations hold: the codes they use with
 their names and how often (@tt{4548-4 "Hemoglobin A1c" ×3}), what they refer to, the span of their
@@ -243,23 +279,23 @@ and @tt{total}, every match. @tt{fhir guide data} is the one page an agent reads
 @section[#:tag "tables"]{Tables over the data}
 
 Some questions are easier asked of a table. A @italic{view} (a SQL on FHIR ViewDefinition) turns
-one kind of resource into rows; a @tt{.sql} file holds SQL as the SQL on FHIR standard writes it:
-@tt{CREATE VIEW} makes a table over the views, for what a single view cannot say, such as a join.
-Here two views, each a few lines of JSON, give the HbA1c results and the patients, and a SQL view
-joins them:
+one kind of resource into rows. It is written in a @tt{.sof} file, whose columns are FHIRPath
+expressions, or as the standard's JSON. A @tt{.sql} file holds plain SQL over the views: @tt{CREATE
+VIEW} there makes a table that a single view cannot, such as a join.
+Here two views give the HbA1c results and the patients, and a SQL view joins them:
 
-@verbatim|{$ cat a1c.view.json
-{"resourceType": "ViewDefinition", "name": "a1c", "status": "active", "resource": "Observation",
- "where": [{"path": "code.coding.where(system = 'http://loinc.org' and code = '4548-4').exists()"}],
- "select": [{"column": [
-   {"name": "patient", "path": "subject.getReferenceKey(Patient)"},
-   {"name": "date", "path": "effective.ofType(dateTime)"},
-   {"name": "value", "path": "value.ofType(Quantity).value"}]}]}
-$ cat patients.view.json
-{"resourceType": "ViewDefinition", "name": "patients", "status": "active", "resource": "Patient",
- "select": [{"column": [
-   {"name": "id", "path": "getResourceKey()"},
-   {"name": "name", "path": "name.first().given.first() + ' ' + name.first().family"}]}]}
+@verbatim|{$ cat a1c.sof
+CREATE VIEW a1c WITH (status = 'active') AS
+SELECT subject.getReferenceKey(Patient) AS patient,
+       effective.ofType(dateTime) AS date,
+       value.ofType(Quantity).value AS value
+FROM Observation
+WHERE code.coding.where(system = 'http://loinc.org' and code = '4548-4').exists()
+$ cat patients.sof
+CREATE VIEW patients WITH (status = 'active') AS
+SELECT getResourceKey() AS id,
+       name.first().given.first() + ' ' + name.first().family AS name
+FROM Patient
 $ cat latest_a1c.sql
 CREATE VIEW latest_a1c AS
 SELECT p.name, a.date, a.value
@@ -288,25 +324,27 @@ value
 6.1}|
 
 Each @tt{.sql} file is also what the standard defines: its SQL views and queries are SQLView and
-SQLQuery Libraries of the workspace, found by their canonicals. Over a store, a view's rows are computed once and kept until the data or the
-view changes, so a view over a million resources is slow the first time only. This is also how an
-agent works with data whose users think in a relational schema: it defines the schema's tables
-over the FHIR store once, and queries written for that schema then run as they stand.
-@tt{fhir guide tables} is the agent's page for it.
+SQLQuery Libraries of the workspace, found by their canonicals. Over a store, a view's rows are computed
+once and kept until the data or the view changes, so a view over a million resources is slow the first
+time only.
+
+If you already have queries written for a relational schema, the agent can define the schema's tables
+over the FHIR store once, and the queries then run as they stand. @tt{fhir guide tables} is the
+agent's page for it.
 
 @section[#:tag "changes"]{Saying only what changes}
 
-To change a stored resource the agent does not send the resource back. It names it and writes the
-rules that change:
+To change a stored resource the agent does not send the resource back. It names it (@tt{Type/id}) and
+writes the rules that change, as in the correction above. A rule can also add something:
 
-@verbatim|{$ cat ../fix.fsh
+@verbatim|{$ cat ../note.fsh
 Instance: Observation/a1c-2
 * valueQuantity = 8.7 '%'
 * note.text = "typing error: the report says 8.7"
-$ fhir-mcp call stage fsh=@../fix.fsh
+$ fhir-mcp call stage fsh=@../note.fsh
 {"changes":[{"action":"update","changed":["note: added [{\"text\":\"typing error: the report says 8.7\"}]",
  "valueQuantity.value: 8.9 → 8.7"],"resource":"Observation/a1c-2"}],"errors":0,
- "next":"commit stage=stage-2 writes the 1 change(s) to the store fhir.db","stage":"stage-2"}}|
+ "next":"commit stage=stage-6 writes the 1 change(s) to the store fhir.db","stage":"stage-6"}}|
 
 The rules are laid over the stored resource, the result is checked like any other change, and the
 record of the commit keeps the three lines as they were written. After the commit the table above
@@ -321,15 +359,14 @@ Putting it in force is one line in @tt{workspace.yaml} (@tt{profiles:}), or
 
 Once in force, a rule is applied whenever data is staged, so a change that breaks it cannot be
 committed. @tt{check data:=true} applies the rules to everything already stored and counts what
-breaks which rule: the way to find out what a new rule would catch. The workspace guide
-(@tt{fhir guide workspace}) has a cookbook of common rules, each one tested.
+breaks which rule, so you can see what a new rule would catch. The workspace guide
+(@tt{fhir guide workspace}) has a cookbook of common rules.
 
 @section{The record of every change}
 
 Each commit leaves two FHIR resources in the store beside the data: a @italic{Provenance}, which
 says which versions it wrote, who the agent was, the reason given, and the source text it wrote
-them from (kept whole, with its fingerprint); and an @italic{AuditEvent}, the plain log line that it
-happened. With @tt{audit: all} in the settings, every run and query leaves an AuditEvent too.
+them from (kept whole, with its SHA-1); and an @italic{AuditEvent}, a plain log entry. With @tt{audit: all} in the settings, every run and query leaves an AuditEvent too.
 
 Because the record is data, it can be asked about like any other:
 
@@ -338,8 +375,11 @@ Because the record is data, it can be asked about like any other:
 type,id,versionId,agent,reason,at
 Patient,ann,1,Dr Ng,entered from the lab report,../results.fsh:1
 Observation,a1c-1,1,Dr Ng,entered from the lab report,../results.fsh:14
-Observation,a1c-2,1,Dr Ng,November result,../good.fsh:7
-Observation,a1c-2,2,Dr Ng,typing error: the report says 8.9,../fix.fsh:7}|
+Observation,a1c-2,1,Dr Ng,November result,../november.fsh:7
+Observation,a1c-2,2,Dr Ng,typing error: the report says 8.9,../fix.fsh:2
+Patient,bo,1,Dr Ng,"Bo Ruiz registered, with his result",../bo.fsh:1
+Observation,bo-a1c,1,Dr Ng,"Bo Ruiz registered, with his result",../bo.fsh:14
+Observation,a1c-2,3,Dr Ng,typing error: the report says 8.7,../note.fsh:3}|
 
 @tt{trail} is one row for each version a commit wrote; @tt{at} is the file and line it came from.
 @tt{describe ref=Observation/a1c-2/_history} gives one resource's versions with what changed in each.
@@ -361,8 +401,7 @@ folder is up to date.
 
 @section{Guides the agent reads}
 
-The server carries guides written for an agent: short, dense, every example tested. An agent reads
-them as @tt{learn://<topic>}; you can print the same text with @tt{fhir guide <topic>}.
+The server carries short guides written for an agent. An agent reads them as @tt{learn://<topic>}; you can print the same text with @tt{fhir guide <topic>}.
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @tt{fhir} "FHIR itself: which resource holds which fact, the shapes that recur, the usual code systems")
@@ -371,12 +410,15 @@ them as @tt{learn://<topic>}; you can print the same text with @tt{fhir guide <t
       (list @tt{tables} "a relational schema defined over the data, as views and SQL")
       (list @elem{@tt{fsh}, @tt{cql}, @tt{fhirpath}, @tt{vcl}, @tt{fml}, @tt{sql-on-fhir}} "each language: a cheat sheet, a worked example, common problems")
       (list @tt{ig} "the implementation guide: definitions, versions, the store in git")
-      (list @tt{capability} "FHIR servers you declare")
+      (list @tt{session} @elem{the workspace as a Racket session (@secref["session"])})
+      (list @tt{capability} "FHIR servers you declare (source install only)")
       (list @tt{search} "FHIR search")
-      (list @tt{racket} "the same languages in a Racket program, with no server"))]
+      (list @tt{racket} "the same languages in a Racket program, with no workspace (source install only)"))]
 
-The @tt{fhir} skill in the repository (@tt{.claude/skills/fhir/SKILL.md}) is where an agent starts:
-which tool for which job, and a whole session from creating data to a table.
+The repository's
+@hyperlink["https://github.com/oloveluck/fhir/blob/main/.claude/skills/fhir/SKILL.md"]{@tt{fhir} skill}
+is where an agent without MCP starts: which tool for which job, and a whole session from creating data
+to a table.
 
 @section[#:tag "config"]{Settings: workspace.yaml}
 
@@ -418,11 +460,12 @@ Run them inside the workspace folder, or add @litchar{--workspace <dir>}. An arg
 @tt{name=value}; @tt{name=@"@"file} gives a file's contents; @tt{name:=<json>} gives a number, true or
 false, or a JSON object. A call that finds errors exits with status 1.
 
-The first call starts a background process for the workspace that answers the next ones: they take
-about a third of a second instead of one to four. It reads the workspace afresh for every call, so
-its answers are the ones a separate process would give, and it stops after five minutes without a
-call, when the workspace folder is removed, or when the installed code changes. Set
-@tt{FHIR_MCP_DAEMON=0} to run every call in a process of its own.
+With the downloaded tools each call takes two or three seconds, most of it starting the program. Put many
+calls in one @tt{batch}, which starts once.
+
+With the source install (@tt{raco fhir-mcp}) the first call starts a background process that answers
+the next ones in about a third of a second. It reads the workspace afresh for every call, so the answers
+are the same, and it stops after five minutes without one. Set @tt{FHIR_MCP_DAEMON=0} to turn it off.
 
 @section{Words used here}
 
@@ -437,9 +480,7 @@ call, when the workspace folder is removed, or when the installed code changes. 
 why, and that something happened.}
 @item{@bold{Implementation guide}: the named, versioned collection of a workspace's definitions.}
 @item{@bold{Canonical}: the web address that names a definition.}
-@item{@bold{View}: a SQL on FHIR ViewDefinition, which turns resources into the rows of a table.}
-@item{@bold{Census}: what @tt{describe ref=data} answers: the kinds of resource in the data, and
-for one kind its codes, references, dates and elements.}]
+@item{@bold{View}: a SQL on FHIR ViewDefinition, which turns resources into the rows of a table.}]
 
 @section{Limits}
 
@@ -449,8 +490,8 @@ for one kind its codes, references, dates and elements.}]
 '4.0.1'}, @tt{'5.0.0'} or @tt{'6.0.0-ballot4'}); one that names another is told so at its @tt{using}
 line. Only the 4.0.1 model is the reference CQL translator's: the other two are made here from the
 version's core package.}
-@item{R6 is FHIR's fourth ballot. A workspace runs in it, held by this project's own tests: no
-published guide or suite is written for R6 yet.}
+@item{R6 is not final: this is its fourth ballot, and no published guide or suite is written for it
+yet.}
 @item{Listing a value set's codes uses the code systems in the packages. SNOMED CT and LOINC are not
 shipped, so a value set defined by a rule over them cannot be listed, though one that lists its
 codes works.}
@@ -461,16 +502,16 @@ lists every path that differs, including what the new version leaves out.}
 @item{FHIR search follows one step of a chain (@tt{subject.name=…}, @tt{medication.code=…}) but
 not a reverse chain (@tt{_has}) or a longer one; such a search is refused rather than answered
 wrongly. The same question is a CQL library.}
-@item{A server declared in the workspace (@tt{*.capability.rkt}) runs in a process of its own and
-speaks FHIR R6; it stops when the workspace's server stops.}
+@item{A server declared in the workspace (@tt{*.capability.rkt}) is a Racket file, so it needs the source
+install. It runs in a process of its own, speaks FHIR R6, and stops when the workspace's server stops.}
 @item{Data kept as a folder of JSON files or on a FHIR server can be read, searched and written, but
 the history of versions and SQL over the stored resources themselves need the store
 (@tt{data: fhir.db}).}]
 
 @section{How it is tested}
 
-Every session in the guides and in the @tt{fhir} skill is replayed by a test exactly as written:
-the commands, and the answers they quote. Each rule in the cookbook is tested with a resource that
+The sessions in the guides and in the @tt{fhir} skill are replayed by tests: the commands, and the
+answers they quote. Each rule in the cookbook is tested with a resource that
 passes and one that is refused. A further test runs every command these documents name.
 
 @section{Reference}

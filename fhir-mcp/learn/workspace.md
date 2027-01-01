@@ -59,7 +59,7 @@ follow in "Correcting a stored resource".
 | `*.fhirpath` | one FHIRPath expression | its value over each resource it reads | `learn://fhirpath` |
 | `*.vcl` | one ValueSet Compose Language expression | the value set's expansion | `learn://vcl` |
 | `*.map`, `*.fml` | FHIR Mapping Language | each source resource transformed, the result validated | `learn://fml` |
-| `*.view.json` | a SQL on FHIR ViewDefinition | its rows | `learn://sql-on-fhir` |
+| `*.view.json`, `*.sof` | a SQL on FHIR view, as its ViewDefinition or as source text | its rows | `learn://sql-on-fhir` |
 | `*.sql` | SQL on FHIR's SQL: `CREATE VIEW name AS SELECT …` a table over the views (a join, the columns a schema asks for; `FROM fhir.<Type> t` reads a resource type); a `SELECT` alone a query, with `-- @param: name type` | the query's rows, with `parameters:={…}` (or the first view's) | `learn://tables` |
 | `*.capability.rkt` | a FHIR server (`#lang fhir/capability`): resources, interactions, search parameters, operations | the server, started over the workspace's store; its url | `learn://capability` |
 | `*.json` | any FHIR resource | a Measure is evaluated; anything else validated | — |
@@ -111,7 +111,7 @@ InstanceOf: Observation
   A resource whose type FHIR does not define is an error, not an unknown.
 
 ## Analysis: views, then SQL
-A ViewDefinition (`*.view.json`) turns resources into a table, one row per resource (or per
+A ViewDefinition (`*.view.json`, or `*.sof` as text) turns resources into a table, one row per resource (or per
 repetition, with `forEach`). `query("sql", "SELECT …")` then asks SQLite over those tables: each view
 by its file name or `name`, and each earlier result by its name and its number, so a CQL run's
 answer per patient joins with a view's columns. A run is named by its file (`diabetes.cql` ->
@@ -551,7 +551,7 @@ A created value's `at` is the rule that set it (`* valueQuantity = …`), else i
 A Provenance written by a commit (for a view of your own over Provenance; `trail` reads these): `target[n].reference`
 (`Type/id/_history/v`), `recorded`, `agent[0].who.display` (the client: `claude-code … via fhir-mcp`,
 `raco fhir-mcp call`, `FHIR_MCP_AGENT`, or commit's `agent`; an agent written as a reference —
-`agent="Practitioner/dr-ng"` — is `agent[0].who.reference`, and `trail.agent` reads either), `reason[0].text` (commit's `reason`; in R5, `why`),
+`agent="Practitioner/dr-ng"` — is `agent[0].who.reference`, and `trail.agent` reads either), `reason[0].text` (commit's `reason`; in R5 `authorization[0].concept.text`, in R6 `why`),
 `activity.coding[0].code` (`CREATE` or `UPDATE` when all are one), `entity[0].what.display` (the source
 file), `entity[0].what.identifier` (its SHA-1: system `urn:ietf:rfc:3174`) and `contained[0]` (a DocumentReference holding the source text:
 `content[0].attachment.data`, base64, and `.hash`). An AuditEvent: `action` (`C`, `U`, `E`),

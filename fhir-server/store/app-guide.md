@@ -1,13 +1,13 @@
 # A FHIR application from its implementation guide
 
-The guide is the program. You write what the application holds and promises — profiles, value sets,
-invariants, search parameters and one CapabilityStatement — in FHIR Shorthand, and one command
-serves it: a FHIR REST server over a SQLite store that refuses what the guide refuses and answers
-what the guide says it answers. There is no application code to write, and none to keep in step.
+The guide is the program. In FHIR Shorthand (FSH) you write what the application holds and promises:
+profiles, value sets, invariants, search parameters and one CapabilityStatement. One command serves it,
+as a FHIR REST server over a SQLite store that refuses what the guide refuses and answers what the guide
+says it answers. There is no application code to write.
 
 ```sh
-raco fsh check guide            # compiles the guide; each problem at its line
-raco fhir-server serve-ig guide --port 8080 --no-examples
+fsh check guide                 # compiles the guide; each problem at its line
+fhir-server serve-ig guide --port 8080 --no-examples
 ```
 
 `serve-ig` takes the guide's directory (it compiles and packs it first; a compile error stops it), a
@@ -19,7 +19,7 @@ asks for that the server does not do.
 
 References: FHIR's REST API (https://hl7.org/fhir/R4/http.html), search
 (https://hl7.org/fhir/R4/search.html), CapabilityStatement
-(https://hl7.org/fhir/R4/capabilitystatement.html). FHIR Shorthand: `raco fhir guide fsh`.
+(https://hl7.org/fhir/R4/capabilitystatement.html). FHIR Shorthand: `fhir guide fsh`.
 
 ## A worked example
 
@@ -35,7 +35,7 @@ fhirVersion: 4.0.1
 FSHOnly: true
 ```
 
-The rules, `guide/rules.fsh` — a profile, and an invariant for what a profile's own rules cannot say:
+The rules, `guide/rules.fsh`: a profile, and an invariant for what a profile's own rules cannot say.
 
 ```fsh
 // rules
@@ -63,8 +63,8 @@ Id: inr-reading
 * obeys inr-range
 ```
 
-The server, `guide/server.fsh` — a CapabilityStatement with `rest.mode = #server`. Three rule sets
-keep it to a line a fact:
+The server, `guide/server.fsh`: a CapabilityStatement with `rest.mode = #server`. Three rule sets
+keep it to a line a fact.
 
 ```fsh
 // server
@@ -122,6 +122,15 @@ Usage: #definition
 * expression = "Observation.value.ofType(Quantity).value"
 ```
 
+A reading to send, `reading.json`:
+
+```json
+{"resourceType": "Observation", "id": "o1", "status": "final",
+ "code": {"coding": [{"system": "http://loinc.org", "code": "6301-6"}]},
+ "subject": {"reference": "Patient/p1"}, "effectiveDateTime": "2026-11-20T09:00:00Z",
+ "valueQuantity": {"value": 3.2, "system": "http://unitsofmeasure.org", "code": "{INR}"}}
+```
+
 Served, it answers (`B` is the url the server printed):
 
 ```sh
@@ -167,8 +176,8 @@ the kind: `code.coding.where(system = 'http://loinc.org' and code = '6301-6').ex
 ## A service over a guide that exists
 
 A published guide (US Core, AU Core, IPS) comes with a CapabilityStatement of its own, and
-`serve-ig <its package>` serves what THAT says — which is what the guide requires of every
-server, often read and search and no write (AU Core's asks for none: every PUT is a 405). A
+`serve-ig <its package>` serves what THAT says: what the guide requires of every server, often read
+and search and no write (AU Core's asks for none, so every PUT is a 405). A
 service of your own is a guide of your own: it names the published guide as a dependency and
 says what this service takes. `service/sushi-config.yaml`:
 
@@ -204,13 +213,13 @@ Usage: #definition
 * rest.resource[=].interaction[+].code = #update
 ```
 
-`raco fhir-server serve-ig service --no-examples` then holds every Patient written to US Core's
+`fhir-server serve-ig service --no-examples` then holds every Patient written to US Core's
 profile, with the published guide's value sets, extensions and datatype profiles in context: a
 Patient with no identifier is a 422 that names the profile. With `supportedProfile` in place of
 `profile`, a record is held to the profile only when it claims it. The dependency is found
-among the packages the toolkit ships, in `FHIR_PACKAGE_PATH`, or beside the guide.
-A guide that is not there is fetched, with everything it depends on, by
-`raco fhir fetch hl7.fhir.au.core 2.0.0`; a dependency still missing when the server starts is
+among the packages that come with the tools, in `FHIR_PACKAGE_PATH`, or beside the guide.
+One that is not there is fetched, with everything it depends on, by
+`fhir fetch hl7.fhir.au.core 2.0.0`; a dependency still missing when the server starts is
 named on stderr, and what it defines is not checked.
 
 ## Rules: where each kind goes
@@ -236,10 +245,10 @@ What is not a rule about one record's shape has a place too, each a resource the
 - A form: a `Questionnaire`; `$populate` fills it from the records, `$extract` turns its answers
   into resources, and a `QuestionnaireResponse` is held to its form when written.
 
-`raco fsh check guide` says a misspelt element, an expression that is no FHIRPath and an example
+`fsh check guide` says a misspelt element, an expression that is no FHIRPath and an example
 Instance that breaks the profile, each at its line. Example Instances are the guide's own tests:
 keep a few that conform; one meant to fail goes in a folder of its own, checked with
-`raco fsh check bad --context guide`.
+`fsh check bad --context guide`.
 
 ## A guide with no CapabilityStatement
 
@@ -276,13 +285,16 @@ it instantiates (`instantiatesCanonical`, or the `workflow-instantiatesCanonical
 the type has no such element), and every create and update of it is held to that definition's
 constraints of severity `error`: 422, in the constraint's own words. The expression is FHIRPath
 over the record (`%target`), or a definition of the definition's Library, which is asked of the
-patient's records AS THEY WOULD STAND with the write made — so it can say "one open referral at a
+patient's records as they would stand with the write made, so it can say "one open referral at a
 time". A `warning` refuses nothing.
 
 **An operation under a name of your own** is an OperationDefinition that carries `cqf-library`:
 with no handler written, each `out` parameter is answered by the Library's definition of that
 name, or by the one its `cqf-expression` names; an `in` parameter of a Library parameter's name
 sets it.
+
+Both blocks belong to a guide whose canonical is `http://example.org/rules`. The CQL above goes into the
+Library as base64 (`base64 < referrals.cql | tr -d '\n'`):
 
 ```fsh
 // rules-and-operation
@@ -379,11 +391,11 @@ Served, a ServiceRequest that instantiates `…/ActivityDefinition/referral` wit
 422 ("a referral says who asked for it (who, a constraint of …)"); a second active one for the
 same patient is a 422 ("a patient has one open referral at a time"), alone or inside a
 transaction; and `GET /Patient/<id>/$open-referrals?limit=2` answers `any`, `count` and
-`within-limit`. `tests/guide-rules-test.rkt` serves exactly these two blocks.
+`within-limit`.
 
 ## Notifications: topics
 
-`raco fhir-server serve-ig <guide> --topic <SubscriptionTopic.json>` (repeatable) makes the server
+`fhir-server serve-ig <guide> --topic <SubscriptionTopic.json>` (repeatable) makes the server
 one that notifies, as the Subscriptions R5 Backport guide states a server: a topic is R5's
 SubscriptionTopic resource (which resources, which interactions, the search or FHIRPath criteria
 that make a write an event, what a subscriber may filter by, what a notification includes); a
@@ -403,28 +415,35 @@ These are outside what a guide's resources state, or what the generated server d
 
 ## The whole guide compiled: `build`
 
-A guide says more in English than its profiles and its statement do: what a server or a record
-SHALL or SHOULD do. `raco fhir-server build <guide> -o <dir> --agent '<command>'` compiles that
-too. The formal parts are compiled as above; each statement in English that the generated server
-does not enforce goes to a coding agent, all of them together (more sessions only for a very
-large guide; US Core's 347 statements are one), in three passes, each a session of its own. The
-agent is any command that reads a prompt on standard input and edits files in its working
-directory, the build directory. The test pass writes tests from the statements alone. The code
-pass writes rules (Racket, or CQL where a rule reads as CQL, each asked of every create and update
-of its type: accept, refuse with a message, or decide nothing) and code for operations with no
-logic that make those tests pass, or declines a statement with a reason; it cannot change the
-test pass's tests (a change is put back), and may dispute one (`disputes.json`), which goes back
-to the test pass. The review pass reads each new decline and agrees or disagrees
-(`reviewed.json`): a disagreement goes back to the code pass, and one that stands is said as a
-warning (`disputed`). `<dir>/README.md` says how each is written.
+A guide says more in English than its profiles and its statement do: what a server or a record SHALL
+do. `build` compiles that too. It needs the
+[source install](https://oloveluck.github.io/fhir/#(part._source)):
 
-The compiler then checks the code: each file loads, no rule refuses or raises on one of the
-guide's own examples, each test answers as it expects, and each statement is implemented or
-declined. What fails goes back to the agent (`--rounds`, 3 by default), and a failure that
-remains fails the build (exit 1). `<dir>/build.lock` records, for each statement, its words, where
-it stands and the code that implements it. A unit whose statements have not changed and whose
-code still passes is not given to the agent again, so an unchanged guide builds again quickly, to
-the same lock, and without `--agent` a build only checks. `raco fhir-server build <guide> --list`
-prints the statements; `raco fhir-server serve <dir>` serves the guide with the code it was built
-with: each rule holds every write of its type (422, the statement's words and its id), and each
-operation is answered by its code.
+```sh
+raco fhir-server build guide --list                       # the statements in English the server does not enforce
+raco fhir-server build guide -o app --agent '<command>'   # compiled, by a coding agent, and checked
+raco fhir-server serve app                                # the guide served with the code it was built with
+```
+
+The formal parts are compiled as above. Each statement in English that the generated server does not
+enforce goes to a coding agent: any command that reads a prompt on standard input and edits files in its
+working directory, which is the build directory. SHOULD, MAY and a client's duties are set aside. There
+are three passes, each a session of its own:
+
+- **Tests** are written from the statements alone.
+- **Code** makes those tests pass: rules (Racket, or CQL where a rule reads as CQL), each asked of every
+  create and update of its type, and code for operations with no logic. Or it declines a statement with
+  a reason. It cannot change the test pass's tests (a change is put back), but it may dispute one in
+  `disputes.json`, and the next test pass answers.
+- **Review** reads each new decline and agrees or disagrees (`reviewed.json`). A disagreement goes back
+  to the code pass; one that stands is a warning (`disputed`).
+
+The compiler then checks the code: each file loads, no rule refuses or raises on one of the guide's own
+examples, each test answers as it expects, and each statement is implemented or declined. What fails goes
+back to the agent (`--rounds`, 3 by default), and a failure that remains fails the build (exit 1).
+
+`app/build.lock` records each statement's words, where it stands and the code that implements it. A
+statement that has not changed and whose code still passes is not given to the agent again, so an
+unchanged guide builds again quickly, and without `--agent` a build only checks. `app/README.md` says how
+each kind of file is written. Served, a write that breaks a rule is a 422 with the statement's words and
+its id.

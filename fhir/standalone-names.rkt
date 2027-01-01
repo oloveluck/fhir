@@ -6,7 +6,8 @@
 ;;; downloaded the programs has no `raco`: for them the command is `fsh check`. build-tools.sh's
 ;;; launchers require this module before the tool itself, and from then on, in that process:
 ;;;   - what the tool writes on standard error (usage errors, notes) names the commands plainly;
-;;;   - so does standard output when it is text for a reader: `--help`, and `fhir guide`.
+;;;   - so does standard output when it is text for a reader: `--help`, `fhir guide`, what
+;;;     `fhir-mcp init` says to do next, and `sql-on-fhir features`.
 ;;; Any other standard output is the tool's answer and is never touched.
 
 (provide plain-names)
@@ -29,7 +30,11 @@
 (define (for-a-reader? args)
   (or (and (member "--help" (vector->list args)) #t)
       (and (member "-h" (vector->list args)) #t)
-      (and (> (vector-length args) 0) (equal? (vector-ref args 0) "guide"))))
+      (and (> (vector-length args) 0)
+           ;; these two guides are about programs in Racket: there `raco` is what the reader has
+           (not (and (> (vector-length args) 1) (equal? (vector-ref args 0) "guide")
+                     (member (vector-ref args 1) '("racket" "capability"))))
+           (member (vector-ref args 0) '("guide" "init" "features")) #t)))
 
 (module+ install
   (current-error-port (naming-plainly (current-error-port)))
@@ -43,6 +48,8 @@
   (check-equal? (plain-names #"raco ucum 4 g mg; raco make x; raco fshx; raco pkg install fhir") #"ucum 4 g mg; raco make x; raco fshx; raco pkg install fhir")
   (check-true (for-a-reader? #("check" "--help")))
   (check-true (for-a-reader? #("guide" "cql")))
+  (check-true (for-a-reader? #("init" "ws")))
+  (check-false (for-a-reader? #("guide" "racket" "--blocks")))
   (check-false (for-a-reader? #("run" "guide")))
   (check-false (for-a-reader? #()))
   (define o (open-output-bytes))

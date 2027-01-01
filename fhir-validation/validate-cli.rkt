@@ -67,7 +67,11 @@
                       (release-of "R5")))
   (load-release-types! version)
   (define core (release-core-package version))
-  (define profiles (for/list ([f (in-list profile-files)]) (let-values ([(j _) (read-file f (lambda (p) (values (read-json p) #f)))]) j)))
+  (define profiles (for/list ([f (in-list profile-files)]) (let-values ([(j _) (read-file f (lambda (p) (values (read-json p) #f)))])
+                                                          (unless (hash? j)
+                                                            (eprintf "fhir-validate: ~a holds no profile (a StructureDefinition as JSON)\n" f)
+                                                            (exit 2))
+                                                          j)))
   ;; the guides first, in the order given, each with its dependencies; then the core of the version
   ;; validated in (a guide's own core, when it is another, stays behind it)
   (define context

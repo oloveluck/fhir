@@ -26,8 +26,8 @@ that only rises. The languages' own suites are in their repositories: [fsh](http
 | Measures: CQF Measures 5 | `$evaluate-measure`, patient by patient | 60 of 65 |
 | Agent workspace | the nine tools over every language; every guide's examples | passes |
 
-A result that was not perfect the first time has been worked on since, so it is on cases the code
-was corrected against. [Measurements](https://oloveluck.github.io/fhir/measurements/) gives first
+Where a first result was not perfect, the code was corrected against those cases, so today's count is
+not what to expect on data nobody has seen. [Measurements](https://oloveluck.github.io/fhir/measurements/) gives first
 counts, and compares other tools.
 
 ## The misses, named
@@ -40,8 +40,8 @@ counts, and compares other tools.
 - **Invariants, 11.** Faults in the package itself: ten logical models with no `derivation`
   (sdf-27), and one code system (scs-1).
 - **Snapshots, 3.** An R4 profile read against R5 bases.
-- **Terminology, 319 skipped.** Content that is not shipped (SNOMED CT, LOINC, OMOP, HGVS), and
-  operations that are not done. `raco fhir-tx tck -v` gives each reason.
+- **Terminology, 319 skipped.** 251 need content that is not shipped (SNOMED CT, LOINC, OMOP, HGVS);
+  the rest ask operations that are not done, or a list of every UCUM unit. `raco fhir-tx tck -v` gives each reason.
 - **Measures, 5.** In two, resources name the patient in a way a server cannot follow. The other
   three are disagreements that [cql](https://github.com/oloveluck/cql/blob/main/TESTING.md) explains.
 
@@ -71,8 +71,8 @@ racket fhir-server/bench/store-bench.rkt query <store.db>                # the q
 ## Running them
 
 ```sh
-raco test -p fhir fhir-spec fhir-tx fhir-validation fhir-server   # everything here, with the floors
-raco fhir roundtrip-tck r5            # the R5 round trip (or r4)
+raco test -p fhir fhir-spec fhir-tx fhir-validation fhir-server fhir-lsp fhir-mcp fhir-api fhir-site   # everything here, with the floors
+raco fhir roundtrip-tck r5            # the R5 round trip (or r4, r6)
 raco fhir-tx tck                      # the terminology suite
 raco fhir check all                   # the generated towers equal a fresh generation
 ```

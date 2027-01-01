@@ -77,7 +77,7 @@ without keeping it, `strict:=true` refuses a search with a parameter it cannot a
 
 A call is answered by the workspace's warm process (started by the first call, stopped after five
 idle minutes; ~0.3 s a call, the first ~1–4 s; `FHIR_MCP_DAEMON=0` runs each call in a process of
-its own), and a session is still best a **batch**: one call per line
+its own; the downloaded `fhir-mcp` has no warm process: 2–3 s every call), and a session is best a **batch**: one call per line
 in one process, quoted as a shell would, each answer under a `### <line>` header, every line run
 (exit 1 if any failed; a line starting with `!` is expected to fail); `--workspace` applies to every
 line. The whole cohort session — data in, table out, trail — is one batch:
@@ -126,11 +126,12 @@ the text itself, not a JSON string.
 
 Keep data files like `patients.fsh` outside the workspace directory: the workspace's own `.fsh`
 files are its project (profiles, value sets, a few examples), compiled and checked together, so a
-patient written there and staged too is a duplicate id. The trail names the agent `raco fhir-mcp call` unless `commit … agent="intake desk"` (or `FHIR_MCP_AGENT`) names who is writing; `agent=Practitioner/dr-ng` makes it a reference to that resource (the Provenance's `agent.who`). `describe … as=trail` shows a source file from where you call it (`patients.fsh`); SQL's `trail` keeps the workspace's own form (`../patients.fsh`), the same from anywhere. A capability
+patient written there and staged too is a duplicate id. The trail names the agent `fhir-mcp call` unless `commit … agent="intake desk"` (or `FHIR_MCP_AGENT`) names who is writing; `agent=Practitioner/dr-ng` makes it a reference to that resource (the Provenance's `agent.who`). `describe … as=trail` shows a source file from where you call it (`patients.fsh`); SQL's `trail` keeps the workspace's own form (`../patients.fsh`), the same from anywhere. A capability
 app that `run` serves lives as long as the process that ran it: from the shell, serve it with
 `raco fhir-server serve app.capability.rkt --port 8080 --store fhir.db`.
 Not installed: `curl -fsSL https://raw.githubusercontent.com/oloveluck/fhir/main/install.sh | sh` puts the tools in
-`~/.local/bin`, without Racket (then each command here is typed without `raco`); from source, the README's "Build from source".
+`~/.local/bin`, without Racket (then each command here is typed without `raco`, except what is a Racket
+file: a capability app and its guide, and a Racket program, need the source install); from source, the README's "Build from source".
 
 Files in the workspace are its files: one you put there yourself is used as it is (`run path=…`
 reads it); `write` saves a file and answers its problems in the same call, `check` answers every

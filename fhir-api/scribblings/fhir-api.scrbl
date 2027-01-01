@@ -33,13 +33,12 @@
                      (if printed (list "\n" (string-join (map (lambda (l) (string-append "# " l)) (string-split printed "\n")) "\n")) '())))]
      [else (verbatim #:indent 2 "(the example is in clients/python/README.md)")]))
 
-@title{agentfhir: FHIR for agents, from Python (and fhir-api, from any other language)}
+@title{agentfhir: FHIR from Python (and fhir-api, from any other language)}
 
-The toolkit is written in Racket. Most people who work with health data, and most people who
-build agents, write Python. This page is how they meet: a Python package, @tt{agentfhir}, whose
-functions compile, check, run and validate FHIR and its languages, which hands an agent its
-tools over a folder of FHIR, and under it a small server that any other language can speak to in
-the same way.
+@tt{agentfhir} is a Python package for @hyperlink["https://hl7.org/fhir/"]{FHIR}, the standard for
+health data. It checks resources, runs FHIR's languages, and gives an AI agent the same tools. The work
+is done by a program it starts in the background, the @italic{engine}. Any other language can talk to
+the engine in the same way (@secref["other"]).
 
 Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR languages and tools.
 
@@ -61,15 +60,17 @@ Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR
 
 Install the package. It is not on the Python Package Index yet: download the wheel for your system
 from the @hyperlink["https://github.com/oloveluck/fhir/releases"]{releases page} and give the file to
-@tt{pip}. A wheel carries the toolkit itself, so nothing else is needed.
+@tt{pip}. The name ends in @tt{manylinux_2_35_x86_64.whl} for Linux x64 (glibc 2.35 or newer),
+@tt{macosx_11_0_arm64.whl} for a Mac with Apple silicon, and @tt{macosx_11_0_x86_64.whl} for an Intel
+Mac. A wheel carries the engine, so nothing else is needed.
 
-@verbatim[#:indent 2]{pip install agentfhir-0.1.0-py3-none-<your platform>.whl}
+@verbatim[#:indent 2]{pip install ./agentfhir-*.whl}
 
 Then make a @tt{FhirContext} and call it. Each line under a @tt{#} is what the example prints.
 
 @(example "fhir = FhirContext()")
 
-@tt{FhirContext()} starts one process of the toolkit in the background and returns at once; the
+@tt{FhirContext()} starts one engine process in the background and returns at once; the
 process is kept for every call. A call adds about a tenth of a millisecond to the work it asks
 for. @tt{fhirpath} answers a list, because a FHIRPath
 expression answers a collection. @tt{validate} answers an outcome: @tt{.ok} is true when no issue
@@ -197,14 +198,14 @@ resources behind them:
 
 pydantic checks the shape a model declares. FHIR asks more: a code its value set holds, the
 rules of the base specification, whatever a profile adds. @tt{agentfhir.pydantic} runs the
-toolkit's validation, and FHIRPath, where pydantic runs its own. @tt{Valid()} and
+engine's validation, and FHIRPath, where pydantic runs its own. @tt{Valid()} and
 @tt{Holds(expression)} annotate a field of any model; @tt{checked(Model, profile)} answers a
 class every object of which is held to a profile. What is wrong is a pydantic
 @tt{ValidationError}, one error for each FHIR issue, its @tt{loc} the element:
 
 @(example "class Intake(BaseModel)")
 
-Each check is one call of the toolkit, so in a loop over thousands of objects use
+Each check is one call of the engine, so in a loop over thousands of objects use
 @tt{validate_each}. An error's @tt{loc} is where it is in the resource, inside a datatype too
 (@tt{Patient.name[0].given[1]} is @tt{("name", 0, "given", 1)}).
 
@@ -233,11 +234,13 @@ entirely. Each entry a profile names in a list has a class of its own,
 @tt{Model.fhir_slices[element][name]}, made from the slice's rules; for an extension the profile
 names it is made from the extension's own definition, its url already there. An object of one
 goes in the list as any entry does. A choice is read by its own name: @tt{observation.value} is
-whichever of @tt{valueQuantity}, @tt{valueString}, … is there. With US Core in context:
+whichever of @tt{valueQuantity}, @tt{valueString}, … is there. Here US Core is in context. Its package
+file is downloaded from @tt{https://packages.fhir.org/hl7.fhir.us.core/9.0.0} and given by its full
+path:
 
 @(example "Race = Patient.fhir_slices" "py")
 
-The classes are held to US Core: each of its published examples, read by the class made from
+The classes are tested on US Core: each of its published examples, read by the class made from
 the profile it claims and written back, is the same JSON, and so is each entry of a named slice
 read by the slice's class.
 
@@ -250,7 +253,7 @@ answer is a small Python value.
 
 @section{Many resources, and data you use more than once}
 
-A call crosses to the toolkit's process and back. So ask one question of many resources in one
+A call crosses to the engine's process and back. So ask one question of many resources in one
 call: @tt{fhirpath_each} and @tt{validate_each} take a list and answer a list, in the same order.
 
 @(example "patients = [patient, dict(patient")
@@ -281,7 +284,7 @@ A table goes where tables go: @tt{to_pandas()}, @tt{to_polars()}, or CSV.
 @(example "to_csv(), end=")
 
 @tt{FhirContext(timeout=30)} gives every call 30 seconds. A call that takes longer, or that you
-interrupt (Ctrl-C, a notebook's stop button), stops the toolkit's process: the call raises, the
+interrupt (Ctrl-C, a notebook's stop button), stops the engine's process: the call raises, the
 next call starts a new process, and data you loaded is loaded again by itself. Nothing an
 interrupted call was computing is ever taken for a later call's answer.
 
@@ -329,20 +332,21 @@ validation's outcome show as HTML. It needs IPython, which a notebook has.
 
 @section[#:tag "source"]{From a source checkout}
 
-Without a wheel, the package looks for the toolkit in this order: the command the
+Without a wheel, the package looks for the engine in this order: the command the
 @tt{FHIR_API_COMMAND} environment variable names; an executable bundled with the package;
 @tt{fhir-api} on the PATH (one of the downloaded tools); and @tt{raco fhir-api}, which is
-there once Racket and the toolkit's packages are installed. From a checkout of this repository:
+there once Racket and the family's packages are installed. From a checkout of this repository:
 
 @verbatim[#:indent 2]{
 pip install ./clients/python
 python3 -m unittest discover -s clients/python/tests
 }
 
-@section{Another language than Python}
+@section[#:tag "other"]{Another language than Python}
 
-The Python package is a thin client. The work is done by a process, @tt{fhir-api serve}, that reads one request on each line of its standard
-input and writes one answer on each line of its output, as JSON-RPC 2.0:
+The Python package is a thin client of @tt{fhir-api serve}, one of the downloaded tools. It reads one
+request on each line of its standard input and writes one answer on each line of its output, as
+JSON-RPC 2.0:
 
 @verbatim[#:indent 2]{
 $ echo '{"jsonrpc":"2.0","id":1,"method":"fhirpath","params":{"expression":"name.family","resource":{"resourceType":"Patient","name":[{"family":"Lee"}]}}}' | fhir-api serve
@@ -383,18 +387,17 @@ when it is a FHIR OperationOutcome. Problems in a source you gave to @tt{compile
 @item{@tt{Workspace} runs the tools; it calls no model. The loop, and the model, are yours.}
 @item{A process reads one version of FHIR: 4.0.1, 5.0.0 or 6.0.0-ballot4 (R6's fourth ballot). @tt{FhirContext.r5()} and @tt{FhirContext.r6()} are other processes.}
 @item{Numbers pass through JSON: a decimal written @tt{1.50} arrives as @tt{1.5}.}
-@item{A wheel carries the FHIR R4, R5 and R6 core packages. Any other implementation guide is given by its package file.}
+@item{A wheel carries the FHIR R4, R5 and R6 core packages. An implementation guide is given by the path of its package file.}
 @item{Writing to a FHIR server is a request for each resource, not one transaction, and leaves no Provenance there. A stage is kept by the process that made it: commit it from the same @tt{FhirContext}.}
-@item{Wheels are built for Linux and macOS. Windows has not been built.}
+@item{Wheels are built for Linux x64 and macOS, not for Windows.}
 @item{A table defined over a large SQLite store is computed again by each new process: for that, use a workspace.}]
 
 @section{How it is tested}
 
 The server's functions are each called as a client calls them, in every language, in
 @tt{fhir-api/tests} (among them a process for FHIR 5.0.0). The Python package's
-tests (@tt{clients/python/tests}) hold its generated functions to the table and call every
-method against the server, and ask the same things of a context of each version, R4, R5 and R6; they are run again against a built wheel, in a clean environment
-with nothing else on the PATH. Every example on this page is run by a test and compared with the
+tests (@tt{clients/python/tests}) call every method, and ask the same things of FHIR R4, R5 and R6.
+They are run again against each built wheel, in a clean environment with nothing else on the PATH. Every example on this page is run by a test and compared with the
 output shown, the notebook cells in an IPython shell.
 
 @section{The functions}

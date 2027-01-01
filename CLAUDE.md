@@ -6961,3 +6961,30 @@ performance differences since performance is very dependent on the environment".
   it taken out ("isn't a useful section", "shorten it"). Never "more accurate" (the experiments do not
   show it). The front page's "One clinic, seven languages" is one job across the languages, each
   command run as shown.
+
+## The docs walked with the download (2027-01-01)
+The owner: "Continue simplified docs improvements and making sure that everything is seamless and not
+sloppy". Every manual, README and guide was read as a first-time user reads it: the released tools in
+an empty home, no Racket, each command run in page order. About one in eight did not do what the page
+showed. To do it again: `HOME=<empty> sh install.sh`, a PATH of that `~/.local/bin` and `/usr/bin:/bin`.
+- **`fhir-mcp/tests/front-page-test.rkt`** runs the front page's and the README's examples and holds
+  the output to the page. Change an example there and it tells you what to print.
+- **One stylesheet**, `docs/manual.css`, copied to every repository's `scribblings/manual.css`: it hides
+  Racket's version (it read as the tool's), the "package: x" links (to a catalogue these packages are
+  not in) and, beside a sidebar, the page's second table of contents.
+- **A standalone tool never says `raco`**, and never offers what it cannot do without saying so:
+  write a message in one piece (`(format …)` then `write-string`), since `fhir/standalone-names`
+  reads each write on its own; a command whose module is not in a build goes through
+  `run-from-source` (fhir/subcommands), which says it needs the source install. The Racket and
+  capability guides keep their `raco`.
+- **UCUM has a guide like the others** (`fhir guide ucum`, `ucum/guide`): a language with a guide and no
+  workspace support is in `guided-languages` (fhir/lang/workspace).
+- Changed in the tools because a page could not be written plainly otherwise: `cql --data` says a
+  definition that does not translate at its line and exits 1 (it exited 0); `fsh check` reports a
+  mistake in `sushi-config.yaml` (what the file leaves out is none); a map in an FSH project is a file
+  of its own name; Python's `packages=[…]` takes a path as the caller wrote it and refuses one that is
+  not there; `same millisecond as` is null when one side has no milliseconds; a temporary
+  `serve-ig` store is removed when the server stops.
+- Known and left: a bundle entry's `ifNoneExist` is ignored; `$transform` over HTTP takes no source in
+  a logical model's shape; the downloaded `fhir-mcp` has no warm process (2–3 s a call);
+  `fhir-server build` seems to run from the download, but its docs still ask for the source install.

@@ -14,9 +14,8 @@ matching code in that other list?
 
 Answering them is the job of a @italic{terminology service}, and
 @hyperlink["https://hl7.org/fhir/terminology-service.html"]{FHIR} defines what one must answer.
-This package is a terminology service. It reads the code lists that FHIR and the published
-Implementation Guides ship, and answers those questions from the command line
-(@tt{fhir-tx}), over HTTP, or as functions in a program.
+@tt{fhir-tx} is one. It reads the code lists that FHIR and the published Implementation Guides ship,
+and answers from the command line, over HTTP, or as functions in a program.
 
 Part of the @hyperlink["https://oloveluck.github.io/fhir/"]{fhir} family of FHIR languages and tools.
 
@@ -52,7 +51,7 @@ each with the text shown to people (@tt{display}) and the code system it comes f
 @bold{3. Ask whether a code is in it.} Give the value set, the code's system and the code:
 
 @verbatim|{$ fhir-tx validate-code http://hl7.org/fhir/ValueSet/administrative-gender http://hl7.org/fhir/administrative-gender female
-{"parameter":[{"name":"result","valueBoolean":true},{"name":"code","valueCode":"female"},{"name":"system","valueUri":"http://hl7.org/fhir/administrative-gender"},{"name":"display","valueString":"Female"}],"resourceType":"Parameters"}}|
+{"parameter":[{"name":"result","valueBoolean":true},{"name":"code","valueCode":"female"},{"name":"system","valueUri":"http://hl7.org/fhir/administrative-gender"},{"name":"version","valueString":"5.0.0"},{"name":"display","valueString":"Female"}],"resourceType":"Parameters"}}|
 
 This answer is a FHIR @italic{Parameters} resource, a list of named values. The one to read is
 @tt{result}: true.
@@ -60,10 +59,10 @@ This answer is a FHIR @italic{Parameters} resource, a list of named values. The 
 @bold{4. Make a mistake.} Ask about @tt{femme}:
 
 @verbatim|{$ fhir-tx validate-code http://hl7.org/fhir/ValueSet/administrative-gender http://hl7.org/fhir/administrative-gender femme
-{"parameter":[{"name":"result","valueBoolean":false},{"name":"code","valueCode":"femme"},{"name":"system","valueUri":"http://hl7.org/fhir/administrative-gender"},{"name":"message","valueString":"Unknown code 'femme' in the CodeSystem 'http://hl7.org/fhir/administrative-gender'"}],"resourceType":"Parameters"}}|
+{"parameter":[{"name":"result","valueBoolean":false},{"name":"code","valueCode":"femme"},{"name":"system","valueUri":"http://hl7.org/fhir/administrative-gender"},{"name":"version","valueString":"5.0.0"},{"name":"message","valueString":"Unknown code 'femme' in the CodeSystem 'http://hl7.org/fhir/administrative-gender'"}],"resourceType":"Parameters"}}|
 
-@tt{result} is false, and @tt{message} says why. Note that the command itself succeeded: "no" is an
-answer, not a failure, so the exit code is 0.
+@tt{result} is false, and @tt{message} says why. "No" is an answer, not a failure, so the exit code is
+0.
 
 @section[#:tag "ideas"]{Codes, code systems and value sets}
 
@@ -125,7 +124,7 @@ It can check the display too. Systems often send a code with the wrong words bes
 sign the wrong code was picked. @litchar{--display} gives the words you have:
 
 @verbatim|{$ fhir-tx validate-code http://hl7.org/fhir/ValueSet/administrative-gender http://hl7.org/fhir/administrative-gender female --display Woman
-{"parameter":[{"name":"result","valueBoolean":false},{"name":"code","valueCode":"female"},{"name":"system","valueUri":"http://hl7.org/fhir/administrative-gender"},{"name":"display","valueString":"Female"},{"name":"message","valueString":"Wrong Display Name 'Woman', should be 'Female'"}],"resourceType":"Parameters"}}|
+{"parameter":[{"name":"result","valueBoolean":false},{"name":"code","valueCode":"female"},{"name":"system","valueUri":"http://hl7.org/fhir/administrative-gender"},{"name":"version","valueString":"5.0.0"},{"name":"display","valueString":"Female"},{"name":"message","valueString":"Wrong Display Name 'Woman', should be 'Female'"}],"resourceType":"Parameters"}}|
 
 @subsection[#:tag "lookup"]{What does this code mean? (@tt{$lookup})}
 
@@ -136,7 +135,12 @@ code is @tt{required}, one of the kinds of problem a FHIR validator reports:
 {"parameter":[{"name":"name","valueString":"IssueType"},{"name":"version","valueString":"5.0.0"},{"name":"display","valueString":"Required element missing"},{"name":"definition","valueString":"A required element is missing."}],"resourceType":"Parameters"}}|
 
 @tt{name} and @tt{version} are the code system's; @tt{display} and @tt{definition} are the code's.
-A code the system does not have is an error that says so (exit status 1), as the @tt{$lookup} operation answers it.
+A code the system does not have is an error, with exit code 1:
+
+@verbatim{
+$ fhir-tx lookup http://hl7.org/fhir/issue-type zz
+fhir-tx: Unknown code 'zz' in the CodeSystem 'http://hl7.org/fhir/issue-type'
+}
 
 @subsection[#:tag "translate"]{What is this code in another system? (@tt{$translate})}
 
@@ -151,9 +155,9 @@ several matches, or a looser one: the same map sends @tt{other} to two version 2
 @tt{source-is-broader-than-target}. A code the map does not mention answers @tt{result} false.
 @litchar{--system} names the source code's system when the map has groups for several.
 
-The operation can also be asked without naming a map: given the source system and the
-@tt{targetSystem}, it uses every map in context between the two, and each match names the map
-that made it (@tt{originMap}).
+The command needs a map. Over HTTP and from a program you can leave it out and give the source
+@tt{system} and the @tt{targetSystem} instead: every map at hand between the two is used, and each
+match names the map that made it (@tt{originMap}).
 
 @subsection[#:tag "subsumes"]{Is this code a kind of that one? (@tt{$subsumes})}
 
@@ -175,12 +179,13 @@ fhir-tx: subsumes: unknown code nosuch in http://hl7.org/fhir/issue-type
 
 @section[#:tag "packages"]{Which packages it reads}
 
-The service knows the code systems, value sets and concept maps in the packages it is given, and
-nothing else. With no option that is the FHIR R5 specification. @litchar{--package} names another
-package, and can be repeated; the packages are searched in the order given.
+The service knows the code systems, value sets and concept maps in the packages it reads, and
+nothing else. With no option that is the FHIR R5 specification; @litchar{--fhir-version 4.0.1} makes
+it R4, and @litchar{6.0.0} R6. @litchar{--package} names another package, and can be repeated.
 
-An Implementation Guide's value sets usually draw on code systems from the FHIR version the guide
-is written for, so name both: the guide, then its core package. US Core 6.1.0 is written for R4:
+Packages you name are read instead of the specification, in the order given. A guide's value sets
+usually draw on FHIR's own code systems, so name both: the guide, then the core package of the FHIR
+version it is written for. US Core 6.1.0 is written for R4:
 
 @verbatim|{$ fhir-tx expand http://hl7.org/fhir/us/core/ValueSet/us-core-screening-assessment-observation-category \
     --package hl7.fhir.us.core-6.1.0.tgz --package hl7.fhir.r4.core.tgz
@@ -192,18 +197,16 @@ the tools (with or without @tt{.tgz}). Those are the core specification
 (@tt{hl7.fhir.us.core-6.1.0}, @tt{hl7.fhir.us.core-8.0.0}, and @tt{hl7.fhir.us.core}, which is
 9.0.0), the International Patient Summary (@tt{hl7.fhir.uv.ips}), mCODE
 (@tt{hl7.fhir.us.mcode-4.0.0}), CQF Measures (@tt{hl7.fhir.us.cqfmeasures-5.0.0}), CRMI
-(@tt{hl7.fhir.uv.crmi-2.0.0}) and Genomics Reporting (@tt{hl7.fhir.uv.genomics-reporting-2.0.0}).
-Other packages are downloaded from @hyperlink["https://packages.fhir.org"]{packages.fhir.org}; a
-directory named in the environment variable @tt{FHIR_PACKAGE_PATH} is searched for them by name
-too.
+(@tt{hl7.fhir.uv.crmi-2.0.0}), Genomics Reporting (@tt{hl7.fhir.uv.genomics-reporting-2.0.0}) and
+Structured Data Capture (@tt{hl7.fhir.uv.sdc-4.0.0}). Get any other with
+@tt{fhir fetch <package>}; after that it is found by name too.
 
 @section[#:tag "offline"]{What it cannot answer offline}
 
 The big clinical code systems are not in any FHIR package. SNOMED CT, LOINC, RxNorm, ICD-10 and CPT
 are large, separately licensed, and distributed by their owners. This service does not ship them
-and does not call out to a server that has them. So it knows that @tt{http://loinc.org} is a code
-system, but not what is in it. That has three consequences. The service marks each of them in its
-answer, so you can tell "no" from "cannot say".
+and does not ask a server that has them. That has three consequences, and the answers are marked so
+that you can tell "no" from "cannot say".
 
 @bold{A value set that lists such codes works, without displays.} Membership needs only the list.
 US Core's vital signs are LOINC codes written out one by one:
@@ -217,9 +220,8 @@ because the words live in LOINC.
 
 @bold{A value set defined by a rule over such a system comes back short or empty.} US Core's
 condition codes are one listed SNOMED CT code plus three rules of the form "this SNOMED CT code and
-everything beneath it".
-(It also takes all of ICD-10-CM and ICD-9-CM, which are not shipped either.) The expansion holds the
-one listed code, and says that this is not every code:
+everything beneath it". It also takes all of ICD-10-CM and ICD-9-CM, which are not shipped either.
+The expansion holds the one listed code, and says that this is not every code:
 
 @verbatim|{$ fhir-tx expand http://hl7.org/fhir/us/core/ValueSet/us-core-condition-code \
     --package hl7.fhir.us.core-6.1.0.tgz --package hl7.fhir.r4.core.tgz
@@ -264,7 +266,7 @@ The family's validator reads these marks: when it checks a resource's codes thro
 and the value set rests on a system that is not there, it reports nothing rather than call the code
 invalid (@hyperlink["../fhir-validation/index.html"]{fhir-validation}).
 
-A misspelt address is an error too, on the command line as over HTTP, not an empty answer:
+A value set no package has, or a misspelt address, is an error too:
 
 @verbatim{
 $ fhir-tx expand http://example.org/ValueSet/nope
@@ -290,7 +292,7 @@ question mark:
 {"resourceType":"ValueSet","url":"http://hl7.org/fhir/ValueSet/administrative-gender","expansion":{"total":1,"contains":[{"system":"http://hl7.org/fhir/administrative-gender","version":"5.0.0","code":"female","display":"Female"}]}}
 
 $ curl 'http://localhost:8080/ValueSet/$validate-code?url=http://hl7.org/fhir/ValueSet/administrative-gender&code=female'
-{"resourceType":"Parameters","parameter":[{"name":"result","valueBoolean":true},{"name":"code","valueCode":"female"},{"name":"display","valueString":"Female"}]}
+{"resourceType":"Parameters","parameter":[{"name":"result","valueBoolean":true},{"name":"code","valueCode":"female"},{"name":"system","valueUri":"http://hl7.org/fhir/administrative-gender"},{"name":"version","valueString":"5.0.0"},{"name":"display","valueString":"Female"}]}
 
 $ curl 'http://localhost:8080/CodeSystem/$lookup?system=http://hl7.org/fhir/issue-type&code=required'
 {"resourceType":"Parameters","parameter":[{"name":"name","valueString":"IssueType"},{"name":"version","valueString":"5.0.0"},{"name":"display","valueString":"Required element missing"},{"name":"definition","valueString":"A required element is missing."}]}
@@ -321,7 +323,7 @@ set is passed:
 {"resourceType": "Parameters", "parameter": [
   {"name": "url", "valueUri": "http://hl7.org/fhir/ValueSet/administrative-gender"},
   {"name": "coding", "valueCoding": {"system": "http://hl7.org/fhir/administrative-gender", "code": "female"}}]}'
-{"resourceType":"Parameters","parameter":[{"name":"result","valueBoolean":true},{"name":"code","valueCode":"female"},{"name":"system","valueUri":"http://hl7.org/fhir/administrative-gender"},{"name":"display","valueString":"Female"}]}}|
+{"resourceType":"Parameters","parameter":[{"name":"result","valueBoolean":true},{"name":"code","valueCode":"female"},{"name":"system","valueUri":"http://hl7.org/fhir/administrative-gender"},{"name":"version","valueString":"5.0.0"},{"name":"display","valueString":"Female"}]}}|
 
 A question that cannot be answered gets an OperationOutcome, FHIR's report of a problem, and an HTTP
 error status. An unknown value set is 404:
@@ -330,16 +332,17 @@ error status. An unknown value set is 404:
 {"resourceType":"OperationOutcome","issue":[{"severity":"error","code":"not-found","diagnostics":"$expand: ValueSet http://example.org/nope is not in the data source or the packages"}]}}|
 
 @litchar{--url} sets the address the server gives as its own in its CapabilityStatement, for when
-it is reached through another name than @tt{localhost}. Serving needs the
-@hyperlink["../fhir-server/index.html"]{fhir-server} package, which is installed with the rest. A
+it is reached through another name than @tt{localhost}. A
 server generated from an Implementation Guide by @tt{fhir-server serve-ig} serves @tt{$expand}
 as well when the guide asks for it, over the value sets it stores and the guide's packages.
 
-The line the server prints when it is ready ends with its process id (@tt{Ctrl-C, or kill 8987, to
-stop}), and is written at once, to a terminal or to a file: a script that started the server in the
-background can wait for that line, then stop the server by the id.
+The line the server prints when it is ready ends with its process id (@tt{kill 8987}). A script that
+starts the server in the background can wait for that line, then stop the server by the id.
 
 @section[#:tag "program"]{From a program}
+
+From Python, see @hyperlink["../fhir-api/index.html"]{agentfhir}. This section is Racket, and needs
+the packages installed from source.
 
 @subsection{As operations}
 
@@ -377,7 +380,8 @@ address is looked for, in this order: in the inputs of the call; among the resou
 @racket[current-data-source] (data you hold: a folder, a Bundle, a server's store); among the
 definitions that Racket modules in the family's languages have registered (a @tt{#lang vcl} value
 set, a @tt{#lang fsh} code system, once the file is required); in the packages of
-@racket[current-sd-packages], which with nothing set is the R5 core.
+@racket[current-sd-packages], which with nothing set is the core package of the FHIR version your
+program loaded, else R5.
 
 @racketblock[
 (require fhir/sd/sd-index fhir/spec-package)
@@ -438,27 +442,22 @@ The @hyperlink["../fhir-validation/index.html"]{validator} takes the same handle
 
 @section[#:tag "where"]{Where codes are checked in the family}
 
-Codes are checked at three moments, by three mechanisms, and it helps to know which one you are
-relying on.
+Codes are checked at three moments.
 
 @itemlist[
 @item{@bold{When a resource is written as a program.} The Racket forms for FHIR resources
 (@tt{fhir/r6} and the others) refuse a literal code outside its set when the file compiles. The
-sets were worked out when the forms were generated: every required binding whose value set lists
-its codes or takes a whole code system from the same package (202 value sets in R6). Value sets
-with rules, imports or exclusions are left unchecked there.}
-@item{@bold{When a resource is validated.} The validator checks required bindings through this
-service when it is given one, else against those same built-in sets. Only the @tt{$validate}
-operation builds a service for itself; @tt{fhir-validate}, the generated servers and
-@tt{fsh check} use the built-in sets.}
+sets are FHIR's required ones that list their codes or take a whole code system. Value sets with rules,
+imports or exclusions are left unchecked there.}
+@item{@bold{When a resource is validated.} @tt{fhir-validate}, the servers and @tt{fsh check} hold a
+code to the value set its binding requires: FHIR's own, and a guide's when its package is in reach.
+Where this service would say "cannot say", they report nothing.}
 @item{@bold{When you ask}, by this service: over packages or resources, as commands, as operations,
 as FHIRPath's @tt{expand()}, @tt{validateVS()} and @tt{translate()}, over HTTP, and for VCL
 addresses.}]
 
-The languages use it differently. CQL takes value set expansions as data and does not call the
-service. FHIR Shorthand records which value set an element is bound to and validates no codes
-itself. The mapping language's @tt{translate} asks the service for a concept map the map file does
-not contain.
+The mapping language's @tt{translate} asks the service for a concept map the map file does not contain.
+CQL takes value sets as data, already expanded or listed, and does not ask it.
 
 @section[#:tag "cli"]{Command reference}
 
@@ -469,12 +468,12 @@ not contain.
       (list @tt{fhir-tx translate <ConceptMap url> <code> [--system s]} "a code through a map")
       (list @tt{fhir-tx subsumes <system> <codeA> <codeB>} "how two codes stand in the hierarchy")
       (list @tt{fhir-tx serve [--port n] [--url base]} "every operation over HTTP")
-      (list @tt{raco fhir-tx tck [-v]} "run the conformance suite (see below)"))]
+      (list @tt{raco fhir-tx tck [-v]} @elem{run the conformance suite (from source; @secref["tested"])}))]
 
-Every command but @tt{tck} takes @litchar{--package <tgz|name>}, repeatable, searched in order;
-with none, the R5 core. The answer is the operation's FHIR JSON on standard output. Exit codes: 0
-when the question was answered (whatever the answer), 1 when it could not be or the suite fell
-below its floor, 2 when the command was called wrongly. @tt{fhir-tx <command> --help} prints a
+Every command but @tt{tck} takes @litchar{--package <tgz|name>} (repeatable, searched in order) and
+@litchar{--fhir-version 4.0.1|5.0.0|6.0.0} (which specification to read when no package is named). The
+answer is the operation's FHIR JSON on standard output. Exit codes: 0 when the question was answered,
+whatever the answer; 1 when it could not be; 2 when the command was called wrongly. @tt{fhir-tx <command> --help} prints a
 command's usage.
 
 @section[#:tag "limits"]{Limits}
@@ -499,7 +498,7 @@ cannot decide.}
 @item{@bold{Regular expressions} in a filter are matched with a time limit (0.2 s a code): a
 pattern that backtracks without end takes nothing, as the reference server does.}
 @item{@bold{@tt{$translate}} goes forward only, from a source code and system. It does not
-translate towards a given target, and ignores a map's @tt{dependsOn} and @tt{unmapped} parts and
+translate back from a target code, and ignores a map's @tt{dependsOn} and @tt{unmapped} parts and
 its version.}
 @item{@bold{Hierarchy} is read from codes nested inside one another in the CodeSystem resource, not
 from @tt{parent} or @tt{subsumedBy} properties.}
@@ -560,16 +559,12 @@ terminology conformance: 601/601  (skipped 319: suites for content not here, suc
   LOINC and OMOP; candidate operations; -v says why each)
 }
 
-Every one of the 600 cases it attempts gives the expected response: the codes of an expansion,
-the verdict of a validation, the display of a lookup, and a refusal (an OperationOutcome) where
-one is expected. The 320 skipped are counted, not hidden, and @litchar{-v} gives the reason for
-each: 249 belong to suites written for a server that holds SNOMED CT, LOINC, OMOP, HGVS or
-ICD-11, or are one server's own regression tests, and that content is not shipped; 61 ask a
-candidate operation that compares two value sets, and 2 a batch of validations, neither of them
-FHIR's; 3 expand UCUM by rule, which no list of codes answers; 3 ask for a server's metadata; 2
-translate by code system rather than by ConceptMap (@secref["limits"]). The number is a floor: the command fails if it drops. @litchar{-v} also
-lists each failing case. The
-repository's @hyperlink["https://github.com/oloveluck/fhir/blob/main/TESTING.md"]{@tt{TESTING.md}}
+Every one of the 601 cases it attempts gives the expected response, a refusal where one is expected
+included. 319 are skipped, and @litchar{-v} gives the reason for each: 251 need content that is not
+shipped (SNOMED CT, LOINC, OMOP and others), 63 ask two operations that are not part of FHIR (comparing
+two value sets, and a batch of validations), 3 list UCUM by rule, which has no list of codes, and 2
+ask for something not done here (a reverse translation, a server's metadata).
+The repository's @hyperlink["https://github.com/oloveluck/fhir/blob/main/TESTING.md"]{@tt{TESTING.md}}
 has the other suites.
 
 @section{Reference}
@@ -593,7 +588,7 @@ A @italic{resolver} is @tt{(url [version]) -> resource | #f}.
 @defproc[(make-terminology/packages [packages (listof path-string?)]) tx-service?]
 @defproc[(make-terminology/resources [resources (listof hash?)]) tx-service?]
 @defproc[(make-terminology/resolver [resolver procedure?]) tx-service?])]{
-A @racket[tx-service] over a core package, the vendored R5 or R4 core, several packages searched in
+A @racket[tx-service] over a core package, the R5 or R4 core that comes with the tools, several packages searched in
 order (an IG, then its core), explicit resources, or any resolver. The matching tower must be
 loaded.}
 @deftogether[(
@@ -626,7 +621,7 @@ around (@secref["limits"]). The operations set it.}
 @defstruct*[(exn:fail:terminology exn:fail) ([kind symbol?] [code string?])]{A refusal:
 @racket[kind] names the rule (@racket['valueset], @racket['import], @racket['system-version],
 @racket['version-check], @racket['supplement], @racket['filter], @racket['circular],
-@racket['language], @racket['too-costly]), @racket[code] the OperationOutcome issue code a server
+@racket['language], @racket['too-costly], @racket['system], @racket['code]), @racket[code] the OperationOutcome issue code a server
 answers it with.}
 @deftogether[(
 @defproc[(cs-validate-code/json [resolver procedure?] [system string?] [code string?] [version (or/c string? #f) #f] [#:display display any/c #f]) hash?]

@@ -193,12 +193,18 @@
   (define missing (missing-dependencies tgz))
   (define m (package-manifest tgz))
   (and (pair? missing)
-       (format "~a ~a depends on ~a, not installed here: what ~a is not checked (raco fhir fetch ~a ~a gets ~a)"
+       (format "~a ~a depends on ~a, not installed here: what ~a is not checked (raco fhir fetch ~a gets ~a)"
                (if m (hash-ref m 'name "the package") "the package") (if m (hash-ref m 'version "") "")
                (string-join (for/list ([d (in-list missing)]) (format "~a ~a" (car d) (cdr d))) ", ")
                (if (null? (cdr missing)) "it defines" "they define")
-               (if m (hash-ref m 'name "<name>") "<name>") (if m (hash-ref m 'version "<version>") "<version>")
-               (if (null? (cdr missing)) "it" "them"))))
+               ;; the guide's own name gets everything it depends on, when the registry has the guide: one
+               ;; found in the package directories came from there; one made here has to name them
+               (if (and m (find-package (hash-ref m 'name "") (hash-ref m 'version "")))
+                   (format "~a ~a" (hash-ref m 'name) (hash-ref m 'version))
+                   "<name> <version>")
+               (cond [(null? (cdr missing)) "it"]
+                     [(and m (find-package (hash-ref m 'name "") (hash-ref m 'version ""))) "them"]
+                     [else "each"]))))
 
 ;; core-package-name? : String -> Boolean   a FHIR core package (never a dependency: it is the
 ;; set's last member)
