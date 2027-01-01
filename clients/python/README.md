@@ -1,5 +1,11 @@
 # agentfhir
 
+[![CI](https://img.shields.io/github/actions/workflow/status/oloveluck/fhir/wheels.yml?branch=main&label=CI)](https://github.com/oloveluck/fhir/actions/workflows/wheels.yml)
+[![Latest release](https://img.shields.io/github/v/release/oloveluck/fhir?label=release&color=orange)](https://github.com/oloveluck/fhir/releases/latest)
+[![Python 3.9 or newer](https://img.shields.io/badge/python-3.9%2B-3776ab)](https://github.com/oloveluck/fhir/releases/latest)
+[![Documentation](https://img.shields.io/badge/read-documentation-blue)](https://oloveluck.github.io/fhir/fhir-api/index.html)
+[![MIT License](https://img.shields.io/badge/license-MIT-green)](https://github.com/oloveluck/fhir/blob/main/LICENSE)
+
 Health data interoperability as a set of small languages, from Python. Check
 [FHIR](https://hl7.org/fhir/) data, run FHIR's languages (FSH, CQL, FHIRPath, the mapping language, VCL,
 SQL on FHIR), and give an AI agent the same tools. A mistake comes back as one line that says where

@@ -1,5 +1,11 @@
 # fhir
 
+[![CI](https://img.shields.io/github/actions/workflow/status/oloveluck/fhir/docs.yml?branch=main&label=CI)](https://github.com/oloveluck/fhir/actions/workflows/docs.yml)
+[![Latest release](https://img.shields.io/github/v/release/oloveluck/fhir?label=release&color=orange)](https://github.com/oloveluck/fhir/releases/latest)
+[![Install the FHIR tools](https://img.shields.io/badge/install-fhir--tools-aa00ff)](#install)
+[![Documentation](https://img.shields.io/badge/read-documentation-blue)](https://oloveluck.github.io/fhir/)
+[![MIT License](https://img.shields.io/badge/license-MIT-green)](https://github.com/oloveluck/fhir/blob/main/LICENSE)
+
 Health data interoperability as a set of small languages, for people and AI agents. It is a toolkit
 for [HL7® FHIR®](https://hl7.org/fhir/), the standard health systems use to exchange data.
 
