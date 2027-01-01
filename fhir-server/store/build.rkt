@@ -65,6 +65,7 @@
 ;;;     reviews : (hash id -> (hasheq 'declined reason 'verdict "agree" | "disagree: …"))   reviewed.json
 
 (require racket/contract racket/list racket/string racket/file racket/path racket/port json file/sha1
+         (only-in fhir/standalone-names standalone? as-run)
          fhir/package fhir/data-source fhir/expression fhir/context fhir/operation
          fhir/kernel/extension-definition
          (only-in fhir/sd/sd-index current-sd-packages)
@@ -970,7 +971,7 @@ README
                       #:say [say (lambda (s) (displayln s))])
   (make-directory* dir)
   (make-directory* (build-path dir ".build" "guide" "example"))
-  (display-to-file build-readme (build-path dir "README.md") #:exists 'truncate)
+  (display-to-file (as-run build-readme) (build-path dir "README.md") #:exists 'truncate)
   (for ([r (in-list (guide-resources g))] #:when (hash-ref r 'id #f))
     (write-file (build-path dir ".build" "guide" (format "~a-~a.json" (hash-ref r 'resourceType "?") (hash-ref r 'id))) r))
   (for ([r (in-list (guide-examples g))] #:when (hash-ref r 'id #f))
@@ -1009,7 +1010,7 @@ README
   ;; `current-session-size` allows; a unit is never split between sessions
   ;; the command that runs the check alone, as the agent can run it from here
   (define check-command
-    (string-join (map shell-word (append (list "raco" "fhir-server" "build" (guide-ref g) "-o" (path->string (path->complete-path dir)))
+    (string-join (map shell-word (append (if (standalone?) '() (list "raco")) (list "fhir-server" "build" (guide-ref g) "-o" (path->string (path->complete-path dir)))
                                          (if capability (list "--capability" capability) '())))
                  " "))
   ;; the test pass's files (Guarded: hash "tests/<file>" -> bytes): the ones the lock names, as they

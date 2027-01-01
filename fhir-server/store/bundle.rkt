@@ -15,6 +15,11 @@
 ;;;                   resource is created as a batch of POSTs); the HTTP endpoint takes
 ;;;                   transaction|batch, per spec.
 ;;;
+;;; An entry's conditions are kept (http.html#trules, #ccreate, #concurrency): `ifNoneExist` on a POST
+;;; creates only when its search finds nothing (one found: that resource is the entry's identity, for
+;;; its response and for every reference to its fullUrl, and nothing is written; several: the entry
+;;; fails), and `ifMatch` on a PUT or DELETE writes only over the version it names.
+;;;
 ;;; The response mirrors the request: type "transaction-response"/"batch-response", one entry per
 ;;; request entry (in request order) with response.status ("200 OK"/"201 Created"/"404 …"), the
 ;;; created/updated resource's location, and — on batch errors — an OperationOutcome.
@@ -22,6 +27,8 @@
 (require (only-in fhir/core/r4/codes code:http-verb code:bundle-type code:issue-severity code:issue-type)   ; FHIR's own codes, generated from the core package
          racket/contract racket/list racket/string racket/match
          json
+         (only-in net/uri-codec form-urlencoded->alist current-alist-separator-mode)
+         (only-in "../http/conditional.rkt" resource-version match-failure)
          (only-in fhir/parallel parallel-map)
          (only-in fhir/model/introspect full-field-specs)
          (only-in fhir/model/schema field-spec? field-spec-name field-spec-ftype ftype-prim? ftype-prim-code
@@ -39,8 +46,9 @@
   [load-bundle!    (->* (fhir-store? jsexpr?) (#:search-params hash? #:tower (or/c module-path? #f)) (values exact-nonnegative-integer? jsexpr?))]))
 
 ;; ---- entry model -------------------------------------------------------------
-;; An Entry is (entry index full-url method url resource) — one Bundle.entry, in request order.
-(struct entry (index full-url method url resource) #:transparent)
+;; An Entry is (entry index full-url method url resource if-none-exist if-match) — one
+;; Bundle.entry, in request order; its two conditions are the request's text, or #f.
+(struct entry (index full-url method url resource if-none-exist if-match) #:transparent)
 
 (define (bundle-entries bundle)
   (for/list ([e (in-list (hash-ref bundle 'entry '()))] [i (in-naturals)])
@@ -49,26 +57,105 @@
            (hash-ref e 'fullUrl #f)
            (and (hash? req) (hash-ref req 'method #f))
            (and (hash? req) (hash-ref req 'url #f))
-           (hash-ref e 'resource #f))))
+           (hash-ref e 'resource #f)
+           (and (hash? req) (hash-ref req 'ifNoneExist #f))
+           (and (hash? req) (hash-ref req 'ifMatch #f)))))
+
+;; ---- conditions --------------------------------------------------------------
+;; A Settled is what an entry's `ifNoneExist` comes to, one of:
+;;   #f                     no condition, or nothing found: the create is made
+;;   (found ref version)    the resource that is there already: Type/id and its version
+;;   (same-as index)        an earlier entry of this Bundle makes the create this one asks for
+;;   (refused status text)  the condition cannot be decided, or several resources meet it
+(struct found (ref version) #:transparent)
+(struct same-as (index) #:transparent)
+(struct refused (status text) #:transparent)
+(struct exn:fail:entry exn:fail (status))      ; an entry's failure that has a status of its own
+
+(define (refuse! status text) (raise (exn:fail:entry text (current-continuation-marks) status)))
+
+;; criteria : Entry -> (cons type query) | #f   the search of `ifNoneExist`, written with or without
+;; a leading `?` or `Type?`
+(define (criteria e)
+  (match e
+    [(entry _ _ (code:http-verb "POST") _ (? hash? res) (? string? text) _)
+     (cons (hash-ref res 'resourceType "") (last (string-split (string-append " " (string-trim text)) "?" #:trim? #f)))]
+    [_ #f]))
+
+;; settle : fhir-store catalog Entry -> Settled   the entry's condition asked of the store. The
+;; search is held strictly: a parameter that cannot be applied would match what nobody asked for.
+(define (settle store sps e)
+  (match (criteria e)
+    [#f #f]
+    [(cons type query)
+     (define asked
+       (parameterize ([current-alist-separator-mode 'amp])
+         (for/list ([p (in-list (form-urlencoded->alist (string-trim query)))])
+           (cons (symbol->string (car p)) (or (cdr p) "")))))
+     (define wanted (filter (lambda (p) (not (member (car p) '("_count" "_offset" "_sort" "_summary")))) asked))
+     (define (said text) (format "entry ~a (ifNoneExist: ~a): ~a" (entry-index e) (entry-if-none-exist e) text))
+     (cond
+       [(null? wanted) (refused "400 Bad Request" (said "no search parameter"))]
+       [else
+        (with-handlers ([exn:fail? (lambda (x) (refused "400 Bad Request" (said (exn-message x))))])
+          (define-values (rs ignored total)
+            (fhir-search/page store type (append wanted '(("_count" . "2"))) #:search-params sps))
+          (cond
+            [(pair? ignored)
+             (refused "400 Bad Request" (said (format "this server cannot search ~a by ~a" type (string-join ignored ", "))))]
+            [(> total 1)
+             (refused "412 Precondition Failed" (said (format "~a ~a resources match: the criteria must find at most one" total type)))]
+            [(= total 1)
+             (define r (car rs))
+             (found (format "~a/~a" type (hash-ref r 'id)) (hash-ref (hash-ref r 'meta (hasheq)) 'versionId "1"))]
+            [else #f]))])]))
+
+;; settle-all : fhir-store catalog (listof Entry) -> (vectorof Settled)   by entry index; two
+;; entries that ask for one type by one search are one create
+(define (settle-all store sps entries)
+  (define settled (make-vector (length entries) #f))
+  (for/fold ([makers (hash)]) ([e (in-list entries)])
+    (define c (criteria e))
+    (define maker (and c (hash-ref makers c #f)))
+    (define s (if maker (same-as maker) (settle store sps e)))
+    (vector-set! settled (entry-index e) s)
+    (if (and c (not s)) (hash-set makers c (entry-index e)) makers))
+  settled)
+
+;; held-to-version! : fhir-store Entry -> void   raises when `ifMatch` names another version
+(define (held-to-version! store e)
+  (when (and (string? (entry-if-match e))
+             (member (entry-method e) (list (code:http-verb "PUT") (code:http-verb "DELETE"))))
+    (define-values (rtype id) (parse-type/id (entry-url e)))
+    (define current (fhir-read store rtype id))
+    (define why (match-failure (list (cons "if-match" (entry-if-match e))) (and current (resource-version current))))
+    (when why (refuse! "412 Precondition Failed" (format "entry ~a (~a/~a): ~a" (entry-index e) rtype id why)))))
 
 ;; ---- urn:uuid resolution -----------------------------------------------------
 ;; assign a fresh id to every POST entry whose fullUrl is a urn (or that lacks a resource id) and
 ;; return (values entries* urn->literal-map). PUT entries keep the id in their url, and a PUT whose
 ;; fullUrl is a urn maps it to that url (`Type/id`): FHIR replaces a reference to an entry's
 ;; fullUrl with the resource's identity whatever the method (a conditional PUT's url is no identity).
-(define (assign-ids entries)
+;; An entry whose condition found a resource has that resource's identity.
+(define (assign-ids entries settled)
   (define urn->ref (make-hash))
+  (define refs (make-hasheqv))                 ; entry index -> Type/id, for the entries that follow
   (define entries*
     (for/list ([e (in-list entries)])
       (match e
-        [(entry i full (code:http-verb "POST") _ res)
+        [(entry i full (code:http-verb "POST") _ res _ _)
          #:when (hash? res)
          (define rtype (hash-ref res 'resourceType "?"))
          (define id (or (hash-ref res 'id #f) (fresh-bundle-id)))
+         (define ref (match (vector-ref settled i)
+                       [(found there _) there]
+                       [(same-as j) (hash-ref refs j)]
+                       [_ (string-append rtype "/" id)]))
+         (hash-set! refs i ref)
          (when (and (string? full) (string-prefix? full "urn:"))
-           (hash-set! urn->ref full (string-append rtype "/" id)))
+           (hash-set! urn->ref full ref))
          (struct-copy entry e [resource (hash-set res 'id id)])]
-        [(entry i full (code:http-verb "PUT") url res)
+        [(entry i full (code:http-verb "PUT") url res _ _)
          #:when (and (string? full) (string-prefix? full "urn:") (string? url)
                      (regexp-match? #rx"^[A-Za-z]+/[^/?]+$" url))
          (hash-set! urn->ref full url)
@@ -160,20 +247,20 @@
 ;; are the entry's index rows when a bulk load extracted them ahead (else the engine extracts)
 (define (apply-entry! c e sps [rows #f])
   (match e
-    [(entry _ _ (code:http-verb "POST") _ (? hash? res))
+    [(entry _ _ (code:http-verb "POST") _ (? hash? res) _ _)
      (define-values (rtype id vid) (create-in! c res sps #:rows rows))
      (hasheq 'response (hasheq 'status "201 Created"
                                'location (format "~a/~a/_history/~a" rtype id vid)))]
-    [(entry _ _ (code:http-verb "PUT") url (? hash? res))
+    [(entry _ _ (code:http-verb "PUT") url (? hash? res) _ _)
      (define-values (rtype id) (parse-type/id url))
      (define vid (update-in! c (written-resource e) sps #:rows rows))
      (hasheq 'response (hasheq 'status (if (= vid 1) "201 Created" "200 OK")      ; a PUT that creates is a 201
                                'location (format "~a/~a/_history/~a" rtype id vid)))]
-    [(entry _ _ (code:http-verb "DELETE") url _)
+    [(entry _ _ (code:http-verb "DELETE") url _ _ _)
      (define-values (rtype id) (parse-type/id url))
      (delete-in! c rtype id)
      (hasheq 'response (hasheq 'status "204 No Content"))]
-    [(entry i _ m _ _)
+    [(entry i _ m _ _ _ _)
      (error 'process-bundle! "entry ~a: unsupported method ~a" i (or m "<none>"))]))
 
 (define (parse-type/id url)
@@ -185,18 +272,18 @@
 ;; type and id from the url)
 (define (written-resource e)
   (match e
-    [(entry _ _ (code:http-verb "POST") _ (? hash? res)) res]
-    [(entry _ _ (code:http-verb "PUT") url (? hash? res)) (let-values ([(rtype id) (parse-type/id url)]) (hash-set* res 'resourceType rtype 'id id))]
+    [(entry _ _ (code:http-verb "POST") _ (? hash? res) _ _) res]
+    [(entry _ _ (code:http-verb "PUT") url (? hash? res) _ _) (let-values ([(rtype id) (parse-type/id url)]) (hash-set* res 'resourceType rtype 'id id))]
     [_ #f]))
 
-;; index-ahead : (listof Entry) catalog module-path|#f -> (vectorof (or rows #f)), by entry index
+;; index-ahead : (listof Entry) entries-in-all catalog module-path|#f -> (vectorof (or rows #f)), by entry index
 ;; a bulk load's index rows, extracted on every core before the writes (fhir/parallel; the workers
 ;; load the tower). Below `parallel-threshold` entries the workers would cost more than they save,
 ;; so the engine extracts as it writes (#f). Rows come from the resource before the engine stamps
 ;; meta.versionId/lastUpdated, which no indexed parameter reads (_lastUpdated is a column).
 (define parallel-threshold 32)
-(define (index-ahead entries sps tower)
-  (define rows (make-vector (length entries) #f))
+(define (index-ahead entries n sps tower)
+  (define rows (make-vector n #f))
   (define writes (filter written-resource entries))
   (when (and tower (>= (length writes) parallel-threshold))
     (define extracted
@@ -213,22 +300,40 @@
   (define ty (hash-ref bundle 'type #f))
   (unless (member ty (list (code:bundle-type "transaction") (code:bundle-type "batch")))
     (error 'process-bundle! "bundle type must be transaction or batch, got ~a" ty))
-  (define-values (entries urn->ref) (assign-ids (bundle-entries bundle)))
+  (define given (bundle-entries bundle))
+  (define settled (settle-all store sps given))
+  (define-values (entries urn->ref) (assign-ids given settled))
   (define resolved
     (for/list ([e (in-list entries)])
       (struct-copy entry e [resource (and (entry-resource e)
                                           (rewrite-refs (entry-resource e) urn->ref))])))
   (define ordered (sort resolved < #:key (lambda (e) (method-rank (entry-method e)))))
-  (define rows (index-ahead resolved sps tower))
+  (define (settled-of e) (vector-ref settled (entry-index e)))
+  (define rows (index-ahead (filter (lambda (e) (not (settled-of e))) resolved) (length resolved) sps tower))
   (define (apply! c e) (apply-entry! c e sps (vector-ref rows (entry-index e))))
+  ;; unwritten : Entry vector -> response entry | #f   the answer of an entry whose condition is
+  ;; met already (nothing is written), or its failure
+  (define (unwritten e responses [s (settled-of e)])
+    (match s
+      [#f #f]
+      [(found ref v) (hasheq 'response (hasheq 'status "200 OK" 'location (format "~a/_history/~a" ref v)))]
+      [(same-as j)
+       (define made (hash-ref (or (vector-ref responses j) (hasheq)) 'response (hasheq)))
+       (if (hash-ref made 'location #f)
+           (hasheq 'response (hasheq 'status "200 OK" 'location (hash-ref made 'location)))
+           (refuse! "400 Bad Request" (format "entry ~a asks for what entry ~a makes, and that entry failed" (entry-index e) j)))]
+      [(refused status text) (refuse! status text)]))
   (cond
     [(equal? ty (code:bundle-type "transaction"))
      ;; ONE store transaction: any raise rolls back every entry
      (define responses (make-vector (length resolved) #f))
+     (for ([e (in-list ordered)])
+       (match (settled-of e) [(refused status text) (refuse! status text)] [_ (void)])
+       (held-to-version! store e))
      (call-with-store-transaction store
        (lambda (c)
          (for ([e (in-list ordered)])
-           (vector-set! responses (entry-index e) (apply! c e)))))
+           (vector-set! responses (entry-index e) (or (unwritten e responses) (apply! c e))))))
      (response-bundle (code:bundle-type "transaction-response") (vector->list responses))]
     [else
      ;; batch: each entry its OWN transaction; failures become error response entries
@@ -236,13 +341,17 @@
      (for ([e (in-list ordered)])
        (vector-set!
         responses (entry-index e)
-        (with-handlers ([exn:fail? (lambda (x) (error-entry (exn-message x)))])
-          (call-with-store-transaction store
-            (lambda (c) (apply! c e))))))
+        (with-handlers ([exn:fail:entry? (lambda (x) (error-entry (exn-message x) (exn:fail:entry-status x)))]
+                        [exn:fail? (lambda (x) (error-entry (exn-message x)))])
+          (held-to-version! store e)
+          ;; asked again: an entry before this one may have written what this one's search finds
+          (or (unwritten e responses (or (settled-of e) (settle store sps e)))
+              (call-with-store-transaction store
+                (lambda (c) (apply! c e)))))))
      (response-bundle (code:bundle-type "batch-response") (vector->list responses))]))
 
-(define (error-entry msg)
-  (hasheq 'response (hasheq 'status "400 Bad Request"
+(define (error-entry msg [status "400 Bad Request"])
+  (hasheq 'response (hasheq 'status status
                             'outcome (hasheq 'resourceType "OperationOutcome"
                                              'issue (list (hasheq 'severity (code:issue-severity "error") 'code (code:issue-type "processing")
                                                                   'diagnostics msg))))))

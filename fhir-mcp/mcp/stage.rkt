@@ -5,7 +5,7 @@
 ;;; errors written as one change, with its trail (trail.rkt). Definitions the workspace's languages
 ;;; wrote enter as CRMI artifacts (artifacts.rkt).
 
-(require (only-in fhir/ig-config ig-config-status ig-config-version) racket/list racket/string racket/file racket/match racket/set json fhir/lang/workspace
+(require (only-in fhir/ig-config ig-config-status ig-config-version) racket/list racket/string racket/file racket/match racket/set json (only-in fhir/subcommands counted) fhir/lang/workspace
          (only-in fhir/suggest closest-names)
          (only-in fhir/registry registered-source registered-by)
          (only-in fhir/data-source current-data-source data-source-all data-source-read bundle-resources)
@@ -313,11 +313,11 @@
                                             (if (and (null? (change-errors c)) keep?) (hash-ref dangling (change-resource c) '()) '())))
                          (if (null? ws) base (hash-set base 'warnings ws)))
               'errors errors
-              'next (cond [nothing? (format "nothing to commit: the ~a resource(s) are stored as they are" (length changes))]
+              'next (cond [nothing? (format "nothing to commit: ~a stored as ~a" (counted (length changes) "resource is" "resources are") (if (= 1 (length changes)) "it is" "they are"))]
                           [(not keep?) (if (zero? errors)
                                            "checked only (keep:=false): nothing was staged; stage it again without keep to commit it"
                                            "checked only (keep:=false): nothing was staged — fix the errors and check again")]
-                          [(zero? errors) (format "~a writes the ~a change(s) to ~a" (call-text "commit" (list (cons 'stage id))) (count (lambda (c) (not (eq? (change-action c) 'unchanged))) changes)
+                          [(zero? errors) (format "~a writes ~a to ~a" (call-text "commit" (list (cons 'stage id))) (counted (count (lambda (c) (not (eq? (change-action c) 'unchanged))) changes) "change")
                                                   (let ([p (data-store-path h)]) (if p (format "the store ~a" (shown-path h (path->string (path->complete-path p)))) (hub-data-label h))))]
                           [else (format "fix the errors, then stage again: a stage with errors is not committed (~a discards this one)" (call-text "stage" (list (cons 'drop id))))])))
       ;; a refused resource says its errors alone (two reruns' agents read `Patient/pat-a is neither in
@@ -444,8 +444,8 @@
   ;; the errors themselves, not a count to scroll back for
   (unless (zero? errors)
     (define listed (append* (for/list ([c (in-list changes)]) (change-errors c))))
-    (error 'commit (format "~a has ~a validation error(s); fix them and stage again (~a discards it):\n~a"
-                           id errors (call-text "stage" (list (cons 'drop id)))
+    (error 'commit (format "~a has ~a; fix and stage again (~a discards it):\n~a"
+                           id (counted errors "validation error") (call-text "stage" (list (cons 'drop id)))
                            (string-join (map (lambda (e) (format "  ~a" e)) (take listed (min 10 (length listed)))) "\n"))))
   (define todo (filter (lambda (c) (not (eq? (change-action c) 'unchanged))) changes))
   (define c (workspace-config (hub-ws h)))

@@ -136,7 +136,8 @@
     (when (string-prefix? status "2")
       (define method (let ([q (hash-ref req 'request (hasheq))])
                        (and (hash? q) (hash-ref q 'method #f))))
-      (define action (match method ["POST" "create"] ["PUT" "update"] ["DELETE" "delete"] [_ #f]))
+      ;; a POST answered 200 found its resource (ifNoneExist): nothing was written
+      (define action (match method ["POST" (and (not (string-prefix? status "200")) "create")] ["PUT" "update"] ["DELETE" "delete"] [_ #f]))
       (define target
         (cond [(hash-ref r 'location #f)
                => (lambda (loc) (let ([m (regexp-match #px"^([A-Za-z]+)/([^/]+)" loc)])

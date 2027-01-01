@@ -6985,6 +6985,22 @@ showed. To do it again: `HOME=<empty> sh install.sh`, a PATH of that `~/.local/b
   of its own name; Python's `packages=[…]` takes a path as the caller wrote it and refuses one that is
   not there; `same millisecond as` is null when one side has no milliseconds; a temporary
   `serve-ig` store is removed when the server stops.
-- Known and left: a bundle entry's `ifNoneExist` is ignored; `$transform` over HTTP takes no source in
-  a logical model's shape; the downloaded `fhir-mcp` has no warm process (2–3 s a call);
-  `fhir-server build` seems to run from the download, but its docs still ask for the source install.
+
+### What that walk had left (2027-01-01)
+Each was a known gap; each has a test doing it.
+- **A Bundle entry's conditions are kept** (fhir-server `store/bundle.rkt`, `tests/bundle-conditions-test.rkt`):
+  `ifNoneExist` (a Settled: found, same-as an earlier entry, refused) and `ifMatch`. Neither was read, so a
+  Bundle sent twice stored its patients twice. An entry whose search finds the resource is answered 200,
+  writes nothing, and is no event for audit or subscriptions. Left, named: PUT and DELETE by a search, and a
+  reference written as a search (`Practitioner?identifier=…`, as Synthea writes them) is stored as written.
+- **`$transform` takes content in a logical model's shape** (fml `operations.rkt`: the map's `uses` are
+  resolved before the content is read; `capability/runtime.rkt` `unread-resources`: an input of an
+  unregistered type was "required" though given). `tests/transform-logical-test.rkt` packs its guide in
+  another process: compiling it in the same one registers the model and hides the defect.
+- **The downloaded `fhir-mcp` has a warm process too**: it starts itself (`mcp-main.rkt`
+  `warm-process-command`). `fhir/standalone-names` `standalone?` says whether a process is a download;
+  `as-run` writes a text's commands as they are run there.
+- **`fhir-server build` runs from the download**, Racket rules included; the docs asked for the source
+  install. `tools-smoke-test.sh` builds a guide with one English rule.
+- **A map packed in an R4 guide is R4** (fsh `pack.rkt` `r4-map`; fhir-examples' `tests/r4-map-test.rkt`).
+- A count is written with `counted` (fhir/subcommands), never `file(s)`.

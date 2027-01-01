@@ -66,7 +66,7 @@
   (delete-file (build-path dir "ws" f))
   (copy-file (build-path dir "ws" "export" f) (build-path dir "ws" f)))
 (let ([a (batch "stage path=sushi-config.yaml keep:=false")])
-  (check-regexp-match #rx"nothing to commit: the [0-9]+ resource[(]s[)] are stored as they are" (car a)))
+  (check-regexp-match #rx"nothing to commit: [0-9]+ resources are stored as they are" (car a)))
 
 ;; ---- 3. what no kept file of the workspace states is written from the resource ---------------
 ;; a published map given as a JSON file of the workspace: that file is the text kept

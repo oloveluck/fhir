@@ -374,7 +374,10 @@
     (define where (or (and (string? location) (regexp-match #rx"^([A-Za-z]+)/([^/]+)" location))
                       (and (string? url) (regexp-match #rx"^([A-Za-z]+)/([^/?]+)$" url))))
     (define action
-      (cond [(equal? method (code:http-verb "POST")) (code:interaction-trigger "create")]
+      (cond [(equal? method (code:http-verb "POST"))
+             ;; a create whose `ifNoneExist` found a resource is answered 200: nothing was written
+             (and (not (regexp-match? #rx"^200" (hash-ref (hash-ref res 'response (hasheq)) 'status "")))
+                  (code:interaction-trigger "create"))]
             [(member method (list (code:http-verb "PUT") (code:http-verb "PATCH"))) (code:interaction-trigger "update")]
             [(equal? method (code:http-verb "DELETE")) (code:interaction-trigger "delete")]
             [else #f]))

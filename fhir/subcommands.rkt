@@ -11,10 +11,13 @@
 ;;; require-files! : tool usages command files -> void   a missing file is a usage error
 ;;; run-from-source : string module-path [symbol|#f] -> any   a command whose module is not in the
 ;;;   downloaded programs (a conformance suite, a generator): runs it, or says where to get it
+;;; counted : number noun [plural] -> string   "1 file", "3 files", "2 queries"
 
 (require)
 
-(provide run-subcommands usage-error require-files! run-from-source)
+(provide run-subcommands usage-error require-files! run-from-source counted)
+
+(define (counted n noun [plural (string-append noun "s")]) (format "~a ~a" n (if (eqv? n 1) noun plural)))
 
 (define (overview tool usages)
   (string-append (format "usage: raco ~a <command> …\n" tool)

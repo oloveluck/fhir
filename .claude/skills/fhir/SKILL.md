@@ -77,7 +77,7 @@ without keeping it, `strict:=true` refuses a search with a parameter it cannot a
 
 A call is answered by the workspace's warm process (started by the first call, stopped after five
 idle minutes; ~0.3 s a call, the first ~1–4 s; `FHIR_MCP_DAEMON=0` runs each call in a process of
-its own; the downloaded `fhir-mcp` has no warm process: 2–3 s every call), and a session is best a **batch**: one call per line
+its own), and a session is best a **batch**: one call per line
 in one process, quoted as a shell would, each answer under a `### <line>` header, every line run
 (exit 1 if any failed; a line starting with `!` is expected to fail); `--workspace` applies to every
 line. The whole cohort session — data in, table out, trail — is one batch:

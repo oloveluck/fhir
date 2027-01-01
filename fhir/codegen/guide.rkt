@@ -237,6 +237,7 @@
     "http://hl7.org/fhir/ValueSet/map-source-list-mode"
     "http://hl7.org/fhir/ValueSet/map-target-list-mode"
     "http://hl7.org/fhir/ValueSet/map-group-type-mode"
+    "http://hl7.org/fhir/ValueSet/map-context-type"
     "http://hl7.org/fhir/ValueSet/map-input-mode"
     "http://hl7.org/fhir/ValueSet/map-model-mode"
     "http://hl7.org/fhir/ValueSet/expression-language"

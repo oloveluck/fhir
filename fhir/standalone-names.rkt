@@ -10,7 +10,16 @@
 ;;;     `fhir-mcp init` says to do next, and `sql-on-fhir features`.
 ;;; Any other standard output is the tool's answer and is never touched.
 
-(provide plain-names)
+(provide plain-names standalone? as-run)
+
+;; standalone? : -> boolean   is this process one of the downloaded programs (its launcher installed
+;; this module)
+(define installed (box #f))
+(define (standalone?) (unbox installed))
+
+;; as-run : string -> string   a text that names this family's commands, as they are run here
+(define (as-run text)
+  (if (standalone?) (bytes->string/utf-8 (plain-names (string->bytes/utf-8 text))) text))
 
 ;; plain-names : bytes -> bytes   `raco <tool>` as `<tool>`, for this family's tools alone
 (define (plain-names text)
@@ -37,6 +46,7 @@
            (member (vector-ref args 0) '("guide" "init" "features")) #t)))
 
 (module+ install
+  (set-box! installed #t)
   (current-error-port (naming-plainly (current-error-port)))
   (when (for-a-reader? (current-command-line-arguments))
     (current-output-port (naming-plainly (current-output-port)))))

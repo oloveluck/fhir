@@ -30,6 +30,7 @@
          codes:identifier-type code:identifier-type
          codes:issue-severity code:issue-severity
          codes:issue-type code:issue-type
+         codes:map-context-type code:map-context-type
          codes:map-group-type-mode code:map-group-type-mode
          codes:map-input-mode code:map-input-mode
          codes:map-model-mode code:map-model-mode
@@ -338,6 +339,11 @@
   ("http://hl7.org/fhir/issue-type" "incomplete" "Incomplete Results")
   ("http://hl7.org/fhir/issue-type" "throttled" "Throttled")
   ("http://hl7.org/fhir/issue-type" "informational" "Informational Note"))
+(define-code-set map-context-type
+  "http://hl7.org/fhir/ValueSet/map-context-type"
+  "hl7.fhir.r4.core#4.0.1"
+  ("http://hl7.org/fhir/map-context-type" "type" "Type")
+  ("http://hl7.org/fhir/map-context-type" "variable" "Variable"))
 (define-code-set map-group-type-mode
   "http://hl7.org/fhir/ValueSet/map-group-type-mode"
   "hl7.fhir.r4.core#4.0.1"
@@ -1006,6 +1012,7 @@
    codes:identifier-type
    codes:issue-severity
    codes:issue-type
+   codes:map-context-type
    codes:map-group-type-mode
    codes:map-input-mode
    codes:map-model-mode

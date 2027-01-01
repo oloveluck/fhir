@@ -99,7 +99,7 @@ the stage, which writes them:
 @verbatim|{$ fhir-mcp call stage fsh=@../results.fsh
 {"changes":[{"action":"create","resource":"Patient/ann"},
             {"action":"create","resource":"Observation/a1c-1"}],"errors":0,
- "next":"commit stage=stage-1 writes the 2 change(s) to the store fhir.db","stage":"stage-1"}
+ "next":"commit stage=stage-1 writes 2 changes to the store fhir.db","stage":"stage-1"}
 $ fhir-mcp call commit stage=latest agent="Dr Ng" reason="entered from the lab report"
 {"agent":"Dr Ng", … "reason":"entered from the lab report","stage":"stage-1",
  "written":[{"ok":true,"resource":"Patient/ann","status":"201 Created","version":"Patient/ann/_history/1"},
@@ -344,7 +344,7 @@ Instance: Observation/a1c-2
 $ fhir-mcp call stage fsh=@../note.fsh
 {"changes":[{"action":"update","changed":["note: added [{\"text\":\"typing error: the report says 8.7\"}]",
  "valueQuantity.value: 8.9 → 8.7"],"resource":"Observation/a1c-2"}],"errors":0,
- "next":"commit stage=stage-6 writes the 1 change(s) to the store fhir.db","stage":"stage-6"}}|
+ "next":"commit stage=stage-6 writes 1 change to the store fhir.db","stage":"stage-6"}}|
 
 The rules are laid over the stored resource, the result is checked like any other change, and the
 record of the commit keeps the three lines as they were written. After the commit the table above
@@ -460,12 +460,9 @@ Run them inside the workspace folder, or add @litchar{--workspace <dir>}. An arg
 @tt{name=value}; @tt{name=@"@"file} gives a file's contents; @tt{name:=<json>} gives a number, true or
 false, or a JSON object. A call that finds errors exits with status 1.
 
-With the downloaded tools each call takes two or three seconds, most of it starting the program. Put many
-calls in one @tt{batch}, which starts once.
-
-With the source install (@tt{raco fhir-mcp}) the first call starts a background process that answers
-the next ones in about a third of a second. It reads the workspace afresh for every call, so the answers
-are the same, and it stops after five minutes without one. Set @tt{FHIR_MCP_DAEMON=0} to turn it off.
+The first call also starts a background process, which answers the next ones in about a third of a
+second. It reads the workspace afresh for every call, and stops after five minutes without one. Set
+@tt{FHIR_MCP_DAEMON=0} to turn it off. Many calls at once are quickest in one @tt{batch}.
 
 @section{Words used here}
 

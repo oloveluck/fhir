@@ -24,7 +24,7 @@
          (only-in "mcp-cli.rkt" call-command batch-command)
          (only-in "mcp/workspace.rkt" open-hub))
 
-(provide answer-request code-stamp)
+(provide answer-request code-stamp serve!)
 
 ;; answer-request : Request -> Answer   the call run here as it would run in its own process
 (define (answer-request req)

@@ -26,7 +26,7 @@
     (with-output-to-string (lambda () (check-true (system block))))))
 (check-regexp-match #rx"Name,Latest Result,Latest Date,Above 9,Ever Above 9\nMaria Lopez,8[.]9 %,2025-06-02,no,yes" out)
 (check-regexp-match #rx"\nmaria-a1,Patient/maria,Maria Lopez,9[.]6 %,2025-01-10,1,[^,]+,clinic intake desk,intake,patients[.]fsh,patients[.]fsh:12," out)
-(check-regexp-match #rx"### 5 line[(]s[)], 0 failed" out)
+(check-regexp-match #rx"### 5 lines, 0 failed" out)
 ;; the skill's inline SQL line, as written (column names escaped, a boolean as 1), laid out by --indent
 (define sql-line (cadr (regexp-match #px"```\n(query language=sql text=\"SELECT [^\n]*)\n```" skill)))
 (with-output-to-file (build-path dir "q.txt") (lambda () (displayln sql-line)))

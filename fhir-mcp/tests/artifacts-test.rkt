@@ -231,7 +231,7 @@
   (check-regexp-match #rx"\"guide\":\"sushi-config.yaml\"" (list-ref a 8))
   (check-regexp-match #rx"version: 0.2.0" (file->string (build-path dir "ws" "sushi-config.yaml")))
   ;; the round trip: the text compiles to the stored definition, so there is nothing to stage …
-  (check-regexp-match #rx"nothing to commit: the 1 resource[(]s[)] are stored as they are" (list-ref a 9))
+  (check-regexp-match #rx"nothing to commit: 1 resource is stored as it is" (list-ref a 9))
   ;; … and a new definition is staged under the draft
   (check-regexp-match #rx"\"action\":\"would create\",\"resource\":\"StructureDefinition/vital\"\\}\\],\"errors\":0" (list-ref a 10)))
 (guide #:version "0.3.0")

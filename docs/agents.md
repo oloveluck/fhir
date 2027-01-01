@@ -32,15 +32,14 @@ them to an agent loop you write.
 
 A guide's profiles, operations and value sets can be compiled to a server. Its English ("a pupil
 SHALL NOT have two completed doses of one vaccine") cannot, so `build` gives each such sentence to a
-coding agent and checks the code that comes back. This needs the
-[source install](https://oloveluck.github.io/fhir/#(part._source)).
+coding agent and checks the code that comes back.
 
 ```
-$ raco fhir-server build guide -o app \
+$ fhir-server build guide -o app \
     --agent 'claude -p --model opus --effort high --permission-mode bypassPermissions --output-format json'
 agent round 1 (tests, code): $dose-count, Immunization, Patient (4 statements): 4 implemented
 example.school 0.1.0: 4 statements: 4 implemented
-$ raco fhir-server serve app --port 8765
+$ fhir-server serve app --port 8765
 ```
 
 - Tests and code are written in separate sessions, and the code session cannot change the tests.

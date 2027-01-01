@@ -32,7 +32,7 @@
   (check-regexp-match #rx"bea.json: Patient/bea: error: Patient.gender: code `femme` not in required value set" out)
   (check-regexp-match #rx"bea.json: Patient/bea: error: Patient.birthDate: '1980-02-30' is not a valid date" out)
   (check-regexp-match #rx"bundle.json: Observation/o2: error: Observation.status: minimum required = 1" out)
-  (check-regexp-match #rx"2 of 4 resource\\(s\\) are not valid FHIR 4.0.1 \\(3 error\\(s\\)\\): nothing was loaded" out)
+  (check-regexp-match #rx"2 of 4 resources not valid FHIR 4.0.1 \\(3 errors\\): nothing was loaded" out)
   (check-false (file-exists? db) "nothing was loaded: no store was made"))
 
 ;; a package nothing provides is a usage error, before anything is read
@@ -47,7 +47,7 @@
                      "{\"resource\":{\"resourceType\":\"Observation\",\"id\":\"o1\",\"status\":\"final\",\"code\":{\"text\":\"x\"}}}]}"))
 (let-values ([(code out) (load "--validate")])
   (check-equal? code 0 out)
-  (check-regexp-match #rx"validated 2 resource\\(s\\) as FHIR 4.0.1\n" out)
+  (check-regexp-match #rx"validated 2 resources as FHIR 4.0.1\n" out)
   (check-regexp-match #rx"loaded 2 resources into " out))
 
 ;; bulk data: a resource to a line (.ndjson), gzipped or not, loaded under the ids the files give —

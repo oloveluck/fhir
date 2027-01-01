@@ -81,7 +81,7 @@ tools=(
   "fhir-server|fhir/server-cli|$towers fhir/r6/schemas fhir/r6/types fhir/store/ig-params fhir/spec-package fhir/package-set fhir/conformance/validate fhir/sd/sd-index fhir/store/ig-plan fml/operations cql/operations fhir/questionnaire/operations fhir/reasoning/operations fhirpath/expression cql/expression fhir/store/build fhir/auth/authority fhir/auth/compartment fhir/package cql/fhir-values fhir/reasoning/defined-operation $store"
   "fhir-lsp|fhir/lsp-cli|$towers $languages fml/project"
   "fhir-site|fhir/site/cli|$towers fhir/r6/types fhir/terminology/service"
-  "fhir-mcp|fhir/mcp-cli|$towers fhir/r6/types $workspaces $cqlmodels $hub $operations $store $session"
+  "fhir-mcp|fhir/mcp-main|fhir/mcp-cli fhir/mcp-daemon $towers fhir/r6/types $workspaces $cqlmodels $hub $operations $store $session"
   # the function server (clients/python's wheel carries this one): the hub's languages and
   # operations, and the store behind a `data` that names one
   "fhir-api|fhir/api-cli|$towers fhir/r6/types $workspaces $cqlmodels $hub $operations $store $session"

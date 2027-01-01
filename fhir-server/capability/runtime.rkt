@@ -9,7 +9,7 @@
 ;;; resource, a searchset Bundle, a Parameters, or an OperationOutcome. There is no network layer;
 ;;; a request is plain data, so an HTTP front end can be attached later without touching this core.
 
-(require racket/contract
+(require racket/contract (only-in fhir/subcommands counted)
          ;; FHIR's own codes, generated from the core package (fhir/codegen/guide.rkt): a capability
          ;; app is R6, whose sets these are unchanged from R5's
          (only-in fhir/core/r5/codes code:issue-severity code:issue-type code:http-verb code:bundle-type
@@ -22,6 +22,7 @@
          (only-in fhir/suggest did-you-mean)
          (only-in fhir/capability/search-value exn:fail:search-value?)
          (only-in fhir/model/node fhir? fhir-type fhir-ref fhir-field-names)
+         (only-in fhir/model/registry type-registered?)
          (only-in fhir/serialize/from-json from-json)
          (only-in fhir/serialize/to-json node->jsexpr)
          (only-in fhir/result/result ok-or-raise ok? ok-value)
@@ -528,7 +529,17 @@
      ;; is converted. Said once for an input: its conversion's problem is left out.
      (define kind-problems (if (and od (declared-here? od) (not (inputs-as-text?))) (key-problems od (request-body req)) '()))
      (define type-problems (filter (lambda (p) (not (member (problem-name p) (map problem-name kind-problems)))) type-problems0))
-     (define problems (if od (in-declared-order od (append (input-problems od in0) kind-problems type-problems (range-problems od in))) '()))
+     ;; a resource of a type this server does not know (a form in a logical model's shape) is not in
+     ;; the inputs read above, and was "required" though it was given. A registered operation reads
+     ;; the request as sent and decides; an app's own handler could only miss it, so that is said
+     (define unread (unread-resources in0))
+     (define given (for/fold ([h in0]) ([(name resources) (in-hash unread)]) (hash-set h name resources)))
+     (define unread-problems
+       (if (and od (declared-here? od))
+           (for/list ([(name resources) (in-hash unread)])
+             (format "parameter '~a' is a `~a`, which is not a FHIR type this server reads" name (hash-ref (car resources) 'resourceType)))
+           '()))
+     (define problems (if od (in-declared-order od (append (input-problems od given) unread-problems kind-problems type-problems (range-problems od in))) '()))
      (cond
        [(pair? problems) (inputs-outcome problems)]
        [else
@@ -774,6 +785,19 @@
            (hash-update h name (lambda (old) (append old (map collapse vals))) '())
            h))]))
 
+;; unread-resources : inputs -> hash[name -> (listof jsexpr)]   the resources the request's Parameters
+;; gives, as sent, for the inputs of which nothing was read: their types are not registered
+(define (unread-resources in)
+  (define sent (current-request-json))
+  (define parameters (if (and (hash? sent) (equal? (hash-ref sent 'resourceType #f) "Parameters")) (hash-ref sent 'parameter '()) '()))
+  (for/fold ([h (hash)]) ([p (in-list (if (list? parameters) parameters '()))])
+    (define name (and (hash? p) (hash-ref p 'name #f)))
+    (define r (and (hash? p) (hash-ref p 'resource #f)))
+    (define type (and (hash? r) (hash-ref r 'resourceType #f)))
+    (if (and (string? name) (string? type) (null? (hash-ref in name '())) (not (type-registered? (string->symbol type))))
+        (hash-update h name (lambda (old) (append old (list r))) '())
+        h)))
+
 (define (collapse item) (if (fhir? item) item (item->system item)))
 
 ;; validate the input hash against the OperationDefinition contract; #f = ok, else an OperationOutcome
@@ -908,7 +932,7 @@
                    [lone (format " (`~a` was given instead: is it this input?)" lone)]
                    [else ""]))]
     [(and (integer? minv) (< n minv))
-     (format "parameter '~a' requires at least ~a value(s), got ~a" name minv n)]
+     (format "parameter '~a' requires at least ~a, got ~a" name (counted minv "value") n)]
     [(and (equal? maxv "1") (> n 1))
      (format "parameter '~a' allows at most 1 value, got ~a" name n)]
     [else #f]))

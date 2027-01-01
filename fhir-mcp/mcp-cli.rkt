@@ -19,7 +19,7 @@
 
 (require (only-in "mcp/init.rkt" init-workspace!)
          racket/list racket/string racket/port racket/file json
-         (only-in fhir/subcommands run-subcommands usage-error)
+         (only-in fhir/subcommands run-subcommands usage-error counted)
          (only-in fhir/suggest did-you-mean)
          (only-in fhir/release release-of release-version fhir-version-list)
          "mcp/server.rkt" "mcp/tools.rkt" "mcp/workspace.rkt" "mcp/verbs.rkt" racket/lazy-require
@@ -175,7 +175,7 @@
           (cons (if ok? 0 1) expect-fail?)))
       (define failed (for/sum ([x (in-list statuses)]) (car x)))
       (define expected (for/sum ([x (in-list statuses)] #:when (and (cdr x) (zero? (car x)))) 1))
-      (printf "### ~a line(s), ~a failed~a~a\n" (length statuses) failed
+      (printf "### ~a, ~a failed~a~a\n" (counted (length statuses) "line") failed
               (if (zero? expected) "" (format " (~a more failed as expected)" expected))
               (if (zero? failed) ""
                   (format ": ~a" (string-join (for/list ([l (in-list lines)] [x (in-list statuses)] #:unless (zero? (car x))) l) "; "))))

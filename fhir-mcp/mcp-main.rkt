@@ -15,8 +15,13 @@
 ;;; version, in a directory of the user's own (mode 700) under the temporary directory. It stops
 ;;; after `idle-seconds` without a call, when its workspace is gone, and when the installed code
 ;;; changes under it (it answers `stale` and the call runs here). FHIR_MCP_DAEMON=0 turns it off.
+;;;
+;;; The program as a download has it (build-tools.sh) does the same with no Racket to start: its warm
+;;; process is the program itself, run with the one argument `warm-process-command` and the directory;
+;;; its socket is named by the program's file too, so an upgraded program does not ask an old process.
 
-(require racket/unix-socket json file/sha1 racket/port)
+(require racket/unix-socket json file/sha1 racket/port
+         (only-in fhir/standalone-names standalone?))
 
 (provide socket-path daemon-enabled? workspace-dir idle-seconds)
 
@@ -26,6 +31,15 @@
 ;; daemon-enabled? : -> boolean   FHIR_MCP_DAEMON=0 (or no Unix sockets) keeps every call in its own process
 (define (daemon-enabled?)
   (and unix-socket-available? (not (member (getenv "FHIR_MCP_DAEMON") '("0" "no" "off" "false")))))
+
+;; warm-process-command : the first argument that makes this program the warm process of a directory
+(define warm-process-command "warm-process-of")
+
+;; standalone-program : -> (or/c path #f)   this program's own file when it is a standalone one (a
+;; build holds no `racket` to start), else #f
+(define (standalone-program)
+  (define exe (and (standalone?) (find-executable-path (find-system-path 'exec-file))))
+  (and exe (simplify-path (path->complete-path exe))))
 
 ;; workspace-dir : (listof string) -> path   the workspace a command's arguments name (`--workspace d`),
 ;; else the current directory, as a complete directory path
@@ -40,7 +54,9 @@
   (define key (sha1 (open-input-string
                      (format "~s" (list (path->string dir) (path->string (find-system-path 'addon-dir))
                                         (map (lambda (p) (if (path? p) (path->string p) p)) (current-library-collection-paths))
-                                        (version))))))
+                                        (version)
+                                        (let ([exe (standalone-program)])
+                                          (and exe (list (path->string exe) (file-or-directory-modify-seconds exe)))))))))
   (build-path (find-system-path 'temp-dir) (format "fhir-mcp-~a" (or (getenv "USER") "user")) (string-append (substring key 0 20) ".sock")))
 
 ;; forward : (listof string) -> (or/c exact-integer? #f)   the call answered by the warm process (its
@@ -83,11 +99,15 @@
 ;; own session: it outlives this one), its output discarded
 (define (start-daemon! dir sock)
   (with-handlers ([exn:fail? void])
-    (define racket ((dynamic-require 'compiler/find-exe 'find-exe)))
     (define (quoted s) (string-append "'" (regexp-replace* #rx"'" s "'\\\\''") "'"))
-    (define cmd (format "cd / && exec ~a ~a -l- fhir/mcp-daemon ~a </dev/null >/dev/null 2>&1"
+    (define exe (standalone-program))
+    (define program
+      (if exe
+          (format "~a ~a" (quoted (path->string exe)) warm-process-command)
+          (format "~a -l- fhir/mcp-daemon" (quoted (path->string ((dynamic-require 'compiler/find-exe 'find-exe)))))))
+    (define cmd (format "cd / && exec ~a ~a ~a </dev/null >/dev/null 2>&1"
                         (if (file-exists? "/usr/bin/setsid") "/usr/bin/setsid" "")
-                        (quoted (path->string racket)) (quoted (path->string dir))))
+                        program (quoted (path->string dir))))
     (define-values (p o i e) (subprocess #f #f #f "/bin/sh" "-c" (string-append cmd " &")))
     (close-output-port i) (close-input-port o) (close-input-port e)
     (subprocess-wait p)))
@@ -100,6 +120,8 @@
   (define sock (and warm? (socket-path (workspace-dir (cdr args)))))
   (define code (and sock (file-exists? sock) (forward args sock)))
   (cond
+    [(and (= (length args) 2) (equal? (car args) warm-process-command))
+     ((dynamic-require 'fhir/mcp-daemon 'serve!) (workspace-dir (list "--workspace" (cadr args))))]
     [code (flush-output) (flush-output (current-error-port)) (exit code)]
     [else
      (when (and sock (directory-exists? (workspace-dir (cdr args)))) (start-daemon! (workspace-dir (cdr args)) sock))

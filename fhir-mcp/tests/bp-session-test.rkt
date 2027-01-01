@@ -28,5 +28,5 @@
 (check-regexp-match #rx"### [[]failed, as expected[]] !stage fsh=@bad[.]fsh keep:=false" out)
 (check-regexp-match #rx"bp-diastolic" out)
 (check-regexp-match #rx"\nAlice Abara,2,135[.]0,86[.]5,no\n" out)
-(check-regexp-match #rx"### 7 line[(]s[)], 0 failed [(]1 more failed as expected[)]" out)
+(check-regexp-match #rx"### 7 lines, 0 failed [(]1 more failed as expected[)]" out)
 (delete-directory/files dir)

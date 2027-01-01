@@ -64,7 +64,7 @@
   (for* ([b (in-list text-blocks)] [s (in-list (shown b))]
          #:when (pair? (cdr s))
          ;; the agent's build and the Racket program are measured and tested elsewhere
-         #:unless (regexp-match? #rx"^(raco|racket|cat) " (car s)))
+         #:unless (regexp-match? #rx"^(raco|racket|cat|fhir-server build) " (car s)))
     (check-equal? (printed (car s)) (cdr s) (car s))))
 
 (check-shown page)

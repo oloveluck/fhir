@@ -124,8 +124,8 @@
     (for ([lib (in-list ((dynamic-require 'fhir/store/build 'build-libraries) built))]) (put! srv lib))
     (define (rule? c) (and (eq? ((dynamic-require 'fhir/store/build 'code-kind) c) 'rule)
                            (not ((dynamic-require 'fhir/store/build 'code-problem) c))))
-    (printf "built: ~a rule file(s) hold writes; operations answered by code: ~a\n"
-            (length (filter rule? ((dynamic-require 'fhir/store/build 'build-codes) built)))
+    (printf "built: writes are held to ~a; operations answered by code: ~a\n"
+            (counted (length (filter rule? ((dynamic-require 'fhir/store/build 'build-codes) built))) "rule file")
             (if (null? built-ops) "none" (string-join (map (lambda (c) (string-append "$" c)) built-ops) ", "))))
   ;; a guide that states no server (or `--capability held`) is served from what it holds: said
   (define held? ((dynamic-require 'fhir/store/ig-plan 'ig-plan-derived?) (srv-plan srv)))
@@ -148,22 +148,25 @@
        (define n (report-loaded ((dynamic-require 'fhir/store/load 'load-files!) store m
                                  #:search-params ((dynamic-require 'fhir/store/ig-server 'ig-server-catalog) srv)
                                  #:tower ((dynamic-require 'fhir/store/ig-server 'ig-plan-tower) (srv-plan srv)))))
-       (printf "loaded ~a resource(s) from ~a\n" n m))
+       (printf "loaded ~a from ~a\n" (counted n "resource") m))
      (unless (flag? "--no-examples")
        (define-values (n listed) (load-ig-examples! srv))
        ;; a held guide's own definitions are stored as published, valid or not, and listed apart
        (define (as-published? r) (regexp-match? #rx"^stored as published: " (cdr r)))
        (define rejected (filter (lambda (r) (not (as-published? r))) listed))
        (define published (filter as-published? listed))
-       (printf "loaded ~a ~a; ~a rejected by validation\n" n (if held? "resource(s) of the guide" "example(s)") (length rejected))
+       (printf "loaded ~a~a; ~a rejected by validation\n" (counted n (if held? "resource" "example")) (if held? " of the guide" "") (length rejected))
        (for ([r (in-list rejected)]) (printf "  ~a: ~a\n" (car r) (cdr r)))
        (unless (null? published)
          (printf "~a of the guide's own definitions do not validate and are stored as published:\n" (length published))
          (for ([r (in-list published)])
            (define why (substring (cdr r) (string-length "stored as published: ")))
            (printf "  ~a: ~a\n" (car r) (if (> (string-length why) 160) (string-append (substring why 0 160) "…") why)))))
-     (printf "~a IG requirement(s) not met (fhir-server serve-ig ~a --gaps); ~a of them SHALL\n"
-             (length gaps) ig (length (filter (lambda (g) (equal? (list-ref (gap->list g) 3) "SHALL")) gaps)))
+     (if (null? gaps)
+         (printf "every requirement of the guide is met\n")
+         (printf "~a of the guide not met, ~a of them SHALL (fhir-server serve-ig ~a --gaps lists them)\n"
+                 (counted (length gaps) "requirement")
+                 (length (filter (lambda (g) (equal? (list-ref (gap->list g) 3) "SHALL")) gaps)) ig))
      (define bearer (opt "--bearer" #f))
      (define authority (smart-authority (opt "--auth" #f) ((dynamic-require 'fhir/store/ig-plan 'ig-plan-core-tgz) (srv-plan srv))))
      (define base-url (opt "--base-url" #f))
@@ -180,7 +183,7 @@
      ;; heartbeats are owed on a clock: asked each second (nothing is sent unless one is due)
      (when (pair? topics)
        (define heartbeat! (dynamic-require 'fhir/store/ig-server 'ig-server-heartbeat!))
-       (printf "notifying on ~a topic(s): ~a\n" (length topics)
+       (printf "notifying on ~a: ~a\n" (counted (length topics) "topic")
                (string-join (for/list ([t (in-list topics)]) (format "~a" (hash-ref t 'url "?"))) ", "))
        (void (thread (lambda () (let loop () (sleep 1) (with-handlers ([exn:fail? void]) (heartbeat!  srv)) (loop))))))
      (printf "FHIR server for ~a on http://localhost:~a  (store: ~a; Ctrl-C, or kill ~a, to stop)\n" ig port db (getpid))
@@ -271,7 +274,7 @@
   (define store ((dynamic-require 'fhir/store/fhir-sqlite 'open-fhir-store) db-path))
   (define total (report-loaded ((dynamic-require 'fhir/store/load 'load-files!) store src
                                 #:search-params catalog #:tower tower)))
-  (printf "loaded ~a resources into ~a (indexed for FHIR ~a search)\n" total db-path version)
+  (printf "loaded ~a into ~a (indexed for FHIR ~a search)\n" (counted total "resource") db-path version)
   ((dynamic-require 'fhir/store/fhir-sqlite 'close-fhir-store) store))
 ;; cmd-reindex : store-path version -> void   every stored resource indexed for search again, with
 ;; the search parameters of the FHIR version (as `load` indexes): after an upgrade that changed how
@@ -297,7 +300,7 @@
   (define n (dynamic-wind void
                           (lambda () ((dynamic-require 'fhir/store/bulk 'reindex!) loader store #:params params))
                           (lambda () ((dynamic-require 'fhir/store/bulk 'close-bulk-loader) loader))))
-  (printf "indexed ~a resources of ~a again (for FHIR ~a search)\n" n db-path version)
+  (printf "indexed ~a of ~a again (for FHIR ~a search)\n" (counted n "resource") db-path version)
   ((dynamic-require 'fhir/store/fhir-sqlite 'close-fhir-store) store))
 
 ;; option-values : arguments flag -> (listof string)   the value after each occurrence of a flag
@@ -333,11 +336,11 @@
   (define errors (apply + (map finding-errors findings)))
   (define warnings (apply + (map finding-warnings findings)))
   (cond [(> errors 0)
-         (eprintf "fhir-server load: ~a of ~a resource(s) are not valid FHIR ~a (~a error(s)): nothing was loaded\n"
-                  (count (lambda (f) (> (finding-errors f) 0)) findings) (length resources) version errors)
+         (eprintf "fhir-server load: ~a of ~a not valid FHIR ~a (~a): nothing was loaded\n"
+                  (count (lambda (f) (> (finding-errors f) 0)) findings) (counted (length resources) "resource") version (counted errors "error"))
          (exit 1)]
-        [else (printf "validated ~a resource(s) as FHIR ~a~a\n" (length resources) version
-                      (if (zero? warnings) "" (format " (~a warning(s))" warnings)))]))
+        [else (printf "validated ~a as FHIR ~a~a\n" (counted (length resources) "resource") version
+                      (if (zero? warnings) "" (format " (~a)" (counted warnings "warning"))))]))
 
 ;; validation-context : version core-file (listof package) -> (listof path)   the packages a
 ;; resource is validated in: each named guide with what it depends on, then the core package
@@ -380,7 +383,7 @@
                 (length errors) (length warnings))))
 (define (report-loaded results)
   (for/sum ([r (in-list results)])
-    (printf "~a: ~a\n" (car r) (if (zero? (cdr r)) "skipped (not FHIR JSON)" (format "~a resource(s)" (cdr r))))
+    (printf "~a: ~a\n" (car r) (if (zero? (cdr r)) "skipped (not FHIR JSON)" (counted (cdr r) "resource")))
     (cdr r)))
 
 ;; raco fhir-server evaluate-measure <store.db> <Measure id|url> --period-start D --period-end D [--subject Patient/x]

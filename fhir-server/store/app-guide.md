@@ -165,7 +165,7 @@ and a reading of a patient the server does not hold with
 Every type also takes `_id`, `_lastUpdated`, `_sort` (`-name` descending), `_count`, `_offset`,
 `_summary=count`, comma for OR, `:missing`, `:exact`, `:contains`, `:not`, date and number prefixes
 (`ge`, `gt`, `le`, `lt`, `eq`, `ne`), one step of chaining (`subject:Patient.name=…`), conditional
-create (`If-None-Exist`), conditional update and delete (`PUT /Type?search`), `If-Match`, and
+create (`If-None-Exist`, and an entry's `ifNoneExist` in a Bundle), conditional update and delete (`PUT /Type?search`), `If-Match`, and
 transaction and batch Bundles at the base url. A search parameter the server does not know is ignored
 and said in the answer; with `Prefer: handling=strict` it is a 400. A deleted resource reads 410.
 
@@ -416,8 +416,7 @@ These are outside what a guide's resources state, or what the generated server d
 ## The whole guide compiled: `build`
 
 A guide says more in English than its profiles and its statement do: what a server or a record SHALL
-do. `build` compiles that too. It needs the
-[source install](https://oloveluck.github.io/fhir/#(part._source)):
+do. `build` compiles that too. (From the download, leave out `raco`.)
 
 ```sh
 raco fhir-server build guide --list                       # the statements in English the server does not enforce

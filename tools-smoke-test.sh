@@ -63,6 +63,24 @@ cat > patients.view.json <<'EOF'
 {"resourceType":"ViewDefinition","name":"patients","status":"active","resource":"Patient",
  "select":[{"column":[{"name":"id","path":"id"},{"name":"family","path":"name.family.first()"}]}]}
 EOF
+# a guide with one rule in English, and a stand-in for the coding agent: it writes the rule in Racket
+mkdir -p school
+printf 'id: example.school\ncanonical: http://example.org/school\nname: School\nversion: 0.1.0\nfhirVersion: 4.0.1\nstatus: draft\n' > school/sushi-config.yaml
+printf 'Profile: Pupil\nParent: Patient\nDescription: "A pupil SHALL have a birth date."\n' > school/pupil.fsh
+cat > agent.sh <<'EOF'
+PATH=/usr/bin:/bin
+id=$(grep -oE 's[0-9a-f]{8}' | head -1)
+mkdir -p rules tests
+cat > rules/pupil.rkt <<RULE
+#lang racket/base
+(require fhir/store/rule-kit)
+(provide type satisfies check)
+(define type "Patient")
+(define satisfies '("$id"))
+(define (check target previous records) (or (hash-has-key? target 'birthDate) "A pupil SHALL have a birth date."))
+RULE
+echo '[{"statement":"'$id'","write":{"resourceType":"Patient","id":"a"},"expect":"refuse"},{"statement":"'$id'","write":{"resourceType":"Patient","id":"b","birthDate":"2015-01-01"},"expect":"accept"}]' > tests/pupil.json
+EOF
 # a guide's project as SUSHI and a template leave it, as small as one can be
 mkdir -p guide/fsh-generated/resources guide/template/{layouts,translations,scripts}
 cat > guide/fsh-generated/resources/ImplementationGuide-g.json <<'EOF'
@@ -91,15 +109,18 @@ run "fhir-validate: a valid resource"        'All OK'                     fhir-v
 run "fhir-validate: an invalid one"          'femme'                      fhir-validate bad.json
 run "fhir-validate: a guide in context"      'All OK|warning|error'       fhir-validate data/ann.json --package hl7.fhir.us.core
 run "fhir-tx: expand a value set"            'female'                     fhir-tx expand http://hl7.org/fhir/ValueSet/administrative-gender
-run "fhir-server: load, validated"           'loaded 1 resources'         fhir-server load a.db data --validate
+run "fhir-server: load, validated"           'loaded 1 resource into'         fhir-server load a.db data --validate
 run "fhir-server: read the store with SQL"   'ann'                        fhir-server sql a.db "SELECT id FROM Patient"
 run "fhir-server: a guide's gaps"            'no unmet requirement'       fhir-server serve-ig hl7.fhir.us.core --gaps
+run "fhir-server: a guide's English, built"    '1 statement: 1 implemented' fhir-server build school -o app --agent '/bin/sh ../agent.sh'
 run "fhir-lsp: the languages"                'fsh'                        fhir-lsp languages
 run "fhir-lsp: check an FSH file"            'efective. is not an element of Observation' fhir-lsp check proj/bp.fsh
 run "fhir-lsp: check a map"                  '^$|no problems|ok'          fhir-lsp check t.map
 run "fhir-mcp: a workspace"                  'workspace.yaml'             fhir-mcp init ws
 run "fhir-mcp: the tools"                    'stage'                      fhir-mcp tools
 run "fhir-mcp: a call"                       'fhirVersion|problems|files' fhir-mcp call check --workspace ws
+sleep 4   # the first call started the workspace's warm process: this one is answered by it
+run "fhir-mcp: a call to the warm process"   'fhirVersion|problems|files' fhir-mcp call check --workspace ws
 # the store: a build that lacked its code opened every fhir.db as no data at all
 run "fhir-mcp: a workspace's store, in a session" 'kept: 1'            fhir-mcp call eval --eval --workspace ws "code=(keep! (Patient (id \"ann\") (name (family \"Lee\")))) (printf \"kept: ~a\" (length (resources \"Patient\")))"
 run "fhir-api: the functions"                '^compile — '                fhir-api functions

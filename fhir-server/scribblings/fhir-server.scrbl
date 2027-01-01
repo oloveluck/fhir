@@ -31,9 +31,9 @@ worked out from what the server really does, so the two cannot disagree.
 goes to a coding agent, and the agent's code is checked before it is served (@secref["build"]).}
 @item{@bold{From a short file of your own} that declares the resources, the searches and your own
 operations (@secref["declare"]).}]
-All three keep their data in a single SQLite file. The first needs only the downloaded tools. In the
-other two the code is Racket, so they need the
-@hyperlink["https://oloveluck.github.io/fhir/#(part._source)"]{source install}, and on this page their
+All three keep their data in a single SQLite file. The first two need only the downloaded tools.
+The third is a program in Racket, so it needs the
+@hyperlink["https://oloveluck.github.io/fhir/#(part._source)"]{source install}, and on this page its
 commands begin with @tt{raco}.
 
 These servers are for developing and testing against a specification. They are not built to face
@@ -223,8 +223,8 @@ That is a complete specification of a server, and @tt{serve-ig} builds the serve
 
 @verbatim{
 $ fhir-server serve-ig hl7.fhir.us.core --port 8080
-loaded 255 example(s); 0 rejected by validation
-0 IG requirement(s) not met (fhir-server serve-ig hl7.fhir.us.core --gaps); 0 of them SHALL
+loaded 255 examples; 0 rejected by validation
+every requirement of the guide is met
 FHIR server for hl7.fhir.us.core on http://localhost:8080  (store: /tmp/fhir-ig-17988246231798824623155.db; Ctrl-C, or kill 3282, to stop)
 }
 
@@ -535,9 +535,9 @@ agent's code is checked before
 anything is served. The agent is any command that reads a prompt on standard input and edits files
 in its working directory, which is the build directory.
 
-@verbatim|{$ raco fhir-server build guide --list
-$ raco fhir-server build guide -o app --agent 'claude -p --model opus --effort high --permission-mode bypassPermissions --output-format json'
-$ raco fhir-server serve app --port 8080}|
+@verbatim|{$ fhir-server build guide --list
+$ fhir-server build guide -o app --agent 'claude -p --model opus --effort high --permission-mode bypassPermissions --output-format json'
+$ fhir-server serve app --port 8080}|
 
 @tt{--list} prints each requirement with its id, the resource type or operation it concerns, its
 conformance word and where the guide states it. The second command writes @tt{app/}: the agent's
@@ -882,8 +882,8 @@ data/a1c.json
 
 @verbatim{
 $ fhir-server load clinic.db data/
-a1c.json: 1 resource(s)
-ann.json: 1 resource(s)
+a1c.json: 1 resource
+ann.json: 1 resource
 loaded 2 resources into clinic.db (indexed for FHIR 4.0.1 search)
 }
 
@@ -901,7 +901,7 @@ Here @tt{incoming/} holds two patients, and one has a wrong gender and an imposs
 $ fhir-server load new.db incoming/ --validate
 bea.json: Patient/bea: error: Patient.gender: code `femme` not in required value set http://hl7.org/fhir/ValueSet/administrative-gender; it holds female, male, other, unknown
 bea.json: Patient/bea: error: Patient.birthDate: '1980-02-30' is not a valid date (February 1980 has 29 days)
-fhir-server load: 1 of 2 resource(s) are not valid FHIR 4.0.1 (2 error(s)): nothing was loaded
+fhir-server load: 1 of 2 resources not valid FHIR 4.0.1 (2 errors): nothing was loaded
 }
 
 The command exits with status 1 and @tt{new.db} is not made. Warnings are printed and do not stop the load.
@@ -1133,8 +1133,11 @@ write, not in one step with it: two writers a few milliseconds apart can both pa
 not of the whole server, no @litchar{_at}, no paging.}
 @item{@bold{Transactions.} A server generated from a guide (and @racket[make-store-app]) accepts
 transaction and batch Bundles at @tt{POST /}: a transaction is all or nothing, and temporary
-@tt{urn:} references between its entries are resolved. Its entries may be POST, PUT and DELETE; no
-GET or PATCH entries, and no conditional ones (an entry's @tt{ifNoneExist} is not read). On a generated server each resource in a Bundle is
+@tt{urn:} references between its entries are resolved. Its entries may be POST, PUT and DELETE. A POST with @tt{ifNoneExist} makes nothing when its search
+finds the resource: the entry is answered 200 with that resource, and references to the entry point
+to it. A PUT or DELETE with @tt{ifMatch} is refused when the version has moved on. There are no GET
+or PATCH entries, no PUT or DELETE by a search, and a reference written as a search
+(@tt{Practitioner?identifier=…}) is stored as it is written. On a generated server each resource in a Bundle is
 validated as a single write is: a transaction with an invalid entry is refused whole, and a batch
 answers that entry with its problems (422) and writes the others. A declared server has no
 transaction endpoint.}
@@ -1217,9 +1220,9 @@ has every suite, names the misses, and has the timings.
 
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @tt{fhir-server serve-ig <ig> [options]} @elem{a server generated from a guide (@secref["serve-ig"] has the options)})
-      (list @tt{raco fhir-server build <ig|guide dir> -o <dir> [--agent '<command>'] [--rounds n] [--timeout s] [--capability id] [--json]} @elem{the whole guide compiled, its English by a coding agent, checked (@secref["build"])})
-      (list @tt{raco fhir-server build <ig|guide dir> --list [--json]} "what the guide says in English that its generated server does not enforce")
-      (list @tt{raco fhir-server serve <build dir> [--port n]} "a build served: its rules refuse writes, its code answers operations")
+      (list @tt{fhir-server build <ig|guide dir> -o <dir> [--agent '<command>'] [--rounds n] [--timeout s] [--capability id] [--json]} @elem{the whole guide compiled, its English by a coding agent, checked (@secref["build"])})
+      (list @tt{fhir-server build <ig|guide dir> --list [--json]} "what the guide says in English that its generated server does not enforce")
+      (list @tt{fhir-server serve <build dir> [--port n]} "a build served: its rules refuse writes, its code answers operations")
       (list @tt{raco fhir-server check <app.rkt>} "a declaration compiled: what it offers, or its mistakes")
       (list @tt{raco fhir-server serve <app.rkt> [port | --port n] [--store fhir.db] [--log]} "a declared server")
       (list @tt{fhir-server load <store.db> <file|dir> [--validate]} @elem{resources, Bundles, bulk-data files and @tt{.cql} libraries into a store})

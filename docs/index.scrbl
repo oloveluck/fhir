@@ -286,11 +286,11 @@ A guide also makes demands in plain English, which no generated server can read.
 sentences and gives them to a coding agent of your choice, then checks the code the agent writes:
 
 @verbatim|{
-$ raco fhir-server build guide -o app \
+$ fhir-server build guide -o app \
     --agent 'claude -p --model opus --effort high --permission-mode bypassPermissions --output-format json'
 agent round 1 (tests, code): $dose-count, Immunization, Patient (4 statements): 4 implemented
 example.school 0.1.0: 4 statements: 4 implemented
-$ raco fhir-server serve app --port 8765
+$ fhir-server serve app --port 8765
 }|
 
 A second dose is then refused, in the guide's own words:
@@ -312,8 +312,8 @@ guide's own examples.}
 agent, and a changed sentence rebuilds only its own part.}]
 
 The example took two sessions, about two minutes and $0.80. US Core 8 has 346 such sentences: one
-session, 15 minutes and $4.86, and it found a real gap in the server's search, since fixed. The code
-is Racket or CQL, so @tt{build} needs the @seclink["source"]{source install}.
+session, 15 minutes and $4.86, and it found a real gap in the server's search, since fixed. The code is
+Racket or CQL, and the download runs both.
 @hyperlink["fhir-server/index.html"]{fhir-server} has the details.
 
 @section[#:tag "agent"]{Working with an AI agent}
@@ -450,8 +450,7 @@ HL7's test suites. R6 has neither yet, so only this project's own tests hold it.
 
 @section[#:tag "source"]{Build from source}
 
-Do this to use the languages from Racket, to run @tt{fhir-server build}, or on a system with no
-download. You need @hyperlink["https://racket-lang.org"]{Racket 9}.
+Do this to use the languages from Racket, or on a system with no download. You need @hyperlink["https://racket-lang.org"]{Racket 9}.
 
 @verbatim{
 for r in fhir ucum fhirpath vcl cql fml fsh sql-on-fhir; do

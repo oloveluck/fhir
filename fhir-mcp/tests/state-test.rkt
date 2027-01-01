@@ -233,7 +233,7 @@
                                 'stage))
     (let-values ([(text err?) ((tool-run (hash-ref (tools-of e) "commit")) (hasheq 'stage bad-stage))])
       (check-true err?)
-      (check-regexp-match #rx"has 1 validation error[(]s[)].*discards it[)]:\\\\n  fsh:3: .*femme" text)
+      (check-regexp-match #rx"has 1 validation error;.*discards it[)]:\\\\n  fsh:3: .*femme" text)
       (check-regexp-match #rx"stage[(]drop: \\\\\"stage-[0-9]+\\\\\"[)] discards it" text))
     (call e "stage" (hasheq 'drop bad-stage))
     ;; a table's rows list their keys in its column order, as the CSV does, each row on a line of its own
@@ -262,7 +262,7 @@
   (check-regexp-match #rx"### query language=sql text=\"SELECT count[(][*][)] AS n FROM Patient\" name=pcount\n[{].*\"name\":\"result://pcount\"" text)
   (check-regexp-match #rx"### describe ref=result://pcount as=csv\nn\n[0-9]+" text)
   (check-regexp-match #rx"### [[]exit 1[]] nosuchtool\nno tool nosuchtool" text)
-  (check-regexp-match #rx"### 3 line[(]s[)], 1 failed: nosuchtool\n$" text))
+  (check-regexp-match #rx"### 3 lines, 1 failed: nosuchtool\n$" text))
 ;; a line expected to fail (`!`): refused is right, accepted is the failure; the summary says both
 (with-output-to-file batch-file #:exists 'truncate
   (lambda () (display "! describe ref=Patient/no-such-patient\n! nosuchtool\n! query language=sql text=\"SELECT count(*) AS n FROM Patient\"\nquery language=sql text=\"SELECT count(*) AS n FROM Patient\"\n")))
@@ -274,6 +274,6 @@
   (check-regexp-match #rx"### [[]failed, as expected[]] ! describe ref=Patient/no-such-patient\n" text)
   (check-regexp-match #rx"### [[]exit 1[]] ! nosuchtool\n" text)        ; a misspelt tool is no expected failure
   (check-regexp-match #rx"### [[]exit 0, expected to fail[]] ! query" text)
-  (check-regexp-match #rx"### 4 line[(]s[)], 2 failed [(]1 more failed as expected[)]: ! nosuchtool; ! query" text))
+  (check-regexp-match #rx"### 4 lines, 2 failed [(]1 more failed as expected[)]: ! nosuchtool; ! query" text))
 (delete-file batch-file)
 (delete-directory/files dir)
