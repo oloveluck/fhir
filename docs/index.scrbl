@@ -371,7 +371,7 @@ wrong.rkt:5:11: fhir/ig build error: `status` is "finl", which is not one of its
    |           ^^^^
 }|
 
-The file is a Racket module, so this needs the @seclink["source"]{source install}.
+The file is a Racket module, so this needs the @seclink["source"]{Racket packages}.
 @tt{fhir language hl7.fhir.us.core} lists a guide's words with either install.
 
 @section[#:tag "python"]{From Python}
@@ -448,9 +448,23 @@ here, because the reference translator publishes one for 4.0.1 only.}
 R4 is the best tested: it is held to the published guides and to HL7's validator. R5 is held to
 HL7's test suites. R6 has neither yet, so only this project's own tests hold it.
 
-@section[#:tag "source"]{Build from source}
+@section[#:tag "source"]{Install with Racket}
 
 Do this to use the languages from Racket, or on a system with no download. You need @hyperlink["https://racket-lang.org"]{Racket 9}.
+
+Each language and tool is a Racket package, and brings what it needs with it:
+
+@verbatim{
+raco pkg install --auto fsh
+}
+
+To have them all:
+
+@verbatim{
+raco pkg install --auto fhir-api fhir-site
+}
+
+To work on the code itself, link the repositories instead:
 
 @verbatim{
 for r in fhir ucum fhirpath vcl cql fml fsh sql-on-fhir; do

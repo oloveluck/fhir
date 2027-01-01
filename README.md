@@ -2,7 +2,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/oloveluck/fhir/docs.yml?branch=main&label=CI)](https://github.com/oloveluck/fhir/actions/workflows/docs.yml)
 [![Latest release](https://img.shields.io/github/v/release/oloveluck/fhir?label=release&color=orange)](https://github.com/oloveluck/fhir/releases/latest)
-[![Install the FHIR tools](https://img.shields.io/badge/install-fhir--tools-aa00ff)](#install)
+[![raco pkg install fhir](https://img.shields.io/badge/raco_pkg_install-fhir-aa00ff)](https://pkgs.racket-lang.org/package/fhir)
 [![Documentation](https://img.shields.io/badge/read-documentation-blue)](https://oloveluck.github.io/fhir/)
 [![MIT License](https://img.shields.io/badge/license-MIT-green)](https://github.com/oloveluck/fhir/blob/main/LICENSE)
 
@@ -22,6 +22,9 @@ curl -fsSL https://raw.githubusercontent.com/oloveluck/fhir/main/install.sh | sh
 
 For macOS, and for Linux on x64. It needs nothing else installed. Run it again to update, or add
 `-s -- --uninstall` after `sh` to remove it. From Python, see [agentfhir](clients/python/README.md).
+
+Each language and tool is also a Racket package: `raco pkg install --auto fsh` for one, or
+`raco pkg install --auto fhir-api fhir-site` for them all.
 
 ## Try it
 
